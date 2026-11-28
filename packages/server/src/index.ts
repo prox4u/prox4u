@@ -20,6 +20,7 @@ import { hashPassword } from './modules/auth/password.js';
 import { LocalProvider } from './modules/auth/providers.js';
 import { UserConfigStore } from './modules/userconfig/store.js';
 import { SensorThresholdStore } from './modules/nodesensors/thresholds.js';
+import { AuditAckStore } from './modules/audit/acks.js';
 import { parseCookies, SessionStore, SESSION_COOKIE } from './modules/auth/session.js';
 import { AuthStore } from './modules/auth/store.js';
 import { modules } from './modules/index.js';
@@ -121,6 +122,10 @@ async function main(): Promise<void> {
   // le module node-sensors (onglet admin) et le moteur d'alarmes (GitHub #4).
   const sensorThresholds = new SensorThresholdStore(path.join(path.dirname(config.authFile), 'sensor-thresholds.json'), logger);
   sensorThresholds.init();
+  // « Acknowledged » d'audit (data/audit-acks.json) — écarts connus/acceptés :
+  // retirés du score d'audit (runAudit) et rendus dans snapshot.audit.acknowledged.
+  const auditAcks = new AuditAckStore(path.join(path.dirname(config.authFile), 'audit-acks.json'), logger);
+  auditAcks.init();
   // Sharding multi-InfluxDB par endpoint (GitHub #18, Phase 0 dormant) : store
   // data/influx-shards.json + routeur (repli global si aucun shard configuré).
   const influxShardStore = new InfluxShardStore(path.join(path.dirname(config.authFile), 'influx-shards.json'), logger);
@@ -141,6 +146,7 @@ async function main(): Promise<void> {
     userConfig,
     hub,
     sensorThresholds,
+    auditAcks,
   };
   const poller = new Poller(ctx, hub);
   const consolidator = new InfluxConsolidator(ctx);

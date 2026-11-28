@@ -3,7 +3,7 @@
 Calcule un **2ᵉ score de configuration** (en complément du health score, qui mesure les **ressources**) : il détecte les **écarts aux bonnes pratiques** Proxmox sur les données déjà pollées, et chaque constat est **cliquable** vers la cible concernée.
 
 - **Qui s'en sert** : la **DSI / l'admin** qui veut un état des lieux de la configuration, et le **NOC** qui agit sur les constats.
-- **Ce que ça fait** : Prox4u exécute **17 checks** de bonnes pratiques (VMs, réseau, stockage, système) sur chaque endpoint, calcule un **score déterministe** de 0 à 100, et affiche les constats groupés par sévérité — en direct, sans appel API au chargement de la page.
+- **Ce que ça fait** : Prox4u exécute **19 checks** de bonnes pratiques (VMs, réseau, stockage, système, certificats TLS, horloge) sur chaque endpoint, calcule un **score déterministe** de 0 à 100, et affiche les constats groupés par sévérité — en direct, sans appel API au chargement de la page.
 
 ---
 
@@ -21,7 +21,8 @@ Calcule un **2ᵉ score de configuration** (en complément du health score, qui 
 3. Lisez la **carte score** :
    - le **grand chiffre** (0–100) et le **badge** : **≥ 80 Conforme**, **50–79 À améliorer**, **< 50 À revoir** ;
    - les **compteurs** de constats par sévérité (critique / avertissement / information) ;
-   - le nombre de **checks passés** (ex. « 15/17 checks passés »).
+   - le nombre de **checks passés** (ex. « 17/19 checks passés ») ;
+    - un **badge « N ack »** si des constats ont été **acknowledged** (écarts acceptés — §5).
 4. Parcourez la section **constats**, groupée par sévérité (masquée si vide) : chaque ligne montre le badge de sévérité, le message, et un **bouton cliquable** qui vous emmène directement à la cible — la **VM** (page Inventaire VM), le **nœud** (page nœud), le **stockage** (page Stockage) ou le **cluster** (page endpoint).
 5. Dépliez le **catalogue des checks** en bas de page : pour chaque check, il explique **pourquoi** (le risque), **comment** (la logique de détection) et le **seuil** appliqué.
 
@@ -38,6 +39,19 @@ Calcule un **2ᵉ score de configuration** (en complément du health score, qui 
 2. Modifiez les **seuils** ou **désactivez** un check (`"enabled": false`).
 3. **Aucun redémarrage** : le fichier est rechargé automatiquement au tick suivant (≤ 5 s). Un fichier invalide est ignoré (la config précédente est conservée).
 
+### 5. Acknowledged — écarts connus/acceptés (admin)
+
+Un constat peut être un **écart volontaire** que vous acceptez (ex. un pont NFS sans port physique, un conteneur privilégié assumé). Plutôt que de le voir à chaque fois, vous pouvez l'**acknowledger** : il sort de la liste des constats **et du score**, sans disparaître.
+
+1. Sur chaque ligne de constat, cliquez le bouton **« Ack »** (visible **uniquement pour les admins**).
+2. Le constat **disparaît immédiatement** de la liste et le **score remonte** (le poller recalcule au tick suivant, ≤ 5 s). Un **badge « N ack »** apparaît sur la carte score pour rappeler que des écarts sont acceptés.
+3. Cliquez le bouton **« Acknowledged (N) »** en tête de la carte constats pour **déplier la section** des constats acceptés : chacun montre sa sévérité, son message, **qui** l'a acké et **quand**.
+4. Pour faire revenir un constat dans la liste (et dans le score), cliquez **« Rétablir »** sur sa ligne.
+
+- L'ack est **global** : c'est une décision d'exploitation partagée, pas une préférence personnelle — tous les utilisateurs voient le même score.
+- L'ack est **persistant** (fichier `data/audit-acks.json`) : il survit aux redémarrages. S'il n'y a plus de retrait manuel, il reste en place ; si le constat disparaît puis réapparaît, il est re-acké automatiquement.
+- Les **non-admins** voient la section Acknowledged en **lecture seule** (pas de bouton Ack / Rétablir).
+
 ---
 
 ## Ce qui se passe en fond
@@ -46,7 +60,8 @@ Le **poller** calcule l'audit **à chaque tick (5 s)** sur les données déjà p
 
 | Donnée | Actualisation | Détail |
 |---|---|---|
-| Calcul de l'audit (17 checks) | chaque tick (5 s) | score + constats posés dans le snapshot |
+| Calcul de l'audit (19 checks) | chaque tick (5 s) | score + constats posés dans le snapshot |
+| Acknowledged (écarts acceptés) | chaque tick (5 s) | `data/audit-acks.json` relu → constats ackés retirés du score |
 | Configuration VM (autostart, CPU host, conteneur privilégié) | 1 h | API Proxmox |
 | Âge du snapshot le plus vieux (par VM) | 1 h | 1 appel API/VM/h, en arrière-plan |
 | Jobs de réplication, ponts et bonds | 5 min | API Proxmox |
@@ -80,7 +95,7 @@ Le **poller** calcule l'audit **à chaque tick (5 s)** sur les données déjà p
 
 - **Lecture seule** : l'audit émet des constats, il ne corrige rien — chaque constat est un **point de départ** (cible cliquable) pour l'admin.
 - **Agent Telegraf requis** pour les 5 checks système (disques SMART, usure NVMe, unités systemd, reboot en attente, mises à jour sécurité) : sans agent, ils sont silencieux (pas de faux positif, mais pas de contrôle non plus).
-- **Un pont sans port physique est flagué (avertissement)** même s'il est volontaire (ex. pont NFS) : c'est un constat à revoir, pas une erreur.
+- **Un pont sans port physique est flagué (avertissement)** même s'il est volontaire (ex. pont NFS) : c'est un constat à revoir, pas une erreur — s'il est **assumé**, **acknowledgez-le** (§5) pour le retirer du score.
 - **Fraîcheur des données** : la configuration VM et l'âge des snapshots sont actualisées toutes les 1 h — un changement très récent peut mettre jusqu'à 1 h à apparaître dans l'audit.
 - **Visibilité du module** : un module doit être à la fois autorisé (groupe) et sélectionné dans le profil utilisateur, sinon la route `/audit` redirige vers **Profil**.
 
@@ -92,7 +107,10 @@ Le **poller** calcule l'audit **à chaque tick (5 s)** sur les données déjà p
 Le module doit être **autorisé** (activé globalement ou attribué à votre groupe) **et sélectionné** dans votre profil utilisateur. Les deux conditions sont nécessaires.
 
 **Pourquoi mon score est-il à 100 alors que je vois des choses « bizarres » ?**
-Le score ne pénalise que les 17 checks implémentés, avec les seuils en vigueur. Un état non couvert par un check (ou sous le seuil) ne retire aucun point. Le **catalogue des checks** liste exactement ce qui est contrôlé.
+Le score ne pénalise que les 19 checks implémentés, avec les seuils en vigueur. Un état non couvert par un check (ou sous le seuil) ne retire aucun point. Le **catalogue des checks** liste exactement ce qui est contrôlé. Attention : un score à 100 peut aussi cacher des constats **acknowledged** (écarts acceptés) — le **badge « N ack »** sur la carte score le signale.
+
+**Comment ne plus voir un écart que j'accepte (sans le corriger) ?**
+Cliquez **« Ack »** sur le constat (action **admin**) : il sort de la liste et du score, et reste visible dans la section **« Acknowledged »** (bouton en tête de la carte constats) d'où vous pouvez le **rétablir** à tout moment. Voir §5.
 
 **Pourquoi certains checks ne donnent aucun constat ?**
 Soit tout est conforme, soit la **donnée est absente** (agent Telegraf non déployé, pas de job de réplication, pas de bond, pas de snapshot…) : le check reste **silencieux** plutôt que d'alerter à tort.

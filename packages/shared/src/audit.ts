@@ -59,6 +59,32 @@ export interface AuditFinding {
   target: AuditTarget;
 }
 
+/**
+ * Clé stable d'un constat pour l'« acknowledged » (écart connu/accepté).
+ *
+ * Délibérément **sans le message** (les params changent dans le temps — ex.
+ * « ratio 1.54 ») et **sans le libellé** (un renommage de VM ne doit pas
+ * casser l'ack) : clé = check + identifiants de la cible. Le message et le
+ * libellé sont redondants avec ces champs.
+ */
+export function auditAckKey(f: AuditFinding): string {
+  const t = f.target;
+  return [f.check, t.kind, t.endpointId, t.node ?? '', t.vmid ?? '', t.storage ?? ''].join('|');
+}
+
+/** Un accusé de réception (ack) — persisté côté serveur (data/audit-acks.json). */
+export interface AuditAck {
+  /** clé stable du constat (auditAckKey). */
+  key: string;
+  /** utilisateur qui a acké (username). */
+  ackedBy: string;
+  /** horodatage ISO de l'ack. */
+  ackedAt: string;
+}
+
+/** Constat acké — tel que rendu dans `AuditScore.acknowledged`. */
+export type AuditAckFinding = AuditFinding & { ackedBy: string; ackedAt: string };
+
 export interface AuditCounts {
   crit: number;
   warn: number;
@@ -70,13 +96,19 @@ export interface AuditScore {
   score: number;
   /** clé i18n du libellé (`audit.label.*`). */
   labelKey: string;
-  /** constats triés par sévérité (crit → warn → info). */
+  /** constats ACTIFS (non ackés) triés par sévérité (crit → warn → info). */
   findings: AuditFinding[];
   counts: AuditCounts;
   /** nombre total de checks évalués. */
   checksTotal: number;
-  /** nombre de checks passés (sans aucun constat). */
+  /** nombre de checks passés (sans aucun constat ACTIF — les ackés ne comptent pas). */
   checksPassed: number;
+  /**
+   * Constats ACKNOWLEDGED (écarts connus/acceptés) — retirés du score,
+   * affichés dans la section « Acknowledged » de la page Audit. Vide si
+   * aucun ack (rétro-compat : champ additif).
+   */
+  acknowledged: AuditAckFinding[];
 }
 
 /** Pont d'un nœud (projet de `getNetwork()` — seules les données utiles aux checks). */
@@ -222,6 +254,13 @@ export interface AuditInput {
   overcommit: OvercommitConfig;
   /** configuration de l'audit (audit.json, hot-reload) — défauts si absent. */
   config: AuditConfig;
+  /**
+   * Accusés de réception (data/audit-acks.json, posés par le poller) — les
+   * constats dont la clé (auditAckKey) figure ici sont retirés du score et
+   * rendus dans `AuditScore.acknowledged`. Absent/vide → comportement
+   * classique (rétro-compat).
+   */
+  acknowledged?: AuditAck[];
 }
 
 /** Pénalités par sévérité (défauts — formule documentée ci-dessus). */
@@ -903,14 +942,33 @@ export const CHECKS_META: AuditCheckMeta[] = [
 /**
  * Exécute tous les checks et calcule le score de configuration.
  * Les constats sont triés par sévérité (crit → warn → info), puis par libellé.
+ *
+ * Acknowledged (écarts connus/acceptés) : les constats dont la clé
+ * (auditAckKey) figure dans `input.acknowledged` sont retirés de `findings`
+ * (et donc du score / counts / checksPassed) et rendus dans
+ * `acknowledged` (avec qui/quand). Les clés orphelines (constat disparu)
+ * sont simplement ignorées.
  */
 export function runAudit(input: AuditInput): AuditScore {
+  const ackMeta = new Map<string, AuditAck>((input.acknowledged ?? []).map((a) => [a.key, a]));
   const findings: AuditFinding[] = [];
+  const acknowledged: AuditAckFinding[] = [];
   let checksPassed = 0;
   for (const check of CHECKS) {
     const f = check(input);
-    findings.push(...f);
-    if (f.length === 0) checksPassed++;
+    let active = 0;
+    for (const x of f) {
+      const meta = ackMeta.get(auditAckKey(x));
+      if (meta) {
+        acknowledged.push({ ...x, ackedBy: meta.ackedBy, ackedAt: meta.ackedAt });
+      } else {
+        findings.push(x);
+        active++;
+      }
+    }
+    // Un check dont TOUS les constats sont ackés compte comme passé
+    // (cohérent avec le score : plus aucune pénalité active).
+    if (active === 0) checksPassed++;
   }
   const counts: AuditCounts = { crit: 0, warn: 0, info: 0 };
   let penalty = 0;
@@ -919,9 +977,10 @@ export function runAudit(input: AuditInput): AuditScore {
     penalty += input.config.penalties[f.severity];
   }
   const score = Math.max(0, Math.min(100, 100 - penalty));
-  findings.sort(
-    (a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.target.label.localeCompare(b.target.label),
-  );
+  const bySeverity = (a: AuditFinding, b: AuditFinding) =>
+    SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] || a.target.label.localeCompare(b.target.label);
+  findings.sort(bySeverity);
+  acknowledged.sort(bySeverity);
   return {
     score,
     labelKey: auditLabelKey(score, input.config.labelNominal, input.config.labelDegraded),
@@ -929,5 +988,6 @@ export function runAudit(input: AuditInput): AuditScore {
     counts,
     checksTotal: CHECKS.length,
     checksPassed,
+    acknowledged,
   };
 }

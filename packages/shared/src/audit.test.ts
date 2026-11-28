@@ -22,6 +22,7 @@ import {
   checkCertificateExpiry,
   checkTimeSynchronisation,
   runAudit,
+  auditAckKey,
   DEFAULT_AUDIT_CONFIG,
   type AuditInput,
   type AuditSmartDisk,
@@ -732,6 +733,96 @@ describe('runAudit', () => {
     // 1 seul check échoue (qemu sans agent) → checksPassed = total − 1
     const r = runAudit(input({ vms: [vm({ agentActive: false })] }));
     expect(r.checksPassed).toBe(r.checksTotal - 1);
+  });
+});
+
+// --- auditAckKey (clé stable) ----------------------------------------------------
+
+describe('auditAckKey', () => {
+  const base = input({ vms: [vm({ vmid: 100, agentActive: false })] });
+  const finding = checkQemuWithoutAgent(base)[0];
+
+  it('stable : mêmes check+cible → même clé (params du message ignorés)', () => {
+    expect(auditAckKey(finding)).toBe(
+      auditAckKey({ ...finding, params: { name: 'autre libellé' } }),
+    );
+  });
+
+  it('différente si la cible change (vmid / endpoint / kind)', () => {
+    expect(auditAckKey(finding)).not.toBe(
+      auditAckKey({ ...finding, target: { ...finding.target, vmid: 101 } }),
+    );
+    expect(auditAckKey(finding)).not.toBe(
+      auditAckKey({ ...finding, target: { ...finding.target, endpointId: 'ep2' } }),
+    );
+    expect(auditAckKey(finding)).not.toBe(
+      auditAckKey({ ...finding, check: 'guests.privileged_containers' }),
+    );
+  });
+});
+
+// --- runAudit + acknowledged (écarts connus/acceptés) ----------------------------
+
+describe('runAudit acknowledged', () => {
+  const ACK = { ackedBy: 'admin', ackedAt: '2026-11-28T18:00:00.000Z' };
+
+  it('sans acknowledged → acknowledged vide (rétro-compat)', () => {
+    const r = runAudit(input({ vms: [vm({ agentActive: false })] }));
+    expect(r.acknowledged).toEqual([]);
+  });
+
+  it('constat acké → retiré de findings/counts/score, présent dans acknowledged', () => {
+    const base = input({ vms: [vm({ vmid: 100, agentActive: false })] });
+    const key = auditAckKey(checkQemuWithoutAgent(base)[0]);
+    const r = runAudit({ ...base, acknowledged: [{ key, ...ACK }] });
+    expect(r.findings).toHaveLength(0);
+    expect(r.acknowledged).toHaveLength(1);
+    expect(r.acknowledged[0]).toMatchObject({
+      check: 'guests.qemu_without_agent',
+      severity: 'crit',
+      ackedBy: 'admin',
+      ackedAt: ACK.ackedAt,
+    });
+    expect(r.counts).toEqual({ crit: 0, warn: 0, info: 0 });
+    expect(r.score).toBe(100);
+    expect(r.labelKey).toBe('audit.label.compliant');
+    // Le check dont tous les constats sont ackés compte comme passé.
+    expect(r.checksPassed).toBe(r.checksTotal);
+  });
+
+  it('partiel : 1 constat acké sur 2 du même check → l’autre reste actif, check non passé', () => {
+    const base = input({
+      vms: [vm({ vmid: 100, agentActive: false }), vm({ vmid: 101, agentActive: false })],
+    });
+    const [f1, f2] = checkQemuWithoutAgent(base);
+    const r = runAudit({ ...base, acknowledged: [{ key: auditAckKey(f1), ...ACK }] });
+    expect(r.findings).toHaveLength(1);
+    expect(r.findings[0].target.vmid).toBe(101);
+    expect(r.acknowledged).toHaveLength(1);
+    expect(r.acknowledged[0].target.vmid).toBe(100);
+    expect(r.counts.crit).toBe(1);
+    expect(r.score).toBe(100 - AUDIT_PENALTIES.crit);
+    expect(r.checksPassed).toBe(r.checksTotal - 1);
+  });
+
+  it('clé orpheline (constat disparu) → ignorée, aucun effet', () => {
+    const r = runAudit(
+      input({ vms: [vm({ agentActive: false })], acknowledged: [{ key: 'inexistant|node|ep1|n1', ...ACK }] }),
+    );
+    expect(r.findings).toHaveLength(1);
+    expect(r.acknowledged).toHaveLength(0);
+    expect(r.score).toBe(100 - AUDIT_PENALTIES.crit);
+  });
+
+  it('l’ack suit le check+cible même si la sévérité change (ex. warn → crit)', () => {
+    // ntpDrift 1500 ms → warn ; acké ; puis drift 6000 ms → crit : toujours acké.
+    const base = input({ nodes: [node()], ntpDrift: [{ node: 'n1', driftMs: 1500 }] });
+    const key = auditAckKey(checkTimeSynchronisation(base)[0]);
+    const r = runAudit({ ...base, ntpDrift: [{ node: 'n1', driftMs: 6000 }], acknowledged: [{ key, ...ACK }] });
+    expect(r.findings).toHaveLength(0);
+    expect(r.acknowledged).toHaveLength(1);
+    expect(r.acknowledged[0].severity).toBe('crit');
+    expect(r.score).toBe(100);
   });
 });
 

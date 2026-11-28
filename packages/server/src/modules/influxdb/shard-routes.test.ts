@@ -43,7 +43,7 @@ function makeCtx(over: {
 async function boot(ctx: AppContext): Promise<FastifyInstance> {
   const app = Fastify();
   app.addHook('onRequest', async (req) => {
-    req.authUser = { id: 'u1', role: 'admin', groupIds: [] };
+    req.authUser = { id: 'u1', username: 'u1', role: 'admin', groupIds: [] };
   });
   registerInfluxShardAdminRoutes(app, ctx);
   await app.ready();

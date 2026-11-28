@@ -2971,6 +2971,48 @@ une étape de **déploiement** (instances par endpoint + reconfig Telegraf par n
 
 ---
 
+## ✅ Fait — Acknowledged : écarts connus/acceptés sur l'audit (livré 2026-11-28)
+
+### Périmètre (décision utilisateur)
+- Un constat d'audit peut être un **écart volontaire/accepté** (ex. pont NFS sans port
+  physique) : un bouton **« Ack »** le retire de la liste des constats **et du score**
+  (recalculé par le poller), sans le faire disparaître — section **« Acknowledged »**
+  repliable en haut de la carte constats, avec bouton **« Rétablir »** pour le revoir.
+- **Décisions** : portée **globale** (partagée, affecte le score commun — pas d'ack par user)
+  + action **admin** (guard `/api/admin/*` ; les non-admins voient la section en lecture seule).
+  Pas d'expiration (v1) — retrait manuel.
+
+### Implémentation
+- **`shared/audit.ts`** : `auditAckKey(finding)` — clé stable `check|kind|endpointId|node|vmid|storage`
+  (SANS le message — params variables — SANS le libellé — un renommage ne casse pas l'ack ;
+  l'ack suit le check+cible même si la sévérité change) · types `AuditAck`/`AuditAckFinding` ·
+  `AuditInput.acknowledged?` · `AuditScore.acknowledged` (additif, rétro-compat) · `runAudit`
+  split actifs/ackés : `findings`/`counts`/`score`/`checksPassed` sur les **actifs seuls**
+  (un check dont tous les constats sont ackés compte comme passé), clés orphelines ignorées.
+- **`server/modules/audit/acks.ts`** (NOUVEAU) : `AuditAckStore` (pattern `SensorThresholdStore`)
+  — `data/audit-acks.json` (gitignoré, chmod 600, écriture atomique, fail-fast si corrompu),
+  `init/list/has/ack/unack/clear`. Clés orphelines conservées (constat réapparu = re-acké).
+- **`server/modules/audit/routes.ts`** : `GET/POST/DELETE /api/admin/audit-acks` (guard admin) —
+  POST 404 si la clé ne correspond à aucun constat ACTIF courant · DELETE 404 si non acké ·
+  `ackedBy` = `req.authUser.username` (**`guard.ts`** : `authUser` +`username`).
+- **`server/core/poller.ts`** : `AppContext.auditAcks?` + `ctx.auditAcks?.list()` → `runAudit`
+  à chaque tick · **`index.ts`** : création du store + `ctx.auditAcks`.
+- **`web/plugins/audit/`** : `lib/audit-api.ts` (NOUVEAU — `ackAuditFinding`/`unackAuditFinding`)
+  + `pages/audit.tsx` — bouton « Ack » par constat (admins), bouton « Acknowledged (N) » en
+  tête de carte (section repliable : badge sévérité + message + « par X · date » + « Rétablir »),
+  **badge « N ack »** sur le score, **UI optimiste** (`ackedLocal`/`unackedLocal`, rollback si
+  l'API échoue, Sets vidés à chaque snapshot WS — réconciliation ≤ 5 s).
+- **i18n** fr/en : `audit.ack.*` (9 clés) · **docs** : skill `audit` §7.2 + notice `/docs/audit`.
+
+### Vérifications effectuées
+- `pnpm test` : shared **499** (dont 90 `audit.test.ts` = 83 + 7 acknowledged) · server **524**
+  (dont 9 `acks.test.ts` : store init/persist/ack idempotent/unack/clear/fail-fast) ✓
+- Builds shared/server/web OK · bundle web contient `audit-acks` ✓
+- E2E UI : à valider avec l'admin (ack d'un constat → disparaît + score remonte + badge « N ack »
+  → section Acknowledged → Rétablir → reparaît).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

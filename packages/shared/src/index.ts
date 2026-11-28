@@ -41,6 +41,7 @@ export {
   checkSecurityUpdates,
   checkCertificateExpiry,
   checkTimeSynchronisation,
+  auditAckKey,
 } from './audit.js';
 export type {
   AuditSeverity,
@@ -48,6 +49,8 @@ export type {
   AuditTarget,
   AuditFinding,
   AuditCounts,
+  AuditAck,
+  AuditAckFinding,
   AuditScore,
   AuditBridge,
   AuditBond,

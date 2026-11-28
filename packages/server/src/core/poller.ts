@@ -49,6 +49,7 @@ import type { WsHub } from './ws-hub.js';
 import type { AuthContext } from '../modules/auth/runtime.js';
 import type { UserConfigStore } from '../modules/userconfig/store.js';
 import type { SensorThresholdStore } from '../modules/nodesensors/thresholds.js';
+import type { AuditAckStore } from '../modules/audit/acks.js';
 
 /** Endpoint surveillé : config + source de données + topologie (sites). */
 export interface EndpointRuntime {
@@ -99,6 +100,12 @@ export interface AppContext {
    * alors leur propre instance).
    */
   sensorThresholds?: SensorThresholdStore;
+  /**
+   * « Acknowledged » d'audit (data/audit-acks.json) — les constats ackés sont
+   * retirés du score (runAudit) et rendus dans `snapshot.audit.acknowledged`.
+   * Optionnel : absent des mocks de tests (→ aucun ack, comportement classique).
+   */
+  auditAcks?: AuditAckStore;
 }
 
 const DAY_MS = 86_400_000;
@@ -1060,6 +1067,10 @@ export class Poller {
         ntpDrift,
         overcommit: this.ctx.config.overcommit,
         config: this.ctx.config.audit,
+        // « Acknowledged » (écarts connus/acceptés, data/audit-acks.json) :
+        // les constats ackés sont retirés du score et rendus dans
+        // `snapshot.audit.acknowledged` (section dédiée de la page Audit).
+        acknowledged: this.ctx.auditAcks?.list() ?? [],
       });
 
       const snap: DashboardSnapshot = {

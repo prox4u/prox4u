@@ -1,6 +1,6 @@
 ---
 name: audit
-description: Plugin « Audit / best-practices » (audit v1) de prox4u — 2ᵉ score de CONFIGURATION (en complément du health score qui mesure les ressources) : moteur d'audit pur shared/audit.ts (19 checks : 7 Phase 1 + 5 Phase 2 + 5 Phase 3 + 2 Phase 5 — qemu_without_agent, privileged_containers, cpu_host_type, bridge_without_ports, thin_pool_overprovisioning, memory_overcommit, node_version_mismatch, autostart, stuck_snapshots, replication_state, bond_members, zfs_arc_max, disk_errors, disk_service_life, failed_units, pending_reboot, security_updates, certificate_expiry, time_synchronisation + score déterministe 100 − Σ pénalités crit−10/warn−5/info−1 borné [0,100] + libellés ≥80 Conforme/50–79 À améliorer/<50 À revoir), calculé par le POLLER à chaque tick et posé dans le snapshot WS (snapshot.audit) — la page /audit, la colonne « Audit » de la vue d'ensemble et le widget endpoint le lisent en direct, zéro API ; route GET /api/audit sert le snapshot ; constats CLIQUABLES vers la VM (/vms?tree=…&vm=…) / nœud (/e/:ep/n/:node) / stockage (/storage) / cluster (/e/:ep) ; **catalogue CHECKS_META (pourquoi/comment/seuil par check)** affiché repliable sur la page /audit ; **seuils + enable externalisés dans audit.json (hot-reload, pattern overcommit.json — défauts intégrés si absent)** ; données Phase 2 : autostart (config VM cache 1 h), snapshots (réchauffage de fond TTL 1 h, 1 appel/VM/h), réplication (GET /cluster/replication cache 5 min), bonds (getNetwork type « bond » + bond_slaves, cache 5 min), ZFS ARC max (table Telegraf zfs arcstats_c_max vs RAM, cache 5 min) ; données Phase 3 (agent Telegraf, cache 5 min) : SMART (table smart_device — erreurs secteurs + usure NVMe percentage_used), unités systemd en échec (table systemd_units active=failed/load=error), reboot en attente (table reboot_pending, script exec), mises à jour sécurité (table security_updates, script exec) ; données Phase 5 (sondes client, GitHub #7, P5) : certificats TLS endpoints/nœuds (sonde TLS `probeTlsCert` cache 30 min → check `certificate_expiry` warn <30 j / crit <7 j / expiré) + drifts horloge par nœud (header `Date` des réponses API, correction +500 ms, cache 5 min → check `time_synchronisation` warn ≥1 s / crit ≥5 s). Use when working on the audit plugin (packages/web/src/plugins/audit/), the /audit page, the shared audit engine (packages/shared/src/audit.ts), the GET /api/audit route, the audit score column in the overview, the audit gauge widget in the endpoint detail, the CHECKS_META catalog, the audit.json config, or the Phase 3 agent checks.
+description: Plugin « Audit / best-practices » (audit v1) de prox4u — 2ᵉ score de CONFIGURATION (en complément du health score qui mesure les ressources) : moteur d'audit pur shared/audit.ts (19 checks : 7 Phase 1 + 5 Phase 2 + 5 Phase 3 + 2 Phase 5 — qemu_without_agent, privileged_containers, cpu_host_type, bridge_without_ports, thin_pool_overprovisioning, memory_overcommit, node_version_mismatch, autostart, stuck_snapshots, replication_state, bond_members, zfs_arc_max, disk_errors, disk_service_life, failed_units, pending_reboot, security_updates, certificate_expiry, time_synchronisation + score déterministe 100 − Σ pénalités crit−10/warn−5/info−1 borné [0,100] + libellés ≥80 Conforme/50–79 À améliorer/<50 À revoir), calculé par le POLLER à chaque tick et posé dans le snapshot WS (snapshot.audit) — la page /audit, la colonne « Audit » de la vue d'ensemble et le widget endpoint le lisent en direct, zéro API ; route GET /api/audit sert le snapshot ; constats CLIQUABLES vers la VM (/vms?tree=…&vm=…) / nœud (/e/:ep/n/:node) / stockage (/storage) / cluster (/e/:ep) ; **catalogue CHECKS_META (pourquoi/comment/seuil par check)** affiché repliable sur la page /audit ; **seuils + enable externalisés dans audit.json (hot-reload, pattern overcommit.json — défauts intégrés si absent)** ; données Phase 2 : autostart (config VM cache 1 h), snapshots (réchauffage de fond TTL 1 h, 1 appel/VM/h), réplication (GET /cluster/replication cache 5 min), bonds (getNetwork type « bond » + bond_slaves, cache 5 min), ZFS ARC max (table Telegraf zfs arcstats_c_max vs RAM, cache 5 min) ; données Phase 3 (agent Telegraf, cache 5 min) : SMART (table smart_device — erreurs secteurs + usure NVMe percentage_used), unités systemd en échec (table systemd_units active=failed/load=error), reboot en attente (table reboot_pending, script exec), mises à jour sécurité (table security_updates, script exec) ; données Phase 5 (sondes client, GitHub #7, P5) : certificats TLS endpoints/nœuds (sonde TLS `probeTlsCert` cache 30 min → check `certificate_expiry` warn <30 j / crit <7 j / expiré) + drifts horloge par nœud (header `Date` des réponses API, correction +500 ms, cache 5 min → check `time_synchronisation` warn ≥1 s / crit ≥5 s) ; **acknowledged (écarts connus/acceptés, action admin)** : bouton « Ack » par constat (page /audit) → retiré du score + section « Acknowledged » repliable (bouton « Rétablir »), clé stable `auditAckKey` (check+cible, sans message/libellé), persistance `data/audit-acks.json` (AuditAckStore, pattern sensor-thresholds), routes GET/POST/DELETE `/api/admin/audit-acks` (guard admin), `runAudit` split actifs/ackés (`AuditScore.acknowledged`, score+counts+checksPassed sur les actifs seuls), badge « N ack » sur le score, UI optimiste réconciliée par le snapshot WS. Use when working on the audit plugin (packages/web/src/plugins/audit/), the /audit page, the shared audit engine (packages/shared/src/audit.ts), the GET /api/audit route, the audit score column in the overview, the audit gauge widget in the endpoint detail, the CHECKS_META catalog, the audit.json config, the Phase 3 agent checks, or the acknowledged feature (AuditAckStore, /api/admin/audit-acks, auditAckKey).
 ---
 
 # Audit / best-practices — 2ᵉ score de configuration
@@ -273,6 +273,52 @@ Composant **repliable** en bas de la page `/audit` (déplié par défaut) — r�
 Aucune logique de check dans le web : le catalogue est une **vue du moteur** (les libellés
 viennent de `CHECKS_META`, les textes de l'i18n).
 
+ ### 7.2 Acknowledged (écarts connus/acceptés — action admin)
+
+ Un constat peut être un **écart volontaire/accepté** (ex. pont NFS sans port physique
+ volontaire). L'« acknowledged » le retire de la liste des constats actifs **et du score**
+ (recalculé par le poller), sans le faire disparaître : il reste visible dans une section
+ dédiée d'où on peut le **rétablir**.
+
+ - **Clé stable** `auditAckKey(finding)` (shared/audit.ts) : `check|kind|endpointId|node|vmid|storage`
+   (champs vides = `''`). Délibérément **sans le message** (params variables — « ratio 1.54 »)
+   et **sans le libellé** (un renommage de VM ne casse pas l'ack). L'ack suit donc le
+   check+cible même si la sévérité change (warn → crit).
+ - **Portée GLOBALE** (décision 2026-11-28) : un ack est une décision opérationnelle partagée,
+   le score d'audit est commun (snapshot WS) — pas d'ack par user. **Action admin** (guard
+   `/api/admin/*`) ; les non-admins voient la section Acknowledged en lecture seule.
+ - **Store** `modules/audit/acks.ts` — `AuditAckStore` (pattern `SensorThresholdStore`) :
+   `data/audit-acks.json` (gitignoré, chmod 600, écriture atomique tmp→rename, fail-fast si
+   corrompu). Format `{ "acks": { "<clé>": { "ackedBy", "ackedAt" } } }`. Méthodes
+   `init/list/has/ack/unack/clear`. Les **clés orphelines** (constat disparu) sont conservées :
+   inoffensives, et un constat réapparu est re-acké automatiquement.
+ - **Poller** : `ctx.auditAcks?.list()` passé à `runAudit` à chaque tick (`acknowledged`).
+   `runAudit` (shared, pur) split chaque check en constats **actifs** vs **ackés** :
+   `findings`/`counts`/`score`/`checksPassed` sur les **actifs seuls** (un check dont tous les
+   constats sont ackés compte comme passé) ; `acknowledged: AuditAckFinding[]` (constat +
+   `ackedBy`/`ackedAt`) trié comme les findings. Champ **additif** (rétro-compat).
+ - **Routes** `modules/audit/routes.ts` (guard admin) :
+   - `GET /api/admin/audit-acks` → `{ acks: [...] }` (toutes les clés, orphelines incluses) ;
+   - `POST /api/admin/audit-acks` `{ key }` → ack (400 clé vide, **404 si la clé ne correspond
+     à aucun constat ACTIF courant** — on ne peut acker que ce qui est visible) ;
+   - `DELETE /api/admin/audit-acks` `{ key }` → un-ack (404 si non acké).
+   - `ackedBy` = `req.authUser.username` (le guard pose désormais `username` sur `authUser`).
+ - **UI** `pages/audit.tsx` :
+   - bouton **« Ack »** (`CheckCheck`) sur chaque ligne de constat — **admins seuls** ;
+   - en-tête de la carte constats : bouton **« Acknowledged (N) »** (`History`) → déplie la
+     section des constats ackés (badge sévérité + message + cible + « par X · date » + bouton
+     **« Rétablir »** `RotateCcw` — admins seuls) ;
+   - carte score : **badge « N ack »** (`audit.ack.scoreBadge`) quand N > 0 (un 100 ne masque
+     pas les écarts acceptés) ;
+   - **UI optimiste** : `ackedLocal`/`unackedLocal` (Sets de clés) masquent/restaurent la ligne
+     immédiatement, rollback si l'API échoue (+ message d'erreur auto-épuré 6 s) ; les Sets sont
+     vidés à chaque nouveau snapshot WS (réconciliation — le poller relit le store à chaque
+     tick, latence max 5 s).
+ - **Client API** `plugins/audit/lib/audit-api.ts` — `ackAuditFinding(key)` /
+   `unackAuditFinding(key)` (fetch JSON, cookies httpOnly same-origin).
+ - **i18n** `audit.ack.*` (fr/en) : `button`, `buttonTitle`, `section`, `sectionDesc`,
+   `restore`, `restoreTitle`, `by` (`{{who}}`/`{{when}}`), `scoreBadge` (`{{count}}`), `error`.
+
 ## 8. Visibilité du module (piège)
 
 Un module est **visible** s'il est **autorisé** (globallyEnabled OU attribué à un groupe) **ET
@@ -313,14 +359,18 @@ vers `audit.json` (ex. « défaut 7 j — modifiable dans `audit.json` »).
 
 ## 10. Fichiers
 
-- `packages/shared/src/audit.ts` (+ `audit.test.ts`, **83 tests**) — 19 checks + `CHECKS_META`
-  (19) + `AuditConfig`/`DEFAULT_AUDIT_CONFIG` · `types.ts` (unprivileged/cpuHost/**autostart**/
+- `packages/shared/src/audit.ts` (+ `audit.test.ts`, **90 tests**) — 19 checks + `CHECKS_META`
+  (19) + `AuditConfig`/`DEFAULT_AUDIT_CONFIG` + **`auditAckKey` + `AuditAck`/`AuditAckFinding`
+  + `runAudit` split actifs/ackés (`AuditScore.acknowledged`, `AuditInput.acknowledged?`)** ·
+  `types.ts` (unprivileged/cpuHost/**autostart**/
   **oldestSnapshotAgeDays** + `PveReplicationStatus` + `HealthConfig` + `audit` dans
   `DashboardSnapshot`) · `network.ts` (**`NodeBond`**) · `index.ts` (exports fonctions + types
   dont `CHECKS_META`, `NodeBond`, `AuditSmartDisk`/`AuditFailedUnit`/`AuditRebootPending`/
   `AuditSecurityUpdates`/**`AuditCert`/`AuditNtpDrift`**/**`checkCertificateExpiry`/
-  `checkTimeSynchronisation`**, `AuditEndpointResult`/`AuditAllResponse`) · `auth.ts`
-  (`DEFAULT_MODULES` +audit) · `i18n/{fr,en}.ts` (constats P2+P3+P5 + `audit.check.<id>.*`)
+  `checkTimeSynchronisation`**/**`auditAckKey`**/**`AuditAck`/`AuditAckFinding`**,
+  `AuditEndpointResult`/`AuditAllResponse`) · `auth.ts`
+  (`DEFAULT_MODULES` +audit) · `i18n/{fr,en}.ts` (constats P2+P3+P5 + `audit.check.<id>.*` +
+  **`audit.ack.*`**)
 - `packages/server/src/core/prox4u-client.ts` (`fetchVmConfig` +autostart + jointure, `getNetwork`
   +bonds, **`getReplicationStatus`**, **`probeNtpDrift(nodeIp)`** (P5)) ·
   **`core/endpoint-probe.ts`** (P5 — `probeTlsCert` + `probeNtpDrift` pures, +
@@ -332,15 +382,22 @@ vers `audit.json` (ex. « défaut 7 j — modifiable dans `audit.json` »).
   `getAuditUpdates`** + **`getAuditCerts` (30 min) + `getAuditNtpDrift` (5 min)** (P5) +
   `refreshSnapshotData` + caches `networkCache`/`replicationCache`/`zfsArcCache`/`smartDiskCache`/
   `failedUnitCache`/`rebootCache`/`updatesCache`/**`certCache`/`ntpCache`**/`st.snapshotAge` +
-  `runAudit` dans `pollEndpoint` + `audit` dans le snapshot) · `core/config.ts`
+  `runAudit` dans `pollEndpoint` + `audit` dans le snapshot + **`ctx.auditAcks?.list()` → `runAudit` (acknowledged)** +
+**`AppContext.auditAcks?`**) · `core/config.ts`
   (**`reloadTunableConfigs`** — hot-reload audit.json/health.json + schéma zod des 2 checks P5) ·
-  `modules/audit/{index.ts,routes.ts}` · `modules/index.ts` (enregistrement) ·
+  `modules/audit/{index.ts,routes.ts}` (**routes + GET/POST/DELETE `/api/admin/audit-acks`**, index
+passe `ctx.auditAcks` aux routes) · **`modules/audit/acks.ts`** (+ `acks.test.ts` **9 tests** —
+`AuditAckStore` : init/persist atomique chmod 600/ack idempotent/unack/clear/fail-fast corrompu) ·
+`modules/auth/guard.ts` (**`authUser` +`username`** — pour `ackedBy`) · `index.ts` (création
+`AuditAckStore` `data/audit-acks.json` + `ctx.auditAcks`) · `modules/index.ts` (enregistrement) ·
   `modules/auth/store.test.ts` (assertions liste modules +audit)
 - **`deploiement/60-telegraf-nodes.sh`** (Phase 3) : 2 scripts exec ajoutés —
   `prox4u-telegraf-reboot.sh` (→ table `reboot_pending`) + `prox4u-telegraf-updates.sh`
   (→ table `security_updates`) + 2 blocs `[[inputs.exec]]` dans le `telegraf.conf` généré.
   **Redéploiement sur les nœuds requis** pour activer `pending_reboot`/`security_updates`.
-- `packages/web/src/plugins/audit/{index.ts,pages/audit.tsx}` (**`CheckCatalog`**) ·
+- `packages/web/src/plugins/audit/{index.ts,pages/audit.tsx}` (**`CheckCatalog`** +
+  **acknowledged** : bouton Ack / section repliable / badge score / UI optimiste — §7.2) ·
+  **`plugins/audit/lib/audit-api.ts`** (`ackAuditFinding`/`unackAuditFinding`) ·
   `core/config/features.ts` (USE_PLUGIN_AUDIT) · `core/plugin/plugins.ts` ·
   `plugins/hypervision_v4/pages/{overview.tsx,endpoint.tsx}` ·
   `plugins/hypervision_v4/components/audit-gauge.tsx`
@@ -409,8 +466,16 @@ vers `audit.json` (ex. « défaut 7 j — modifiable dans `audit.json` »).
 - **Phase 5 — LIVRÉE + VALIDÉE E2E** (GitHub #7, P5, 2026-11-28) : `certificate_expiry`
   (sonde TLS, warn <30 j / crit <7 j / expiré) + `time_synchronisation` (header Date, warn ≥1 s /
   crit ≥5 s, correction +500 ms). **Les 19 checks sont tous opérationnels.**
+- **Acknowledged — LIVRÉ** (2026-11-28) : écarts connus/acceptés — bouton « Ack » par constat
+  (admin), retirés du score + section « Acknowledged » repliable (bouton « Rétablir »), clé
+  stable `auditAckKey`, store `data/audit-acks.json` (`AuditAckStore`), routes
+  `/api/admin/audit-acks`, `runAudit` split actifs/ackés, badge « N ack », UI optimiste.
+  Décisions : portée **globale** (score commun) + action **admin** (les non-admins voient la
+  section en lecture seule). §7.2.
 - **Évolutions possibles** : règles d'alarme Centreon sur les constats (skill `centreon-nsca`),
-  deep-link vers la page `/node-sensors` pour les constats disques (aujourd'hui cible = nœud).
+  deep-link vers la page `/node-sensors` pour les constats disques (aujourd'hui cible = nœud),
+  TTL/expiration des acknowledged (v1 : pas d'expiration — retrait manuel), nettoyage des clés
+  orphelines (v1 : conservées, inoffensives).
 
 ## 13. Config externalisée (`audit.json` + `health.json`) — hot-reload
 

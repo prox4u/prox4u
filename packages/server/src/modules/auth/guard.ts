@@ -6,7 +6,7 @@ import type { AuthContext } from './runtime.js';
 declare module 'fastify' {
   interface FastifyRequest {
     /** Utilisateur authentifié (posé par le guard sur toutes les routes protégées). */
-    authUser?: { id: string; role: Role; groupIds: string[] };
+    authUser?: { id: string; username: string; role: Role; groupIds: string[] };
   }
 }
 
@@ -47,7 +47,7 @@ export function registerAuthGuard(app: FastifyInstance, auth: AuthContext, influ
       return reply.code(401).send({ error: 'unauthorized', code: 'no-session' });
     }
     const groupIds = auth.store.groupIdsForUser(user.id);
-    req.authUser = { id: user.id, role: user.role, groupIds };
+    req.authUser = { id: user.id, username: user.username, role: user.role, groupIds };
 
     const needsAdmin =
       url.startsWith('/api/admin/') || (url === '/api/alarms/config' && req.method === 'PUT');

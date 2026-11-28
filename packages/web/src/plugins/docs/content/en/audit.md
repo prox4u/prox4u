@@ -3,7 +3,7 @@
 Computes a **2nd configuration score** (complementing the health score, which measures **resources**): it detects **deviations from Proxmox best practices** on already-polled data, and each finding is **clickable** to its target.
 
 - **Who uses it**: the **IT department / admin** who wants a configuration assessment, and the **NOC** who acts on the findings.
-- **What it does**: Prox4u runs **17 best-practice checks** (VMs, network, storage, system) on each endpoint, computes a **deterministic score** from 0 to 100, and displays the findings grouped by severity — live, with no API call when the page loads.
+- **What it does**: Prox4u runs **19 best-practice checks** (VMs, network, storage, system, TLS certificates, clock) on each endpoint, computes a **deterministic score** from 0 to 100, and displays the findings grouped by severity — live, with no API call when the page loads.
 
 ---
 
@@ -21,7 +21,8 @@ Computes a **2nd configuration score** (complementing the health score, which me
 3. Read the **score card**:
    - the **big number** (0–100) and the **badge**: **≥ 80 Compliant**, **50–79 To improve**, **< 50 To review**;
    - the **counters** of findings by severity (critical / warning / info);
-   - the number of **checks passed** (e.g. "15/17 checks passed").
+   - the number of **checks passed** (e.g. "17/19 checks passed");
+    - an **"N ack" badge** if some findings have been **acknowledged** (accepted deviations — §5).
 4. Browse the **Findings** section, grouped by severity (hidden if empty): each row shows the severity badge, the message, and a **clickable button** that takes you directly to the target — the **VM** (VM view page), the **node** (node page), the **storage** (Storage page) or the **cluster** (endpoint page).
 5. Expand the **Check catalog** at the bottom of the page: for each check, it explains **why** (the risk), **how** (the detection logic) and the **threshold** applied.
 
@@ -38,6 +39,19 @@ Computes a **2nd configuration score** (complementing the health score, which me
 2. Modify the **thresholds** or **disable** a check (`"enabled": false`).
 3. **No restart**: the file is reloaded automatically on the next tick (≤ 5 s). An invalid file is ignored (the previous config is kept).
 
+### 5. Acknowledged — known/accepted deviations (admin)
+
+A finding can be an **intentional deviation** you accept (e.g. an NFS bridge without a physical port, an assumed privileged container). Instead of seeing it every time, you can **acknowledge** it: it leaves the findings list **and the score**, without disappearing.
+
+1. On each finding row, click the **« Ack »** button (visible to **admins only**).
+2. The finding **disappears immediately** from the list and the **score goes back up** (the poller recomputes on the next tick, ≤ 5 s). An **"N ack" badge** appears on the score card to remind you that deviations are accepted.
+3. Click the **« Acknowledged (N) »** button at the top of the findings card to **expand the section** of accepted findings: each one shows its severity, its message, **who** acknowledged it and **when**.
+4. To bring a finding back into the list (and the score), click **« Restore »** on its row.
+
+- The ack is **global**: it is a shared operational decision, not a personal preference — every user sees the same score.
+- The ack is **persistent** (`data/audit-acks.json` file): it survives restarts. It stays in place until manually removed; if the finding disappears and reappears, it is re-acknowledged automatically.
+- **Non-admins** see the Acknowledged section **read-only** (no Ack / Restore buttons).
+
 ---
 
 ## What happens in the background
@@ -46,7 +60,8 @@ The **poller** computes the audit **on every tick (5 s)** on already-polled data
 
 | Data | Refresh | Detail |
 |---|---|---|
-| Audit computation (17 checks) | every tick (5 s) | score + findings set in the snapshot |
+| Audit computation (19 checks) | every tick (5 s) | score + findings set in the snapshot |
+| Acknowledged (accepted deviations) | every tick (5 s) | `data/audit-acks.json` re-read → acked findings removed from the score |
 | VM configuration (autostart, host CPU, privileged container) | 1 h | Proxmox API |
 | Oldest snapshot age (per VM) | 1 h | 1 API call/VM/h, in the background |
 | Replication jobs, bridges and bonds | 5 min | Proxmox API |
@@ -80,7 +95,7 @@ The **poller** computes the audit **on every tick (5 s)** on already-polled data
 
 - **Read-only**: the audit emits findings, it fixes nothing — each finding is a **starting point** (clickable target) for the admin.
 - **Telegraf agent required** for the 5 system checks (SMART disks, NVMe wear, systemd units, pending reboot, security updates): without the agent, they are silent (no false positive, but no control either).
-- **A bridge without a physical port is flagged (warning)** even if it is intentional (e.g. NFS bridge): it is a finding to review, not an error.
+- **A bridge without a physical port is flagged (warning)** even if it is intentional (e.g. NFS bridge): it is a finding to review, not an error — if it is **assumed**, **acknowledge** it (§5) to remove it from the score.
 - **Data freshness**: VM configuration and snapshot age are refreshed every 1 h — a very recent change can take up to 1 h to appear in the audit.
 - **Module visibility**: a module must be both authorized (group) and selected in the user profile, otherwise the `/audit` route redirects to **My profile**.
 
@@ -92,7 +107,10 @@ The **poller** computes the audit **on every tick (5 s)** on already-polled data
 The module must be **authorized** (enabled globally or assigned to your group) **and selected** in your user profile. Both conditions are required.
 
 **Why is my score 100 when I see "weird" things?**
-The score only penalizes the 17 implemented checks, with the thresholds in effect. A state not covered by a check (or below the threshold) costs no points. The **Check catalog** lists exactly what is checked.
+The score only penalizes the 19 implemented checks, with the thresholds in effect. A state not covered by a check (or below the threshold) costs no points. The **Check catalog** lists exactly what is checked. Note: a score of 100 can also hide **acknowledged** findings (accepted deviations) — the **"N ack" badge** on the score card signals it.
+
+**How do I stop seeing a deviation I accept (without fixing it)?**
+Click **« Ack »** on the finding (an **admin** action): it leaves the list and the score, and stays visible in the **« Acknowledged »** section (button at the top of the findings card) where you can **restore** it at any time. See §5.
 
 **Why do some checks produce no finding?**
 Either everything is compliant, or the **data is missing** (Telegraf agent not deployed, no replication job, no bond, no snapshot…): the check stays **silent** rather than alerting wrongly.
