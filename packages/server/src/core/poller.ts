@@ -11,7 +11,9 @@ import {
   type Alert,
   type AuditBond,
   type AuditBridge,
+  type AuditCert,
   type AuditFailedUnit,
+  type AuditNtpDrift,
   type AuditRebootPending,
   type AuditReplication,
   type AuditScore,
@@ -38,6 +40,7 @@ import {
 } from '@prox4u/shared';
 import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
 import type { DataSource } from './data-source.js';
+import { probeTlsCert } from './endpoint-probe.js';
 import { AGENT_CONCURRENCY, mapLimit } from './prox4u-client.js';
 import { buildLine, type InfluxClient } from './influx.js';
 import { shardFor, type InfluxShardRouter, type InfluxShardStore } from './influx-shards.js';
@@ -119,6 +122,10 @@ const AUDIT_UNITS_TTL_MS = 5 * 60 * 1000;
 const AUDIT_REBOOT_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache mises à jour sécurité pour l'audit (check `security_updates`). */
 const AUDIT_UPDATES_TTL_MS = 5 * 60 * 1000;
+/** TTL du cache certificats TLS pour l'audit (check `certificate_expiry`) — un certificat ne change pas en 30 min. */
+const AUDIT_CERT_TTL_MS = 30 * 60 * 1000;
+/** TTL du cache drift horloge pour l'audit (check `time_synchronisation`) — le drift évolue lentement. */
+const AUDIT_NTP_TTL_MS = 5 * 60 * 1000;
 /**
  * TTL du réchauffage des snapshots (check `stuck_snapshots`) : les appels API
  * (un par VM) ne se font qu'une fois par heure par VM, en background.
@@ -242,6 +249,16 @@ export class Poller {
    * cache 5 min par endpoint (table Telegraf `security_updates`). `[]` mis en cache.
    */
   private updatesCache = new Map<string, { at: number; securityUpdates: AuditSecurityUpdates[] }>();
+  /**
+   * Certificats TLS endpoints/nœuds pour l'audit (check `certificate_expiry`) —
+   * cache 30 min par endpoint (sonde TLS par URL, quasi statique). `[]` mis en cache.
+   */
+  private certCache = new Map<string, { at: number; certificates: AuditCert[] }>();
+  /**
+   * Drifts horloge par nœud pour l'audit (check `time_synchronisation`) — cache
+   * 5 min par endpoint (header Date de l'API de chaque nœud). `[]` mis en cache.
+   */
+  private ntpCache = new Map<string, { at: number; ntpDrift: AuditNtpDrift[] }>();
   /**
    * Ping InfluxDB mis en cache (INFLUX_PING_TTL_MS) : `at` = timestamp de la
    * dernière relance (s sert aussi de « génération » pour rejeter les résultats
@@ -726,6 +743,80 @@ export class Poller {
     return securityUpdates;
   }
 
+  /**
+   * Certificats TLS pour l'audit (check `certificate_expiry`) — cache 30 min.
+   * Sonde le certificat présenté par chaque nœud (IP du poll courant) + l'URL
+   * primaire (si son host n'est pas une IP de nœud — ex. nom DNS / VIP).
+   * `[]` (mock, endpoint down, sondes en échec) mis en cache — pas de faux
+   * positifs : un endpoint injoignable est déjà alerté ailleurs.
+   */
+  private async getAuditCerts(st: EndpointState, nodes: NodeHealth[]): Promise<AuditCert[]> {
+    const cached = this.certCache.get(st.rt.id);
+    if (cached && Date.now() - cached.at < AUDIT_CERT_TTL_MS) return cached.certificates;
+    let certificates: AuditCert[] = [];
+    if (!this.ctx.config.mock) {
+      const port = (() => {
+        try {
+          return new URL(st.rt.url).port || '443';
+        } catch {
+          return '443';
+        }
+      })();
+      const nodeIps = new Set(nodes.map((n) => n.ip).filter((ip): ip is string => Boolean(ip)));
+      const targets: Array<{ url: string; node: string | null }> = nodes
+        .filter((n) => n.ip)
+        .map((n) => ({ url: `https://${n.ip}:${port}`, node: n.node }));
+      // URL primaire : ajoutée seulement si son host n'est pas une IP de nœud
+      // (sinon doublon du même certificat — ex. URL primaire = IP du nœud).
+      const primaryHost = (() => {
+        try {
+          return new URL(st.rt.url).hostname;
+        } catch {
+          return '';
+        }
+      })();
+      if (primaryHost && !nodeIps.has(primaryHost)) targets.push({ url: st.rt.url, node: null });
+      certificates = (
+        await Promise.all(
+          targets.map(async (t) => {
+            const info = await probeTlsCert(t.url);
+            return info
+              ? { node: t.node, url: t.url, daysLeft: info.daysLeft, validTo: info.validTo, subjectCn: info.subjectCn, selfSigned: info.selfSigned }
+              : null;
+          }),
+        )
+      ).filter((c): c is AuditCert => c !== null);
+    }
+    this.certCache.set(st.rt.id, { at: Date.now(), certificates });
+    return certificates;
+  }
+
+  /**
+   * Drifts horloge par nœud pour l'audit (check `time_synchronisation`) —
+   * cache 5 min. Sonde le header `Date` de l'API de chaque nœud (source
+   * `probeNtpDrift`, absente des mocks). `[]` (mock, pas d'IP, endpoint down)
+   * mis en cache.
+   */
+  private async getAuditNtpDrift(st: EndpointState, nodes: NodeHealth[]): Promise<AuditNtpDrift[]> {
+    const cached = this.ntpCache.get(st.rt.id);
+    if (cached && Date.now() - cached.at < AUDIT_NTP_TTL_MS) return cached.ntpDrift;
+    let ntpDrift: AuditNtpDrift[] = [];
+    if (!this.ctx.config.mock && typeof st.rt.source.probeNtpDrift === 'function') {
+      ntpDrift = (
+        await Promise.all(
+          nodes
+            .filter((n) => n.ip)
+            .map(async (n) => {
+              const driftMs = await st.rt.source.probeNtpDrift!(n.ip as string);
+              return driftMs != null ? { node: n.node, driftMs } : null;
+            }),
+        )
+      ).filter((d): d is AuditNtpDrift => d !== null);
+    }
+    this.ntpCache.set(st.rt.id, { at: Date.now(), ntpDrift });
+    return ntpDrift;
+  }
+
   /** Poll un endpoint ; en cas d'échec, conserve le dernier snapshot connu. */
   private async pollEndpoint(st: EndpointState): Promise<EndpointSnapshot> {
     const { rt } = st;
@@ -935,18 +1026,22 @@ export class Poller {
         oldestSnapshotAgeDays: st.snapshotAge.get(v.vmid)?.ageDays ?? null,
       }));
 
-      // Audit / best-practices (P3) — 2ᵉ score de CONFIGURATION. Checks purs
+      // Audit / best-practices (P3+P5) — 2ᵉ score de CONFIGURATION. Checks purs
       // (shared/audit.ts) ; réseau (ponts+bonds) cache 5 min, réplication cache
-      // 5 min, ZFS ARC cache 5 min (table Telegraf), snapshots réchauffés 1 h.
+      // 5 min, ZFS ARC cache 5 min (table Telegraf), snapshots réchauffés 1 h,
+      // certificats TLS sondés 30 min + drifts horloge (header Date) 5 min (P5).
       const { bridges, bonds } = await this.getAuditNetwork(st);
-      const [replications, zfsArc, smartDisks, failedUnits, rebootPending, securityUpdates] = await Promise.all([
-        this.getAuditReplications(st, vms),
-        this.getAuditZfsArc(st, nodeHealth),
-        this.getAuditSmartDisks(st, nodeHealth),
-        this.getAuditFailedUnits(st, nodeHealth),
-        this.getAuditReboot(st, nodeHealth),
-        this.getAuditUpdates(st, nodeHealth),
-      ]);
+      const [replications, zfsArc, smartDisks, failedUnits, rebootPending, securityUpdates, certificates, ntpDrift] =
+        await Promise.all([
+          this.getAuditReplications(st, vms),
+          this.getAuditZfsArc(st, nodeHealth),
+          this.getAuditSmartDisks(st, nodeHealth),
+          this.getAuditFailedUnits(st, nodeHealth),
+          this.getAuditReboot(st, nodeHealth),
+          this.getAuditUpdates(st, nodeHealth),
+          this.getAuditCerts(st, nodeHealth),
+          this.getAuditNtpDrift(st, nodeHealth),
+        ]);
       const audit: AuditScore = runAudit({
         endpointId: rt.id,
         nodes: nodeHealth,
@@ -961,6 +1056,8 @@ export class Poller {
         failedUnits,
         rebootPending,
         securityUpdates,
+        certificates,
+        ntpDrift,
         overcommit: this.ctx.config.overcommit,
         config: this.ctx.config.audit,
       });

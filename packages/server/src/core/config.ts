@@ -335,6 +335,14 @@ const auditChecksSchema = z.object({
   'system.security_updates': z
     .object({ enabled: z.boolean(), warnCount: z.number().int().nonnegative() })
     .default(DEFAULT_AUDIT_CONFIG.checks['system.security_updates']),
+  'security.certificate_expiry': z
+    .object({ enabled: z.boolean(), warnDays: z.number().positive(), critDays: z.number().positive() })
+    .refine((c) => c.critDays < c.warnDays, { message: 'critDays doit être < warnDays' })
+    .default(DEFAULT_AUDIT_CONFIG.checks['security.certificate_expiry']),
+  'system.time_synchronisation': z
+    .object({ enabled: z.boolean(), warnMs: z.number().positive(), critMs: z.number().positive() })
+    .refine((c) => c.critMs > c.warnMs, { message: 'critMs doit être > warnMs' })
+    .default(DEFAULT_AUDIT_CONFIG.checks['system.time_synchronisation']),
 });
 
 const auditSchema = z.object({

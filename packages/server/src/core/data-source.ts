@@ -110,6 +110,13 @@ export interface DataSource {
    */
   getReplicationStatus(): Promise<PveReplicationStatus[]>;
 
+  /**
+   * Drift horloge (ms) d'un nœud — header `Date` de l'API du nœud (audit P5,
+   * check `time_synchronisation`). Optionnel : absent des sources qui ne le
+   * supportent pas (mock) → le poller ne sonde pas. `null` si injoignable.
+   */
+  probeNtpDrift?(nodeIp: string): Promise<number | null>;
+
   /** historique RRD (nœud ou VM) */
   getRrddata(
     kind: 'node' | 'vm',

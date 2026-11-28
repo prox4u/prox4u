@@ -2925,6 +2925,52 @@ une étape de **déploiement** (instances par endpoint + reconfig Telegraf par n
 
 ---
 
+## ✅ Fait — P5 : expiration certificats TLS + drift horloge NTP (GitHub #7, clôturée 2026-11-28)
+
+### Périmètre (issue #7, label `feature`)
+- **Certificats** : expiration TLS de chaque endpoint/nœud Proxmox API — lue depuis le client
+  (certificat présenté, indépendant de l'émetteur : auto-signé PVE, CA interne, Let's Encrypt).
+- **Drift NTP** : écart horloge nœud vs serveur — header `Date` des réponses API du nœud
+  (précision 1 s → correction +500 ms « milieu de seconde »).
+
+### Implémentation
+- **`packages/server/src/core/endpoint-probe.ts`** (NOUVEAU) : `probeTlsCert(url)`
+  (`tls.connect` `rejectUnauthorized:false` + `getPeerCertificate` → `daysLeft`/`validTo`/
+  sujet/émetteur/`selfSigned`) + `probeNtpDrift(url, authHeader, agent)` (GET léger
+  `/cluster/status`, header `Date`, `driftMs = Date.parse(date) + 500 − Date.now()`).
+  Les deux sondes **dégradées** : tout échec → `null` (pas de faux positif).
+- **`prox4u-client.ts`** : `probeNtpDrift(nodeIp)` (agent + token du client, sonde sur l'IP du
+  nœud — pas le failover) · **`data-source.ts`** : `probeNtpDrift?` optionnel (absent des mocks).
+- **`poller.ts`** : `getAuditCerts` (sonde par nœud + URL primaire si host ≠ IP nœud, cache
+  **30 min** `certCache`) + `getAuditNtpDrift` (par nœud, cache **5 min** `ntpCache`) →
+  `AuditInput.certificates`/`ntpDrift` dans `runAudit`.
+- **`shared/audit.ts`** : 2 checks — `security.certificate_expiry` (expiré → crit ·
+  `< critDays` 7 j → crit · `< warnDays` 30 j → warn ; cible nœud ou cluster) +
+  `system.time_synchronisation` (`|drift| ≥ critMs` 5000 → crit · `≥ warnMs` 1000 → warn ;
+  cible nœud) + `AuditCert`/`AuditNtpDrift` + `AuditConfig` (+défauts) + `CHECKS`/`CHECKS_META`
+  (**19 checks**, `phase: 4` = sondes client P5) · `index.ts` (exports) · i18n fr/en.
+- **`config.ts`** : schéma zod des 2 checks (refine `critDays < warnDays`, `critMs > warnMs`).
+- **`audit.json` + `audit.example.json`** : 2 entrées (hot-reload).
+
+### Vérifications effectuées
+- `pnpm typecheck` : server 0 erreur nouvelle (préexistantes : nodesensors/data.test.ts +
+  influx-shards/shard-routes.test.ts) · web 0 · shared 0.
+- `pnpm test` : shared **492** (dont 83 `audit.test.ts` = 72 + 11 nouveaux) · server **515**
+  (dont 9 `endpoint-probe.test.ts` : serveur TLS local openssl 20 j + serveur HTTP header Date
+  contrôlé) ✓
+- **E2E cluster réel** : drift horloge nœud PVE ≈ 2,5 s → **warning `time_synchronisation`
+  attendu** ; cert PVE (validité 2028) → `certificate_expiry` silencieux.
+
+### Pièges (ne pas réintroduire)
+- **Header `Date` précision 1 s** : sans la correction +500 ms, un nœud parfaitement
+  synchronisé donnerait un biais systématique ∈ [−1 s, 0] → faux positifs. D'où `warnMs ≥ 1000`.
+- **URL primaire = IP d'un nœud** → doublon de certificat : `getAuditCerts` n'ajoute l'URL
+  primaire que si son host n'est pas une IP de nœud.
+- **`res.body?.cancel()`** : optionnel chaining — si `body` est null, la chaîne entière
+  court-circuite (pas de `.catch` sur `undefined`).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
@@ -2933,7 +2979,7 @@ Les sections « ✅ Fait » ci-dessus conservent l'historique des livraisons ; l
 de référence (ProxMenux, Telegraf) est dans les skills (`monitoring-proxmenux`, `audit`,
 `node-sensors`, `centreon-nsca`).
 
-> **Tracker GitHub** (repo public `prox4u/prox4u`, créé 2026-11-19) : les tâches ci-dessous sont tracées en issues — **#1 Alarmes & Centreon (validation) (clôturée 2026-11-27 — E2E central réel : passe UI Playwright 13/13 + check sécurité, sans CLAPI)** · **#2 Gestion des utilisateurs (clôturée 2026-11-20 — validation + journal d'audit + import/export)** · #3 P1 quorum (clôturée) · **#4 P0 règles d'alarme capteurs (clôturée 2026-11-27 — SMART / température / systemd / ZFS, seuil effectif perso ≤ firmware)** · **#5 P2 moteur d'alarmes v2 (clôturée 2026-11-27 — hystérésis / suppression / ack)** · #6 P3 audit best-practices (Phase 1 livrée) · #7 P5 certificats + NTP · #8 Phase 1B (Ceph + PBS + événements) · #9 Phase 3 (opérations VM) · #10 décisions utilisateur · **#11 PRA multi-sites (clôturée 2026-11-22 — code livré + `sites.json` documentée via `sites.example.json` + guide `DEPLOY.md` §6)** · **#14 InfluxDB Enterprise (stratégique)** · **#15 InfluxDB export Parquet (clôturée 2026-11-27)** · **#16 InfluxDB affichage Version + Rétention (clôturée 2026-11-27)** · **#17 InfluxDB vérifs/tests restants (clôturée 2026-11-27 — P2 vue 1 an validé partiellement + influxAlerts)** · **#18 InfluxDB sharding multi-endpoints (stratégique) (clôturée 2026-11-28 — Phase 0 « dormant » livrée : code complet (routeur + écritures routées + lectures fan-out + consolidator/archiver per-client + santé `/influxdb` + `?shard=` + admin UI/API), zéro changement sans shard configuré, tests 506 + E2E ; décision : Enterprise d'abord (#14) — code dormant reste disponible, réactivation = Phase 1 seule (instances par endpoint + reconfig Telegraf par nœud + migration historique))** · **#19 InfluxDB P3 calculateur de dimensionnement (clôturée 2026-11-27)** · **#20 centreon-nsca suppression service Centreon à la suppression d'une règle (clôturée 2026-11-28 — cohérence Prox4u↔Centreon : service supprimé AVANT la règle, état « suppression en attente » + réessai auto, filtre `filter[name]`, E2E 3 cas + UI 5/5)** · **#21 centreon-nsca gestion des orphelins d'hôtes Centreon (clôturée 2026-11-28 — `managedHosts` + 3 garde-fous + suppression hôte orpheline + balayage périodique `orphanSweepMinutes`, E2E 25/25 + UI 6/6)**. Labels : `validation` / `feature` / `decision` / `enhancement`.
+> **Tracker GitHub** (repo public `prox4u/prox4u`, créé 2026-11-19) : les tâches ci-dessous sont tracées en issues — **#1 Alarmes & Centreon (validation) (clôturée 2026-11-27 — E2E central réel : passe UI Playwright 13/13 + check sécurité, sans CLAPI)** · **#2 Gestion des utilisateurs (clôturée 2026-11-20 — validation + journal d'audit + import/export)** · #3 P1 quorum (clôturée) · **#4 P0 règles d'alarme capteurs (clôturée 2026-11-27 — SMART / température / systemd / ZFS, seuil effectif perso ≤ firmware)** · **#5 P2 moteur d'alarmes v2 (clôturée 2026-11-27 — hystérésis / suppression / ack)** · #6 P3 audit best-practices (Phase 1 livrée) · **#7 P5 certificats + NTP (clôturée 2026-11-28 — 2 checks d'audit P5 : `certificate_expiry` (sonde TLS du certificat présenté, expiré/<7 j → crit, <30 j → warn) + `time_synchronisation` (drift horloge via header Date des réponses API, +500 ms correction, ≥5 s → crit, ≥1 s → warn) ; sondes dégradées (échec → silencieux), seuils `audit.json` hot-reload, 19 checks au total, tests 492 shared + 515 server + E2E drift réel ≈2,5 s)** · #8 Phase 1B (Ceph + PBS + événements) · #9 Phase 3 (opérations VM) · #10 décisions utilisateur · **#11 PRA multi-sites (clôturée 2026-11-22 — code livré + `sites.json` documentée via `sites.example.json` + guide `DEPLOY.md` §6)** · **#14 InfluxDB Enterprise (stratégique)** · **#15 InfluxDB export Parquet (clôturée 2026-11-27)** · **#16 InfluxDB affichage Version + Rétention (clôturée 2026-11-27)** · **#17 InfluxDB vérifs/tests restants (clôturée 2026-11-27 — P2 vue 1 an validé partiellement + influxAlerts)** · **#18 InfluxDB sharding multi-endpoints (stratégique) (clôturée 2026-11-28 — Phase 0 « dormant » livrée : code complet (routeur + écritures routées + lectures fan-out + consolidator/archiver per-client + santé `/influxdb` + `?shard=` + admin UI/API), zéro changement sans shard configuré, tests 506 + E2E ; décision : Enterprise d'abord (#14) — code dormant reste disponible, réactivation = Phase 1 seule (instances par endpoint + reconfig Telegraf par nœud + migration historique))** · **#19 InfluxDB P3 calculateur de dimensionnement (clôturée 2026-11-27)** · **#20 centreon-nsca suppression service Centreon à la suppression d'une règle (clôturée 2026-11-28 — cohérence Prox4u↔Centreon : service supprimé AVANT la règle, état « suppression en attente » + réessai auto, filtre `filter[name]`, E2E 3 cas + UI 5/5)** · **#21 centreon-nsca gestion des orphelins d'hôtes Centreon (clôturée 2026-11-28 — `managedHosts` + 3 garde-fous + suppression hôte orpheline + balayage périodique `orphanSweepMinutes`, E2E 25/25 + UI 6/6)**. Labels : `validation` / `feature` / `decision` / `enhancement`.
 
 ---
 

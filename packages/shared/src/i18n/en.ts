@@ -1111,6 +1111,9 @@ export const en: Record<string, string> = {
   'audit.finding.failed_units': '{{node}}: failed systemd unit ({{unit}})',
   'audit.finding.pending_reboot': '{{node}}: reboot pending (updates not applied)',
   'audit.finding.security_updates': '{{node}}: {{count}} pending security updates (threshold {{threshold}})',
+  'audit.finding.cert_expired': '{{label}}: TLS certificate expired {{days}} d ago',
+  'audit.finding.cert_expiring': '{{label}}: TLS certificate expiring in {{days}} d (threshold {{threshold}} d)',
+  'audit.finding.ntp_drift': '{{node}}: clock drift {{driftSec}} s (threshold ±{{threshold}} s)',
 
   // --- Check catalog (why / how) — “Audit” page ---
   'audit.checks.title': 'Check catalog',
@@ -1179,6 +1182,14 @@ export const en: Record<string, string> = {
   'audit.check.security_updates.why': 'Uninstalled security patches leave the node exposed to known CVEs.',
   'audit.check.security_updates.how': 'Source: apt (number of pending security packages, Telegraf exec script). Fix: apt upgrade (schedule).',
   'audit.check.security_updates.threshold': 'warnCount (default 5)',
+  'audit.check.certificate_expiry.title': 'TLS certificate expiry',
+  'audit.check.certificate_expiry.why': 'An expired (or near-expiry) API certificate breaks or destabilizes TLS calls (Proxmox API, agents, PBS) — failures that are hard to diagnose afterwards.',
+  'audit.check.certificate_expiry.how': 'Source: certificate presented by the endpoint, read client-side (poller TLS probe, 30 min cache) — issuer-agnostic (PVE self-signed, internal CA, Let’s Encrypt). Fix: renew the certificate (pveca / internal CA).',
+  'audit.check.certificate_expiry.threshold': 'warnDays (default 30) / critDays (default 7)',
+  'audit.check.time_synchronisation.title': 'Clock synchronisation (NTP)',
+  'audit.check.time_synchronisation.why': 'A node clock drift degrades log correlation, replication and authentication (Kerberos, TLS) — and skews metric timestamps.',
+  'audit.check.time_synchronisation.how': 'Source: Date header of the node’s API responses (1 s precision, +500 ms mid-second correction, 5 min probe). Fix: chrony/ntp on the node (check sources and service).',
+  'audit.check.time_synchronisation.threshold': 'warnMs (default 1000) / critMs (default 5000)',
 
   // --- InfluxDB 3 Core module (vision + action) ---
   'influxdb.title': 'InfluxDB 3 Core',

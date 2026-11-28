@@ -19,6 +19,8 @@
     "disks.disk_service_life": { "enabled": true, "warnPct": 80, "critPct": 90 },
     "system.failed_units": { "enabled": true },
     "system.pending_reboot": { "enabled": true },
-    "system.security_updates": { "enabled": true, "warnCount": 5 }
+    "system.security_updates": { "enabled": true, "warnCount": 5 },
+    "security.certificate_expiry": { "enabled": true, "warnDays": 30, "critDays": 7 },
+    "system.time_synchronisation": { "enabled": true, "warnMs": 1000, "critMs": 5000 }
   }
 }

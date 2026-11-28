@@ -1111,6 +1111,9 @@ export const fr: Record<string, string> = {
   'audit.finding.failed_units': '{{node}} : unité systemd en échec ({{unit}})',
   'audit.finding.pending_reboot': '{{node}} : redémarrage en attente (mises à jour non appliquées)',
   'audit.finding.security_updates': '{{node}} : {{count}} correctifs de sécurité en attente (seuil {{threshold}})',
+  'audit.finding.cert_expired': '{{label}} : certificat TLS expiré depuis {{days}} j',
+  'audit.finding.cert_expiring': '{{label}} : certificat TLS expirant dans {{days}} j (seuil {{threshold}} j)',
+  'audit.finding.ntp_drift': '{{node}} : drift horloge {{driftSec}} s (seuil ±{{threshold}} s)',
 
   // --- Catalogue des checks (pourquoi / comment) — page « Audit » ---
   'audit.checks.title': 'Catalogue des checks',
@@ -1179,6 +1182,14 @@ export const fr: Record<string, string> = {
   'audit.check.security_updates.why': 'Des correctifs de sécurité non installés laissent le nœud exposé à des CVE connues.',
   'audit.check.security_updates.how': 'Source : apt (nombre de paquets de sécurité en attente, script exec Telegraf). Correction : apt upgrade (planifier).',
   'audit.check.security_updates.threshold': 'warnCount (défaut 5)',
+  'audit.check.certificate_expiry.title': 'Expiration des certificats TLS',
+  'audit.check.certificate_expiry.why': 'Un certificat API expiré (ou proche de l’expiration) casse ou déstabilise les appels TLS (API Proxmox, agents, PBS) — des pannes difficiles à diagnostiquer a posteriori.',
+  'audit.check.certificate_expiry.how': 'Source : certificat présenté par l’endpoint, lu côté client (sonde TLS du poller, cache 30 min) — indépendant de l’émetteur (auto-signé PVE, CA interne, Let’s Encrypt). Correction : renouveler le certificat (pveca / CA interne).',
+  'audit.check.certificate_expiry.threshold': 'warnDays (défaut 30) / critDays (défaut 7)',
+  'audit.check.time_synchronisation.title': 'Synchronisation horloge (NTP)',
+  'audit.check.time_synchronisation.why': 'Un drift horloge d’un nœud dégrade la corrélation des logs, la réplication et l’authentification (Kerberos, TLS) — et fausse les horodatages des métriques.',
+  'audit.check.time_synchronisation.how': 'Source : header Date des réponses API du nœud (précision 1 s, correction +500 ms « milieu de seconde », sonde 5 min). Correction : chrony/ntp sur le nœud (vérifier les sources et le service).',
+  'audit.check.time_synchronisation.threshold': 'warnMs (défaut 1000) / critMs (défaut 5000)',
 
   // --- Module InfluxDB 3 Core (vision + action) ---
   'influxdb.title': 'InfluxDB 3 Core',

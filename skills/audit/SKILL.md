@@ -1,6 +1,6 @@
 ---
 name: audit
-description: Plugin « Audit / best-practices » (audit v1) de prox4u — 2ᵉ score de CONFIGURATION (en complément du health score qui mesure les ressources) : moteur d'audit pur shared/audit.ts (17 checks : 7 Phase 1 + 5 Phase 2 + 5 Phase 3 — qemu_without_agent, privileged_containers, cpu_host_type, bridge_without_ports, thin_pool_overprovisioning, memory_overcommit, node_version_mismatch, autostart, stuck_snapshots, replication_state, bond_members, zfs_arc_max, disk_errors, disk_service_life, failed_units, pending_reboot, security_updates + score déterministe 100 − Σ pénalités crit−10/warn−5/info−1 borné [0,100] + libellés ≥80 Conforme/50–79 À améliorer/<50 À revoir), calculé par le POLLER à chaque tick et posé dans le snapshot WS (snapshot.audit) — la page /audit, la colonne « Audit » de la vue d'ensemble et le widget endpoint le lisent en direct, zéro API ; route GET /api/audit sert le snapshot ; constats CLIQUABLES vers la VM (/vms?tree=…&vm=…) / nœud (/e/:ep/n/:node) / stockage (/storage) / cluster (/e/:ep) ; **catalogue CHECKS_META (pourquoi/comment/seuil par check)** affiché repliable sur la page /audit ; **seuils + enable externalisés dans audit.json (hot-reload, pattern overcommit.json — défauts intégrés si absent)** ; données Phase 2 : autostart (config VM cache 1 h), snapshots (réchauffage de fond TTL 1 h, 1 appel/VM/h), réplication (GET /cluster/replication cache 5 min), bonds (getNetwork type « bond » + bond_slaves, cache 5 min), ZFS ARC max (table Telegraf zfs arcstats_c_max vs RAM, cache 5 min) ; données Phase 3 (agent Telegraf, cache 5 min) : SMART (table smart_device — erreurs secteurs + usure NVMe percentage_used), unités systemd en échec (table systemd_units active=failed/load=error), reboot en attente (table reboot_pending, script exec), mises à jour sécurité (table security_updates, script exec). Use when working on the audit plugin (packages/web/src/plugins/audit/), the /audit page, the shared audit engine (packages/shared/src/audit.ts), the GET /api/audit route, the audit score column in the overview, the audit gauge widget in the endpoint detail, the CHECKS_META catalog, the audit.json config, or the Phase 3 agent checks.
+description: Plugin « Audit / best-practices » (audit v1) de prox4u — 2ᵉ score de CONFIGURATION (en complément du health score qui mesure les ressources) : moteur d'audit pur shared/audit.ts (19 checks : 7 Phase 1 + 5 Phase 2 + 5 Phase 3 + 2 Phase 5 — qemu_without_agent, privileged_containers, cpu_host_type, bridge_without_ports, thin_pool_overprovisioning, memory_overcommit, node_version_mismatch, autostart, stuck_snapshots, replication_state, bond_members, zfs_arc_max, disk_errors, disk_service_life, failed_units, pending_reboot, security_updates, certificate_expiry, time_synchronisation + score déterministe 100 − Σ pénalités crit−10/warn−5/info−1 borné [0,100] + libellés ≥80 Conforme/50–79 À améliorer/<50 À revoir), calculé par le POLLER à chaque tick et posé dans le snapshot WS (snapshot.audit) — la page /audit, la colonne « Audit » de la vue d'ensemble et le widget endpoint le lisent en direct, zéro API ; route GET /api/audit sert le snapshot ; constats CLIQUABLES vers la VM (/vms?tree=…&vm=…) / nœud (/e/:ep/n/:node) / stockage (/storage) / cluster (/e/:ep) ; **catalogue CHECKS_META (pourquoi/comment/seuil par check)** affiché repliable sur la page /audit ; **seuils + enable externalisés dans audit.json (hot-reload, pattern overcommit.json — défauts intégrés si absent)** ; données Phase 2 : autostart (config VM cache 1 h), snapshots (réchauffage de fond TTL 1 h, 1 appel/VM/h), réplication (GET /cluster/replication cache 5 min), bonds (getNetwork type « bond » + bond_slaves, cache 5 min), ZFS ARC max (table Telegraf zfs arcstats_c_max vs RAM, cache 5 min) ; données Phase 3 (agent Telegraf, cache 5 min) : SMART (table smart_device — erreurs secteurs + usure NVMe percentage_used), unités systemd en échec (table systemd_units active=failed/load=error), reboot en attente (table reboot_pending, script exec), mises à jour sécurité (table security_updates, script exec) ; données Phase 5 (sondes client, GitHub #7, P5) : certificats TLS endpoints/nœuds (sonde TLS `probeTlsCert` cache 30 min → check `certificate_expiry` warn <30 j / crit <7 j / expiré) + drifts horloge par nœud (header `Date` des réponses API, correction +500 ms, cache 5 min → check `time_synchronisation` warn ≥1 s / crit ≥5 s). Use when working on the audit plugin (packages/web/src/plugins/audit/), the /audit page, the shared audit engine (packages/shared/src/audit.ts), the GET /api/audit route, the audit score column in the overview, the audit gauge widget in the endpoint detail, the CHECKS_META catalog, the audit.json config, or the Phase 3 agent checks.
 ---
 
 # Audit / best-practices — 2ᵉ score de configuration
@@ -11,13 +11,15 @@ Plugin **`audit` v1** : un **2ᵉ score** (configuration) en **complément** du 
 mesure les **ressources**). Il détecte les **écarts aux bonnes pratiques** sur les données
 **déjà pollées** (API PVE) — chaque constat est **cliquable** vers la cible concernée.
 
-> P3 (GitHub issue #6, label `feature`, **clôturée**). **Toutes les phases livrées et validées
-> E2E** (17 checks : 7 API basiques + 5 API avancées + 5 agent Telegraf + page + score +
-> constats cliquables + catalogue CHECKS_META + seuils externalisés `audit.json`). Agent
-> Telegraf déployé sur les nœuds (`deploiement/60-telegraf-nodes.sh`, `DEPLOY.md` §10) —
-> tables `reboot_pending`/`security_updates` alimentées, checks P3 opérationnels.
+> P3 (GitHub issue #6, label `feature`, **clôturée**) + **P5 (GitHub issue #7, clôturée
+> 2026-11-28)** : expiration certificats TLS + drift horloge NTP. **Toutes les phases
+> livrées et validées E2E** (19 checks : 7 API basiques + 5 API avancées + 5 agent Telegraf
+> + 2 sondes client P5 + page + score + constats cliquables + catalogue CHECKS_META + seuils
+> externalisés `audit.json`). Agent Telegraf déployé sur les nœuds
+> (`deploiement/60-telegraf-nodes.sh`, `DEPLOY.md` §10) — tables
+> `reboot_pending`/`security_updates` alimentées, checks P3 opérationnels.
 > Architecture globale : skill `general`. Analyse de référence ProxMenux + phasage P0→P5 :
-> skill `monitoring-proxmenux` + GitHub issue #6 (P3 — suivi des tâches sur GitHub).
+> skill `monitoring-proxmenux` + GitHub issues #6 (P3) / #7 (P5 — suivi des tâches sur GitHub).
 
 ## 1. Architecture (décision « Option A »)
 
@@ -36,9 +38,11 @@ Poller (tick 5 s) — pollEndpoint()
   ├─ getAuditFailedUnits() → InfluxDB table `systemd_units` (failed/error) cache 5 min
   ├─ getAuditReboot() → InfluxDB table `reboot_pending` (script exec) cache 5 min
   ├─ getAuditUpdates() → InfluxDB table `security_updates` (script exec) cache 5 min
+  ├─ getAuditCerts() → sonde TLS par nœud + URL primaire (probeTlsCert) cache 30 min (P5)
+  ├─ getAuditNtpDrift() → header Date de l'API de chaque nœud (source.probeNtpDrift) cache 5 min (P5)
   ├─ refreshSnapshotData() → getVmSnapshots/VM en BACKGROUND (TTL 1 h, single-flight,
   │   concurrence AGENT_CONCURRENCY) → st.snapshotAge (âge du snapshot le plus vieux)
-  └─ runAudit(AuditInput)  [shared/audit.ts — fonction pure, 17 checks]
+  └─ runAudit(AuditInput)  [shared/audit.ts — fonction pure, 19 checks]
         │
         ▼
   DashboardSnapshot.audit : AuditScore   (poussé en WS + /api/dashboard)
@@ -49,12 +53,13 @@ Poller (tick 5 s) — pollEndpoint()
         └─ GET /api/audit (route)              — sert le snapshot (aucune logique dupliquée)
 ```
 
-- **Moteur pur** `packages/shared/src/audit.ts` : types + 17 checks + `CHECKS_META`
-  (catalogue 17 checks) + `runAudit` + score. **72 tests** (`audit.test.ts`).
+- **Moteur pur** `packages/shared/src/audit.ts` : types + 19 checks + `CHECKS_META`
+  (catalogue 19 checks) + `runAudit` + score. **83 tests** (`audit.test.ts`).
 - **Calcul poller** : `poller.ts` — `getAuditNetwork` (bridges+bonds) + `getAuditReplications`
   + `getAuditZfsArc` + `getAuditSmartDisks` + `getAuditFailedUnits` + `getAuditReboot` +
-  `getAuditUpdates` + `refreshSnapshotData` + caches (`networkCache`, `replicationCache`,
-  `zfsArcCache`, `smartDiskCache`, `failedUnitCache`, `rebootCache`, `updatesCache`,
+  `getAuditUpdates` + `getAuditCerts` (P5) + `getAuditNtpDrift` (P5) + `refreshSnapshotData`
+  + caches (`networkCache`, `replicationCache`, `zfsArcCache`, `smartDiskCache`,
+  `failedUnitCache`, `rebootCache`, `updatesCache`, `certCache`, `ntpCache`,
   `st.snapshotAge`) + `runAudit` dans `pollEndpoint` + `audit` dans le snapshot.
 - **Route `GET /api/audit`** (`modules/audit/routes.ts`) : sert `snapshot.audit` —
   signature `(app, poller)` (pas de `ctx`), **aucune logique de calcul dupliquée**.
@@ -114,6 +119,20 @@ Poller (tick 5 s) — pollEndpoint()
 > présentes (déjà le cas) ; `pending_reboot`/`security_updates` nécessitent le **redéploiement**
 > (2 nouveaux scripts exec).
 
+### 3.3 Checks Phase 5 (2) — livrés (sondes client, GitHub #7, P5)
+
+| Check | Sévérité | Condition | Cible | Source de la donnée |
+|---|---|---|---|---|
+| `security.certificate_expiry` | warn/crit | `daysLeft < 0` (expiré) → crit · `< critDays` (défaut **7 j**) → crit · `< warnDays` (défaut **30 j**) → warn | nœud (si IP connue) sinon cluster | Sonde TLS `probeTlsCert` (cert présenté par l'endpoint, lu côté client — indépendant de l'émetteur : auto-signé PVE, CA interne, Let's Encrypt) — cache 30 min |
+| `system.time_synchronisation` | warn/crit | `\|driftMs\| ≥ critMs` (défaut **5000**) → crit · `≥ warnMs` (défaut **1000**) → warn | nœud | Header `Date` des réponses API du nœud (précision 1 s → **correction +500 ms** « milieu de seconde ») — cache 5 min |
+
+> **Sondes dégradées** : tout échec (endpoint down, timeout, header absent, mock) → `null` /
+> `[]` → check **silencieux** (pas de faux positif — un nœud injoignable est déjà alerté
+> ailleurs). Le drift est **signé** (positif = nœud en avance) ; le check compare la valeur
+> absolue. Un nœud bien synchronisé donne \|drift\| ≲ 500 ms + latence (d'où `warnMs` ≥ 1000).
+> Le check cert ne dépend d'**aucun** émetteur : il lit `valid_to` du certificat présenté
+> (`tls.connect` + `getPeerCertificate`, `rejectUnauthorized: false`).
+
 ## 4. Types (shared/audit.ts)
 
 - `AuditSeverity = 'crit' | 'warn' | 'info'`.
@@ -122,8 +141,8 @@ Poller (tick 5 s) — pollEndpoint()
   `audit.finding.<check>`, `params` interpolées (ex. `{ name }`, `{ node, bridge }`, `{ ratio }`).
 - `AuditScore { score, labelKey, counts { crit, warn, info }, checksPassed, checksTotal, findings[] }`.
 - `AuditInput { endpointId, nodes, vms, storages, storageVolumes, bridges, bonds, replications,
-  zfsArc, smartDisks, failedUnits, rebootPending, securityUpdates, overcommit, config }` —
-  `config: AuditConfig` requis (seuils, défauts intégrés).
+  zfsArc, smartDisks, failedUnits, rebootPending, securityUpdates, certificates, ntpDrift,
+  overcommit, config }` — `config: AuditConfig` requis (seuils, défauts intégrés).
 - `AuditBond { node, name, slaves[] }` · `AuditReplication { vmid, node, name, lastResult,
   lastEndAgeHours }` · `AuditZfsArc { node, arcMaxBytes, memTotalBytes }` — projections des
   données Phase 2 (seules les colonnes utiles aux checks).
@@ -132,9 +151,12 @@ Poller (tick 5 s) — pollEndpoint()
   `AuditFailedUnit { node, name }` · `AuditRebootPending { node }` ·
   `AuditSecurityUpdates { node, count }` — projections des données Phase 3. `AuditInput` +=
   `smartDisks`/`failedUnits`/`rebootPending`/`securityUpdates`.
-- `AuditCheckMeta { id, phase, severity, titleKey, whyKey, howKey, thresholdKey }` +
-  `CHECKS_META: AuditCheckMeta[]` (catalogue **17** checks : 7 P1 + 5 P2 + 5 P3 — les P3 sont
-  documentés mais non implémentés) — consommé par la page `/audit` (composant `CheckCatalog`).
+- `AuditCert { node: string|null, url, daysLeft, validTo, subjectCn, selfSigned }` ·
+  `AuditNtpDrift { node, driftMs }` — projections des données Phase 5. `AuditInput` +=
+  `certificates`/`ntpDrift`.
+- `AuditCheckMeta { id, phase: 1|2|3|4, severity, titleKey, whyKey, howKey, thresholdKey }` +
+  `CHECKS_META: AuditCheckMeta[]` (catalogue **19** checks : 7 P1 + 5 P2 + 5 P3 + 2 P5 —
+  `phase: 4` = sondes client P5) — consommé par la page `/audit` (composant `CheckCatalog`).
 - `AuditEndpointResult` / `AuditAllResponse` — formes de réponse de la route.
 
 ## 5. Cibles cliquables (deep-links)
@@ -199,6 +221,25 @@ Même pattern que `getAuditZfsArc` : requête InfluxDB `raw`, **dernier point pa
 > `security_updates updates=Ni`). Format line protocol : `mesure champ=Ni` (le tag `node` est
 > ajouté par `global_tags` — cf. skill `node-sensors` §4, piège line protocol).
 
+### 6.4 Sources Phase 5 (sondes client, `core/endpoint-probe.ts`)
+
+Pas de dépendance InfluxDB/Telegraf — deux sondes **côté client** (poller), toutes deux
+**dégradées** (tout échec → `null`, check silencieux) :
+
+- **Certificats TLS** : `getAuditCerts` (poller, cache **30 min** `certCache`) sonde le
+  certificat présenté par **chaque nœud** (IP du poll courant, `https://<ip>:<port>`) **+
+  l'URL primaire** (ajoutée seulement si son host n'est pas une IP de nœud — sinon doublon du
+  même certificat). `probeTlsCert(url)` = `tls.connect` (`rejectUnauthorized: false`,
+  `servername` = host, timeout 5 s) + `getPeerCertificate()` → `valid_to` → `daysLeft`
+  (négatif = expiré) + sujet/émetteur (`selfSigned` = CN sujet == CN émetteur).
+- **Drift horloge** : `getAuditNtpDrift` (poller, cache **5 min** `ntpCache`) appelle
+  `source.probeNtpDrift(nodeIp)` (méthode **optionnelle** de `DataSource`, implémentée par
+  `Prox4uClient` — absente des mocks) → `probeNtpDrift(url, authHeader, agent)` = GET léger
+  `/api2/json/cluster/status` sur l'IP du nœud (pas le failover : on mesure l'horloge de CE
+  nœud), lit le header `Date` (précision 1 s) → `driftMs = Date.parse(date) + 500 − Date.now()`
+  (**correction +500 ms** « milieu de seconde » — sans elle, un nœud parfaitement synchronisé
+  donnerait un biais systématique ∈ [−1 s, 0]). Corps de réponse annulé (`res.body.cancel()`).
+
 ## 7. Web
 
 - **Plugin `audit` v1** : `plugins/audit/index.ts` (manifest — route `/audit`, menu order **75**,
@@ -262,29 +303,39 @@ plural}`, `severity.{crit,warn,info}`, `openTarget`, `empty`, `finding.<check>` 
 `finding.security_updates` (`{ node, count, threshold }`) — clé = check sans préfixe de
 catégorie (pattern `guests.qemu_without_agent` → `audit.finding.qemu_without_agent`).
 
-**CHECKS_META** — pour les 17 checks : `audit.check.<id>.{title,why,how,threshold}` (fr/en) —
+**Phase 5** — libellés de constats ajoutés (fr/en) : `finding.cert_expired`
+(`{ label, days }`), `finding.cert_expiring` (`{ label, days, threshold }`),
+`finding.ntp_drift` (`{ node, driftSec, threshold }`).
+
+**CHECKS_META** — pour les 19 checks : `audit.check.<id>.{title,why,how,threshold}` (fr/en) —
 consommés par `CheckCatalog` (§7.1). Les `threshold` documentent le défaut **et** renvoient
 vers `audit.json` (ex. « défaut 7 j — modifiable dans `audit.json` »).
 
 ## 10. Fichiers
 
-- `packages/shared/src/audit.ts` (+ `audit.test.ts`, **72 tests**) — 17 checks + `CHECKS_META`
-  (17) + `AuditConfig`/`DEFAULT_AUDIT_CONFIG` · `types.ts` (unprivileged/cpuHost/**autostart**/
+- `packages/shared/src/audit.ts` (+ `audit.test.ts`, **83 tests**) — 19 checks + `CHECKS_META`
+  (19) + `AuditConfig`/`DEFAULT_AUDIT_CONFIG` · `types.ts` (unprivileged/cpuHost/**autostart**/
   **oldestSnapshotAgeDays** + `PveReplicationStatus` + `HealthConfig` + `audit` dans
   `DashboardSnapshot`) · `network.ts` (**`NodeBond`**) · `index.ts` (exports fonctions + types
   dont `CHECKS_META`, `NodeBond`, `AuditSmartDisk`/`AuditFailedUnit`/`AuditRebootPending`/
-  `AuditSecurityUpdates`, `AuditEndpointResult`/`AuditAllResponse`) · `auth.ts`
-  (`DEFAULT_MODULES` +audit) · `i18n/{fr,en}.ts` (constats P2+P3 + `audit.check.<id>.*`)
+  `AuditSecurityUpdates`/**`AuditCert`/`AuditNtpDrift`**/**`checkCertificateExpiry`/
+  `checkTimeSynchronisation`**, `AuditEndpointResult`/`AuditAllResponse`) · `auth.ts`
+  (`DEFAULT_MODULES` +audit) · `i18n/{fr,en}.ts` (constats P2+P3+P5 + `audit.check.<id>.*`)
 - `packages/server/src/core/prox4u-client.ts` (`fetchVmConfig` +autostart + jointure, `getNetwork`
-  +bonds, **`getReplicationStatus`**) · `core/data-source.ts` (`NodeNetwork.bonds`,
-  `getReplicationStatus`) · `core/mock-source.ts` (`bonds: []`, `getReplicationStatus → []`) ·
-  `core/poller.ts` (`getAuditNetwork` bridges+bonds + `getAuditReplications` + `getAuditZfsArc` +
-  **`getAuditSmartDisks` + `getAuditFailedUnits` + `getAuditReboot` + `getAuditUpdates`** +
+  +bonds, **`getReplicationStatus`**, **`probeNtpDrift(nodeIp)`** (P5)) ·
+  **`core/endpoint-probe.ts`** (P5 — `probeTlsCert` + `probeNtpDrift` pures, +
+  `endpoint-probe.test.ts` 9 tests : serveur TLS local openssl 20 j + serveur HTTP header Date
+  contrôlé) · `core/data-source.ts` (`NodeNetwork.bonds`, `getReplicationStatus`,
+  **`probeNtpDrift?`** optionnel) · `core/mock-source.ts` (`bonds: []`, `getReplicationStatus →
+  []`) · `core/poller.ts` (`getAuditNetwork` bridges+bonds + `getAuditReplications` +
+  `getAuditZfsArc` + **`getAuditSmartDisks` + `getAuditFailedUnits` + `getAuditReboot` +
+  `getAuditUpdates`** + **`getAuditCerts` (30 min) + `getAuditNtpDrift` (5 min)** (P5) +
   `refreshSnapshotData` + caches `networkCache`/`replicationCache`/`zfsArcCache`/`smartDiskCache`/
-  `failedUnitCache`/`rebootCache`/`updatesCache`/`st.snapshotAge` + `runAudit` dans `pollEndpoint`
-  + `audit` dans le snapshot) · `core/config.ts` (**`reloadTunableConfigs`** — hot-reload
-  audit.json/health.json) · `modules/audit/{index.ts,routes.ts}` · `modules/index.ts`
-  (enregistrement) · `modules/auth/store.test.ts` (assertions liste modules +audit)
+  `failedUnitCache`/`rebootCache`/`updatesCache`/**`certCache`/`ntpCache`**/`st.snapshotAge` +
+  `runAudit` dans `pollEndpoint` + `audit` dans le snapshot) · `core/config.ts`
+  (**`reloadTunableConfigs`** — hot-reload audit.json/health.json + schéma zod des 2 checks P5) ·
+  `modules/audit/{index.ts,routes.ts}` · `modules/index.ts` (enregistrement) ·
+  `modules/auth/store.test.ts` (assertions liste modules +audit)
 - **`deploiement/60-telegraf-nodes.sh`** (Phase 3) : 2 scripts exec ajoutés —
   `prox4u-telegraf-reboot.sh` (→ table `reboot_pending`) + `prox4u-telegraf-updates.sh`
   (→ table `security_updates`) + 2 blocs `[[inputs.exec]]` dans le `telegraf.conf` généré.
@@ -354,7 +405,10 @@ vers `audit.json` (ex. « défaut 7 j — modifiable dans `audit.json` »).
   **déployé sur les nœuds** (tables `reboot_pending`/`security_updates` alimentées) —
   validation E2E : `security_updates` déclenche (23/20/20 ≥ 5), `failed_units` actif
   (`openipmi.service`, `ceph-mon@ProxSite1.service`), `pending_reboot` silencieux (tous 0),
-  disques sains silencieux. **Les 17 checks sont tous opérationnels.**
+  disques sains silencieux.
+- **Phase 5 — LIVRÉE + VALIDÉE E2E** (GitHub #7, P5, 2026-11-28) : `certificate_expiry`
+  (sonde TLS, warn <30 j / crit <7 j / expiré) + `time_synchronisation` (header Date, warn ≥1 s /
+  crit ≥5 s, correction +500 ms). **Les 19 checks sont tous opérationnels.**
 - **Évolutions possibles** : règles d'alarme Centreon sur les constats (skill `centreon-nsca`),
   deep-link vers la page `/node-sensors` pour les constats disques (aujourd'hui cible = nœud).
 
@@ -366,7 +420,7 @@ score) sont dans des **fichiers JSON** à la **racine du repo** — modifiables 
 `DEFAULT_HEALTH_CONFIG`) : fichier absent ou clé manquante → défaut intégré (le serveur tourne
 sans config).
 
-### 13.1 `audit.json` (17 checks)
+### 13.1 `audit.json` (19 checks)
 
 ```jsonc
 {
@@ -390,7 +444,9 @@ sans config).
     "disks.disk_service_life":        { "enabled": true, "warnPct": 80, "critPct": 90 }, // P3
     "system.failed_units":            { "enabled": true },                 // P3
     "system.pending_reboot":          { "enabled": true },                 // P3
-    "system.security_updates":        { "enabled": true, "warnCount": 5 }  // P3
+    "system.security_updates":        { "enabled": true, "warnCount": 5 }, // P3
+    "security.certificate_expiry":    { "enabled": true, "warnDays": 30, "critDays": 7 }, // P5
+    "system.time_synchronisation":    { "enabled": true, "warnMs": 1000, "critMs": 5000 } // P5
   }
 }
 ```

@@ -39,6 +39,8 @@ export {
   checkFailedUnits,
   checkPendingReboot,
   checkSecurityUpdates,
+  checkCertificateExpiry,
+  checkTimeSynchronisation,
 } from './audit.js';
 export type {
   AuditSeverity,
@@ -55,6 +57,8 @@ export type {
   AuditFailedUnit,
   AuditRebootPending,
   AuditSecurityUpdates,
+  AuditCert,
+  AuditNtpDrift,
   AuditInput,
   AuditConfig,
   AuditCheckMeta,

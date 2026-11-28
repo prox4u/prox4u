@@ -19,6 +19,8 @@ import {
   checkFailedUnits,
   checkPendingReboot,
   checkSecurityUpdates,
+  checkCertificateExpiry,
+  checkTimeSynchronisation,
   runAudit,
   DEFAULT_AUDIT_CONFIG,
   type AuditInput,
@@ -108,6 +110,8 @@ const input = (over: Partial<AuditInput> = {}): AuditInput => ({
   failedUnits: [],
   rebootPending: [],
   securityUpdates: [],
+  certificates: [],
+  ntpDrift: [],
   overcommit: DEFAULT_OVERCOMMIT_CONFIG,
   config: DEFAULT_AUDIT_CONFIG,
   ...over,
@@ -585,6 +589,96 @@ describe('checkSecurityUpdates', () => {
   it('seuil custom (warnCount 2) → 2 = info', () => {
     const cfg = { ...DEFAULT_AUDIT_CONFIG, checks: { ...DEFAULT_AUDIT_CONFIG.checks, 'system.security_updates': { enabled: true, warnCount: 2 } } };
     expect(checkSecurityUpdates(input({ securityUpdates: [{ node: 'n1', count: 2 }], config: cfg }))).toHaveLength(1);
+  });
+});
+
+// --- checkCertificateExpiry (P5) --------------------------------------------------
+
+describe('checkCertificateExpiry', () => {
+  const cert = (over: Partial<{ node: string | null; url: string; daysLeft: number }> = {}) => ({
+    node: 'n1' as string | null,
+    url: 'https://192.168.1.80:8006',
+    daysLeft: 365,
+    validTo: '2028-01-01T00:00:00.000Z',
+    subjectCn: 'proxmox.local',
+    selfSigned: true,
+    ...over,
+  });
+
+  it('cert expiré (daysLeft < 0) → 1 constat crit', () => {
+    const f = checkCertificateExpiry(input({ certificates: [cert({ daysLeft: -3 })] }));
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe('crit');
+    expect(f[0].check).toBe('security.certificate_expiry');
+    expect(f[0].messageKey).toBe('audit.finding.cert_expired');
+    expect(f[0].params).toMatchObject({ days: 3 });
+    expect(f[0].target.kind).toBe('node');
+  });
+
+  it('cert expirant < critDays (3 j < 7) → 1 constat crit', () => {
+    const f = checkCertificateExpiry(input({ certificates: [cert({ daysLeft: 3 })] }));
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe('crit');
+    expect(f[0].messageKey).toBe('audit.finding.cert_expiring');
+    expect(f[0].params).toMatchObject({ days: 3, threshold: 7 });
+  });
+
+  it('cert expirant < warnDays (20 j < 30) → 1 constat warn', () => {
+    const f = checkCertificateExpiry(input({ certificates: [cert({ daysLeft: 20 })] }));
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe('warn');
+    expect(f[0].params).toMatchObject({ days: 20, threshold: 30 });
+  });
+
+  it('cert valide (365 j) → aucun constat', () => {
+    expect(checkCertificateExpiry(input({ certificates: [cert({ daysLeft: 365 })] }))).toHaveLength(0);
+  });
+
+  it('URL primaire (node=null) → cible cluster', () => {
+    const f = checkCertificateExpiry(input({ certificates: [cert({ node: null, daysLeft: 10 })] }));
+    expect(f).toHaveLength(1);
+    expect(f[0].target.kind).toBe('cluster');
+  });
+
+  it('check désactivé → aucun constat même cert expiré', () => {
+    const cfg = { ...DEFAULT_AUDIT_CONFIG, checks: { ...DEFAULT_AUDIT_CONFIG.checks, 'security.certificate_expiry': { enabled: false, warnDays: 30, critDays: 7 } } };
+    expect(checkCertificateExpiry(input({ certificates: [cert({ daysLeft: -3 })], config: cfg }))).toHaveLength(0);
+  });
+});
+
+// --- checkTimeSynchronisation (P5) ------------------------------------------------
+
+describe('checkTimeSynchronisation', () => {
+  it('drift ≥ critMs (6000 ≥ 5000) → 1 constat crit', () => {
+    const f = checkTimeSynchronisation(input({ ntpDrift: [{ node: 'n1', driftMs: 6000 }] }));
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe('crit');
+    expect(f[0].check).toBe('system.time_synchronisation');
+    expect(f[0].params).toMatchObject({ node: 'n1', driftSec: 6, threshold: 5 });
+    expect(f[0].target.kind).toBe('node');
+  });
+
+  it('drift ≥ warnMs (2000 ≥ 1000) → 1 constat warn', () => {
+    const f = checkTimeSynchronisation(input({ ntpDrift: [{ node: 'n1', driftMs: 2000 }] }));
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe('warn');
+    expect(f[0].params).toMatchObject({ node: 'n1', driftSec: 2, threshold: 1 });
+  });
+
+  it('drift négatif (nœud en retard) → valeur absolue (−2000 → warn)', () => {
+    const f = checkTimeSynchronisation(input({ ntpDrift: [{ node: 'n1', driftMs: -2000 }] }));
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe('warn');
+    expect(f[0].params).toMatchObject({ driftSec: -2 });
+  });
+
+  it('drift < warnMs (400 < 1000) → aucun constat (nœud bien synchronisé)', () => {
+    expect(checkTimeSynchronisation(input({ ntpDrift: [{ node: 'n1', driftMs: 400 }] }))).toHaveLength(0);
+  });
+
+  it('check désactivé → aucun constat même drift élevé', () => {
+    const cfg = { ...DEFAULT_AUDIT_CONFIG, checks: { ...DEFAULT_AUDIT_CONFIG.checks, 'system.time_synchronisation': { enabled: false, warnMs: 1000, critMs: 5000 } } };
+    expect(checkTimeSynchronisation(input({ ntpDrift: [{ node: 'n1', driftMs: 9000 }], config: cfg }))).toHaveLength(0);
   });
 });
 

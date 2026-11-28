@@ -20,6 +20,7 @@ import {
   type VmDisk,
   type VmOsInfo,
 } from '@prox4u/shared';
+import { probeNtpDrift } from './endpoint-probe.js';
 import type { EndpointConfig } from './config.js';
 import type { DataSource, NodeNetwork, Timeframe, VmConfigInfo } from './data-source.js';
 
@@ -171,6 +172,23 @@ export class Prox4uClient implements DataSource {
   /** URL qui a servi le dernier appel réussi (primaire, ou nœud de failover). */
   get activeUrl(): string {
     return this.lastServed ?? this.urls[0];
+  }
+
+  /**
+   * Drift horloge (ms) d'un nœud — header `Date` de l'API du nœud (audit P5,
+   * check `time_synchronisation`). Sonde directe sur l'IP du nœud (pas le
+   * failover) : on mesure l'horloge de CE nœud. `null` si injoignable /
+   * header absent (le check n'a rien à signaler).
+   */
+  async probeNtpDrift(nodeIp: string): Promise<number | null> {
+    const port = (() => {
+      try {
+        return new URL(this.ep.url).port || '443';
+      } catch {
+        return '443';
+      }
+    })();
+    return probeNtpDrift(`https://${nodeIp}:${port}`, `PVEAPIToken=${this.ep.tokenHeader}`, this.agent);
   }
 
   /**

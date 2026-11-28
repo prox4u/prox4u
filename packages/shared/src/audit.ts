@@ -149,6 +149,37 @@ export interface AuditSecurityUpdates {
   count: number;
 }
 
+/**
+ * Certificat TLS d'un endpoint / nœud (check `certificate_expiry`) — lu côté
+ * client depuis le certificat présenté par l'API (sonde TLS, cache 30 min).
+ */
+export interface AuditCert {
+  /** nom du nœud — null si la cible est l'URL primaire (pas une IP de nœud). */
+  node: string | null;
+  /** URL sondée (https://host:port). */
+  url: string;
+  /** jours restants avant expiration (négatif = expiré). */
+  daysLeft: number;
+  /** expiration (ISO). */
+  validTo: string;
+  /** CN du sujet (ex. « proxmox.local ») — null si absent. */
+  subjectCn: string | null;
+  /** true si auto-signé (sujet == émetteur). */
+  selfSigned: boolean;
+}
+
+/**
+ * Drift horloge d'un nœud (check `time_synchronisation`) — écart (ms) entre
+ * l'horloge du nœud (header `Date` de ses réponses API, précision 1 s +
+ * correction +500 ms) et l'horloge du serveur Prox4u. Signé : positif = nœud
+ * en avance.
+ */
+export interface AuditNtpDrift {
+  node: string;
+  /** drift signé (ms) — nœud − serveur. */
+  driftMs: number;
+}
+
 /** Résultat d'audit d'un endpoint (GET /api/audit sans paramètre). */
 export interface AuditEndpointResult extends AuditScore {
   endpointId: string;
@@ -183,6 +214,10 @@ export interface AuditInput {
   rebootPending: AuditRebootPending[];
   /** mises à jour de sécurité en attente par nœud — vide si aucune donnée. */
   securityUpdates: AuditSecurityUpdates[];
+  /** certificats TLS endpoints/nœuds — vide si insondables (mock, endpoint down). */
+  certificates: AuditCert[];
+  /** drifts horloge par nœud — vide si inconnus (mock, pas d'IP, endpoint down). */
+  ntpDrift: AuditNtpDrift[];
   /** politique de surallocation (overcommit.json). */
   overcommit: OvercommitConfig;
   /** configuration de l'audit (audit.json, hot-reload) — défauts si absent. */
@@ -201,8 +236,8 @@ export const AUDIT_PENALTIES: Record<AuditSeverity, number> = {
  * pattern `overcommit.json`). Fichier optionnel : absent → `DEFAULT_AUDIT_CONFIG`.
  *
  * Chaque check peut être **activé/désactivé** (`enabled`) et, s'il a des seuils,
- * ceux-ci sont ajustables sans toucher au code. Les 17 checks (P1+P2+P3) sont
- * implémentés et lisent cette config.
+ * ceux-ci sont ajustables sans toucher au code. Les 19 checks (P1+P2+P3+P5)
+ * sont implémentés et lisent cette config.
  */
 export interface AuditConfig {
   /** Pénalités par sévérité (formule du score). */
@@ -232,6 +267,9 @@ export interface AuditConfig {
     'system.failed_units': { enabled: boolean };
     'system.pending_reboot': { enabled: boolean };
     'system.security_updates': { enabled: boolean; warnCount: number };
+    // Phase 5 (P5 — sondes client : certificat TLS + drift horloge, GitHub #7)
+    'security.certificate_expiry': { enabled: boolean; warnDays: number; critDays: number };
+    'system.time_synchronisation': { enabled: boolean; warnMs: number; critMs: number };
   };
 }
 
@@ -258,6 +296,8 @@ export const DEFAULT_AUDIT_CONFIG: AuditConfig = {
     'system.failed_units': { enabled: true },
     'system.pending_reboot': { enabled: true },
     'system.security_updates': { enabled: true, warnCount: 5 },
+    'security.certificate_expiry': { enabled: true, warnDays: 30, critDays: 7 },
+    'system.time_synchronisation': { enabled: true, warnMs: 1000, critMs: 5000 },
   },
 };
 
@@ -706,6 +746,91 @@ export function checkSecurityUpdates(input: AuditInput): AuditFinding[] {
   return out;
 }
 
+/** Libellé d'une cible certificat pour le message : nœud si connu, sinon l'URL. */
+function certLabel(c: AuditCert): string {
+  return c.node ?? c.url;
+}
+
+/**
+ * `security.certificate_expiry` (WARN/CRIT) — certificat TLS d'un endpoint /
+ * nœud expiré ou expirant dans moins de `warnDays` : les appels TLS (API,
+ * agents, PBS) cassent ou deviennent instables, pannes difficiles à
+ * diagnostiquer. Source : certificat présenté par l'endpoint, lu côté client
+ * (sonde TLS du poller, cache 30 min) — indépendant de l'émetteur (auto-signé,
+ * CA interne, Let's Encrypt). `daysLeft < 0` (expiré) et `< critDays` → CRIT,
+ * `< warnDays` → WARN.
+ */
+export function checkCertificateExpiry(input: AuditInput): AuditFinding[] {
+  const cfg = input.config.checks['security.certificate_expiry'];
+  if (!cfg.enabled) return [];
+  const out: AuditFinding[] = [];
+  for (const c of input.certificates) {
+    const target = c.node ? nodeTarget(input, c.node) : clusterTarget(input);
+    if (c.daysLeft < 0) {
+      out.push({
+        check: 'security.certificate_expiry',
+        severity: 'crit',
+        messageKey: 'audit.finding.cert_expired',
+        params: { label: certLabel(c), days: Math.round(-c.daysLeft) },
+        target,
+      });
+    } else if (c.daysLeft < cfg.critDays) {
+      out.push({
+        check: 'security.certificate_expiry',
+        severity: 'crit',
+        messageKey: 'audit.finding.cert_expiring',
+        params: { label: certLabel(c), days: Math.round(c.daysLeft), threshold: cfg.critDays },
+        target,
+      });
+    } else if (c.daysLeft < cfg.warnDays) {
+      out.push({
+        check: 'security.certificate_expiry',
+        severity: 'warn',
+        messageKey: 'audit.finding.cert_expiring',
+        params: { label: certLabel(c), days: Math.round(c.daysLeft), threshold: cfg.warnDays },
+        target,
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * `system.time_synchronisation` (WARN/CRIT) — drift horloge d'un nœud au-delà
+ * du seuil : corrélation de logs, réplication et authentification (Kerberos,
+ * TLS) dégradées ou cassées. Source : header `Date` des réponses API du nœud
+ * (précision 1 s — correction +500 ms « milieu de seconde » appliquée par le
+ * poller, donc |drift| ≲ 500 ms + latence pour un nœud bien synchronisé).
+ * `|driftMs| ≥ critMs` → CRIT, `≥ warnMs` → WARN.
+ */
+export function checkTimeSynchronisation(input: AuditInput): AuditFinding[] {
+  const cfg = input.config.checks['system.time_synchronisation'];
+  if (!cfg.enabled) return [];
+  const out: AuditFinding[] = [];
+  for (const n of input.ntpDrift) {
+    const abs = Math.abs(n.driftMs);
+    const driftSec = Math.round(n.driftMs / 100) / 10;
+    if (abs >= cfg.critMs) {
+      out.push({
+        check: 'system.time_synchronisation',
+        severity: 'crit',
+        messageKey: 'audit.finding.ntp_drift',
+        params: { node: n.node, driftSec, threshold: cfg.critMs / 1000 },
+        target: nodeTarget(input, n.node),
+      });
+    } else if (abs >= cfg.warnMs) {
+      out.push({
+        check: 'system.time_synchronisation',
+        severity: 'warn',
+        messageKey: 'audit.finding.ntp_drift',
+        params: { node: n.node, driftSec, threshold: cfg.warnMs / 1000 },
+        target: nodeTarget(input, n.node),
+      });
+    }
+  }
+  return out;
+}
+
 /** Catalogue des checks (ordre d'évaluation). */
 const CHECKS: Array<(input: AuditInput) => AuditFinding[]> = [
   checkQemuWithoutAgent,
@@ -725,6 +850,8 @@ const CHECKS: Array<(input: AuditInput) => AuditFinding[]> = [
   checkFailedUnits,
   checkPendingReboot,
   checkSecurityUpdates,
+  checkCertificateExpiry,
+  checkTimeSynchronisation,
 ];
 
 /**
@@ -736,8 +863,8 @@ const CHECKS: Array<(input: AuditInput) => AuditFinding[]> = [
 export interface AuditCheckMeta {
   /** identifiant du check (ex. `guests.qemu_without_agent`). */
   id: string;
-  /** phase de livraison (1 = API basique, 2 = API avancée, 3 = agent/Telegraf). */
-  phase: 1 | 2 | 3;
+  /** phase de livraison (1 = API basique, 2 = API avancée, 3 = agent/Telegraf, 4 = sondes client P5). */
+  phase: 1 | 2 | 3 | 4;
   /** sévérité maximale que le check peut émettre. */
   severity: AuditSeverity;
   /** clé i18n du titre court. */
@@ -750,7 +877,7 @@ export interface AuditCheckMeta {
   thresholdKey: string | null;
 }
 
-/** Catalogue des 17 checks (ordre = ordre d'évaluation). */
+/** Catalogue des 19 checks (ordre = ordre d'évaluation). */
 export const CHECKS_META: AuditCheckMeta[] = [
   { id: 'guests.qemu_without_agent', phase: 1, severity: 'crit', titleKey: 'audit.check.qemu_without_agent.title', whyKey: 'audit.check.qemu_without_agent.why', howKey: 'audit.check.qemu_without_agent.how', thresholdKey: null },
   { id: 'guests.privileged_containers', phase: 1, severity: 'warn', titleKey: 'audit.check.privileged_containers.title', whyKey: 'audit.check.privileged_containers.why', howKey: 'audit.check.privileged_containers.how', thresholdKey: null },
@@ -769,6 +896,8 @@ export const CHECKS_META: AuditCheckMeta[] = [
   { id: 'system.failed_units', phase: 3, severity: 'warn', titleKey: 'audit.check.failed_units.title', whyKey: 'audit.check.failed_units.why', howKey: 'audit.check.failed_units.how', thresholdKey: null },
   { id: 'system.pending_reboot', phase: 3, severity: 'info', titleKey: 'audit.check.pending_reboot.title', whyKey: 'audit.check.pending_reboot.why', howKey: 'audit.check.pending_reboot.how', thresholdKey: null },
   { id: 'system.security_updates', phase: 3, severity: 'info', titleKey: 'audit.check.security_updates.title', whyKey: 'audit.check.security_updates.why', howKey: 'audit.check.security_updates.how', thresholdKey: 'audit.check.security_updates.threshold' },
+  { id: 'security.certificate_expiry', phase: 4, severity: 'crit', titleKey: 'audit.check.certificate_expiry.title', whyKey: 'audit.check.certificate_expiry.why', howKey: 'audit.check.certificate_expiry.how', thresholdKey: 'audit.check.certificate_expiry.threshold' },
+  { id: 'system.time_synchronisation', phase: 4, severity: 'crit', titleKey: 'audit.check.time_synchronisation.title', whyKey: 'audit.check.time_synchronisation.why', howKey: 'audit.check.time_synchronisation.how', thresholdKey: 'audit.check.time_synchronisation.threshold' },
 ];
 
 /**
