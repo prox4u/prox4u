@@ -234,6 +234,13 @@ export interface Site {
 export interface TopologyNode {
   /** nom du nœud (hostname PVE, tel que dans Proxmox) */
   name: string;
+  /**
+   * URL API du nœud (https://<ip>:<port>) — **failover cold-start** : l'app
+   * initialise sa liste de bascule avec ces URL au démarrage, donc si le nœud
+   * primaire est HS au boot, elle bascule sans avoir fait de poll réussi.
+   * Optionnel : absent → découverte runtime uniquement (IPs de /cluster/status).
+   */
+  url?: string;
   /** site (lieu physique) */
   site: string;
   /** bâtiment du site — unité PRA (incendie, coupure électrique) */

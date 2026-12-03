@@ -225,7 +225,7 @@ A `clusters.json` file at the root declares the Proxmox endpoints (one per clust
 
 - **`clusters.json` is gitignored** (contains tokens); the `clusters.example.json` template is committed.
 - Without this file, the app falls back to a single `default` endpoint built from the `.env` `PVE_*` variables.
-- The **physical topology** (PRA) is declared per endpoint in `clusters.json` → `topology.nodes[] { name, site, batiment, salle }`: PRA sites are derived from it (grouped by site + building; all nodes in the same building → PRA `na`). `10-proxmox-token.sh` emits it automatically (auto-detected nodes + asked location). `sites.json` remains the legacy fallback for endpoints without `topology` (field-by-field filling guide in `deploiement/DEPLOY.en.md` §6).
+- The **physical topology** (PRA) is declared per endpoint in `clusters.json` → `topology.nodes[] { name, url, site, batiment, salle }`: PRA sites are derived from it (grouped by site + building; all nodes in the same building → PRA `na`). The per-node `url` feeds the **API failover** (if the primary node is down, the app fails over to a valid node — even at startup). `10-proxmox-token.sh` emits it automatically (auto-detected nodes + IPs + asked location). `sites.json` remains the legacy fallback for endpoints without `topology` (field-by-field filling guide in `deploiement/DEPLOY.en.md` §6).
 - InfluxDB history is tagged by `cluster`; rows written before multi-cluster support (untagged) are attributed to the default endpoint — no backfill needed.
 
 ## InfluxDB 3 Core

@@ -4,6 +4,7 @@ import {
   parseVmNets,
   subnetOf,
   type AgentFsUsage,
+  type EndpointTopology,
   type NodeBond,
   type NodeBridge,
   type NodeNic,
@@ -75,6 +76,17 @@ export function clusterAltUrls(primaryUrl: string, nodeIps: Array<string | null 
 export function promoteUrl(urls: string[], activeIndex: number): string[] {
   if (activeIndex <= 0 || activeIndex >= urls.length) return urls;
   return [urls[activeIndex], ...urls.slice(0, activeIndex), ...urls.slice(activeIndex + 1)];
+}
+
+/**
+ * Failover cold-start — URL API des nœuds de la topologie (clusters.json →
+ * topology.nodes[].url) : connues DÈS le démarrage, donc si le nœud primaire
+ * est HS au boot, l'app peut basculer sans avoir fait de poll réussi (la
+ * découverte runtime des IPs, elle, exige un premier appel réussi).
+ */
+export function topologyNodeUrls(topology?: EndpointTopology): string[] {
+  if (!topology) return [];
+  return topology.nodes.map((n) => n.url).filter((u): u is string => typeof u === 'string' && u.length > 0);
 }
 
 interface RawVm {
@@ -166,7 +178,10 @@ export class Prox4uClient implements DataSource {
     // Timeout connect 5 s : un endpoint injoignable (nœud down) doit échouer vite
     // pour que le failover bascule sur l'autre nœud — sans ça, TCP attend ~2 min.
     this.agent = new Agent({ connect: { rejectUnauthorized: tlsRejectUnauthorized, timeout: 5_000 } });
-    this.urls = [ep.url];
+    // Failover cold-start : les URL de la topologie (clusters.json) sont connues
+    // dès le boot — si le nœud primaire est HS au démarrage, l'app bascule sur
+    // un nœud valide SANS avoir fait de poll réussi (découverte runtime impossible).
+    this.urls = [...new Set([ep.url, ...topologyNodeUrls(ep.topology)])];
   }
 
   /** URL qui a servi le dernier appel réussi (primaire, ou nœud de failover). */
@@ -290,7 +305,15 @@ export class Prox4uClient implements DataSource {
     // poll réussi : pendant qu'elle est down, chaque poll la retente (timeout connect
     // 5 s) puis bascule sur un nœud alternatif ; dès qu'elle récupère, le poll suivant
     // la reprend (apiVia disparaît) — pas de failover « sticky » jusqu'au redémarrage.
-    this.urls = [...new Set([this.ep.url, ...clusterAltUrls(this.ep.url, nodes.map((n) => n.ip))])];
+    // Les URL de la topologie (clusters.json) sont fusionnées : elles survivent au
+    // rebuild (nœud dont l'IP n'est pas exposée par /cluster/status, URL hostname…).
+    this.urls = [
+      ...new Set([
+        this.ep.url,
+        ...clusterAltUrls(this.ep.url, nodes.map((n) => n.ip)),
+        ...topologyNodeUrls(this.ep.topology),
+      ]),
+    ];
     // Standalone (pas d'entrée cluster) → pas de notion de quorum (null = n/a).
     if (!clusterEntry) return { nodes, quorum: null, quorumState: null };
     // Quorum requis (majorité) : champ `quorum` si exposé, sinon floor(total/2)+1.

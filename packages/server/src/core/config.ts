@@ -197,6 +197,8 @@ function resolvePath(p: string): string {
 /** Topologie physique d'un endpoint : localisation des nœuds (site/bâtiment/salle). */
 const topologyNodeSchema = z.object({
   name: z.string().min(1),
+  /** URL API du nœud (failover cold-start) — optionnel */
+  url: z.string().url().optional(),
   site: z.string(),
   batiment: z.string(),
   salle: z.string(),

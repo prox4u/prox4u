@@ -236,6 +236,7 @@ chmod 600 clusters.json
   | Champ | Type | Rôle |
   |---|---|---|
   | `topology.nodes[].name` | string | Nom du nœud PVE (hostname, tel que dans Proxmox). |
+  | `topology.nodes[].url` | string (optionnel) | URL API du nœud (`https://<ip>:<port>`) — **failover cold-start** : l'app initialise sa liste de bascule avec ces URL au démarrage (si le nœud primaire est HS au boot, elle bascule sur un nœud valide sans avoir fait de poll réussi). Émise automatiquement par `10-proxmox-token.sh` (IP lue dans `/cluster/resources`). |
   | `topology.nodes[].site` | string | Site (lieu physique). |
   | `topology.nodes[].batiment` | string | Bâtiment — **unité PRA** (incendie, coupure électrique). |
   | `topology.nodes[].salle` | string | Salle (informationnel — non utilisée par le PRA). |
@@ -244,9 +245,9 @@ chmod 600 clusters.json
   ```json
   "topology": {
     "nodes": [
-      { "name": "pve-node1", "site": "Site principal", "batiment": "A", "salle": "S10" },
-      { "name": "pve-node2", "site": "Site principal", "batiment": "A", "salle": "S10" },
-      { "name": "pve-node3", "site": "Site principal", "batiment": "B", "salle": "S20" }
+      { "name": "pve-node1", "url": "https://192.168.1.80:8006", "site": "Site principal", "batiment": "A", "salle": "S10" },
+      { "name": "pve-node2", "url": "https://192.168.1.81:8006", "site": "Site principal", "batiment": "A", "salle": "S10" },
+      { "name": "pve-node3", "url": "https://192.168.1.82:8006", "site": "Site principal", "batiment": "B", "salle": "S20" }
     ]
   }
   ```
@@ -256,6 +257,7 @@ chmod 600 clusters.json
   - Le **PRA ne se calcule que si les nœuds sont répartis sur ≥ 2 bâtiments** (tous les nœuds dans le même bâtiment → `na` — « même endroit → pas de PRA »).
   - Les salles d'un même bâtiment partagent le risque (incendie, coupure) : le groupement PRA se fait au niveau **bâtiment**, pas salle.
   - Le **PRA global** (cross-endpoints) réutilise la même dérivation : si un bâtiment tombe, les autres bâtiments de **tous** les endpoints peuvent absorber (prérequis : stockage identique d'un site à l'autre — le disque est exclu du calcul).
+  - **Failover API** : si le nœud de l'URL primaire est HS, l'app bascule sur les autres nœuds du cluster (même token, valable cluster-wide) — les `url` de la topologie rendent cette bascule possible **dès le démarrage** (cold-start) ; la découverte runtime (IPs de `/cluster/status`) complète la liste à chaque poll. L'UI affiche un badge « API via \<hôte\> » quand elle tourne via un nœud de repli.
   - Après modification de `clusters.json` → **restart** de l'application.
 
 - **`sites.json`** (repli legacy, modèle `sites.example.json`) : mapping nœuds → bâtiments, utilisé **uniquement pour les endpoints sans `topology` dans `clusters.json`** (rétro-compat). Chaque site (bâtiment) se rattache à un endpoint via le champ `endpoint`.

@@ -10,9 +10,9 @@
       "tokenValue": "CHANGE_ME",
       "topology": {
         "nodes": [
-          { "name": "pve-node1", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_A_CHANGER", "salle": "SALLE_A_CHANGER" },
-          { "name": "pve-node2", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_A_CHANGER", "salle": "SALLE_A_CHANGER" },
-          { "name": "pve-node3", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_B_A_CHANGER", "salle": "SALLE_A_CHANGER" }
+          { "name": "pve-node1", "url": "https://192.168.1.80:8006", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_A_CHANGER", "salle": "SALLE_A_CHANGER" },
+          { "name": "pve-node2", "url": "https://192.168.1.81:8006", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_A_CHANGER", "salle": "SALLE_A_CHANGER" },
+          { "name": "pve-node3", "url": "https://192.168.1.82:8006", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_B_A_CHANGER", "salle": "SALLE_A_CHANGER" }
         ]
       }
     }

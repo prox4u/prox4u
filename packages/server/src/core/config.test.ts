@@ -38,6 +38,37 @@ describe('clustersSchema (topology clusters.json)', () => {
     });
   });
 
+  it('topology.node avec url → conservée (failover cold-start)', () => {
+    const r = clustersSchema.parse({
+      endpoints: [
+        {
+          ...base,
+          topology: {
+            nodes: [{ name: 'n1', url: 'https://10.79.6.21:8006', site: 'S', batiment: 'B', salle: 'R' }],
+          },
+        },
+      ],
+    });
+    expect(r.endpoints[0].topology!.nodes[0].url).toBe('https://10.79.6.21:8006');
+  });
+
+  it('topology.node sans url → undefined (découverte runtime uniquement)', () => {
+    const r = clustersSchema.parse({
+      endpoints: [{ ...base, topology: { nodes: [{ name: 'n1', site: 'S', batiment: 'B', salle: 'R' }] } }],
+    });
+    expect(r.endpoints[0].topology!.nodes[0].url).toBeUndefined();
+  });
+
+  it('topology.node avec url invalide → rejeté (fail-fast)', () => {
+    expect(() =>
+      clustersSchema.parse({
+        endpoints: [
+          { ...base, topology: { nodes: [{ name: 'n1', url: 'pas une url', site: 'S', batiment: 'B', salle: 'R' }] } },
+        ],
+      }),
+    ).toThrow();
+  });
+
   it('topology avec batiment/salle vides → accepté (même endroit → PRA « na »)', () => {
     const r = clustersSchema.parse({
       endpoints: [{ ...base, topology: { nodes: [{ name: 'n1', site: 'Site 1', batiment: '', salle: '' }] } }],

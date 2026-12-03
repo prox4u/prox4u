@@ -236,6 +236,7 @@ chmod 600 clusters.json
   | Field | Type | Role |
   |---|---|---|
   | `topology.nodes[].name` | string | PVE node name (hostname, as in Proxmox). |
+  | `topology.nodes[].url` | string (optional) | Node API URL (`https://<ip>:<port>`) — **cold-start failover**: the app initializes its failover list with these URLs at startup (if the primary node is down at boot, it fails over to a valid node without a single successful poll). Emitted automatically by `10-proxmox-token.sh` (IP read from `/cluster/resources`). |
   | `topology.nodes[].site` | string | Site (physical location). |
   | `topology.nodes[].batiment` | string | Building — **PRA unit** (fire, power outage). |
   | `topology.nodes[].salle` | string | Room (informational — not used by PRA). |
@@ -244,9 +245,9 @@ chmod 600 clusters.json
   ```json
   "topology": {
     "nodes": [
-      { "name": "pve-node1", "site": "Main site", "batiment": "A", "salle": "S10" },
-      { "name": "pve-node2", "site": "Main site", "batiment": "A", "salle": "S10" },
-      { "name": "pve-node3", "site": "Main site", "batiment": "B", "salle": "S20" }
+      { "name": "pve-node1", "url": "https://192.168.1.80:8006", "site": "Main site", "batiment": "A", "salle": "S10" },
+      { "name": "pve-node2", "url": "https://192.168.1.81:8006", "site": "Main site", "batiment": "A", "salle": "S10" },
+      { "name": "pve-node3", "url": "https://192.168.1.82:8006", "site": "Main site", "batiment": "B", "salle": "S20" }
     ]
   }
   ```
@@ -256,6 +257,7 @@ chmod 600 clusters.json
   - **PRA is only computed when nodes are spread across ≥ 2 buildings** (all nodes in the same building → `na` — "same location → no PRA").
   - Rooms within the same building share the risk (fire, power outage): PRA grouping is at the **building** level, not the room level.
   - The **global PRA** (cross-endpoint) reuses the same derivation: if a building goes down, the other buildings of **all** endpoints can absorb it (prerequisite: identical storage across sites — disk is excluded from the calculation).
+  - **API failover**: if the primary URL's node is down, the app fails over to the other cluster nodes (same token, cluster-wide valid) — the topology `url` fields make this failover possible **from startup** (cold-start); runtime discovery (IPs from `/cluster/status`) complements the list on every poll. The UI shows an "API via \<host\>" badge when running through a fallback node.
   - After modifying `clusters.json` → **restart** the application.
 
 - **`sites.json`** (legacy fallback, template `sites.example.json`): node → building mapping, used **only for endpoints without `topology` in `clusters.json`** (backward compatibility). Each site (building) is bound to an endpoint via the `endpoint` field.

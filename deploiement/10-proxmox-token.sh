@@ -13,10 +13,13 @@
 # Topologie physique (PRA) : après l'auto-test, le script détecte les nœuds du
 # cluster (API PVE /cluster/nodes) et questionne la localisation de chacun
 # (site / bâtiment / salle, raccourci « même endroit pour tous »). Le bloc
-# clusters.json émis inclut alors `topology.nodes[]` — les sites PRA en sont
-# dérivés (groupement site+bâtiment ; même bâtiment pour tous les nœuds →
-# PRA « na »). Sans API testée (dry-run, token inconnu) → topologie omise
-# (à compléter à la main dans clusters.json).
+# clusters.json émis inclut alors `topology.nodes[]` avec `name` + `url`
+# (URL API du nœud, IP lue dans /cluster/resources — failover cold-start :
+# l'app bascule sur un nœud valide même si le nœud primaire est HS au
+# démarrage) + `site`/`batiment`/`salle` — les sites PRA en sont dérivés
+# (groupement site+bâtiment ; même bâtiment pour tous les nœuds → PRA « na »).
+# Sans API testée (dry-run, token inconnu) → topologie omise (à compléter à
+# la main dans clusters.json).
 #
 # Variables optionnelles :
 #   PVE_APP_USER     utilisateur@realm à créer (défaut : prox4u@pve)
@@ -203,6 +206,28 @@ if [[ $TEST_OK -eq 1 ]]; then
   if [[ ${#TOPO_NODES[@]} -gt 0 ]]; then
     echo
     echo "→ Topologie physique (PRA) : ${#TOPO_NODES[@]} nœud(s) détecté(s) : ${TOPO_NODES[*]}"
+    # IP des nœuds (réponse /cluster/resources de l'auto-test) → URL API par nœud
+    # (failover cold-start : l'app peut basculer même si le nœud primaire est HS
+    # au démarrage). Parsing python3 (robuste à l'ordre des clés), pas de grep.
+    API_PORT="$(sed -n 's/.*:\([0-9][0-9]*\)$/\1/p' <<<"${PVE_URL:-}")"
+    [[ -n "$API_PORT" ]] || API_PORT=8006
+    declare -A NODE_IP=()
+    while IFS='|' read -r nname nip; do
+      if [[ -n "$nname" && -n "$nip" ]]; then NODE_IP[$nname]="$nip"; fi
+    done < <(python3 -c '
+import json, sys
+try:
+    data = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(0)
+for e in data:
+    if e.get("type") != "node":
+        continue
+    n = e.get("node") or e.get("name")
+    ip = e.get("ip")
+    if n and ip:
+        print(n + "|" + ip)
+' "$RESP" 2>/dev/null)
     declare -A T_SITE=() T_BAT=() T_SALLE=()
     if [[ -n "${PVE_SITE:-}" && -n "${PVE_BATIMENT:-}" && -n "${PVE_SALLE:-}" ]]; then
       for n in "${TOPO_NODES[@]}"; do T_SITE[$n]="$PVE_SITE"; T_BAT[$n]="$PVE_BATIMENT"; T_SALLE[$n]="$PVE_SALLE"; done
@@ -230,14 +255,28 @@ if [[ $TEST_OK -eq 1 ]]; then
         done
       fi
     fi
+    # url par nœud (après le name) : https://<ip>:<port> — IP inconnue → omise.
     TOPO_JSON="$(for n in "${TOPO_NODES[@]}"; do
-      printf '%s|%s|%s|%s\n' "$n" "${T_SITE[$n]}" "${T_BAT[$n]}" "${T_SALLE[$n]}"
+      ip="${NODE_IP[$n]:-}"
+      if [[ -n "$ip" ]]; then url="https://$ip:$API_PORT"; else url=""; fi
+      printf '%s|%s|%s|%s|%s\n' "$n" "${T_SITE[$n]}" "${T_BAT[$n]}" "${T_SALLE[$n]}" "$url"
     done | python3 -c '
 import json, sys
-print(json.dumps([{"name": a, "site": b, "batiment": c, "salle": d}
-                  for a, b, c, d in (l.split("|") for l in sys.stdin.read().splitlines() if l.strip())], ensure_ascii=False))
+nodes = []
+for l in sys.stdin.read().splitlines():
+    if not l.strip():
+        continue
+    a, b, c, d, e = l.split("|")
+    n = {"name": a}
+    if e:
+        n["url"] = e
+    n["site"] = b
+    n["batiment"] = c
+    n["salle"] = d
+    nodes.append(n)
+print(json.dumps(nodes, ensure_ascii=False))
 ')"
-    ok "Topologie : ${#TOPO_NODES[@]} nœud(s) → émise dans clusters.json (topology.nodes[])"
+    ok "Topologie : ${#TOPO_NODES[@]} nœud(s) (name + url + localisation) → émise dans clusters.json (topology.nodes[])"
   else
     warn "Liste des nœuds non lisible via l'API → topologie omise (à compléter à la main dans clusters.json)."
   fi

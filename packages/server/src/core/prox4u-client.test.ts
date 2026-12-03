@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { clusterAltUrls, diskStorageOf, iscsiHostVg, mapLimit, promoteUrl } from './prox4u-client.js';
+import type { EndpointTopology } from '@prox4u/shared';
+import type { EndpointConfig } from './config.js';
+import { clusterAltUrls, diskStorageOf, iscsiHostVg, mapLimit, promoteUrl, Prox4uClient, topologyNodeUrls } from './prox4u-client.js';
 
 /**
  * PVE 9 ne renvoie plus le champ `storage` dans /cluster/resources :
@@ -173,5 +175,51 @@ describe('promoteUrl (failover sticky — promotion de l’URL qui a répondu)',
 
   it('liste à une URL → inchangé', () => {
     expect(promoteUrl(['a'], 0)).toEqual(['a']);
+  });
+});
+
+describe('topologyNodeUrls (failover cold-start — URL de la topologie clusters.json)', () => {
+  it('sans topologie → liste vide', () => {
+    expect(topologyNodeUrls(undefined)).toEqual([]);
+  });
+
+  it('filtre les nœuds sans url, conserve l’ordre', () => {
+    const topology: EndpointTopology = {
+      nodes: [
+        { name: 'n1', url: 'https://10.0.0.1:8006', site: 'S', batiment: 'B', salle: 'R' },
+        { name: 'n2', site: 'S', batiment: 'B', salle: 'R' },
+        { name: 'n3', url: 'https://10.0.0.2:8006', site: 'S', batiment: 'B', salle: 'R' },
+      ],
+    };
+    expect(topologyNodeUrls(topology)).toEqual(['https://10.0.0.1:8006', 'https://10.0.0.2:8006']);
+  });
+});
+
+describe('Prox4uClient (failover cold-start — init de la liste depuis la topologie)', () => {
+  const ep = (topology?: EndpointTopology): EndpointConfig => ({
+    id: 'ep1',
+    name: 'EP1',
+    url: 'https://10.0.0.1:8006',
+    tokenHeader: 'u@pve!t=v',
+    topology,
+  });
+  const urlsOf = (c: Prox4uClient) => (c as unknown as { urls: string[] }).urls;
+
+  it('sans topologie → URL primaire seule (comportement actuel)', () => {
+    expect(urlsOf(new Prox4uClient(ep(), false))).toEqual(['https://10.0.0.1:8006']);
+  });
+
+  it('topologie → primaire en tête + URL des nœuds (dédoublonné, sans-url ignorés)', () => {
+    const c = new Prox4uClient(
+      ep({
+        nodes: [
+          { name: 'n1', url: 'https://10.0.0.1:8006', site: 'S', batiment: 'B', salle: 'R' }, // = primaire
+          { name: 'n2', url: 'https://10.0.0.2:8006', site: 'S', batiment: 'B', salle: 'R' },
+          { name: 'n3', site: 'S', batiment: 'B', salle: 'R' },
+        ],
+      }),
+      false,
+    );
+    expect(urlsOf(c)).toEqual(['https://10.0.0.1:8006', 'https://10.0.0.2:8006']);
   });
 });
