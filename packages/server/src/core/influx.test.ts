@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetch as undiciFetch } from 'undici';
-import { buildLine, escapeFieldString, escapeTag, influxTsToUnix, InfluxClient, querySmartDevice, type SqlRow } from './influx.js';
+import { buildLine, escapeFieldString, escapeTag, influxTsToUnix, InfluxClient, querySchemaTolerant, type SqlRow } from './influx.js';
 import type { InfluxConfig } from './config.js';
 
 // influx.ts importe `fetch` depuis `undici` (comme Prox4uClient) pour pouvoir
@@ -75,10 +75,10 @@ describe('buildLine', () => {
   });
 });
 
-describe('querySmartDevice (robustesse schéma smart_device, GitHub #28)', () => {
+describe('querySchemaTolerant (robustesse schéma Telegraf, GitHub #29/#30)', () => {
   it('retourne les colonnes complètes si la requête passe', async () => {
     const run = vi.fn(async (cols: string[]) => [{ cols: cols.join(',') }]);
-    const rows = await querySmartDevice(run, ['a', 'b'], ['a']);
+    const rows = await querySchemaTolerant(run, ['a', 'b'], ['a']);
     expect(run).toHaveBeenCalledTimes(1);
     expect(rows).toEqual([{ cols: 'a,b' }]);
   });
@@ -88,7 +88,7 @@ describe('querySmartDevice (robustesse schéma smart_device, GitHub #28)', () =>
       if (cols.length > 1) throw new Error('InfluxDB query_sql raw → HTTP 500: No field named b');
       return [{ cols: cols.join(',') }];
     });
-    const rows = await querySmartDevice(run, ['a', 'b'], ['a']);
+    const rows = await querySchemaTolerant(run, ['a', 'b'], ['a']);
     expect(run).toHaveBeenCalledTimes(2);
     expect(rows).toEqual([{ cols: 'a' }]);
   });
@@ -97,7 +97,7 @@ describe('querySmartDevice (robustesse schéma smart_device, GitHub #28)', () =>
     const run = vi.fn(async () => {
       throw new Error('fetch failed');
     });
-    await expect(querySmartDevice(run, ['a', 'b'], ['a'])).rejects.toThrow('fetch failed');
+    await expect(querySchemaTolerant(run, ['a', 'b'], ['a'])).rejects.toThrow('fetch failed');
     expect(run).toHaveBeenCalledTimes(1);
   });
 });

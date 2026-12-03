@@ -42,7 +42,7 @@ import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './
 import type { DataSource } from './data-source.js';
 import { probeTlsCert } from './endpoint-probe.js';
 import { AGENT_CONCURRENCY, mapLimit } from './prox4u-client.js';
-import { buildLine, querySmartDevice, type InfluxClient } from './influx.js';
+import { buildLine, querySchemaTolerant, type InfluxClient } from './influx.js';
 import { shardFor, type InfluxShardRouter, type InfluxShardStore } from './influx-shards.js';
 import type { InfluxArchiver } from './influx-archiver.js';
 import type { WsHub } from './ws-hub.js';
@@ -596,7 +596,7 @@ export class Poller {
         const inList = nodes.map((n) => `'${n.node.replace(/'/g, "''")}'`).join(', ');
         // Robuste au schéma : les attributs détaillés peuvent être absents selon la
         // config du plugin smart (prod = résumé de santé sans reallocated_sectors_count).
-        const rows = await querySmartDevice<Record<string, string | number | null>>(
+        const rows = await querySchemaTolerant<Record<string, string | number | null>>(
           (cols) =>
             influx.querySql(
               influx.rawDb,

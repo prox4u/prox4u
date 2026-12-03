@@ -75,15 +75,15 @@ export function buildLine(
 }
 
 /**
- * Requête `smart_device` robuste au schéma : la config/version du plugin smart
- * Telegraf varie (labo = attributs détaillés ; prod = « résumé de santé »
- * health_ok/exit_status/power sans reallocated_sectors_count, etc.). InfluxDB 3
- * Core (DuckDB) lève « No field named » si une colonne sélectionnée est absente
- * → on retente avec le jeu de colonnes de base (toujours présent). Les colonnes
- * manquantes → null côté appelant (pas de faux positif : le check audit gère les
+ * Requête Telegraf robuste au schéma : la config/version des plugins Telegraf
+ * varie entre environnements (ex. prod « résumé de santé » : smart_device sans
+ * reallocated_sectors_count, sensors sans fan_input/in_input). InfluxDB 3 Core
+ * (DuckDB) lève « No field named » si une colonne sélectionnée est absente → on
+ * retente avec le jeu de colonnes de base (toujours présent). Les colonnes
+ * manquantes → null côté appelant (pas de faux positif : les checks gèrent les
  * null). `run` reçoit la liste de colonnes et construit/exécute la requête.
  */
-export async function querySmartDevice<T>(
+export async function querySchemaTolerant<T>(
   run: (cols: string[]) => Promise<T[]>,
   fullCols: string[],
   baseCols: string[],

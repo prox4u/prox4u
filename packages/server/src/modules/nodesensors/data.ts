@@ -1,5 +1,5 @@
 import type { FailedUnit, SensorReading, SensorAlarmData, SmartDevice, ZfsStatus } from '@prox4u/shared';
-import { influxTsToUnix, querySmartDevice, type SqlRow } from '../../core/influx.js';
+import { influxTsToUnix, querySchemaTolerant, type SqlRow } from '../../core/influx.js';
 import { fanOutQuery } from '../../core/influx-shards.js';
 import type { AppContext } from '../../core/poller.js';
 
@@ -48,7 +48,7 @@ export async function fetchSensorAlarmData(ctx: AppContext): Promise<SensorAlarm
   try {
     // Robuste au schéma : les attributs détaillés peuvent être absents selon la
     // config du plugin smart (prod = résumé de santé sans reallocated_sectors_count).
-    const smartRows = await querySmartDevice<SqlRow>(
+    const smartRows = await querySchemaTolerant<SqlRow>(
       (cols) =>
         fanOutQuery<SqlRow>(
           ctx, 'raw',
@@ -89,10 +89,16 @@ export async function fetchSensorAlarmData(ctx: AppContext): Promise<SensorAlarm
   // --- Capteurs : dernier point par (node, chip, feature) ---
   let sensors: SensorReading[] = [];
   try {
-    const sensorRows = await fanOutQuery<SqlRow>(ctx, 'raw',
-      `SELECT node, chip, feature, temp_input, temp_crit, fan_input, in_input, time
-       FROM sensors WHERE time >= now() - INTERVAL '1h'
-       ORDER BY time DESC`,
+    // Robuste au schéma : fan_input/in_input absents si le nœud n'a pas de
+    // capteurs ventilo/tension (prod = temp_input/temp_crit seulement).
+    const sensorRows = await querySchemaTolerant<SqlRow>(
+      (cols) =>
+        fanOutQuery<SqlRow>(
+          ctx, 'raw',
+          `SELECT ${cols.join(', ')} FROM sensors WHERE time >= now() - INTERVAL '1h' ORDER BY time DESC`,
+        ),
+      ['node', 'chip', 'feature', 'temp_input', 'temp_crit', 'fan_input', 'in_input', 'time'],
+      ['node', 'chip', 'feature', 'temp_input', 'temp_crit', 'time'],
     );
     const sensorMap = new Map<string, SensorReading>();
     for (const r of sensorRows) {
