@@ -12,14 +12,17 @@
 #
 # Topologie physique (PRA) : après l'auto-test, le script détecte les nœuds du
 # cluster (API PVE /cluster/nodes) et questionne la localisation de chacun
-# (site / bâtiment / salle, raccourci « même endroit pour tous »). Le bloc
-# clusters.json émis inclut alors `topology.nodes[]` avec `name` + `url`
-# (URL API du nœud, IP lue dans /cluster/resources — failover cold-start :
-# l'app bascule sur un nœud valide même si le nœud primaire est HS au
-# démarrage) + `site`/`batiment`/`salle` — les sites PRA en sont dérivés
-# (groupement site+bâtiment ; même bâtiment pour tous les nœuds → PRA « na »).
-# Sans API testée (dry-run, token inconnu) → topologie omise (à compléter à
-# la main dans clusters.json).
+# (site / bâtiment / salle, raccourci « même endroit pour tous »). Le
+# `comment` PVE de chaque nœud (API /nodes/{n} → comment) est lu et sert de
+# VALEUR PAR DÉFAUT du prompt (découpé sur « / », « - » ou « , » espacés →
+# site/bâtiment/salle ; valeur simple → site ; absent → mot-clé A_CHANGER).
+# Le bloc clusters.json émis inclut alors `topology.nodes[]` avec `name` +
+# `url` (URL API du nœud, IP lue dans /cluster/resources — failover
+# cold-start : l'app bascule sur un nœud valide même si le nœud primaire est
+# HS au démarrage) + `site`/`batiment`/`salle` — les sites PRA en sont
+# dérivés (groupement site+bâtiment ; même bâtiment pour tous les nœuds →
+# PRA « na »). Sans API testée (dry-run, token inconnu) → topologie omise
+# (à compléter à la main dans clusters.json).
 #
 # Variables optionnelles :
 #   PVE_APP_USER     utilisateur@realm à créer (défaut : prox4u@pve)
@@ -81,6 +84,20 @@ run() {
   else
     "$@"
   fi
+}
+
+# Découpe un comment PVE de nœud en « site|batiment|salle » (sortie sur 1
+# ligne, champs séparés par | — vides si le comment ne les contient pas).
+# Séparateurs reconnus : « / », « - », « , » ESPACÉS, et « | » (espaces
+# facultatives — séparateur non ambigu) (≤ 3 parties).
+# Valeur simple (sans séparateur) → site seul.
+parse_comment() {
+  python3 -c '
+import re, sys
+c = (sys.argv[1] or "").strip()
+parts = [p.strip() for p in re.split(r"\s+/+\s+|\s+-\s+|\s*,\s*|\s*\|\s*", c) if p.strip()]
+print("|".join(parts[:3]))
+' "$1" 2>/dev/null
 }
 
 # Existence (sans pveum → « absent », utile en --dry-run hors Proxmox).
@@ -153,7 +170,10 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affiché
   echo "→ Auto-test de l'API avec le token"
   API="https://localhost:8006/api2/json"
   AUTH="PVEAPIToken: $APP_USER!$TOKEN_ID=$TOKEN_VALUE"
-  RESP="$(curl -sk -m 10 -H "$AUTH" "$API/cluster/resources" || true)"
+  # -S : erreurs curl visibles ; --noproxy : les variables de proxy du serveur
+  # ne doivent pas détourner localhost (cause classique de « réponse vide ») ;
+  # 2>&1 : une erreur de connexion atterrit dans RESP → message d'aide précis.
+  RESP="$(curl -sSk -m 10 --noproxy localhost,127.0.0.1 -H "$AUTH" "$API/cluster/resources" 2>&1 || true)"
   if [[ "$RESP" == *'"type"'* ]]; then
     TEST_OK=1
     # `|| true` : grep sort 1 si aucun match (cluster sans LXC / sans QEMU) —
@@ -165,7 +185,7 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affiché
 
     FIRST_NODE="$(grep -o '"node":"[^"]*"' <<<"$RESP" | head -1 | cut -d'"' -f4)"
     if [[ -n "$FIRST_NODE" ]]; then
-      CODE2="$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -H "$AUTH" "$API/nodes/$FIRST_NODE/status")"
+      CODE2="$(curl -sSk -m 10 --noproxy localhost,127.0.0.1 -o /dev/null -w '%{http_code}' -H "$AUTH" "$API/nodes/$FIRST_NODE/status" 2>/dev/null)"
       if [[ "$CODE2" == "200" ]]; then
         ok "GET /nodes/$FIRST_NODE/status → 200 — Sys.Audit OK"
       else
@@ -178,7 +198,7 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affiché
     QNODE="$(grep -o '"node":"[^"]*"' <<<"$QEMU_LINE" | head -1 | cut -d'"' -f4)"
     QVMID="$(grep -o '"vmid":[0-9]*' <<<"$QEMU_LINE" | head -1 | cut -d: -f2)"
     if [[ -n "$QNODE" && -n "$QVMID" ]]; then
-      CODE3="$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -H "$AUTH" "$API/nodes/$QNODE/qemu/$QVMID/agent/get-fsinfo")"
+      CODE3="$(curl -sSk -m 10 --noproxy localhost,127.0.0.1 -o /dev/null -w '%{http_code}' -H "$AUTH" "$API/nodes/$QNODE/qemu/$QVMID/agent/get-fsinfo" 2>/dev/null)"
       case "$CODE3" in
         200) ok "GET …/qemu/$QVMID/agent/get-fsinfo → 200 — VM.GuestAgent.Audit OK (occupation disque QEMU)";;
         500|595|596) ok "…/qemu/$QVMID/agent/get-fsinfo → HTTP $CODE3 — droit OK (agent invité absent/muet sur cette VM)";;
@@ -190,21 +210,29 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affiché
     fi
   else
     warn "Auto-test en échec : ${RESP:-<réponse vide>}"
-    warn "Vérifier les droits : pveum acl list / -user $APP_USER"
+    if [[ -z "$RESP" || "$RESP" == *"curl:"* ]]; then
+      warn "curl n'a pas obtenu de réponse de l'API locale — vérifier la connexion (curl -skv $API/version) et les variables de proxy (env | grep -i proxy)."
+    else
+      warn "Vérifier les droits : pveum acl list / -user $APP_USER"
+    fi
   fi
 fi
 
 # --- 5b. Topologie physique (site/bâtiment/salle) — PRA ----------------------
 # Nœuds auto-détectés via l'API PVE (/cluster/nodes) + localisation saisie
 # (raccourci « même endroit pour tous ») ou fournie par env (PVE_SITE /
-# PVE_BATIMENT / PVE_SALLE). Le défaut affiché dans le prompt est le mot-clé
-# A_CHANGER (#32) : valider à vide l'écrit dans clusters.json → l'app avertit
-# au démarrage de le corriger (modifiable par la suite dans clusters.json).
+# PVE_BATIMENT / PVE_SALLE). Le `comment` PVE de chaque nœud (/nodes/{n} →
+# comment, posé via `pvesh set /nodes/<nœud> -comment "…"`) est lu et sert de
+# VALEUR PAR DÉFAUT du prompt : découpé sur « / », « - » ou « , » espacés →
+# site/bâtiment/salle ; valeur simple → site ; absent → mot-clé A_CHANGER
+# (#32). Valider à vide écrit la valeur par défaut dans clusters.json → si
+# c'est un mot-clé, l'app avertit au démarrage de le corriger (modifiable
+# par la suite dans clusters.json).
 # Émise dans clusters.json (topology.nodes[]) : les sites PRA en sont dérivés
 # (groupement site+bâtiment).
 TOPO_JSON=""
 if [[ $TEST_OK -eq 1 ]]; then
-  NODES_RESP="$(curl -sk -m 10 -H "$AUTH" "$API/cluster/nodes" || true)"
+  NODES_RESP="$(curl -sSk -m 10 --noproxy localhost,127.0.0.1 -H "$AUTH" "$API/cluster/nodes" 2>&1 || true)"
   mapfile -t TOPO_NODES < <(grep -o '"node":"[^"]*"' <<<"$NODES_RESP" | cut -d'"' -f4 | sort -u)
   if [[ ${#TOPO_NODES[@]} -gt 0 ]]; then
     echo
@@ -231,35 +259,68 @@ for e in data:
     if n and ip:
         print(n + "|" + ip)
 ' "$RESP" 2>/dev/null)
+    # Comment PVE de chaque nœud (/nodes/{n} → comment) → valeur par défaut
+    # du prompt de localisation (parse_comment le découpe en site/bâtiment/salle).
+    declare -A NODE_COMMENT=()
+    for n in "${TOPO_NODES[@]}"; do
+      NC_RESP="$(curl -sSk -m 10 --noproxy localhost,127.0.0.1 -H "$AUTH" "$API/nodes/$n" 2>&1 || true)"
+      c="$(python3 -c '
+import json, sys
+try:
+    d = json.loads(sys.argv[1])
+except Exception:
+    sys.exit(0)
+c = (d.get("data") or {}).get("comment")
+if c:
+    print(c)
+' "$NC_RESP" 2>/dev/null)"
+      if [[ -n "$c" ]]; then
+        NODE_COMMENT[$n]="$c"
+        ok "comment PVE lu : $n = « $c »"
+      fi
+    done
     declare -A T_SITE=() T_BAT=() T_SALLE=()
     if [[ -n "${PVE_SITE:-}" && -n "${PVE_BATIMENT:-}" && -n "${PVE_SALLE:-}" ]]; then
       for n in "${TOPO_NODES[@]}"; do T_SITE[$n]="$PVE_SITE"; T_BAT[$n]="$PVE_BATIMENT"; T_SALLE[$n]="$PVE_SALLE"; done
       ok "Localisation appliquée à tous les nœuds (env PVE_SITE/PVE_BATIMENT/PVE_SALLE)"
     else
-      # Défaut affiché = mot-clé A_CHANGER (#32) : l'admin le voit dans le
-      # prompt et peut le modifier ; validé à vide → le mot-clé est écrit et
-      # l'avertissement de démarrage de l'app le rappelle de corriger.
+      # Défaut affiché = comment PVE du nœud (découpé site/bâtiment/salle) si
+      # présent, sinon mot-clé A_CHANGER (#32) : l'admin le voit dans le prompt
+      # et peut le modifier ; validé à vide → la valeur par défaut est écrite
+      # et, si c'est un mot-clé, l'avertissement de démarrage de l'app le
+      # rappelle de corriger.
       SAME="y"
       read -r -p "  Tous les nœuds au même endroit ? [O/n] " SAME || SAME="y"
       SAME="$(tr '[:upper:]' '[:lower:]' <<<"${SAME:-y}")"
       if [[ "$SAME" == "y" || "$SAME" == "o" ]]; then
-        read -r -p "  Site (lieu physique) [SITE_A_CHANGER] " SITE_V || SITE_V=""
-        read -r -p "  Bâtiment [BATIMENT_A_CHANGER] " BAT_V || BAT_V=""
-        read -r -p "  Salle [SALLE_A_CHANGER] " SALLE_V || SALLE_V=""
+        # Défaut = comment du 1er nœud (s'il y en a un) ; repli mot-clé A_CHANGER.
+        # Valider à Entrée (réponse vide) → la valeur par défaut affichée est écrite.
+        IFS='|' read -r DEF_SITE DEF_BAT DEF_SALLE <<<"$(parse_comment "${NODE_COMMENT[${TOPO_NODES[0]}]:-}")"
+        read -r -p "  Site (lieu physique) [${DEF_SITE:-SITE_A_CHANGER}] " SITE_V || SITE_V=""
+        read -r -p "  Bâtiment [${DEF_BAT:-BATIMENT_A_CHANGER}] " BAT_V || BAT_V=""
+        read -r -p "  Salle [${DEF_SALLE:-SALLE_A_CHANGER}] " SALLE_V || SALLE_V=""
         for n in "${TOPO_NODES[@]}"; do
-          T_SITE[$n]="${SITE_V:-SITE_A_CHANGER}"; T_BAT[$n]="${BAT_V:-BATIMENT_A_CHANGER}"; T_SALLE[$n]="${SALLE_V:-SALLE_A_CHANGER}"
+          T_SITE[$n]="${SITE_V:-${DEF_SITE:-SITE_A_CHANGER}}"; T_BAT[$n]="${BAT_V:-${DEF_BAT:-BATIMENT_A_CHANGER}}"; T_SALLE[$n]="${SALLE_V:-${DEF_SALLE:-SALLE_A_CHANGER}}"
         done
       else
         # 1er nœud : défaut = mot-clé ; nœuds suivants : héritent de la valeur
-        # saisie (affichée dans le prompt, modifiable).
+        # saisie (affichée dans le prompt, modifiable). Le comment PVE du
+        # nœud (s'il y en a un) prime sur l'héritage, champ par champ.
         PREV_SITE="SITE_A_CHANGER"; PREV_BAT="BATIMENT_A_CHANGER"; PREV_SALLE="SALLE_A_CHANGER"
         for n in "${TOPO_NODES[@]}"; do
-          read -r -p "  $n — site [$PREV_SITE] " v || v=""
-          T_SITE[$n]="${v:-$PREV_SITE}"; PREV_SITE="${T_SITE[$n]}"
-          read -r -p "  $n — bâtiment [$PREV_BAT] " v || v=""
-          T_BAT[$n]="${v:-$PREV_BAT}"; PREV_BAT="${T_BAT[$n]}"
-          read -r -p "  $n — salle [$PREV_SALLE] " v || v=""
-          T_SALLE[$n]="${v:-$PREV_SALLE}"; PREV_SALLE="${T_SALLE[$n]}"
+          DEF_SITE="$PREV_SITE"; DEF_BAT="$PREV_BAT"; DEF_SALLE="$PREV_SALLE"
+          if [[ -n "${NODE_COMMENT[$n]:-}" ]]; then
+            IFS='|' read -r c_site c_bat c_salle <<<"$(parse_comment "${NODE_COMMENT[$n]}")"
+            [[ -n "$c_site" ]] && DEF_SITE="$c_site"
+            [[ -n "$c_bat" ]] && DEF_BAT="$c_bat"
+            [[ -n "$c_salle" ]] && DEF_SALLE="$c_salle"
+          fi
+          read -r -p "  $n — site [$DEF_SITE] " v || v=""
+          T_SITE[$n]="${v:-$DEF_SITE}"; PREV_SITE="${T_SITE[$n]}"
+          read -r -p "  $n — bâtiment [$DEF_BAT] " v || v=""
+          T_BAT[$n]="${v:-$DEF_BAT}"; PREV_BAT="${T_BAT[$n]}"
+          read -r -p "  $n — salle [$DEF_SALLE] " v || v=""
+          T_SALLE[$n]="${v:-$DEF_SALLE}"; PREV_SALLE="${T_SALLE[$n]}"
         done
       fi
     fi
@@ -287,6 +348,7 @@ print(json.dumps(nodes, ensure_ascii=False))
     ok "Topologie : ${#TOPO_NODES[@]} nœud(s) (name + url + localisation) → émise dans clusters.json (topology.nodes[])"
   else
     warn "Liste des nœuds non lisible via l'API → topologie omise (à compléter à la main dans clusters.json)."
+    if [[ -n "$NODES_RESP" ]]; then warn "Détail : $NODES_RESP"; fi
   fi
 else
   warn "API non testée → topologie omise (à compléter à la main dans clusters.json)."
