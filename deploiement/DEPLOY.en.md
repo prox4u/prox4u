@@ -354,6 +354,34 @@ systemctl --user status prox4u
 
 > **PBS (phase 1B)**: the Proxmox Backup Server token will be created the same way by commands (`pbs config add-user` + token via API) — procedure to be completed when PBS is deployed.
 
+### Troubleshooting "pnpm / corepack"
+
+`./deploiement/20-package-release.sh` (or `./deploiement/25-build.sh`, or plain `pnpm`) fails with:
+
+```
+Error: Cannot find module '…/.cache/node/corepack/pnpm/<ver>/bin/pnpm.cjs'
+```
+
+**Cause**: the installed `corepack` is too old (typically the apt `node-corepack` 0.24.0 package) and expects the old `bin/pnpm.cjs` binary, whereas pnpm 12.x ships `bin/pnpm.mjs`. The project pins `pnpm@12.4.2` (`packageManager` field).
+
+**Fix** — upgrade corepack:
+
+```bash
+sudo apt install -y npm
+sudo npm install -g corepack@latest
+sudo apt remove -y node-corepack     # removes the /usr/bin/pnpm 0.24.0 shim
+corepack enable
+pnpm -v                              # should print 12.4.2
+```
+
+Alternative without corepack (standalone pnpm):
+
+```bash
+curl -fsSL https://get.pnpm.io/install.sh | env PNPM_VERSION=12.4.2 sh -
+sudo apt remove -y node-corepack     # prevents the shim from shadowing standalone pnpm
+exec $SHELL -l                       # reload PATH
+```
+
 ## 10. Node agent (Telegraf)
 
 Optional but recommended: the PVE API does not expose **local metrics** (disk SMART,

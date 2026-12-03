@@ -23,6 +23,15 @@ mkdir -p "$OUT_DIR"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 TARBALL="$OUT_DIR/prox4u-$STAMP.tar.gz"
 
+# Préflight : l'outil de build doit répondre (corepack trop ancien = pnpm.cjs introuvable)
+if ! pnpm --version >/dev/null 2>&1; then
+  echo "✗ pnpm indisponible ou cassé." >&2
+  echo "  Cause fréquente : corepack trop ancien (paquet apt node-corepack) incapable de" >&2
+  echo "  lancer pnpm 12.x → « Cannot find module …/bin/pnpm.cjs »." >&2
+  echo "  Correctif : voir deploiement/DEPLOY.md §Dépannage « pnpm / corepack »." >&2
+  exit 1
+fi
+
 echo "→ Build production (shared → server → web)"
 pnpm build >/dev/null
 echo "✓ build terminé"

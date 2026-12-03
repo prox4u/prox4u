@@ -62,6 +62,11 @@ start() {
   mkdir -p "$LOG_DIR"
   cd "$ROOT/packages/server"
   export PATH="$HOME/.local/bin:$PATH"
+  # Préflight : la toolchain Node doit être disponible (sinon stacktrace obscur)
+  if ! command -v npx >/dev/null 2>&1; then
+    echo "✗ npx introuvable (Node/npm non installés ?) — voir deploiement/DEPLOY.md §Dépannage." >&2
+    exit 1
+  fi
   setsid nohup npx tsx src/index.ts >> "$LOG_FILE" 2>&1 < /dev/null &
   if wait_healthy; then
     local pid

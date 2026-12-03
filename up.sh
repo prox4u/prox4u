@@ -12,6 +12,11 @@ ok()  { echo "✓ $*"; }
 # || true : une variable absente ne doit pas tuer le script (défaut appliqué ensuite)
 env_get() { grep -E "^$1=" .env 2>/dev/null | head -1 | cut -d= -f2- || true; }
 
+# Toolchain Node : l'app (étape 4) a besoin de node (npx pour le mode dev server.sh)
+for bin in node npx; do
+  command -v "$bin" >/dev/null 2>&1 || { err "$bin introuvable (toolchain Node absente) — voir deploiement/DEPLOY.md §Dépannage"; exit 1; }
+done
+
 # --- 1. Prérequis --------------------------------------------------------
 [[ -f .env ]] || { err ".env absent — copier .env.example et le remplir"; exit 1; }
 
