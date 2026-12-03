@@ -9,7 +9,7 @@ description: Runbook production de Prox4u — kit de déploiement autonome (depl
 
 ## 1. Architecture cible
 - Serveur applicatif (hors infra Proxmox) : `/opt/prox4u`, app Node.js sur **:8080** (HTTPS si `TLS_CERT` défini), user système `proxmox`.
-- N serveurs Proxmox VE : API PVE sur **:8006** (sortant depuis le serveur applicatif). Token lecture seule `manager@pve` (rôle `ManagerReader` — `DA.Read` + `*Audit`, **dont `VM.GuestAgent.Audit`** pour l'occupation disque réelle des VMs QEMU via l'agent invité `get-fsinfo`, un graphe par partition dans le Monitor).
+- N serveurs Proxmox VE : API PVE sur **:8006** (sortant depuis le serveur applicatif). Token lecture seule `prox4u@pve` (rôles `PVEAuditor` prédéfini PVE + `Prox4uAgent` — `VM.GuestAgent.Audit` pour l'occupation disque réelle des VMs QEMU via l'agent invité `get-fsinfo`, un graphe par partition dans le Monitor). Comptes historiques : `manager@pve` (rôle `ManagerReader`) sur les PVE déployés avant — pas de migration.
 - **InfluxDB = service externe en prod** : l'app pointe dessus via `.env` (`INFLUX_URL`, `INFLUX_TOKEN`, `INFLUX_CA_CERT`). **Ne pas déployer/pousser InfluxDB avec l'app.** Le `docker-compose.yml` à la racine (influxdb + explorer) est du dev local uniquement.
 - Réseau : sortant TCP 8006 vers chaque PVE · entrant TCP 8080 depuis les postes utilisateurs.
 
@@ -18,7 +18,7 @@ description: Runbook production de Prox4u — kit de déploiement autonome (depl
 
 | Script | Où | Rôle |
 |---|---|---|
-| `10-proxmox-token.sh` | chaque PVE (root) | Idempotent + auto-test : rôle `ManagerReader`, user `manager@pve`, token. La valeur du token est affichée **une seule fois** (`--dry-run` pour l'aperçu). `--write-clusters <fichier>` génère/fusionne `clusters.json` (upsert endpoint, chmod 600 ; env `CLUSTER_ID`/`CLUSTER_NAME`/`CLUSTER_URL`) |
+| `10-proxmox-token.sh` | chaque PVE (root) | Idempotent + auto-test (resources + node status + `get-fsinfo` sur une QEMU running) : rôles `PVEAuditor` (prédéfini) + `Prox4uAgent` (`VM.GuestAgent.Audit`), user `prox4u@pve`, token. La valeur du token est affichée **une seule fois** + **bloc `clusters.json` prêt à coller** (id/nom/URL auto-détectés ; `--dry-run` pour l'aperçu). `--write-clusters <fichier>` génère/fusionne `clusters.json` (upsert endpoint, chmod 600, uniquement si valeur connue ; env `PVE_URL`/`PVE_ENDPOINT_ID`/`PVE_ENDPOINT_NAME`, `PVE_TOKEN_VALUE` = re-valider un token existant sans rotation) |
 | `20-package-release.sh` | machine de dev | Build + tarball `releases/prox4u-<date>.tar.gz` (source + dist pré-buildé, **aucun secret** — garde-fou intégré) — voie alternative (pas de git sur la cible) |
 | `25-build.sh <dir>` | serveur applicatif | **Build production complet** (GitHub #23) : `pnpm install --frozen-lockfile` + `pnpm -r build` (shared → server → web) + vérif `packages/server/dist/index.js` + `packages/web/dist/index.html` — le maillon manquant du flux git-only (le tarball pré-buildait, le flux git non) |
 | `30-env-setup.sh <dir> <user>` | serveur applicatif | Crée `.env` depuis le template (remplit INFLUX_UID/GID, EXPLORER_SESSION_KEY) + `mkdir -p data` (absent dans un clone git vierge) |
@@ -87,7 +87,7 @@ Pour les environnements **sans sudo** : unit user `deploiement/prox4u.user.servi
 | Opération | Commandes |
 |---|---|
 | **Mise à jour** | **Voie git** : `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Voie tarball** : `20-package-release.sh` (dev) → scp tarball → `tar -xzf … -C /opt/prox4u` → `pnpm install --prod` → chown `proxmox:proxmox` → `systemctl restart prox4u` |
-| **Rotation token PVE** | sur le PVE : `pveum user token del manager@pve manager && pveum user token add manager@pve manager --privsep 0` → mettre à jour `clusters.json` → restart |
+| **Rotation token PVE** | sur le PVE : `pveum user token del prox4u@pve prox4u && pveum user token add prox4u@pve prox4u --privsep 0` (compte historique : `manager@pve manager`) → mettre à jour `clusters.json` (ou relancer le script avec `PVE_TOKEN_VALUE=<valeur>`) → restart |
 | **Supprimer un endpoint** | retirer le bloc de `clusters.json` (+ son site dans `sites.json`) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |
 | **Sauvegarde** | `data/` + `.env` + `clusters.json` + `sites.json` (tout l'état y est) |

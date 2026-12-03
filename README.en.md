@@ -160,7 +160,7 @@ Centreon Engine (NSCA reception → passive service status)
 ## Prerequisites
 
 - Node.js ≥ 20, pnpm ≥ 9
-- Proxmox VE 9 with a **read-only API token** — to be created **by commands, no GUI**: `deploiement/10-proxmox-token.sh` on each Proxmox server (`ManagerReader` role + dedicated user + token + self-test)
+- Proxmox VE 8/9 with a **read-only API token** — to be created **by commands, no GUI**: `deploiement/10-proxmox-token.sh` on each Proxmox server (`PVEAuditor` predefined role + `Prox4uAgent` + dedicated user `prox4u@pve` + token + self-test)
 - Docker (optional) for InfluxDB 3 Core
 
 > **Deployment on another server**: full procedure in [deploiement/DEPLOY.md](./deploiement/DEPLOY.md) — tarball via `deploiement/20-package-release.sh` (no git), tokens by commands, systemd at boot.

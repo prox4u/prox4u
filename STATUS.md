@@ -542,7 +542,7 @@ Décision utilisateur (2026-10-24) : le projet s'appelle **Prox4u**. Renommé av
 ### Périmètre du renommage
 - **Nom d'affichage** « Proxmox Manager » → « Prox4u » : README, STATUS, skills (7 SKILL.md + README), `index.html` (`<title>`), i18n `app.title` (fr/en — sidebar), log de démarrage serveur, en-têtes des scripts, échantillon de design.
 - **Identifiants techniques** `proxmox-manager` → `prox4u` : unit systemd renommée `deploiement/prox4u.service`, dossier d'installation `/opt/prox4u`, tarball `prox4u-<date>.tar.gz`, node-id InfluxDB du compose, commandes `systemctl`.
-- **Non renommé (volontaire)** : user système `proxmox` (propriétaire des données), scope npm `@proxmox/*`, user/token PVE `manager@pve`, sections historiques de ce fichier (enregistrements datés).
+- **Non renommé (volontaire)** : user système `proxmox` (propriétaire des données), scope npm `@proxmox/*`, user/token PVE `manager@pve` (**supplanté pour les nouveaux déploiements en 2026-12 — GitHub #24 : `prox4u@pve` ; les PVE existants gardent leur compte**), sections historiques de ce fichier (enregistrements datés).
 
 ### Vérifications effectuées
 - Grep final : plus aucune occurrence « Proxmox Manager » / `proxmox-manager` dans les fichiers trackés hors historique STATUS.md ; artefacts gitignorés purgés par rebuild (`dist/` — `<title>Prox4u</title>` confirmé dans le build web ; `.playwright-mcp/` = snapshots de test datés, ignorés)
@@ -3061,6 +3061,55 @@ une étape de **déploiement** (instances par endpoint + reconfig Telegraf par n
 
 ---
 
+## ✅ Fait — 10-proxmox-token.sh : reprise des modifications production (GitHub #24, livré 2026-12-03)
+
+### Périmètre
+- **Objectif** : le script `deploiement/10-proxmox-token.sh` a été **modifié en production**
+  (lappsrsp1) lors du déploiement réel — la version git a divergé. Reprise des
+  améliorations production dans le repo (source de vérité = git).
+- **Décisions (utilisateur)** : base = **version production** (testée en conditions
+  réelles) + **`--write-clusters` conservé** (ré-intégré) ; **pas de E2E sur le PVE labo**
+  (pas de modification du compte Proxmox en dev) ; **pas de migration** — les PVE déjà
+  déployés gardent `manager@pve` (la décision 2026-10-25 « non renommé `manager@pve` » est
+  **supplantée pour les nouveaux déploiements** ; `clusters.json` référence le compte par
+  endpoint, les deux coexistent sans conflit).
+
+### Implémentation
+- **Rôles** : `PVEAuditor` (rôle **prédéfini PVE**, 100 % lecture seule, PVE 8/9) +
+  `Prox4uAgent` (`VM.GuestAgent.Audit` — le seul privilège que PVEAuditor n'inclut pas sur
+  **PVE 8** ; redondant mais inoffensif sur **PVE 9** où PVEAuditor l'inclut déjà) —
+  remplace le rôle custom `ManagerReader`. Les deux rôles sont accordés **en une seule
+  commande** `acl modify` (piège du remplacement).
+- **Défauts** : user `prox4u@pve` + token `prox4u` (au lieu de `manager@pve`/`manager`).
+- **`PVE_TOKEN_VALUE`** : re-valider un token **existant sans rotation** (la valeur n'est
+  pas re-consultable).
+- **`PVE_URL` / `PVE_ENDPOINT_ID` / `PVE_ENDPOINT_NAME`** : identité d'endpoint
+  surchargeable (remplace `CLUSTER_ID`/`CLUSTER_NAME`/`CLUSTER_URL`).
+- **Parsing JSON** (`--output-format json` + grep/sed) : `has_role`/`has_user`/`has_token`
+  + création du token — robuste aux rendus texte de `pveum` (qui varient selon la version
+  PVE).
+- **Auto-test renforcé** : flag `TEST_OK`, split QEMU/LXC, **validation
+  `VM.GuestAgent.Audit`** (`agent/get-fsinfo` sur une QEMU en cours d'exécution : 200 = OK,
+  500/595/596 = droit OK mais agent absent/muet, 403 = droit manquant).
+- **Bloc `clusters.json` prêt à coller** : auto-détection (id = nom du cluster PVE slug via
+  `pvesh /cluster/status`, name = `Datacenter (<id>)`, URL = IP hôte via `ip -4 route get`),
+  placeholders `CHOISIR_CLUSTER_PROD` (default) et `COLLER_ICI_LA_VALEUR_DU_TOKEN`.
+- **`--write-clusters <fichier>`** (ré-intégré) : écriture directe (upsert par id
+  d'endpoint, chmod 600, python3), **uniquement si la valeur du token est connue** — jamais
+  de placeholder écrit.
+- **Docs** : DEPLOY.md/en §2 (rôles, compte, auto-test, variables, bloc prêt à coller,
+  piège `acl modify`), §9 (rotation `prox4u@pve prox4u`), §12 (matrice) ; skills
+  `operations` (4 lignes), `general`, `vm-inventory` ; notices in-app `vm-view.md` FR/EN ;
+  `README.en.md`.
+
+### Vérifications effectuées
+- `bash -n` + `--dry-run` (labo, sans `pveum`) : commandes + ligne `--write-clusters`
+  affichées correctement ✓
+- Pas de E2E sur le PVE labo (décision utilisateur — pas de modification du compte Proxmox
+  en dev) ; l'auto-test du script est la validation réelle au déploiement.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
@@ -3069,7 +3118,7 @@ Les sections « ✅ Fait » ci-dessus conservent l'historique des livraisons ; l
 de référence (ProxMenux, Telegraf) est dans les skills (`monitoring-proxmenux`, `audit`,
 `node-sensors`, `centreon-nsca`).
 
-> **Tracker GitHub** (repo public `prox4u/prox4u`, créé 2026-11-19) : les tâches ci-dessous sont tracées en issues — **#1 Alarmes & Centreon (validation) (clôturée 2026-11-27 — E2E central réel : passe UI Playwright 13/13 + check sécurité, sans CLAPI)** · **#2 Gestion des utilisateurs (clôturée 2026-11-20 — validation + journal d'audit + import/export)** · #3 P1 quorum (clôturée) · **#4 P0 règles d'alarme capteurs (clôturée 2026-11-27 — SMART / température / systemd / ZFS, seuil effectif perso ≤ firmware)** · **#5 P2 moteur d'alarmes v2 (clôturée 2026-11-27 — hystérésis / suppression / ack)** · #6 P3 audit best-practices (Phase 1 livrée) · **#7 P5 certificats + NTP (clôturée 2026-11-28 — 2 checks d'audit P5 : `certificate_expiry` (sonde TLS du certificat présenté, expiré/<7 j → crit, <30 j → warn) + `time_synchronisation` (drift horloge via header Date des réponses API, +500 ms correction, ≥5 s → crit, ≥1 s → warn) ; sondes dégradées (échec → silencieux), seuils `audit.json` hot-reload, 19 checks au total, tests 492 shared + 515 server + E2E drift réel ≈2,5 s)** · #8 Phase 1B (Ceph + PBS + événements) · #9 Phase 3 (opérations VM) · #10 décisions utilisateur · **#11 PRA multi-sites (clôturée 2026-11-22 — code livré + `sites.json` documentée via `sites.example.json` + guide `DEPLOY.md` §6)** · **#14 InfluxDB Enterprise (stratégique)** · **#15 InfluxDB export Parquet (clôturée 2026-11-27)** · **#16 InfluxDB affichage Version + Rétention (clôturée 2026-11-27)** · **#17 InfluxDB vérifs/tests restants (clôturée 2026-11-27 — P2 vue 1 an validé partiellement + influxAlerts)** · **#18 InfluxDB sharding multi-endpoints (stratégique) (clôturée 2026-11-28 — Phase 0 « dormant » livrée : code complet (routeur + écritures routées + lectures fan-out + consolidator/archiver per-client + santé `/influxdb` + `?shard=` + admin UI/API), zéro changement sans shard configuré, tests 506 + E2E ; décision : Enterprise d'abord (#14) — code dormant reste disponible, réactivation = Phase 1 seule (instances par endpoint + reconfig Telegraf par nœud + migration historique))** · **#19 InfluxDB P3 calculateur de dimensionnement (clôturée 2026-11-27)** · **#20 centreon-nsca suppression service Centreon à la suppression d'une règle (clôturée 2026-11-28 — cohérence Prox4u↔Centreon : service supprimé AVANT la règle, état « suppression en attente » + réessai auto, filtre `filter[name]`, E2E 3 cas + UI 5/5)** · **#21 centreon-nsca gestion des orphelins d'hôtes Centreon (clôturée 2026-11-28 — `managedHosts` + 3 garde-fous + suppression hôte orpheline + balayage périodique `orphanSweepMinutes`, E2E 25/25 + UI 6/6)** · **#23 déploiement git-only (clôturée 2026-12-03 — 3 fichiers source ignorés par `.gitignore` `data/` (→ `/data/`) + kit autonome : `25-build.sh`, `up.sh` en dist, units templatés, `--write-clusters`, `verify-fresh-clone.sh` 100 % vert)**. Labels : `validation` / `feature` / `decision` / `enhancement`.
+> **Tracker GitHub** (repo public `prox4u/prox4u`, créé 2026-11-19) : les tâches ci-dessous sont tracées en issues — **#1 Alarmes & Centreon (validation) (clôturée 2026-11-27 — E2E central réel : passe UI Playwright 13/13 + check sécurité, sans CLAPI)** · **#2 Gestion des utilisateurs (clôturée 2026-11-20 — validation + journal d'audit + import/export)** · #3 P1 quorum (clôturée) · **#4 P0 règles d'alarme capteurs (clôturée 2026-11-27 — SMART / température / systemd / ZFS, seuil effectif perso ≤ firmware)** · **#5 P2 moteur d'alarmes v2 (clôturée 2026-11-27 — hystérésis / suppression / ack)** · #6 P3 audit best-practices (Phase 1 livrée) · **#7 P5 certificats + NTP (clôturée 2026-11-28 — 2 checks d'audit P5 : `certificate_expiry` (sonde TLS du certificat présenté, expiré/<7 j → crit, <30 j → warn) + `time_synchronisation` (drift horloge via header Date des réponses API, +500 ms correction, ≥5 s → crit, ≥1 s → warn) ; sondes dégradées (échec → silencieux), seuils `audit.json` hot-reload, 19 checks au total, tests 492 shared + 515 server + E2E drift réel ≈2,5 s)** · #8 Phase 1B (Ceph + PBS + événements) · #9 Phase 3 (opérations VM) · #10 décisions utilisateur · **#11 PRA multi-sites (clôturée 2026-11-22 — code livré + `sites.json` documentée via `sites.example.json` + guide `DEPLOY.md` §6)** · **#14 InfluxDB Enterprise (stratégique)** · **#15 InfluxDB export Parquet (clôturée 2026-11-27)** · **#16 InfluxDB affichage Version + Rétention (clôturée 2026-11-27)** · **#17 InfluxDB vérifs/tests restants (clôturée 2026-11-27 — P2 vue 1 an validé partiellement + influxAlerts)** · **#18 InfluxDB sharding multi-endpoints (stratégique) (clôturée 2026-11-28 — Phase 0 « dormant » livrée : code complet (routeur + écritures routées + lectures fan-out + consolidator/archiver per-client + santé `/influxdb` + `?shard=` + admin UI/API), zéro changement sans shard configuré, tests 506 + E2E ; décision : Enterprise d'abord (#14) — code dormant reste disponible, réactivation = Phase 1 seule (instances par endpoint + reconfig Telegraf par nœud + migration historique))** · **#19 InfluxDB P3 calculateur de dimensionnement (clôturée 2026-11-27)** · **#20 centreon-nsca suppression service Centreon à la suppression d'une règle (clôturée 2026-11-28 — cohérence Prox4u↔Centreon : service supprimé AVANT la règle, état « suppression en attente » + réessai auto, filtre `filter[name]`, E2E 3 cas + UI 5/5)** · **#21 centreon-nsca gestion des orphelins d'hôtes Centreon (clôturée 2026-11-28 — `managedHosts` + 3 garde-fous + suppression hôte orpheline + balayage périodique `orphanSweepMinutes`, E2E 25/25 + UI 6/6)** · **#23 déploiement git-only (clôturée 2026-12-03 — 3 fichiers source ignorés par `.gitignore` `data/` (→ `/data/`) + kit autonome : `25-build.sh`, `up.sh` en dist, units templatés, `--write-clusters`, `verify-fresh-clone.sh` 100 % vert)** · **#24 10-proxmox-token.sh reprise des modifications production (clôturée 2026-12-03 — rôles `PVEAuditor` + `Prox4uAgent` (remplace `ManagerReader`), user `prox4u@pve`, `PVE_TOKEN_VALUE` (re-validation sans rotation), `PVE_URL`/`PVE_ENDPOINT_ID`/`PVE_ENDPOINT_NAME`, parsing JSON robuste, auto-test renforcé (validation `get-fsinfo`), bloc `clusters.json` prêt à coller auto-détecté, `--write-clusters` conservé, docs FR/EN ; pas de migration des comptes `manager@pve` existants, pas de E2E labo)**. Labels : `validation` / `feature` / `decision` / `enhancement`.
 
 ---
 

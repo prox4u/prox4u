@@ -46,34 +46,36 @@ ssh root@<pve> /tmp/10-proxmox-token.sh
 
 Le script crée, par commandes `pveum` (aucune GUI) :
 
-1. le rôle **`ManagerReader`** — 100 % lecture seule, calibré sur les endpoints de l'app (`DA.Read` + permissions `*Audit`, **dont `VM.GuestAgent.Audit`** pour l'occupation disque réelle des VMs QEMU — voir encadré ci-dessous) ;
-2. l'utilisateur dédié **`manager@pve`** (indépendant de LDAP/AD, révocable seul) ;
-3. le **token API** `manager` + droits sur tout le datacenter ;
-4. un **auto-test** (`GET /cluster/resources` + `/nodes/<n>/status`) qui confirme que les droits suffisent.
+1. le rôle complémentaire **`Prox4uAgent`** (`VM.GuestAgent.Audit` uniquement) — le seul privilège que le rôle prédéfini **`PVEAuditor`** (100 % lecture seule, PVE 8/9) n'inclut pas sur PVE 8 ; sur PVE 9 il est redondant (PVEAuditor l'inclut déjà) mais inoffensif — voir encadré ci-dessous ;
+2. l'utilisateur dédié **`prox4u@pve`** (indépendant de LDAP/AD, révocable seul) ;
+3. le **token API** `prox4u` + droits sur tout le datacenter (les deux rôles accordés **en une seule commande** `acl modify` — voir piège ci-dessous) ;
+4. un **auto-test** (`GET /cluster/resources` + `/nodes/<n>/status` + `agent/get-fsinfo` sur une VM QEMU en cours d'exécution) qui confirme que les droits suffisent.
 
-> **Accorder le rôle à un user de monitoring existant** (ex. `supervision@pam`, déjà utilisé dans `.env`/`clusters.json`) : le rôle accordé **doit inclure `VM.Audit`** (liste des VMs) **et** `VM.GuestAgent.Audit` (occupation disque par partition). Le rôle du kit `ManagerReader` l'inclut déjà ; pour l'accorder à un user existant :
+> Les PVE déjà déployés avec le compte historique `manager@pve` **conservent leur compte** (pas de migration) — `clusters.json` référence le compte par endpoint.
+
+> **Accorder les rôles à un user de monitoring existant** (ex. `supervision@pam`, déjà utilisé dans `.env`/`clusters.json`) : le user doit avoir **`PVEAuditor`** (lecture seule globale) **+ `Prox4uAgent`** (`VM.GuestAgent.Audit` — occupation disque par partition) :
 >
 > ```bash
-> # accord du rôle sur tout le datacenter (le « / » propage à /vms, /nodes, …)
-> pveum acl modify / --user supervision@pam --roles ManagerReader
+> # les DEUX rôles en une seule commande (acl modify REMPLACE l'ACL du user sur le path)
+> pveum acl modify / --user supervision@pam --roles PVEAuditor,Prox4uAgent
 > ```
 >
-> Si tu utilises **ton propre rôle** (pas `ManagerReader`), vérifie qu'il a les deux privilèges — sinon l'inventaire se vide ou le disque QEMU ne se remplit pas :
+> Si tu utilises **ton propre rôle** (pas `PVEAuditor`), vérifie qu'il inclut au minimum `VM.Audit` (liste des VMs) **et** `VM.GuestAgent.Audit` (occupation disque) — sinon l'inventaire se vide ou le disque QEMU ne se remplit pas :
 >
 > ```bash
 > pveum role modify <TonRole> --privs "DA.Read,DA.Audit,VM.Audit,VM.GuestAgent.Audit,Sys.Audit,SDA.Audit,SDI.Audit,SN.Audit"
 > pveum acl modify / --user supervision@pam --roles <TonRole>
 > ```
 
-La valeur du token est affichée **une seule fois** — noter les trois champs :
+La valeur du token est affichée **une seule fois** — le script affiche un **bloc `clusters.json` prêt à coller** (id/nom/URL de l'endpoint **auto-détectés** : nom du cluster PVE, IP hôte) ; avec `--write-clusters <fichier>`, il écrit/fusionne directement le fichier (upsert par id d'endpoint, `chmod 600`, jamais de placeholder) :
 
 ```
-"user"       : "manager@pve"
-"tokenId"    : "manager"
+"user"       : "prox4u@pve"
+"tokenId"    : "prox4u"
 "tokenValue" : "<valeur>"
 ```
 
-Variables optionnelles du script : `PVE_APP_USER` (défaut `manager@pve`), `PVE_TOKEN_ID` (défaut `manager`), `PVE_COMMENT`. Mode d'aperçu : `./deploiement/10-proxmox-token.sh --dry-run`.
+Variables optionnelles du script : `PVE_APP_USER` (défaut `prox4u@pve`), `PVE_TOKEN_ID` (défaut `prox4u`), `PVE_COMMENT`, `PVE_TOKEN_VALUE` (re-valider un token **existant sans rotation** — sa valeur n'est pas re-consultable), `PVE_URL` / `PVE_ENDPOINT_ID` / `PVE_ENDPOINT_NAME` (identité de l'endpoint dans `clusters.json`). Mode d'aperçu : `./deploiement/10-proxmox-token.sh --dry-run`.
 
 > ### Occupation disque réelle des VMs QEMU — agent invité
 >
@@ -81,14 +83,14 @@ Variables optionnelles du script : `PVE_APP_USER` (défaut `manager@pve`), `PVE_
 >
 > - **Endpoint** : `GET /nodes/{n}/qemu/{vmid}/agent/get-fsinfo` — renvoie **un filesystem par partition** (point de montage + périphérique + `used-bytes`/`total-bytes`). Seuls les fs rattachés à un disque VM (champ `disk` non vide) sont retenus. Les vrais montages réseau (NFS/CIFS) n'ont pas de champ `disk` → automatiquement exclus.
 > - **Graphe par partition** : l'onglet Monitor affiche **un graphe par filesystem** (ex. `/` sur `sda1`, `/NFS` sur `sda6`) — espace utilisé + taille du fs (allocation de la partition), avec légende. Les données sont stockées dans la mesure InfluxDB `vm_fs` (une série par point de montage) + un agrégat total dans `vm_metrics` (`disk_bytes`/`disk_alloc_bytes`).
-> - **Privilège requis** : `VM.GuestAgent.Audit` **uniquement** (lecture agent). **Pas besoin** de `VM.GuestAgent.Unrestricted` (c'est le privilège d'exécution de commandes dans le guest, inutilisé ici). Le rôle `ManagerReader` du kit l'inclut déjà.
+> - **Privilège requis** : `VM.GuestAgent.Audit` **uniquement** (lecture agent). **Pas besoin** de `VM.GuestAgent.Unrestricted` (c'est le privilège d'exécution de commandes dans le guest, inutilisé ici). Le kit l'accorde via `PVEAuditor` (PVE 9, inclus) ou `Prox4uAgent` (PVE 8).
 > - **Fréquence** : l'agent est interrogé **au plus toutes les 5 min** par VM (throttle côté poller) — l'usage disque change lentement, inutile de le relancer à chaque tick de 5 s.
 > - **LXC** : pas d'agent — un seul filesystem rootfs, usage venu du champ `disk` (utilisé) / `maxdisk` (alloué) de `/cluster/resources`, déjà réel.
 > - **Si l'agent est absent / VM arrêtée / PVE sans l'endpoint** : le champ est simplement omis (le graphe « démarre plus tard », comme l'I/O) — aucune erreur.
 >
 > **⚠️ Contrainte PVE 9.1.1** : sur cette build, les endpoints REST agent `agent/fs-info` (« not implemented ») et `agent/exec` (HTTP 596 « Broken pipe ») sont **cassés** — seul **`agent/get-fsinfo`** fonctionne. C'est pour cela que l'app utilise `get-fsinfo` (et non `fs-info`/`exec`). Sur les versions où `agent/exec` fonctionne, rien ne change côté app.
 >
-> **⚠️ Piège `pveum acl modify`** : `pveum acl modify <path> --user <u> --role <R>` **REMPLACE** le rôle de l'utilisateur sur ce path. Lancer `pveum acl modify /vms --user manager@pve --role <R>` avec un `<R>` qui n'inclut **pas** `VM.Audit` **supprime** le droit de liste des VMs → `/cluster/resources` ne renvoie plus aucune VM → **inventaire vide**. Pour ajouter un droit agent sans casser la lecture : soit le rôle inclut déjà `VM.Audit` (cas du `ManagerReader` du kit), soit utiliser l'ACL additive `pveum acl add <path> --user <u> --role <R>` (qui **ajoute** un path/rôle sans remplacer).
+> **⚠️ Piège `pveum acl modify`** : `pveum acl modify <path> --user <u> --roles <R>` **REMPLACE** les rôles de l'utilisateur sur ce path. Lancer `pveum acl modify /vms --user prox4u@pve --roles <R>` avec un `<R>` qui n'inclut **pas** `VM.Audit` **supprime** le droit de liste des VMs → `/cluster/resources` ne renvoie plus aucune VM → **inventaire vide**. C'est pourquoi le script passe **les deux rôles en une seule commande** (`--roles PVEAuditor,Prox4uAgent`). Pour ajouter un droit sans casser la lecture : soit le rôle inclut déjà `VM.Audit` (cas de `PVEAuditor`), soit utiliser l'ACL additive `pveum acl add <path> --user <u> --roles <R>` (qui **ajoute** un path/rôle sans remplacer).
 
 ## 3. Obtenir le code
 
@@ -343,7 +345,7 @@ systemctl --user status prox4u
 | Opération | Commandes |
 |---|---|
 | **Mise à jour** | **Voie git** : `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Voie tarball** : `./deploiement/20-package-release.sh` (dev) → `scp deploiement/releases/prox4u-*.tar.gz cible:/tmp/` → `sudo tar -xzf /tmp/prox4u-*.tar.gz -C /opt/prox4u` → `pnpm install --prod` → `sudo chown -R proxmox:proxmox /opt/prox4u` → `sudo systemctl restart prox4u` |
-| **Rotation d'un token PVE** | sur le PVE : `pveum user token del manager@pve manager && pveum user token add manager@pve manager --privsep 0` → mettre à jour `clusters.json` → `sudo systemctl restart prox4u` |
+| **Rotation d'un token PVE** | sur le PVE : `pveum user token del prox4u@pve prox4u && pveum user token add prox4u@pve prox4u --privsep 0` (compte historique : `manager@pve manager`) → mettre à jour `clusters.json` (ou relancer le script avec `PVE_TOKEN_VALUE=<valeur>`) → `sudo systemctl restart prox4u` |
 | **Supprimer un endpoint** | retirer le bloc de `clusters.json` (+ son site dans `sites.json`) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |
 | **Sauvegarde** | tout l'état est dans `data/` (InfluxDB, état du consolidateur, **archive CSV `data/influx-archive/`**, certificats TLS, token admin) — copier `data/` + `.env` + `clusters.json` + `sites.json` |
@@ -591,7 +593,7 @@ fallback table `token` ≤ 20.x), auto-vérifié contre la nouvelle API (`/api/l
 | Fichier | Généré par |
 |---|---|
 | `.env` | `30-env-setup.sh` (depuis `.env.example`) |
-| `clusters.json` | `10-proxmox-token.sh --write-clusters` (ou manuel depuis le template) |
+| `clusters.json` | `10-proxmox-token.sh` (`--write-clusters`, ou bloc prêt à coller affiché, ou manuel depuis le template) |
 | `data/` (dossier) | `30-env-setup.sh` |
 | `data/tls/*` | `40-tls-init.sh` |
 | `data/influxdb/admin-token.json` | `50-influxdb-init.sh` |

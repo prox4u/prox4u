@@ -46,34 +46,36 @@ ssh root@<pve> /tmp/10-proxmox-token.sh
 
 The script creates, via `pveum` commands (no GUI):
 
-1. the **`ManagerReader`** role — 100% read-only, calibrated on the app's endpoints (`DA.Read` + `*Audit` permissions, **including `VM.GuestAgent.Audit`** for real QEMU VM disk usage — see the box below);
-2. the dedicated user **`manager@pve`** (independent from LDAP/AD, revocable on its own);
-3. the **API token** `manager` + rights on the whole datacenter;
-4. a **self-test** (`GET /cluster/resources` + `/nodes/<n>/status`) confirming the rights are sufficient.
+1. the complementary **`Prox4uAgent`** role (`VM.GuestAgent.Audit` only) — the single privilege the predefined **`PVEAuditor`** role (100% read-only, PVE 8/9) does not include on PVE 8; redundant on PVE 9 (PVEAuditor already includes it) but harmless — see the box below;
+2. the dedicated user **`prox4u@pve`** (independent from LDAP/AD, revocable on its own);
+3. the **API token** `prox4u` + rights on the whole datacenter (both roles granted **in a single** `acl modify` command — see the pitfall below);
+4. a **self-test** (`GET /cluster/resources` + `/nodes/<n>/status` + `agent/get-fsinfo` on a running QEMU VM) confirming the rights are sufficient.
 
-> **Granting the role to an existing monitoring user** (e.g. `supervision@pam`, already in `.env`/`clusters.json`): the granted role **must include `VM.Audit`** (VM listing) **and** `VM.GuestAgent.Audit` (per-partition disk usage). The kit's `ManagerReader` role already has both; to grant it to an existing user:
+> PVEs already deployed with the historical `manager@pve` account **keep their account** (no migration) — `clusters.json` references the account per endpoint.
+
+> **Granting the roles to an existing monitoring user** (e.g. `supervision@pam`, already in `.env`/`clusters.json`): the user needs **`PVEAuditor`** (global read-only) **+ `Prox4uAgent`** (`VM.GuestAgent.Audit` — per-partition disk usage):
 >
 > ```bash
-> # grant the role on the whole datacenter (the "/" propagates to /vms, /nodes, …)
-> pveum acl modify / --user supervision@pam --roles ManagerReader
+> # BOTH roles in a single command (acl modify REPLACES the user's ACL on the path)
+> pveum acl modify / --user supervision@pam --roles PVEAuditor,Prox4uAgent
 > ```
 >
-> If you use **your own role** (not `ManagerReader`), make sure it carries those two privileges — otherwise the inventory empties or QEMU disk stays blank:
+> If you use **your own role** (not `PVEAuditor`), make sure it includes at least `VM.Audit` (VM listing) **and** `VM.GuestAgent.Audit` (disk usage) — otherwise the inventory empties or QEMU disk stays blank:
 >
 > ```bash
 > pveum role modify <YourRole> --privs "DA.Read,DA.Audit,VM.Audit,VM.GuestAgent.Audit,Sys.Audit,SDA.Audit,SDI.Audit,SN.Audit"
 > pveum acl modify / --user supervision@pam --roles <YourRole>
 > ```
 
-The token value is shown **once only** — note the three fields:
+The token value is shown **once only** — the script prints a **paste-ready `clusters.json` block** (endpoint id/name/URL **auto-detected**: PVE cluster name, host IP); with `--write-clusters <file>`, it writes/merges the file directly (upsert by endpoint id, `chmod 600`, never a placeholder):
 
 ```
-"user"       : "manager@pve"
-"tokenId"    : "manager"
+"user"       : "prox4u@pve"
+"tokenId"    : "prox4u"
 "tokenValue" : "<value>"
 ```
 
-Optional script variables: `PVE_APP_USER` (default `manager@pve`), `PVE_TOKEN_ID` (default `manager`), `PVE_COMMENT`. Preview mode: `./deploiement/10-proxmox-token.sh --dry-run`.
+Optional script variables: `PVE_APP_USER` (default `prox4u@pve`), `PVE_TOKEN_ID` (default `prox4u`), `PVE_COMMENT`, `PVE_TOKEN_VALUE` (re-validate an **existing token without rotation** — its value cannot be re-queried), `PVE_URL` / `PVE_ENDPOINT_ID` / `PVE_ENDPOINT_NAME` (endpoint identity in `clusters.json`). Preview mode: `./deploiement/10-proxmox-token.sh --dry-run`.
 
 > ### Real QEMU VM disk usage — guest agent
 >
@@ -81,14 +83,14 @@ Optional script variables: `PVE_APP_USER` (default `manager@pve`), `PVE_TOKEN_ID
 >
 > - **Endpoint**: `GET /nodes/{n}/qemu/{vmid}/agent/get-fsinfo` — returns **one filesystem per partition** (mount point + device + `used-bytes`/`total-bytes`). Only filesystems backed by a VM disk (non-empty `disk` field) are kept. Real network mounts (NFS/CIFS) have no `disk` field → automatically excluded.
 > - **Per-partition chart**: the Monitor tab shows **one chart per filesystem** (e.g. `/` on `sda1`, `/NFS` on `sda6`) — used space + fs size (partition allocation), with a legend. Data is stored in the InfluxDB `vm_fs` measurement (one series per mount point) + a total aggregate in `vm_metrics` (`disk_bytes`/`disk_alloc_bytes`).
-> - **Required privilege**: `VM.GuestAgent.Audit` **only** (agent read). `VM.GuestAgent.Unrestricted` is **not needed** (that is the privilege to run commands inside the guest, unused here). The kit's `ManagerReader` role already includes it.
+> - **Required privilege**: `VM.GuestAgent.Audit` **only** (agent read). `VM.GuestAgent.Unrestricted` is **not needed** (that is the privilege to run commands inside the guest, unused here). The kit grants it via `PVEAuditor` (PVE 9, included) or `Prox4uAgent` (PVE 8).
 > - **Frequency**: the agent is queried **at most every 5 minutes** per VM (throttled in the poller) — disk usage changes slowly, no need to re-query on every 5 s tick.
 > - **LXC**: no agent — a single rootfs filesystem, usage from the `disk` (used) / `maxdisk` (allocated) fields of `/cluster/resources`, already real.
 > - **If the agent is absent / VM stopped / PVE without the endpoint**: the field is simply omitted (the chart "starts later", like I/O) — no error.
 >
 > **⚠️ PVE 9.1.1 caveat**: on that build the agent REST endpoints `agent/fs-info` ("not implemented") and `agent/exec` (HTTP 596 "Broken pipe") are **broken** — only **`agent/get-fsinfo`** works. That is why the app uses `get-fsinfo` (not `fs-info`/`exec`). On versions where `agent/exec` works, nothing changes on the app side.
 >
-> **⚠️ `pveum acl modify` pitfall**: `pveum acl modify <path> --user <u> --role <R>` **REPLACES** the user's role on that path. Running `pveum acl modify /vms --user manager@pve --role <R>` with a `<R>` that does **not** include `VM.Audit` **removes** the VM listing right → `/cluster/resources` returns no VMs → **empty inventory**. To add an agent right without breaking read access: either the role already includes `VM.Audit` (the kit's `ManagerReader` case), or use the additive ACL `pveum acl add <path> --user <u> --role <R>` (which **adds** a path/role without replacing).
+> **⚠️ `pveum acl modify` pitfall**: `pveum acl modify <path> --user <u> --roles <R>` **REPLACES** the user's roles on that path. Running `pveum acl modify /vms --user prox4u@pve --roles <R>` with a `<R>` that does **not** include `VM.Audit` **removes** the VM listing right → `/cluster/resources` returns no VMs → **empty inventory**. That is why the script passes **both roles in a single command** (`--roles PVEAuditor,Prox4uAgent`). To add a right without breaking read access: either the role already includes `VM.Audit` (the `PVEAuditor` case), or use the additive ACL `pveum acl add <path> --user <u> --roles <R>` (which **adds** a path/role without replacing).
 
 ## 3. Getting the code
 
@@ -345,7 +347,7 @@ systemctl --user status prox4u
 | Operation | Commands |
 |---|---|
 | **Update** | **Git path**: `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Tarball path**: `./deploiement/20-package-release.sh` (dev) → `scp deploiement/releases/prox4u-*.tar.gz target:/tmp/` → `sudo tar -xzf /tmp/prox4u-*.tar.gz -C /opt/prox4u` → `pnpm install --prod` → `sudo chown -R proxmox:proxmox /opt/prox4u` → `sudo systemctl restart prox4u` |
-| **PVE token rotation** | on the PVE: `pveum user token del manager@pve manager && pveum user token add manager@pve manager --privsep 0` → update `clusters.json` → `sudo systemctl restart prox4u` |
+| **PVE token rotation** | on the PVE: `pveum user token del prox4u@pve prox4u && pveum user token add prox4u@pve prox4u --privsep 0` (historical account: `manager@pve manager`) → update `clusters.json` (or re-run the script with `PVE_TOKEN_VALUE=<value>`) → `sudo systemctl restart prox4u` |
 | **Remove an endpoint** | remove the block from `clusters.json` (+ its site in `sites.json`) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |
 | **Backup** | all state is in `data/` (InfluxDB, consolidator state, **CSV archive `data/influx-archive/`**, TLS certificates, admin token) — copy `data/` + `.env` + `clusters.json` + `sites.json` |
@@ -578,7 +580,7 @@ API (`/api/latest/` + `X-AUTH-TOKEN` header) and printed **once only** at the en
 | File | Generated by |
 |---|---|
 | `.env` | `30-env-setup.sh` (from `.env.example`) |
-| `clusters.json` | `10-proxmox-token.sh --write-clusters` (or manual from the template) |
+| `clusters.json` | `10-proxmox-token.sh` (`--write-clusters`, or the printed paste-ready block, or manual from the template) |
 | `data/` (directory) | `30-env-setup.sh` |
 | `data/tls/*` | `40-tls-init.sh` |
 | `data/influxdb/admin-token.json` | `50-influxdb-init.sh` |

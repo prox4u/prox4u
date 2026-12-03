@@ -6,36 +6,39 @@
 #   ./deploiement/10-proxmox-token.sh              # crée le rôle, l'utilisateur, le token ; affiche le token
 #   ./deploiement/10-proxmox-token.sh --dry-run    # n'exécute rien, affiche les commandes qui seraient lancées
 #   ./deploiement/10-proxmox-token.sh --write-clusters <fichier>
-#       génère/fusionne aussi clusters.json (endpoint upserté, chmod 600) —
-#       à lancer sur le SERVEUR DE L'APPLICATION avec le token en variable, ou
-#       sur le PVE si le fichier est partagé. Ne fonctionne que si le token est
-#       créé par ce lancement (la valeur d'un token existant est inconnue).
+#       génère/fusionne aussi clusters.json (endpoint upserté, chmod 600) — en plus du
+#       bloc prêt à coller affiché. N'écrit que si la valeur du token est connue
+#       (création ou PVE_TOKEN_VALUE) : jamais de placeholder dans le fichier.
 #
 # Variables optionnelles :
-#   PVE_APP_USER   utilisateur@realm à créer (défaut : manager@pve)
-#   PVE_TOKEN_ID   identifiant du token (défaut : manager)
-#   PVE_COMMENT    commentaire du compte/token
-#   CLUSTER_ID     id de l'endpoint dans clusters.json (défaut : hostname du PVE)
-#   CLUSTER_NAME   nom d'affichage (défaut : « Proxmox — <hostname> »)
-#   CLUSTER_URL    URL API PVE (défaut : https://<1re IP du PVE>:8006)
+#   PVE_APP_USER     utilisateur@realm à créer (défaut : prox4u@pve)
+#   PVE_TOKEN_ID     identifiant du token (défaut : prox4u)
+#   PVE_COMMENT      commentaire du compte/token
+#   PVE_TOKEN_VALUE  valeur d'un token DÉJÀ existant → relance la validation API sans
+#                    rotation (la valeur d'un token ne peut pas être re-consultée)
+#   PVE_URL            URL d'API à écrire dans clusters.json (défaut : https://<IP hôte>:8006)
+#   PVE_ENDPOINT_ID    id d'endpoint clusters.json (défaut : nom du cluster PVE, sinon hôte)
+#   PVE_ENDPOINT_NAME  nom affiché de l'endpoint (défaut : « Datacenter (<id>) »)
 #
 # Idempotent : relançable sans effet de bord. La valeur d'un token existant ne
 # peut pas être re-consultée → le script l'indique et donne la commande de rotation.
 set -euo pipefail
 
-APP_USER="${PVE_APP_USER:-manager@pve}"
-TOKEN_ID="${PVE_TOKEN_ID:-manager}"
+APP_USER="${PVE_APP_USER:-prox4u@pve}"
+TOKEN_ID="${PVE_TOKEN_ID:-prox4u}"
 COMMENT="${PVE_COMMENT:-App Prox4u — lecture seule}"
-ROLE="ManagerReader"
-# 100 % lecture seule, calibré sur les endpoints que l'app appelle (skill §5) :
-#   DA.Read        → /cluster/resources, /cluster/status, /pools, /cluster/storage
-#   Sys.Audit      → /nodes/{n}/status, RRD nœud, /storage, /nodes/{n}/network
-#   VM.Audit       → /nodes/{n}/qemu/{vmid}/rrddata (historique VM)
-#   VM.GuestAgent.Audit → /nodes/{n}/qemu/{vmid}/agent/get-fsinfo (occupation DISQUE
-#                   RÉELLE des VMs QEMU — le RRD `disk` vaut 0 pour les QEMU). C'est le
-#                   SEUL privilège agent requis : pas besoin de VM.GuestAgent.Unrestricted.
-#   SDA/SDI/SN/DA.Audit → /cluster/ceph/status + audit
-PRIVS='DA.Read,DA.Audit,VM.Audit,VM.GuestAgent.Audit,Sys.Audit,SDA.Audit,SDI.Audit,SN.Audit'
+# Rôle de base : PVEAuditor, rôle PRÉDÉFINI Proxmox 100 % lecture seule
+# (DA.Audit, VM.Audit, Sys.Audit, Pool.Audit, SDN.Audit…). Couvre /cluster/resources,
+# /cluster/status, /pools, /storage, /nodes/{n}/status, les RRD et l'audit Ceph.
+# (Présent sur PVE 8 et 9 ; sur PVE 9 il inclut déjà VM.GuestAgent.Audit.)
+BASE_ROLE="PVEAuditor"
+# Rôle complémentaire : le privilège que PVEAuditor n'inclut pas sur PVE 8 et dont
+# l'app a besoin — VM.GuestAgent.Audit → /nodes/{n}/qemu/{vmid}/agent/get-fsinfo
+# (occupation DISQUE RÉELLE des VMs QEMU, le RRD `disk` vaut 0 pour les QEMU).
+# Redondant sur PVE 9 (déjà dans PVEAuditor), inoffensif. Pas besoin de
+# VM.GuestAgent.Unrestricted (exécution dans le guest, inutilisée ici).
+EXTRA_ROLE="Prox4uAgent"
+EXTRA_PRIVS='VM.GuestAgent.Audit'
 
 DRY_RUN=0
 WRITE_CLUSTERS=""
@@ -49,11 +52,6 @@ while [[ $# -gt 0 ]]; do
   esac
   shift
 done
-
-# Identité de l'endpoint pour --write-clusters (surridable)
-CLUSTER_ID="${CLUSTER_ID:-$(hostname -s)}"
-CLUSTER_NAME="${CLUSTER_NAME:-Proxmox — $(hostname)}"
-CLUSTER_URL="${CLUSTER_URL:-https://$(hostname -I 2>/dev/null | awk '{print $1}'):8006}"
 
 ok()   { echo "✓ $*"; }
 warn() { echo "⚠ $*" >&2; }
@@ -69,26 +67,28 @@ run() {
   fi
 }
 
-# Existence (sans pveum → « absent », utile en --dry-run hors Proxmox)
-has_role()  { command -v pveum >/dev/null 2>&1 && pveum role list "$ROLE" 2>/dev/null | awk 'NR>1{print $1}' | grep -qx "$ROLE"; }
-has_user()  { command -v pveum >/dev/null 2>&1 && pveum user list "$APP_USER" 2>/dev/null | awk 'NR>1{print $1}' | grep -qx "$APP_USER"; }
-has_token() { command -v pveum >/dev/null 2>&1 && pveum user token list "$APP_USER" 2>/dev/null | awk 'NR>1{print $1}' | grep -qx "$TOKEN_ID"; }
+# Existence (sans pveum → « absent », utile en --dry-run hors Proxmox).
+# Sortie JSON : robuste quel que soit le rendu texte (tableau à bordures selon la version).
+# PVEAuditor est prédéfini (toujours présent) → on ne teste que le rôle complémentaire.
+has_role()  { command -v pveum >/dev/null 2>&1 && pveum role list --output-format json 2>/dev/null | grep -Fq "\"roleid\":\"$EXTRA_ROLE\""; }
+has_user()  { command -v pveum >/dev/null 2>&1 && pveum user list --output-format json 2>/dev/null | grep -Fq "\"userid\":\"$APP_USER\""; }
+has_token() { command -v pveum >/dev/null 2>&1 && pveum user token list "$APP_USER" --output-format json 2>/dev/null | grep -Fq "\"tokenid\":\"$TOKEN_ID\""; }
 
 if [[ $DRY_RUN -eq 0 ]]; then
   [[ $EUID -eq 0 ]] || die "à lancer en root sur le serveur Proxmox (sudo ./deploiement/10-proxmox-token.sh)"
   command -v pveum >/dev/null 2>&1 || die "pveum introuvable — ce script doit tourner sur un serveur Proxmox VE"
 fi
 
-echo "→ Compte Prox4u : $APP_USER (token '$TOKEN_ID', rôle $ROLE)"
+echo "→ Compte Prox4u : $APP_USER (token '$TOKEN_ID', rôles $BASE_ROLE + $EXTRA_ROLE)"
 [[ $DRY_RUN -eq 1 ]] && echo "  (dry-run : aucune commande n'est exécutée)"
 echo
 
-# --- 1. Rôle lecture seule ---------------------------------------------------
+# --- 1. Rôle complémentaire (PVEAuditor est prédéfini) -----------------------
 if has_role; then
-  ok "Rôle $ROLE déjà présent"
+  ok "Rôle $EXTRA_ROLE déjà présent (base $BASE_ROLE prédéfinie)"
 else
-  run pveum role add "$ROLE" -privs "$PRIVS"
-  ok "Rôle $ROLE créé (lecture seule : $PRIVS)"
+  run pveum role add "$EXTRA_ROLE" -privs "$EXTRA_PRIVS"
+  ok "Rôle $EXTRA_ROLE créé ($EXTRA_PRIVS) — complète $BASE_ROLE (lecture seule)"
 fi
 
 # --- 2. Utilisateur dédié ----------------------------------------------------
@@ -103,53 +103,170 @@ fi
 TOKEN_VALUE=""
 if has_token; then
   warn "Token $APP_USER!$TOKEN_ID déjà présent — sa valeur ne peut pas être re-consultée."
-  warn "Rotation : pveum user token del $APP_USER $TOKEN_ID && pveum user token add $APP_USER $TOKEN_ID --privsep 0 -comment \"$COMMENT\""
+  if [[ -n "${PVE_TOKEN_VALUE:-}" ]]; then
+    TOKEN_VALUE="$PVE_TOKEN_VALUE"
+    ok "Valeur fournie via PVE_TOKEN_VALUE → validation + récap clusters.json ci-dessous"
+  else
+    warn "Pour re-valider sans rotation : relancer avec PVE_TOKEN_VALUE=<valeur> ./${0##*/}"
+    warn "Rotation : pveum user token del $APP_USER $TOKEN_ID && pveum user token add $APP_USER $TOKEN_ID --privsep 0 -comment \"$COMMENT\""
+  fi
 else
   if [[ $DRY_RUN -eq 1 ]]; then
-    run pveum user token add "$APP_USER" "$TOKEN_ID" --privsep 0 -comment "$COMMENT"
+    run pveum user token add "$APP_USER" "$TOKEN_ID" --privsep 0 -comment "$COMMENT" --output-format json
     TOKEN_VALUE="<valeur affichée à la création>"
   else
-    # la valeur est imprimée sur stdout, une seule fois
-    TOKEN_VALUE="$(pveum user token add "$APP_USER" "$TOKEN_ID" --privsep 0 -comment "$COMMENT")"
+    # Selon la version de PVE, la sortie texte est un tableau décoré → on force le JSON
+    # et on extrait la seule valeur du token (affichée une seule fois à la création).
+    TOKEN_JSON="$(pveum user token add "$APP_USER" "$TOKEN_ID" --privsep 0 -comment "$COMMENT" --output-format json)"
+    TOKEN_VALUE="$(sed -n 's/.*"value":"\([^"]*\)".*/\1/p' <<<"$TOKEN_JSON")"
+    [[ -n "$TOKEN_VALUE" ]] || die "impossible d'extraire la valeur du token depuis : $TOKEN_JSON"
     ok "Token $TOKEN_ID créé"
   fi
 fi
 
 # --- 4. Droits sur tout le datacenter ----------------------------------------
-run pveum acl modify / -user "$APP_USER" --roles "$ROLE"
-ok "Rôle $ROLE accordé à $APP_USER sur / (datacenter)"
+# acl modify --roles REMPLACE l'ACL du user sur le path → on passe les DEUX rôles
+# en une seule commande pour ne pas perdre l'un des deux.
+run pveum acl modify / -user "$APP_USER" --roles "$BASE_ROLE,$EXTRA_ROLE"
+ok "Rôles $BASE_ROLE + $EXTRA_ROLE accordés à $APP_USER sur / (datacenter)"
 
-# --- 5. Auto-test avec le nouveau token --------------------------------------
-if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" ]]; then
+# --- 5. Auto-test avec le token (validation réelle du bon fonctionnement) -----
+TEST_OK=0
+if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affichée à la création>" ]]; then
   echo
-  echo "→ Auto-test de l'API avec le nouveau token"
+  echo "→ Auto-test de l'API avec le token"
+  API="https://localhost:8006/api2/json"
   AUTH="PVEAPIToken: $APP_USER!$TOKEN_ID=$TOKEN_VALUE"
-  RESP="$(curl -sk -m 10 -H "$AUTH" https://localhost:8006/api2/json/cluster/resources || true)"
+  RESP="$(curl -sk -m 10 -H "$AUTH" "$API/cluster/resources" || true)"
   if [[ "$RESP" == *'"type"'* ]]; then
+    TEST_OK=1
     NODES="$(grep -o '"type":"node"' <<<"$RESP" | wc -l)"
-    VMS="$(grep -o '"type":"vm"' <<<"$RESP" | wc -l)"
-    ok "GET /cluster/resources → 200 ($NODES nœuds, $VMS VMs/CTs visibles) — DA.Read OK"
+    VMS="$(grep -o '"type":"qemu"' <<<"$RESP" | wc -l)"
+    CTS="$(grep -o '"type":"lxc"' <<<"$RESP" | wc -l)"
+    ok "GET /cluster/resources → 200 ($NODES nœuds, $VMS VMs QEMU, $CTS CTs LXC visibles) — lecture OK"
+
     FIRST_NODE="$(grep -o '"node":"[^"]*"' <<<"$RESP" | head -1 | cut -d'"' -f4)"
     if [[ -n "$FIRST_NODE" ]]; then
-      CODE2="$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -H "$AUTH" "https://localhost:8006/api2/json/nodes/$FIRST_NODE/status")"
+      CODE2="$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -H "$AUTH" "$API/nodes/$FIRST_NODE/status")"
       if [[ "$CODE2" == "200" ]]; then
         ok "GET /nodes/$FIRST_NODE/status → 200 — Sys.Audit OK"
       else
         warn "GET /nodes/$FIRST_NODE/status → HTTP $CODE2 (Sys.Audit insuffisant ?)"
       fi
     fi
+
+    # Validation du rôle complémentaire : VM.GuestAgent.Audit sur une VM QEMU qui tourne.
+    QEMU_LINE="$(grep -o '{"[^{}]*"type":"qemu"[^{}]*}' <<<"$RESP" | grep '"status":"running"' | head -1)"
+    QNODE="$(grep -o '"node":"[^"]*"' <<<"$QEMU_LINE" | head -1 | cut -d'"' -f4)"
+    QVMID="$(grep -o '"vmid":[0-9]*' <<<"$QEMU_LINE" | head -1 | cut -d: -f2)"
+    if [[ -n "$QNODE" && -n "$QVMID" ]]; then
+      CODE3="$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -H "$AUTH" "$API/nodes/$QNODE/qemu/$QVMID/agent/get-fsinfo")"
+      case "$CODE3" in
+        200) ok "GET …/qemu/$QVMID/agent/get-fsinfo → 200 — VM.GuestAgent.Audit OK (occupation disque QEMU)";;
+        500|595|596) ok "…/qemu/$QVMID/agent/get-fsinfo → HTTP $CODE3 — droit OK (agent invité absent/muet sur cette VM)";;
+        403) warn "…/qemu/$QVMID/agent/get-fsinfo → 403 — VM.GuestAgent.Audit MANQUANT (rôle $EXTRA_ROLE non appliqué ?)";;
+        *)   warn "…/qemu/$QVMID/agent/get-fsinfo → HTTP $CODE3";;
+      esac
+    else
+      echo "  (aucune VM QEMU en cours d'exécution → test VM.GuestAgent.Audit ignoré)"
+    fi
   else
-    warn "Auto-test en échec : $RESP"
+    warn "Auto-test en échec : ${RESP:-<réponse vide>}"
     warn "Vérifier les droits : pveum acl list / -user $APP_USER"
   fi
 fi
 
-# --- 5b. clusters.json (--write-clusters) ------------------------------------
+# --- 6. Récapitulatif (bloc clusters.json prêt à coller) ---------------------
+# id / name / url de l'endpoint — auto-détectés, surchargeables par env.
+if [[ -n "${PVE_URL:-}" ]]; then
+  ENDPOINT_URL="$PVE_URL"
+else
+  HOST_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.*src \([0-9.]*\).*/\1/p' | head -1)"
+  [[ -n "$HOST_IP" ]] || HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  [[ -n "$HOST_IP" ]] || HOST_IP="CHANGE_ME"
+  ENDPOINT_URL="https://$HOST_IP:8006"
+fi
+# id = nom du cluster Proxmox (type:"cluster" dans /cluster/status) → sinon nom court
+# de l'hôte (nœud standalone) → sinon "proxmox". Normalisé pour la regex de clusters.json.
+if [[ -n "${PVE_ENDPOINT_ID:-}" ]]; then
+  ENDPOINT_ID="$PVE_ENDPOINT_ID"
+else
+  CL_OBJ="$(pvesh get /cluster/status --output-format json 2>/dev/null | grep -o '{[^{}]*"type":"cluster"[^{}]*}' | head -1 || true)"
+  ENDPOINT_ID="$(grep -o '"name":"[^"]*"' <<<"$CL_OBJ" | head -1 | cut -d'"' -f4 || true)"
+  [[ -n "$ENDPOINT_ID" ]] || ENDPOINT_ID="$(hostname -s 2>/dev/null || true)"
+  ENDPOINT_ID="$(tr -c 'a-zA-Z0-9_-' '-' <<<"$ENDPOINT_ID" | sed 's/^[^a-zA-Z0-9]*//; s/-*$//')"
+  [[ -n "$ENDPOINT_ID" ]] || ENDPOINT_ID="proxmox"
+fi
+ENDPOINT_NAME="${PVE_ENDPOINT_NAME:-Datacenter ($ENDPOINT_ID)}"
+# default : placeholder → force le choix du cluster de prod en multi-endpoints.
+DEFAULT_ID="CHOISIR_CLUSTER_PROD"
+
+# Valeur du token : connue (création ou PVE_TOKEN_VALUE) sinon placeholder à compléter.
+if [[ -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affichée à la création>" ]]; then
+  DISPLAY_VALUE="$TOKEN_VALUE"; VALUE_KNOWN=1
+else
+  DISPLAY_VALUE="COLLER_ICI_LA_VALEUR_DU_TOKEN"; VALUE_KNOWN=0
+fi
+
+echo
+echo "────────────────────────────────────────────────────────────────"
+if [[ $DRY_RUN -eq 1 ]]; then
+  echo "dry-run : le bloc clusters.json s'affichera ici (valeur du token à la création)."
+else
+  if [[ $VALUE_KNOWN -eq 1 && "$TEST_OK" -eq 1 ]]; then
+    echo "✓ Token validé. Endpoint à coller dans clusters.json (serveur de l'app) :"
+  elif [[ $VALUE_KNOWN -eq 1 ]]; then
+    echo "Endpoint à coller dans clusters.json (serveur de l'app) — token non validé :"
+  else
+    echo "Endpoint à coller dans clusters.json (serveur de l'app) :"
+    echo "  ⚠ Token déjà présent : sa valeur n'est pas re-consultable. Remplace"
+    echo "    \"$DISPLAY_VALUE\" par la vraie valeur (visible à la création / après rotation,"
+    echo "    ou relance avec PVE_TOKEN_VALUE=<valeur> pour l'injecter et la valider ici)."
+  fi
+  echo
+  cat <<JSON
+    {
+      "id": "$ENDPOINT_ID",
+      "name": "$ENDPOINT_NAME",
+      "url": "$ENDPOINT_URL",
+      "user": "$APP_USER",
+      "tokenId": "$TOKEN_ID",
+      "tokenValue": "$DISPLAY_VALUE"
+    }
+JSON
+  echo
+  echo "Fichier mono-endpoint complet (si clusters.json n'existe pas encore) :"
+  echo
+  cat <<JSON
+{
+  "default": "$DEFAULT_ID",
+  "endpoints": [
+    {
+      "id": "$ENDPOINT_ID",
+      "name": "$ENDPOINT_NAME",
+      "url": "$ENDPOINT_URL",
+      "user": "$APP_USER",
+      "tokenId": "$TOKEN_ID",
+      "tokenValue": "$DISPLAY_VALUE"
+    }
+  ]
+}
+JSON
+  echo
+  echo "Puis : chmod 600 clusters.json && ./server.sh restart"
+fi
+echo "────────────────────────────────────────────────────────────────"
+
+# --- 6b. clusters.json (--write-clusters) ------------------------------------
+# Écriture directe du fichier (upsert par id d'endpoint, chmod 600) — en plus du
+# bloc prêt à coller affiché ci-dessus. Jamais de placeholder écrit : si la valeur
+# du token est inconnue (token existant sans PVE_TOKEN_VALUE), le fichier est laissé
+# tel quel.
 if [[ -n "$WRITE_CLUSTERS" ]]; then
   if [[ $DRY_RUN -eq 1 ]]; then
-    echo "  \$ (python3) upsert endpoint '$CLUSTER_ID' → $WRITE_CLUSTERS"
-  elif [[ -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affichée à la création>" ]]; then
-    python3 - "$WRITE_CLUSTERS" "$CLUSTER_ID" "$CLUSTER_NAME" "$CLUSTER_URL" "$APP_USER" "$TOKEN_ID" "$TOKEN_VALUE" <<'PYEOF'
+    echo "  \$ (python3) upsert endpoint '$ENDPOINT_ID' → $WRITE_CLUSTERS"
+  elif [[ $VALUE_KNOWN -eq 1 ]]; then
+    python3 - "$WRITE_CLUSTERS" "$ENDPOINT_ID" "$ENDPOINT_NAME" "$ENDPOINT_URL" "$APP_USER" "$TOKEN_ID" "$TOKEN_VALUE" <<'PYEOF'
 import json, os, sys
 path, cid, cname, curl, user, tid, tval = sys.argv[1:8]
 data = {"default": cid, "endpoints": []}
@@ -172,29 +289,6 @@ os.chmod(path, 0o600)
 print(f"clusters.json : endpoint '{cid}' {action} → {path} (chmod 600)")
 PYEOF
   else
-    warn "Token non créé (déjà présent) → valeur inconnue, $WRITE_CLUSTERS non modifié."
+    warn "Valeur du token inconnue → $WRITE_CLUSTERS non modifié (relancer avec PVE_TOKEN_VALUE=<valeur>)."
   fi
 fi
-
-# --- 6. Récapitulatif ---------------------------------------------------------
-echo
-echo "────────────────────────────────────────────────────────────────"
-if [[ "$TOKEN_VALUE" != "<valeur affichée à la création>" && -n "$TOKEN_VALUE" ]]; then
-  if [[ -n "$WRITE_CLUSTERS" ]]; then
-    echo "clusters.json mis à jour (endpoint '$CLUSTER_ID') → redémarrer l'application."
-  else
-    echo "À reporter dans clusters.json (serveur de l'application) :"
-    echo
-    echo "    \"user\"       : \"$APP_USER\""
-    echo "    \"tokenId\"    : \"$TOKEN_ID\""
-    echo "    \"tokenValue\" : \"$TOKEN_VALUE\""
-    echo
-    echo "Puis : chmod 600 clusters.json && ./server.sh restart"
-    echo "(ou relancer avec --write-clusters clusters.json pour l'automatiser)"
-  fi
-elif [[ $DRY_RUN -eq 1 ]]; then
-  echo "dry-run : la valeur du token sera affichée ici, une seule fois, à la création."
-else
-  echo "Token non créé (déjà présent) — voir les avertissements ci-dessus."
-fi
-echo "────────────────────────────────────────────────────────────────"
