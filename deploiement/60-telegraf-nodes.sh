@@ -34,9 +34,9 @@
 #   INFLUX_BUCKET          base cible (défaut : raw)
 #   INFLUX_ORG             organisation (défaut : influxdb)
 #   PING_TARGET            IP/hostname pour la sonde de latence (défaut : hôte InfluxDB)
-#   TELEGRAF_DEB           chemin d'un .deb telegraf local (repli : à côté du script ou
-#                          dans packages/ à côté du script — le kit embarque
-#                          deploiement/packages/). Trouvé → dpkg -i, PAS de dépôt
+#   TELEGRAF_DEB           chemin d'un .deb telegraf local (repli : répertoire courant,
+#                          à côté du script, ou dans packages/ à côté du script — le kit
+#                          embarque deploiement/packages/). Trouvé → dpkg -i, PAS de dépôt
 #                          InfluxData (nœud sans internet / internet lent).
 #
 # Idempotent : relançable. Un telegraf.conf existant est sauvegardé en .bak.<ts> avant
@@ -64,13 +64,14 @@ die()  { echo "✗ $*" >&2; exit 1; }
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
 
-# .deb telegraf local (kit autonome) : via TELEGRAF_DEB, à côté du script, ou dans
-# packages/ à côté du script. Trouvé → dpkg -i, PAS de dépôt InfluxData (nœud sans
-# internet / internet lent — pas de téléchargement GPG ni de .deb depuis le repo).
+# .deb telegraf local (kit autonome) : via TELEGRAF_DEB, dans le répertoire
+# courant, à côté du script, ou dans packages/ à côté du script. Trouvé → dpkg -i,
+# PAS de dépôt InfluxData (nœud sans internet / internet lent — pas de
+# téléchargement GPG ni de .deb depuis le repo).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LOCAL_DEB="${TELEGRAF_DEB:-}"
 if [[ -z "$LOCAL_DEB" ]]; then
-  for c in "$SCRIPT_DIR"/telegraf_*.deb "$SCRIPT_DIR"/packages/telegraf_*.deb; do
+  for c in "$PWD"/telegraf_*.deb "$SCRIPT_DIR"/telegraf_*.deb "$SCRIPT_DIR"/packages/telegraf_*.deb; do
     [[ -f "$c" ]] && { LOCAL_DEB="$c"; break; }
   done
 fi

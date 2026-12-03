@@ -401,10 +401,11 @@ export TELEGRAF_INFLUX_TOKEN="<token admin InfluxDB>"   # = INFLUX_TOKEN du .env
 bash 60-telegraf-nodes.sh            # ou --dry-run pour l'aperçu (rien n'est exécuté)
 ```
 
-Le kit **embarque le .deb telegraf** (`deploiement/packages/telegraf_*.deb`) : copiez-le à
-côté du script sur le nœud (ou pointez `TELEGRAF_DEB=/chemin/telegraf.deb`) → le script fait
-`dpkg -i` **sans dépôt InfluxData ni internet** (nœuds prod sans accès / accès lent). Le dépôt
-InfluxData n'est utilisé qu'en repli (pas de .deb local).
+Le kit **embarque le .deb telegraf** (`deploiement/packages/telegraf_*.deb`) : placez-le dans
+le répertoire courant, à côté du script, ou dans `packages/` (ou pointez
+`TELEGRAF_DEB=/chemin/telegraf.deb`) → le script fait `dpkg -i` **sans dépôt InfluxData ni
+internet** (nœuds prod sans accès / accès lent). Le dépôt InfluxData n'est utilisé qu'en repli
+(pas de .deb local).
 
 Le script est **idempotent et relançable** (redéploiement) : le `telegraf.conf` existant est
 sauvegardé (`.bak.<ts>`), les scripts exec sont écrasés, Telegraf est (re)démarré. Si Telegraf
@@ -423,7 +424,7 @@ pour découvrir l'échec à la fin).
 | `INFLUX_ORG` | non | `influxdb` | organisation (plugin `influxdb_v2`) |
 | `PING_TARGET` | non | = host:port de `INFLUX_URL` | cible du ping (plugin actuellement désactivé — pas de `CAP_NET_RAW`) |
 | `NODE_TAG` | non | `hostname` | tag `node` écrit dans InfluxDB — **doit correspondre au nom du nœud dans PVE** (sinon les données ne sont pas consommées par l'app) |
-| `TELEGRAF_DEB` | non | .deb à côté du script ou dans `packages/` | chemin d'un .deb telegraf local → `dpkg -i` sans dépôt InfluxData (le kit embarque `deploiement/packages/`) |
+| `TELEGRAF_DEB` | non | .deb dans le répertoire courant, à côté du script, ou dans `packages/` | chemin d'un .deb telegraf local → `dpkg -i` sans dépôt InfluxData (le kit embarque `deploiement/packages/`) |
 
 > La clé GPG InfluxData (empreinte `24C9…F927`) est la clé de signature **officielle du
 > fournisseur** — identique dans tous les environnements, et plus téléchargée au redéploiement.

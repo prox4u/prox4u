@@ -403,10 +403,11 @@ export TELEGRAF_INFLUX_TOKEN="<InfluxDB admin token>"   # = INFLUX_TOKEN from th
 bash 60-telegraf-nodes.sh            # or --dry-run to preview (nothing is executed)
 ```
 
-The kit **ships the telegraf .deb** (`deploiement/packages/telegraf_*.deb`): copy it next to
-the script on the node (or point `TELEGRAF_DEB=/path/to/telegraf.deb`) → the script runs
-`dpkg -i` **without the InfluxData repo and without internet** (prod nodes with no/slow
-access). The InfluxData repo is only used as a fallback (no local .deb).
+The kit **ships the telegraf .deb** (`deploiement/packages/telegraf_*.deb`): place it in the
+current directory, next to the script, or in `packages/` (or point
+`TELEGRAF_DEB=/path/to/telegraf.deb`) → the script runs `dpkg -i` **without the InfluxData
+repo and without internet** (prod nodes with no/slow access). The InfluxData repo is only used
+as a fallback (no local .deb).
 
 The script is **idempotent and re-runnable** (redeployment): the existing `telegraf.conf` is
 backed up (`.bak.<ts>`), the exec scripts are overwritten, Telegraf is (re)started. If Telegraf
@@ -425,7 +426,7 @@ discover the failure at the end).
 | `INFLUX_ORG` | no | `influxdb` | organization (`influxdb_v2` plugin) |
 | `PING_TARGET` | no | = host:port of `INFLUX_URL` | ping target (plugin currently disabled — no `CAP_NET_RAW`) |
 | `NODE_TAG` | no | `hostname` | `node` tag written to InfluxDB — **must match the node name in PVE** (otherwise the app does not consume the data) |
-| `TELEGRAF_DEB` | no | .deb next to the script or in `packages/` | path to a local telegraf .deb → `dpkg -i` without the InfluxData repo (the kit ships `deploiement/packages/`) |
+| `TELEGRAF_DEB` | no | .deb in the current directory, next to the script, or in `packages/` | path to a local telegraf .deb → `dpkg -i` without the InfluxData repo (the kit ships `deploiement/packages/`) |
 
 > The InfluxData GPG key (fingerprint `24C9…F927`) is the vendor's **official signing key** —
 > identical in every environment, and no longer downloaded on redeployment.
