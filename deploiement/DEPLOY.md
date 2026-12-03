@@ -231,7 +231,33 @@ cp clusters.example.json clusters.json    # remplir un bloc par cluster (§2)
 chmod 600 clusters.json
 ```
 
-- **`sites.json`** (déjà dans le paquet, modèle `sites.example.json`) : mapping nœuds → bâtiments, **requis pour le PRA** (bascule N-1 + PRA global cross-endpoints). Chaque site (bâtiment) se rattache à un endpoint via le champ `endpoint`.
+- **`clusters.json` → `topology` (recommandé)** : topologie physique par endpoint — la liste des nœuds du cluster + `site` / `batiment` / `salle` de chacun. Les **sites PRA en sont dérivés** (groupement par site + bâtiment). `10-proxmox-token.sh` auto-détecte les nœuds (API PVE `/cluster/nodes`) et questionne la localisation (raccourci « même endroit pour tous », ou env `PVE_SITE` / `PVE_BATIMENT` / `PVE_SALLE` en non interactif) — le bloc `clusters.json` qu'il émet inclut déjà `topology`.
+
+  | Champ | Type | Rôle |
+  |---|---|---|
+  | `topology.nodes[].name` | string | Nom du nœud PVE (hostname, tel que dans Proxmox). |
+  | `topology.nodes[].site` | string | Site (lieu physique). |
+  | `topology.nodes[].batiment` | string | Bâtiment — **unité PRA** (incendie, coupure électrique). |
+  | `topology.nodes[].salle` | string | Salle (informationnel — non utilisée par le PRA). |
+
+  **Exemple** (`clusters.example.json`) :
+  ```json
+  "topology": {
+    "nodes": [
+      { "name": "pve-node1", "site": "Site principal", "batiment": "A", "salle": "S10" },
+      { "name": "pve-node2", "site": "Site principal", "batiment": "A", "salle": "S10" },
+      { "name": "pve-node3", "site": "Site principal", "batiment": "B", "salle": "S20" }
+    ]
+  }
+  ```
+
+  **Règles** :
+  - Le **PRA ne se calcule que si les nœuds sont répartis sur ≥ 2 bâtiments** (tous les nœuds dans le même bâtiment → `na` — « même endroit → pas de PRA »).
+  - Les salles d'un même bâtiment partagent le risque (incendie, coupure) : le groupement PRA se fait au niveau **bâtiment**, pas salle.
+  - Le **PRA global** (cross-endpoints) réutilise la même dérivation : si un bâtiment tombe, les autres bâtiments de **tous** les endpoints peuvent absorber (prérequis : stockage identique d'un site à l'autre — le disque est exclu du calcul).
+  - Après modification de `clusters.json` → **restart** de l'application.
+
+- **`sites.json`** (repli legacy, modèle `sites.example.json`) : mapping nœuds → bâtiments, utilisé **uniquement pour les endpoints sans `topology` dans `clusters.json`** (rétro-compat). Chaque site (bâtiment) se rattache à un endpoint via le champ `endpoint`.
 
   | Champ | Type | Rôle |
   |---|---|---|
@@ -254,7 +280,6 @@ chmod 600 clusters.json
   **Règles** :
   - **Mapper tous les nœuds** vers un bâtiment : un nœud non mappé apparaît dans l'encart « nœuds non mappés » de l'UI et n'est **pas couvert par le PRA**.
   - Le **PRA ne se calcule que si les nœuds sont répartis sur ≥ 2 sites** (cluster mono-nœud, ou tous les nœuds sur le même site → `na`).
-  - Le **PRA global** (cross-endpoints) réutilise ce même mapping : si un bâtiment tombe, les autres bâtiments de **tous** les endpoints peuvent absorber (prérequis : stockage identique d'un site à l'autre — le disque est exclu du calcul).
   - Après modification de `sites.json` → **restart** de l'application.
 
 - **`overcommit.json`** (déjà dans le paquet) : seuils de surallocation + code couleur d'usage ; défauts sains fournis, ajustable à chaud (hot-reload, pas de restart).
@@ -346,7 +371,7 @@ systemctl --user status prox4u
 |---|---|
 | **Mise à jour** | **Voie git** : `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Voie tarball** : `./deploiement/20-package-release.sh` (dev) → `scp deploiement/releases/prox4u-*.tar.gz cible:/tmp/` → `sudo tar -xzf /tmp/prox4u-*.tar.gz -C /opt/prox4u` → `pnpm install --prod` → `sudo chown -R proxmox:proxmox /opt/prox4u` → `sudo systemctl restart prox4u` |
 | **Rotation d'un token PVE** | sur le PVE : `pveum user token del prox4u@pve prox4u && pveum user token add prox4u@pve prox4u --privsep 0` (compte historique : `manager@pve manager`) → mettre à jour `clusters.json` (ou relancer le script avec `PVE_TOKEN_VALUE=<valeur>`) → `sudo systemctl restart prox4u` |
-| **Supprimer un endpoint** | retirer le bloc de `clusters.json` (+ son site dans `sites.json`) → restart |
+| **Supprimer un endpoint** | retirer le bloc de `clusters.json` (auth + `topology`) (+ son site dans `sites.json` si repli legacy) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |
 | **Sauvegarde** | tout l'état est dans `data/` (InfluxDB, état du consolidateur, **archive CSV `data/influx-archive/`**, certificats TLS, token admin) — copier `data/` + `.env` + `clusters.json` + `sites.json` |
 

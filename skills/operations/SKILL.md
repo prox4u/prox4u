@@ -34,7 +34,8 @@ Ordre (voie git, principale) : tokens PVE (`10`, avec `--write-clusters` si souh
 
 > **Piège gitignore (GitHub #23, corrigé 2026-12)** : la règle `data/` (sans slash initial) matchait **tout** dossier `data` à tout niveau → `packages/web/src/core/data/` (3 fichiers source, 88 importeurs) était ignoré et jamais commité → build web en échec sur un clone vierge. Corrigé en `/data/` (ancré racine). Garde-fou : aucun fichier sous `packages/*/src/` ne doit être ignoré (vérifié par `scripts/verify-fresh-clone.sh`).
 
-- **`sites.json`** (mapping nœuds → bâtiments, requis PRA) : template `sites.example.json` (JSON strict, multi-endpoints/multi-bâtiments) + guide de remplissage champ par champ dans `deploiement/DEPLOY.md` §6. Mapper **tous** les nœuds (sinon « nœuds non mappés » hors PRA) ; PRA seulement si nœuds répartis sur ≥ 2 sites.
+- **Topologie physique (PRA)** — **recommandé** : `clusters.json` → `topology.nodes[] { name, site, batiment, salle }` par endpoint (GitHub #31). Les **sites PRA en sont dérivés** par `sitesFromTopology` (shared, groupement site+bâtiment ; id slug stable). `10-proxmox-token.sh` l'émet automatiquement : nœuds auto-détectés (API PVE `/cluster/nodes`) + localisation questionnée (raccourci « même endroit pour tous », env `PVE_SITE`/`PVE_BATIMENT`/`PVE_SALLE` non interactif). PRA seulement si nœuds répartis sur ≥ 2 bâtiments (même bâtiment → `na`).
+- **`sites.json`** (repli **legacy**, template `sites.example.json`) : mapping nœuds → bâtiments, utilisé **uniquement pour les endpoints sans `topology` dans `clusters.json`** (rétro-compat). Guide de remplissage champ par champ dans `deploiement/DEPLOY.md` §6. Mapper **tous** les nœuds (sinon « nœuds non mappés » hors PRA) ; PRA seulement si nœuds répartis sur ≥ 2 sites.
 
 ## 3. Pointage InfluxDB externe (décision actée)
 - `.env` : `INFLUX_URL=https://<influx-prod>:8181`, `INFLUX_TOKEN=<token>`, `INFLUX_CA_CERT=<cert CA>` (auto-signé → chemin du CA).
@@ -88,7 +89,7 @@ Pour les environnements **sans sudo** : unit user `deploiement/prox4u.user.servi
 |---|---|
 | **Mise à jour** | **Voie git** : `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Voie tarball** : `20-package-release.sh` (dev) → scp tarball → `tar -xzf … -C /opt/prox4u` → `pnpm install --prod` → chown `proxmox:proxmox` → `systemctl restart prox4u` |
 | **Rotation token PVE** | sur le PVE : `pveum user token del prox4u@pve prox4u && pveum user token add prox4u@pve prox4u --privsep 0` (compte historique : `manager@pve manager`) → mettre à jour `clusters.json` (ou relancer le script avec `PVE_TOKEN_VALUE=<valeur>`) → restart |
-| **Supprimer un endpoint** | retirer le bloc de `clusters.json` (+ son site dans `sites.json`) → restart |
+| **Supprimer un endpoint** | retirer le bloc de `clusters.json` (auth + `topology`) (+ son site dans `sites.json` si repli legacy) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |
 | **Sauvegarde** | `data/` + `.env` + `clusters.json` + `sites.json` (tout l'état y est) |
 

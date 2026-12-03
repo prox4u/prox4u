@@ -7,6 +7,7 @@ import {
   DEFAULT_HEALTH_CONFIG,
   DEFAULT_OVERCOMMIT_CONFIG,
   type AuditConfig,
+  type EndpointTopology,
   type HealthConfig,
   type OvercommitConfig,
 } from '@prox4u/shared';
@@ -129,6 +130,12 @@ export interface EndpointConfig {
   url: string;
   /** header complet : user@realm!tokenid=value */
   tokenHeader: string;
+  /**
+   * Topologie physique (clusters.json → `topology.nodes[] { name, site, batiment, salle }`).
+   * Présente → les sites PRA en sont dérivés (groupement site+bâtiment, cf.
+   * `sitesFromTopology`) ; absente → repli sur `sites.json` (rétro-compat).
+   */
+  topology?: EndpointTopology;
 }
 
 export interface AppConfig {
@@ -187,6 +194,16 @@ function resolvePath(p: string): string {
   return path.isAbsolute(p) ? p : path.resolve(here, '../../../..', p);
 }
 
+/** Topologie physique d'un endpoint : localisation des nœuds (site/bâtiment/salle). */
+const topologyNodeSchema = z.object({
+  name: z.string().min(1),
+  site: z.string(),
+  batiment: z.string(),
+  salle: z.string(),
+});
+
+const topologySchema = z.object({ nodes: z.array(topologyNodeSchema).min(1) });
+
 const endpointSchema = z.object({
   id: z.string().min(1).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
   name: z.string().min(1),
@@ -194,9 +211,11 @@ const endpointSchema = z.object({
   user: z.string().min(1),
   tokenId: z.string().min(1),
   tokenValue: z.string().min(1),
+  /** topologie physique optionnelle (PRA dérivée — cf. `sitesFromTopology`) */
+  topology: topologySchema.optional(),
 });
 
-const clustersSchema = z.object({
+export const clustersSchema = z.object({
   default: z.string().optional(),
   endpoints: z.array(endpointSchema).min(1),
 });
@@ -221,6 +240,7 @@ function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointCon
       name: e.name,
       url: e.url.replace(/\/$/, ''),
       tokenHeader: `${e.user}!${e.tokenId}=${e.tokenValue}`,
+      topology: e.topology,
     }));
     const ids = new Set(endpoints.map((e) => e.id));
     if (ids.size !== endpoints.length) throw new Error('clusters.json : identifiants d’endpoints en double');

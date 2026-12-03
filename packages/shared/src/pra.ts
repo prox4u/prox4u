@@ -1,4 +1,5 @@
 import {
+  EndpointTopology,
   PveNodeStatus,
   PveVmResource,
   PraAffectedVm,
@@ -139,6 +140,46 @@ export function computePra(
   }
 
   return { sites: siteResult, globalSeverity, affectedVms, unmappedNodes };
+}
+
+/**
+ * Dérive les sites PRA de la topologie physique d'un endpoint
+ * (`clusters.json` → `topology`) : les nœuds sont groupés par **(site, bâtiment)** —
+ * le bâtiment est l'unité réaliste d'un incident (incendie, coupure électrique) ;
+ * les salles d'un même bâtiment partagent le risque, elles ne servent qu'à
+ * l'affichage / la précision.
+ *
+ * Tous les nœuds dans le même bâtiment → un seul site → `computePra` renvoie
+ * `na` (« même endroit → pas de PRA »).
+ */
+export function sitesFromTopology(topology: EndpointTopology): Site[] {
+  const groups = new Map<string, { site: string; batiment: string; nodes: string[] }>();
+  for (const n of topology.nodes) {
+    const key = `${n.site}::${n.batiment}`;
+    const g = groups.get(key);
+    if (g) g.nodes.push(n.name);
+    else groups.set(key, { site: n.site, batiment: n.batiment, nodes: [n.name] });
+  }
+  const used = new Set<string>();
+  return [...groups.values()].map((g, i) => {
+    const base = slugify(`${g.site}-${g.batiment}`) || `site-${i + 1}`;
+    let id = base;
+    let n = 1;
+    while (used.has(id)) id = `${base}-${n++}`;
+    used.add(id);
+    const name = [g.site, g.batiment].filter(Boolean).join(' — ') || `Site ${i + 1}`;
+    return { id, name, nodes: g.nodes };
+  });
+}
+
+/** Slug stable (minuscules, sans accents, `[a-z0-9-]`) — id de site PRA. */
+function slugify(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
 }
 
 /** Cœurs alloués d'une VM (joint par le server depuis la config, absent de /cluster/resources). */

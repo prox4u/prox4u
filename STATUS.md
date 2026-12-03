@@ -3216,6 +3216,68 @@ Pas besoin de redéployer Telegraf (il tourne et écrit déjà les données SMAR
 
 ---
 
+## ✅ Fait — InfluxDB prod : lectures robustes au schéma Telegraf « résumé » (GitHub #29 + #30, livrées 2026-12-03)
+
+### Contexte
+Le logging du flush (#27) a mis en évidence un second écart prod : les lectures SMART
+échouaient (`query_sql raw → HTTP 500: No field named reallocated_sectors_count`) — la table
+`smart_device` prod est écrite par Telegraf en « résumé de santé » (capacity, device, enabled,
+exit_status, health_ok, host, model, node, node_source, power, serial_no, temp_c), sans les
+attributs détaillés attendus par l'app.
+
+### Fix
+- **#29** : helper try full → retry base sur « No field named » appliqué aux requêtes SMART
+  (audit `disks.disk_errors` + page capteurs). `healthOk === false` suffit pour le CRIT → pas
+  de redéploiement Telegraf.
+- **#30** : même pattern sur la table `sensors` (prod : pas de `fan_input`/`in_input` — le
+  matériel n'a que coretemp + pch_lewisburg + power_meter). Helper renommé
+  `querySchemaTolerant` (généralisé), appliqué à la requête sensors.
+- **Audit schéma complet prod** : seules `smart_device` + `sensors` étaient décalées ;
+  cpu/disk/diskio/mem/net/zfs/systemd_units OK (le consolidateur gère déjà « No field named »
+  silencieusement).
+
+### Validation prod
+Déployé (`c22d102`) : lectures SMART + capteurs OK (températures visibles en UI), plus de
+warnings `No field named` dans le journal.
+
+---
+
+## ✅ Fait — Topologie physique dans clusters.json (nœuds + site/bâtiment/salle) + PRA dérivée (GitHub #31, livré 2026-12-03)
+
+### Demande
+`10-proxmox-token.sh` devait émettre le format `clusters.json` complet : liste des nœuds du
+cluster + variables `site` / `batiment` / `salle` par nœud. **PRA analysée si les
+sites/bâtiments diffèrent ; même endroit → pas de PRA.**
+
+### Implémentation
+- **shared** : types `TopologyNode { name, site, batiment, salle }` + `EndpointTopology` ;
+  `sitesFromTopology(topology)` (pra.ts) — dérive les `Site[]` PRA par groupement
+  **(site, batiment)** : le bâtiment est l'unité réaliste d'incident (incendie, coupure) ;
+  les salles partagent le risque (informationnel). Id slug stable (collision → suffixe).
+  Tous les nœuds dans le même bâtiment → 1 site → `computePra` renvoie `na`.
+- **server** : `clusters.json` → `topology` optionnel par endpoint (zod, fail-fast) ;
+  `buildEndpoints` dérive les sites PRA de la topology (privilégiée), **repli `sites.json`
+  (legacy)** si absente ; warning si ni l'un ni l'autre.
+- **`10-proxmox-token.sh`** : nœuds auto-détectés (API PVE `/cluster/nodes`) + saisie
+  localisation (raccourci « même endroit pour tous », valeur précédente par défaut par nœud,
+  env `PVE_SITE`/`PVE_BATIMENT`/`PVE_SALLE` non interactif) ; bloc `clusters.json` émis avec
+  `topology` (génération python3) ; `--write-clusters` upserte la topology (inconnue →
+  existante conservée). Fix robustesse : `grep | wc -l || true` (cluster sans LXC/QEMU →
+  pipefail ne fait plus échouer le script).
+- **Docs** : `clusters.example.json` (exemple topology), DEPLOY.md/en §6 (topology recommandée
+  + sites.json repli legacy), README FR/EN, skills operations + shared.
+
+### Vérifications
+- Tests : shared 506 (pra.test.ts +7 : groupement, collision slug, bâtiment vide, intégration
+  computePra) + server 533 (config.test.ts +5 : parsing topology) ; typecheck : 0 erreur
+  nouvelle (11 préexistantes dans des test files, non bloquantes pour le build tsup).
+- Script testé avec pveum/curl simulés : mode env, interactif même-endroit, interactif par
+  nœud (héritage valeur précédente), dry-run, upsert (topology conservée/remplacée), JSON
+  généré validé par le schéma zod + dérivation PRA vérifiée (même bâtiment → 1 site → na).
+- Fix drive-by : `f2` non lue dans audit.test.ts (typecheck shared).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
@@ -3224,7 +3286,7 @@ Les sections « ✅ Fait » ci-dessus conservent l'historique des livraisons ; l
 de référence (ProxMenux, Telegraf) est dans les skills (`monitoring-proxmenux`, `audit`,
 `node-sensors`, `centreon-nsca`).
 
-> **Tracker GitHub** (repo public `prox4u/prox4u`, créé 2026-11-19) : les tâches ci-dessous sont tracées en issues — **#1 Alarmes & Centreon (validation) (clôturée 2026-11-27 — E2E central réel : passe UI Playwright 13/13 + check sécurité, sans CLAPI)** · **#2 Gestion des utilisateurs (clôturée 2026-11-20 — validation + journal d'audit + import/export)** · #3 P1 quorum (clôturée) · **#4 P0 règles d'alarme capteurs (clôturée 2026-11-27 — SMART / température / systemd / ZFS, seuil effectif perso ≤ firmware)** · **#5 P2 moteur d'alarmes v2 (clôturée 2026-11-27 — hystérésis / suppression / ack)** · #6 P3 audit best-practices (Phase 1 livrée) · **#7 P5 certificats + NTP (clôturée 2026-11-28 — 2 checks d'audit P5 : `certificate_expiry` (sonde TLS du certificat présenté, expiré/<7 j → crit, <30 j → warn) + `time_synchronisation` (drift horloge via header Date des réponses API, +500 ms correction, ≥5 s → crit, ≥1 s → warn) ; sondes dégradées (échec → silencieux), seuils `audit.json` hot-reload, 19 checks au total, tests 492 shared + 515 server + E2E drift réel ≈2,5 s)** · #8 Phase 1B (Ceph + PBS + événements) · #9 Phase 3 (opérations VM) · #10 décisions utilisateur · **#11 PRA multi-sites (clôturée 2026-11-22 — code livré + `sites.json` documentée via `sites.example.json` + guide `DEPLOY.md` §6)** · **#14 InfluxDB Enterprise (stratégique)** · **#15 InfluxDB export Parquet (clôturée 2026-11-27)** · **#16 InfluxDB affichage Version + Rétention (clôturée 2026-11-27)** · **#17 InfluxDB vérifs/tests restants (clôturée 2026-11-27 — P2 vue 1 an validé partiellement + influxAlerts)** · **#18 InfluxDB sharding multi-endpoints (stratégique) (clôturée 2026-11-28 — Phase 0 « dormant » livrée : code complet (routeur + écritures routées + lectures fan-out + consolidator/archiver per-client + santé `/influxdb` + `?shard=` + admin UI/API), zéro changement sans shard configuré, tests 506 + E2E ; décision : Enterprise d'abord (#14) — code dormant reste disponible, réactivation = Phase 1 seule (instances par endpoint + reconfig Telegraf par nœud + migration historique))** · **#19 InfluxDB P3 calculateur de dimensionnement (clôturée 2026-11-27)** · **#20 centreon-nsca suppression service Centreon à la suppression d'une règle (clôturée 2026-11-28 — cohérence Prox4u↔Centreon : service supprimé AVANT la règle, état « suppression en attente » + réessai auto, filtre `filter[name]`, E2E 3 cas + UI 5/5)** · **#21 centreon-nsca gestion des orphelins d'hôtes Centreon (clôturée 2026-11-28 — `managedHosts` + 3 garde-fous + suppression hôte orpheline + balayage périodique `orphanSweepMinutes`, E2E 25/25 + UI 6/6)** · **#23 déploiement git-only (clôturée 2026-12-03 — 3 fichiers source ignorés par `.gitignore` `data/` (→ `/data/`) + kit autonome : `25-build.sh`, `up.sh` en dist, units templatés, `--write-clusters`, `verify-fresh-clone.sh` 100 % vert)** · **#24 10-proxmox-token.sh reprise des modifications production (clôturée 2026-12-03 — rôles `PVEAuditor` + `Prox4uAgent` (remplace `ManagerReader`), user `prox4u@pve`, `PVE_TOKEN_VALUE` (re-validation sans rotation), `PVE_URL`/`PVE_ENDPOINT_ID`/`PVE_ENDPOINT_NAME`, parsing JSON robuste, auto-test renforcé (validation `get-fsinfo`), bloc `clusters.json` prêt à coller auto-détecté, `--write-clusters` conservé, docs FR/EN ; pas de migration des comptes `manager@pve` existants, pas de E2E labo)** · **#25 reprise des améliorations production : préflights toolchain + §Dépannage pnpm/corepack (clôturée 2026-12-03 — préflight node/npx `up.sh`, npx `server.sh`, pnpm `20-package-release.sh`, DEPLOY.md/en §9 « Dépannage pnpm / corepack » ; découvertes lors de la sync prod 2026-12-03 — 13 fichiers modifiés localement par la session prod du 2026-11-30, prod mise à jour `7410124`→`71cb03b` + build OK)** · **#26 60-telegraf-nodes.sh : kit autonome (.deb telegraf local) + robustesse nœuds sans internet (clôturée 2026-12-03 — .deb 85 Mo commité dans `deploiement/packages/` (aucun Depends → `dpkg -i` sans internet), détection .deb local (`TELEGRAF_DEB`/à côté/`packages/`) avec dépôt InfluxData en repli, fail-fast `curl --max-time 5 $INFLUX_URL/health` avant apt/config/service, `--max-time 60` sur les curls GPG, 30-env-setup.sh pose le défaut `INFLUX_URL` de 60 depuis `INFLUX_LAN_BIND` (idempotent), docs FR/EN §10 ; découvertes lors du déploiement prod VM-REC-46 — nœud PVE internet lent (hang clé GPG) + défaut INFLUX_URL labo)** · **#27 InfluxDB : logguer le motif d'échec d'écriture dans le flush (clôturée 2026-12-03 — `catch (err)` + `errMsg` dans les `logDrop` du flush (throttlés 60 s) ; a révélé la cause racine des écritures 400 prod → #28)** · **#28 InfluxDB : écritures 400 — un tag se termine par un antislash (vm_fs) (clôturée 2026-12-03 — quirk InfluxDB 3 Core « may not end with a backslash » ; `escapeTag()` retire les antislashs de fin (`C:\` → `C:`), test unitaire, validé prod : file vidée 0, 0 abandonnée, 15261 flushées, En ligne 25 ms ; suivi non bloquant : schéma `smart_device` prod différent (`No field named reallocated_sectors_count`))** · **#29 SMART : requêtes robustes au schéma smart_device (clôturée 2026-12-03 — helper `querySmartDevice` (try full → retry base sur « No field named ») dans les requêtes audit + nodesensors ; l'app fonctionne avec le schéma prod « résumé de santé » (`healthOk === false` = CRIT), pas de redéploiement Telegraf ; tests 50/50 influx+data + 17/17 poller)**. Labels : `validation` / `feature` / `decision` / `enhancement`.
+> **Tracker GitHub** (repo public `prox4u/prox4u`, créé 2026-11-19) : les tâches ci-dessous sont tracées en issues — **#1 Alarmes & Centreon (validation) (clôturée 2026-11-27 — E2E central réel : passe UI Playwright 13/13 + check sécurité, sans CLAPI)** · **#2 Gestion des utilisateurs (clôturée 2026-11-20 — validation + journal d'audit + import/export)** · #3 P1 quorum (clôturée) · **#4 P0 règles d'alarme capteurs (clôturée 2026-11-27 — SMART / température / systemd / ZFS, seuil effectif perso ≤ firmware)** · **#5 P2 moteur d'alarmes v2 (clôturée 2026-11-27 — hystérésis / suppression / ack)** · #6 P3 audit best-practices (Phase 1 livrée) · **#7 P5 certificats + NTP (clôturée 2026-11-28 — 2 checks d'audit P5 : `certificate_expiry` (sonde TLS du certificat présenté, expiré/<7 j → crit, <30 j → warn) + `time_synchronisation` (drift horloge via header Date des réponses API, +500 ms correction, ≥5 s → crit, ≥1 s → warn) ; sondes dégradées (échec → silencieux), seuils `audit.json` hot-reload, 19 checks au total, tests 492 shared + 515 server + E2E drift réel ≈2,5 s)** · #8 Phase 1B (Ceph + PBS + événements) · #9 Phase 3 (opérations VM) · #10 décisions utilisateur · **#11 PRA multi-sites (clôturée 2026-11-22 — code livré + `sites.json` documentée via `sites.example.json` + guide `DEPLOY.md` §6)** · **#14 InfluxDB Enterprise (stratégique)** · **#15 InfluxDB export Parquet (clôturée 2026-11-27)** · **#16 InfluxDB affichage Version + Rétention (clôturée 2026-11-27)** · **#17 InfluxDB vérifs/tests restants (clôturée 2026-11-27 — P2 vue 1 an validé partiellement + influxAlerts)** · **#18 InfluxDB sharding multi-endpoints (stratégique) (clôturée 2026-11-28 — Phase 0 « dormant » livrée : code complet (routeur + écritures routées + lectures fan-out + consolidator/archiver per-client + santé `/influxdb` + `?shard=` + admin UI/API), zéro changement sans shard configuré, tests 506 + E2E ; décision : Enterprise d'abord (#14) — code dormant reste disponible, réactivation = Phase 1 seule (instances par endpoint + reconfig Telegraf par nœud + migration historique))** · **#19 InfluxDB P3 calculateur de dimensionnement (clôturée 2026-11-27)** · **#20 centreon-nsca suppression service Centreon à la suppression d'une règle (clôturée 2026-11-28 — cohérence Prox4u↔Centreon : service supprimé AVANT la règle, état « suppression en attente » + réessai auto, filtre `filter[name]`, E2E 3 cas + UI 5/5)** · **#21 centreon-nsca gestion des orphelins d'hôtes Centreon (clôturée 2026-11-28 — `managedHosts` + 3 garde-fous + suppression hôte orpheline + balayage périodique `orphanSweepMinutes`, E2E 25/25 + UI 6/6)** · **#23 déploiement git-only (clôturée 2026-12-03 — 3 fichiers source ignorés par `.gitignore` `data/` (→ `/data/`) + kit autonome : `25-build.sh`, `up.sh` en dist, units templatés, `--write-clusters`, `verify-fresh-clone.sh` 100 % vert)** · **#24 10-proxmox-token.sh reprise des modifications production (clôturée 2026-12-03 — rôles `PVEAuditor` + `Prox4uAgent` (remplace `ManagerReader`), user `prox4u@pve`, `PVE_TOKEN_VALUE` (re-validation sans rotation), `PVE_URL`/`PVE_ENDPOINT_ID`/`PVE_ENDPOINT_NAME`, parsing JSON robuste, auto-test renforcé (validation `get-fsinfo`), bloc `clusters.json` prêt à coller auto-détecté, `--write-clusters` conservé, docs FR/EN ; pas de migration des comptes `manager@pve` existants, pas de E2E labo)** · **#25 reprise des améliorations production : préflights toolchain + §Dépannage pnpm/corepack (clôturée 2026-12-03 — préflight node/npx `up.sh`, npx `server.sh`, pnpm `20-package-release.sh`, DEPLOY.md/en §9 « Dépannage pnpm / corepack » ; découvertes lors de la sync prod 2026-12-03 — 13 fichiers modifiés localement par la session prod du 2026-11-30, prod mise à jour `7410124`→`71cb03b` + build OK)** · **#26 60-telegraf-nodes.sh : kit autonome (.deb telegraf local) + robustesse nœuds sans internet (clôturée 2026-12-03 — .deb 85 Mo commité dans `deploiement/packages/` (aucun Depends → `dpkg -i` sans internet), détection .deb local (`TELEGRAF_DEB`/à côté/`packages/`) avec dépôt InfluxData en repli, fail-fast `curl --max-time 5 $INFLUX_URL/health` avant apt/config/service, `--max-time 60` sur les curls GPG, 30-env-setup.sh pose le défaut `INFLUX_URL` de 60 depuis `INFLUX_LAN_BIND` (idempotent), docs FR/EN §10 ; découvertes lors du déploiement prod VM-REC-46 — nœud PVE internet lent (hang clé GPG) + défaut INFLUX_URL labo)** · **#27 InfluxDB : logguer le motif d'échec d'écriture dans le flush (clôturée 2026-12-03 — `catch (err)` + `errMsg` dans les `logDrop` du flush (throttlés 60 s) ; a révélé la cause racine des écritures 400 prod → #28)** · **#28 InfluxDB : écritures 400 — un tag se termine par un antislash (vm_fs) (clôturée 2026-12-03 — quirk InfluxDB 3 Core « may not end with a backslash » ; `escapeTag()` retire les antislashs de fin (`C:\` → `C:`), test unitaire, validé prod : file vidée 0, 0 abandonnée, 15261 flushées, En ligne 25 ms ; suivi non bloquant : schéma `smart_device` prod différent (`No field named reallocated_sectors_count`))** · **#29 SMART : requêtes robustes au schéma smart_device (clôturée 2026-12-03 — helper `querySmartDevice` (try full → retry base sur « No field named ») dans les requêtes audit + nodesensors ; l'app fonctionne avec le schéma prod « résumé de santé » (`healthOk === false` = CRIT), pas de redéploiement Telegraf ; tests 50/50 influx+data + 17/17 poller)** · **#30 sensors : requêtes robustes au schéma (clôturée 2026-12-03 — helper renommé `querySchemaTolerant`, appliqué à la requête sensors (`fan_input`/`in_input` absents prod — matériel sans ventilo/tension) ; audit schéma complet : seules `smart_device` + `sensors` décalées ; validé prod : températures visibles en UI)** · **#31 Topologie physique clusters.json + PRA dérivée (clôturée 2026-12-03 — `topology.nodes[] {name,site,batiment,salle}` par endpoint, `sitesFromTopology` (groupement site+bâtiment, même bâtiment → `na`), `10-proxmox-token.sh` émet le JSON complet (nœuds auto-détectés + saisie localisation, env non interactif), `sites.json` en repli legacy, docs FR/EN ; tests 506 shared + 533 server)**. Labels : `validation` / `feature` / `decision` / `enhancement`.
 
 ---
 
@@ -3235,8 +3297,8 @@ server.sh                     # start/stop/restart/status de l'app seule (health
 docker-compose.yml            # InfluxDB 3 Core (8181 HTTPS, user non-root, secret token)
 deploiement/                  # LIVRABLE de déploiement autonome (dans le tarball) : DEPLOY.md + scripts numérotés 10-proxmox-token.sh (PVE), 20-package-release.sh (dev), 30-env-setup.sh (.env), 40-tls-init.sh (certs, clés 644), 50-influxdb-init.sh (token admin) + prox4u.service
 data/                         # tls/, influxdb/ + explorer/ (chown 1500:1500), consolidation-state.json
-.env / sites.json             # config cluster (repli mono-endpoint) + topologie sites (champ endpoint)
-clusters.json                 # endpoints Proxmox multi-cluster (600, gitignored) — template : clusters.example.json
+.env / sites.json             # config cluster (repli mono-endpoint) + topologie sites (repli legacy si pas de `topology` — champ endpoint)
+clusters.json                 # endpoints Proxmox multi-cluster + topologie physique (PRA) (600, gitignored) — template : clusters.example.json
 overcommit.json               # politique de surallocation + seuils d'usage (hot-reload, source unique du code couleur)
 health.json                   # seuils + pénalités Health Score / PRA (hot-reload) — template : health.example.json
 audit.json                    # checks + seuils du score de configuration (hot-reload) — template : audit.example.json

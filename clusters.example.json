@@ -7,7 +7,14 @@
       "url": "https://192.168.1.80:8006",
       "user": "supervision@pam",
       "tokenId": "A1234567890B",
-      "tokenValue": "CHANGE_ME"
+      "tokenValue": "CHANGE_ME",
+      "topology": {
+        "nodes": [
+          { "name": "pve-node1", "site": "Site principal", "batiment": "A", "salle": "S10" },
+          { "name": "pve-node2", "site": "Site principal", "batiment": "A", "salle": "S10" },
+          { "name": "pve-node3", "site": "Site principal", "batiment": "B", "salle": "S20" }
+        ]
+      }
     }
   ]
 }

@@ -10,6 +10,14 @@
 #       bloc prêt à coller affiché. N'écrit que si la valeur du token est connue
 #       (création ou PVE_TOKEN_VALUE) : jamais de placeholder dans le fichier.
 #
+# Topologie physique (PRA) : après l'auto-test, le script détecte les nœuds du
+# cluster (API PVE /cluster/nodes) et questionne la localisation de chacun
+# (site / bâtiment / salle, raccourci « même endroit pour tous »). Le bloc
+# clusters.json émis inclut alors `topology.nodes[]` — les sites PRA en sont
+# dérivés (groupement site+bâtiment ; même bâtiment pour tous les nœuds →
+# PRA « na »). Sans API testée (dry-run, token inconnu) → topologie omise
+# (à compléter à la main dans clusters.json).
+#
 # Variables optionnelles :
 #   PVE_APP_USER     utilisateur@realm à créer (défaut : prox4u@pve)
 #   PVE_TOKEN_ID     identifiant du token (défaut : prox4u)
@@ -19,6 +27,11 @@
 #   PVE_URL            URL d'API à écrire dans clusters.json (défaut : https://<IP hôte>:8006)
 #   PVE_ENDPOINT_ID    id d'endpoint clusters.json (défaut : nom du cluster PVE, sinon hôte)
 #   PVE_ENDPOINT_NAME  nom affiché de l'endpoint (défaut : « Datacenter (<id>) »)
+#   PVE_SITE           site (lieu physique) des nœuds — topologie clusters.json (PRA)
+#   PVE_BATIMENT       bâtiment — topologie clusters.json (PRA)
+#   PVE_SALLE          salle — topologie clusters.json (PRA)
+#                    les 3 posées → appliquées à TOUS les nœuds sans question
+#                    (mode non interactif) ; sinon le script questionne.
 #
 # Idempotent : relançable sans effet de bord. La valeur d'un token existant ne
 # peut pas être re-consultée → le script l'indique et donne la commande de rotation.
@@ -140,9 +153,11 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affiché
   RESP="$(curl -sk -m 10 -H "$AUTH" "$API/cluster/resources" || true)"
   if [[ "$RESP" == *'"type"'* ]]; then
     TEST_OK=1
-    NODES="$(grep -o '"type":"node"' <<<"$RESP" | wc -l)"
-    VMS="$(grep -o '"type":"qemu"' <<<"$RESP" | wc -l)"
-    CTS="$(grep -o '"type":"lxc"' <<<"$RESP" | wc -l)"
+    # `|| true` : grep sort 1 si aucun match (cluster sans LXC / sans QEMU) —
+    # pipefail + set -e feraient sinon échouer le script.
+    NODES="$(grep -o '"type":"node"' <<<"$RESP" | wc -l || true)"
+    VMS="$(grep -o '"type":"qemu"' <<<"$RESP" | wc -l || true)"
+    CTS="$(grep -o '"type":"lxc"' <<<"$RESP" | wc -l || true)"
     ok "GET /cluster/resources → 200 ($NODES nœuds, $VMS VMs QEMU, $CTS CTs LXC visibles) — lecture OK"
 
     FIRST_NODE="$(grep -o '"node":"[^"]*"' <<<"$RESP" | head -1 | cut -d'"' -f4)"
@@ -175,6 +190,73 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affiché
     warn "Vérifier les droits : pveum acl list / -user $APP_USER"
   fi
 fi
+
+# --- 5b. Topologie physique (site/bâtiment/salle) — PRA ----------------------
+# Nœuds auto-détectés via l'API PVE (/cluster/nodes) + localisation saisie
+# (raccourci « même endroit pour tous ») ou fournie par env (PVE_SITE /
+# PVE_BATIMENT / PVE_SALLE). Émise dans clusters.json (topology.nodes[]) :
+# les sites PRA en sont dérivés (groupement site+bâtiment).
+TOPO_JSON=""
+if [[ $TEST_OK -eq 1 ]]; then
+  NODES_RESP="$(curl -sk -m 10 -H "$AUTH" "$API/cluster/nodes" || true)"
+  mapfile -t TOPO_NODES < <(grep -o '"node":"[^"]*"' <<<"$NODES_RESP" | cut -d'"' -f4 | sort -u)
+  if [[ ${#TOPO_NODES[@]} -gt 0 ]]; then
+    echo
+    echo "→ Topologie physique (PRA) : ${#TOPO_NODES[@]} nœud(s) détecté(s) : ${TOPO_NODES[*]}"
+    declare -A T_SITE=() T_BAT=() T_SALLE=()
+    if [[ -n "${PVE_SITE:-}" && -n "${PVE_BATIMENT:-}" && -n "${PVE_SALLE:-}" ]]; then
+      for n in "${TOPO_NODES[@]}"; do T_SITE[$n]="$PVE_SITE"; T_BAT[$n]="$PVE_BATIMENT"; T_SALLE[$n]="$PVE_SALLE"; done
+      ok "Localisation appliquée à tous les nœuds (env PVE_SITE/PVE_BATIMENT/PVE_SALLE)"
+    else
+      SAME="y"
+      read -r -p "  Tous les nœuds au même endroit ? [O/n] " SAME || SAME="y"
+      SAME="$(tr '[:upper:]' '[:lower:]' <<<"${SAME:-y}")"
+      if [[ "$SAME" == "y" || "$SAME" == "o" ]]; then
+        read -r -p "  Site (lieu physique) " SITE_V || SITE_V=""
+        read -r -p "  Bâtiment " BAT_V || BAT_V=""
+        read -r -p "  Salle " SALLE_V || SALLE_V=""
+        for n in "${TOPO_NODES[@]}"; do
+          T_SITE[$n]="${SITE_V:-Site 1}"; T_BAT[$n]="${BAT_V:-Bâtiment 1}"; T_SALLE[$n]="${SALLE_V:-Salle 1}"
+        done
+      else
+        PREV_SITE=""; PREV_BAT=""; PREV_SALLE=""
+        for n in "${TOPO_NODES[@]}"; do
+          read -r -p "  $n — site [$PREV_SITE] " v || v=""
+          T_SITE[$n]="${v:-${PREV_SITE:-Site 1}}"; PREV_SITE="${T_SITE[$n]}"
+          read -r -p "  $n — bâtiment [$PREV_BAT] " v || v=""
+          T_BAT[$n]="${v:-${PREV_BAT:-Bâtiment 1}}"; PREV_BAT="${T_BAT[$n]}"
+          read -r -p "  $n — salle [$PREV_SALLE] " v || v=""
+          T_SALLE[$n]="${v:-${PREV_SALLE:-Salle 1}}"; PREV_SALLE="${T_SALLE[$n]}"
+        done
+      fi
+    fi
+    TOPO_JSON="$(for n in "${TOPO_NODES[@]}"; do
+      printf '%s|%s|%s|%s\n' "$n" "${T_SITE[$n]}" "${T_BAT[$n]}" "${T_SALLE[$n]}"
+    done | python3 -c '
+import json, sys
+print(json.dumps([{"name": a, "site": b, "batiment": c, "salle": d}
+                  for a, b, c, d in (l.split("|") for l in sys.stdin.read().splitlines() if l.strip())], ensure_ascii=False))
+')"
+    ok "Topologie : ${#TOPO_NODES[@]} nœud(s) → émise dans clusters.json (topology.nodes[])"
+  else
+    warn "Liste des nœuds non lisible via l'API → topologie omise (à compléter à la main dans clusters.json)."
+  fi
+else
+  warn "API non testée → topologie omise (à compléter à la main dans clusters.json)."
+fi
+
+# Bloc JSON de l'endpoint (auth + topology si connue) — généré en python3
+# (déjà requis par --write-clusters) pour un JSON valide quel que soit le contenu.
+endpoint_json() { # $1 = valeur du token à afficher
+  python3 - "$ENDPOINT_ID" "$ENDPOINT_NAME" "$ENDPOINT_URL" "$APP_USER" "$TOKEN_ID" "$1" "${TOPO_JSON:-}" <<'PYEOF'
+import json, sys
+cid, cname, curl, user, tid, tval, topo = sys.argv[1:8]
+ep = {"id": cid, "name": cname, "url": curl, "user": user, "tokenId": tid, "tokenValue": tval}
+if topo:
+    ep["topology"] = {"nodes": json.loads(topo)}
+print(json.dumps(ep, indent=2, ensure_ascii=False))
+PYEOF
+}
 
 # --- 6. Récapitulatif (bloc clusters.json prêt à coller) ---------------------
 # id / name / url de l'endpoint — auto-détectés, surchargeables par env.
@@ -224,34 +306,14 @@ else
     echo "    ou relance avec PVE_TOKEN_VALUE=<valeur> pour l'injecter et la valider ici)."
   fi
   echo
-  cat <<JSON
-    {
-      "id": "$ENDPOINT_ID",
-      "name": "$ENDPOINT_NAME",
-      "url": "$ENDPOINT_URL",
-      "user": "$APP_USER",
-      "tokenId": "$TOKEN_ID",
-      "tokenValue": "$DISPLAY_VALUE"
-    }
-JSON
+  endpoint_json "$DISPLAY_VALUE"
   echo
   echo "Fichier mono-endpoint complet (si clusters.json n'existe pas encore) :"
   echo
-  cat <<JSON
-{
-  "default": "$DEFAULT_ID",
-  "endpoints": [
-    {
-      "id": "$ENDPOINT_ID",
-      "name": "$ENDPOINT_NAME",
-      "url": "$ENDPOINT_URL",
-      "user": "$APP_USER",
-      "tokenId": "$TOKEN_ID",
-      "tokenValue": "$DISPLAY_VALUE"
-    }
-  ]
-}
-JSON
+  python3 - "$DEFAULT_ID" "$(endpoint_json "$DISPLAY_VALUE")" <<'PYEOF'
+import json, sys
+print(json.dumps({"default": sys.argv[1], "endpoints": [json.loads(sys.argv[2])]}, indent=2, ensure_ascii=False))
+PYEOF
   echo
   echo "Puis : chmod 600 clusters.json && ./server.sh restart"
 fi
@@ -266,9 +328,9 @@ if [[ -n "$WRITE_CLUSTERS" ]]; then
   if [[ $DRY_RUN -eq 1 ]]; then
     echo "  \$ (python3) upsert endpoint '$ENDPOINT_ID' → $WRITE_CLUSTERS"
   elif [[ $VALUE_KNOWN -eq 1 ]]; then
-    python3 - "$WRITE_CLUSTERS" "$ENDPOINT_ID" "$ENDPOINT_NAME" "$ENDPOINT_URL" "$APP_USER" "$TOKEN_ID" "$TOKEN_VALUE" <<'PYEOF'
+    python3 - "$WRITE_CLUSTERS" "$ENDPOINT_ID" "$ENDPOINT_NAME" "$ENDPOINT_URL" "$APP_USER" "$TOKEN_ID" "$TOKEN_VALUE" "${TOPO_JSON:-}" <<'PYEOF'
 import json, os, sys
-path, cid, cname, curl, user, tid, tval = sys.argv[1:8]
+path, cid, cname, curl, user, tid, tval, topo = sys.argv[1:9]
 data = {"default": cid, "endpoints": []}
 if os.path.exists(path):
     with open(path) as f:
@@ -280,6 +342,9 @@ if ep is None:
     ep = {}
     eps.append(ep)
 ep.update({"id": cid, "name": cname, "url": curl, "user": user, "tokenId": tid, "tokenValue": tval})
+# Topologie connue → remplacée ; inconnue (API non testée) → existante conservée.
+if topo:
+    ep["topology"] = {"nodes": json.loads(topo)}
 if not data.get("default"):
     data["default"] = cid
 with open(path, "w") as f:

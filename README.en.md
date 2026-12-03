@@ -225,7 +225,7 @@ A `clusters.json` file at the root declares the Proxmox endpoints (one per clust
 
 - **`clusters.json` is gitignored** (contains tokens); the `clusters.example.json` template is committed.
 - Without this file, the app falls back to a single `default` endpoint built from the `.env` `PVE_*` variables.
-- Each site in `sites.json` is bound to an endpoint via its `"endpoint"` field (id); example template: `sites.example.json` (node → building mapping, required for PRA — field-by-field filling guide in `deploiement/DEPLOY.en.md` §6).
+- The **physical topology** (PRA) is declared per endpoint in `clusters.json` → `topology.nodes[] { name, site, batiment, salle }`: PRA sites are derived from it (grouped by site + building; all nodes in the same building → PRA `na`). `10-proxmox-token.sh` emits it automatically (auto-detected nodes + asked location). `sites.json` remains the legacy fallback for endpoints without `topology` (field-by-field filling guide in `deploiement/DEPLOY.en.md` §6).
 - InfluxDB history is tagged by `cluster`; rows written before multi-cluster support (untagged) are attributed to the default endpoint — no backfill needed.
 
 ## InfluxDB 3 Core
@@ -323,8 +323,8 @@ pnpm build        # production build (shared → server → web)
 │   ├── 50-influxdb-init.sh   # APP SERVER: InfluxDB admin token + .env sync (idempotent) — arg: [install-dir]
 │   └── prox4u.service  # systemd unit of the application server (boot + auto restart)
 ├── docker-compose.yml        # InfluxDB 3 Core (8181) + Explorer UI (8888), secret token
-├── clusters.json             # multi-cluster Proxmox endpoints (600, gitignored) — template: clusters.example.json
-├── sites.json                # sites/buildings topology (PRA), binding per endpoint — template: sites.example.json
+├── clusters.json             # multi-cluster Proxmox endpoints (600, gitignored) + physical topology (PRA) — template: clusters.example.json
+├── sites.json                # sites/buildings topology (PRA) — legacy fallback if no `topology` in clusters.json — template: sites.example.json
 ├── overcommit.json           # overcommit policy + usage thresholds (hot-reload, single source of the color code)
 ├── skills/                   # knowledge base (13 SKILL.md + README.md) — human or AI handover
 ├── STATUS.md                 # progress status: delivered milestones, fixed pitfalls, pending items

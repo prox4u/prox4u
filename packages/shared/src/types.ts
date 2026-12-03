@@ -228,6 +228,29 @@ export interface Site {
   nodes: string[];
 }
 
+// --- Topologie physique (clusters.json → topology) -------------------------
+
+/** Localisation physique d'un nœud (site > bâtiment > salle). */
+export interface TopologyNode {
+  /** nom du nœud (hostname PVE, tel que dans Proxmox) */
+  name: string;
+  /** site (lieu physique) */
+  site: string;
+  /** bâtiment du site — unité PRA (incendie, coupure électrique) */
+  batiment: string;
+  /** salle du bâtiment (informationnel — non utilisé par le PRA) */
+  salle: string;
+}
+
+/**
+ * Topologie physique d'un endpoint (champ `topology` de `clusters.json`, optionnel).
+ * Les sites PRA en sont dérivés par groupement (site, batiment) — cf. `sitesFromTopology`.
+ * Absent → repli sur `sites.json` (rétro-compat).
+ */
+export interface EndpointTopology {
+  nodes: TopologyNode[];
+}
+
 // --- Multi-endpoints (clusters.json) ------------------------------------------
 
 /** Vue compacte d'un endpoint pour la sidebar / la vue d'ensemble. */

@@ -5,7 +5,7 @@ import { rootCertificates } from 'node:tls';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { Agent } from 'undici';
-import type { Site } from '@prox4u/shared';
+import { sitesFromTopology, type Site } from '@prox4u/shared';
 import { loadConfig } from './core/config.js';
 import { ensureInfluxDatabases, InfluxClient } from './core/influx.js';
 import { InfluxShardRouter, InfluxShardStore } from './core/influx-shards.js';
@@ -35,17 +35,12 @@ const logger: AppContext['logger'] = {
   error: (...a) => console.error('[error]', ...a),
 };
 
-/** Sites de sites.json applicables à un endpoint (sans `endpoint` = par défaut). */
+/** Sites de sites.json (repli rétro-compat pour les endpoints sans `topology` dans clusters.json). */
 function loadSites(): Site[] {
   const file = path.join(repoRoot, 'sites.json');
-  if (!existsSync(file)) {
-    logger.warn('sites.json introuvable : PRA désactivé (aucun site défini)');
-    return [];
-  }
+  if (!existsSync(file)) return [];
   const raw = JSON.parse(readFileSync(file, 'utf8')) as { sites?: Site[] };
-  const sites = (raw.sites ?? []).filter((s) => s && typeof s.id === 'string' && Array.isArray(s.nodes));
-  logger.info(`topologie : ${sites.length} site(s) depuis sites.json`);
-  return sites;
+  return (raw.sites ?? []).filter((s) => s && typeof s.id === 'string' && Array.isArray(s.nodes));
 }
 
 function sitesForEndpoint(all: Site[], endpointId: string): Site[] {
@@ -74,13 +69,25 @@ function buildEndpoints(): EndpointRuntime[] {
     ];
   }
   const allSites = loadSites();
-  return config.endpoints.map((ep) => ({
-    id: ep.id,
-    name: ep.name,
-    url: ep.url,
-    source: new Prox4uClient(ep, config.tlsRejectUnauthorized),
-    sites: sitesForEndpoint(allSites, ep.id),
-  }));
+  const endpoints = config.endpoints.map((ep) => {
+    // Topologie clusters.json (privilégiée) → sites PRA dérivés (groupement
+    // site+bâtiment) ; sinon repli sites.json (rétro-compat).
+    const sites = ep.topology ? sitesFromTopology(ep.topology) : sitesForEndpoint(allSites, ep.id);
+    logger.info(
+      `topologie ${ep.id} : ${sites.length} site(s) ${ep.topology ? 'depuis clusters.json (topology)' : 'depuis sites.json'}`,
+    );
+    return {
+      id: ep.id,
+      name: ep.name,
+      url: ep.url,
+      source: new Prox4uClient(ep, config.tlsRejectUnauthorized),
+      sites,
+    };
+  });
+  if (allSites.length === 0 && config.endpoints.some((e) => !e.topology)) {
+    logger.warn('sites.json introuvable : PRA désactivé pour les endpoints sans topology dans clusters.json');
+  }
+  return endpoints;
 }
 
 /**

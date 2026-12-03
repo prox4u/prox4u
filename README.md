@@ -237,7 +237,7 @@ Un fichier `clusters.json` à la racine déclare les endpoints Proxmox (un par c
 
 - **`clusters.json` est gitignored** (contient des tokens) ; le template `clusters.example.json` est commité.
 - Sans ce fichier, l'app repasse en **mono-endpoint** `default` construit depuis `PVE_URL`/`PVE_USER`/`PVE_TOKEN_*` du `.env`.
-- Chaque site de `sites.json` se rattache à un endpoint via son champ `"endpoint"` (id) ; template d'exemple : `sites.example.json` (mapping nœuds → bâtiments, requis pour le PRA — guide de remplissage champ par champ dans `deploiement/DEPLOY.md` §6).
+- La **topologie physique** (PRA) se déclare par endpoint dans `clusters.json` → `topology.nodes[] { name, site, batiment, salle }` : les sites PRA en sont dérivés (groupement site+bâtiment ; même bâtiment pour tous les nœuds → PRA `na`). `10-proxmox-token.sh` l'émet automatiquement (nœuds auto-détectés + localisation questionnée). `sites.json` reste le repli legacy pour les endpoints sans `topology` (guide de remplissage champ par champ dans `deploiement/DEPLOY.md` §6).
 - L'historique InfluxDB est taggé par `cluster` ; les lignes écrites avant le multi-cluster (sans tag) sont attribuées à l'endpoint par défaut — aucun backfill nécessaire.
 
 ## InfluxDB 3 Core
@@ -335,8 +335,8 @@ pnpm build        # build production (shared → server → web)
 │   ├── 50-influxdb-init.sh   # SERVEUR APP : token admin InfluxDB + sync .env (idempotent) — arg : [dossier-install]
 │   └── prox4u.service  # unit systemd du serveur applicatif (boot + restart auto)
 ├── docker-compose.yml        # InfluxDB 3 Core (8181) + Explorer UI (8888), secret token
-├── clusters.json             # endpoints Proxmox multi-cluster (600, gitignored) — template : clusters.example.json
-├── sites.json                # topologie des sites/bâtiments (PRA), rattachement par endpoint — template : sites.example.json
+├── clusters.json             # endpoints Proxmox multi-cluster (600, gitignored) + topologie physique (PRA) — template : clusters.example.json
+├── sites.json                # topologie sites/bâtiments (PRA) — repli legacy si pas de `topology` dans clusters.json — template : sites.example.json
 ├── overcommit.json           # politique de surallocation + seuils d'usage (hot-reload, source unique du code couleur)
 ├── skills/                   # base de connaissance (13 SKILL.md + README.md) — reprise humain ou IA
 ├── STATUS.md                 # état d'avancement : jalons livrés, pièges corrigés, points en attente

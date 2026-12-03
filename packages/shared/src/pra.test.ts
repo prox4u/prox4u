@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { computePra } from './pra.js';
-import type { PveNodeStatus, PveVmResource, Site } from './types.js';
+import { computePra, sitesFromTopology } from './pra.js';
+import type { EndpointTopology, PveNodeStatus, PveVmResource, Site } from './types.js';
 
 const GB = 1024 ** 3;
 
@@ -156,5 +156,85 @@ describe('computePra', () => {
     const nodes = [node('n1', 8, 32), node('n2', 8, 32)];
     const r = computePra(sites, nodes, [vm(1, 'n1', 4, 16)]);
     expect(r.unmappedNodes).toEqual([]);
+  });
+});
+
+const topo = (nodes: EndpointTopology['nodes']): EndpointTopology => ({ nodes });
+
+describe('sitesFromTopology (topologie clusters.json → sites PRA)', () => {
+  it('tous les nœuds dans le même bâtiment → 1 site (PRA sera « na »)', () => {
+    const sites = sitesFromTopology(
+      topo([
+        { name: 'n1', site: 'Neuilly', batiment: 'R', salle: 'S46' },
+        { name: 'n2', site: 'Neuilly', batiment: 'R', salle: 'S47' }, // même bâtiment, salle différente
+      ]),
+    );
+    expect(sites).toHaveLength(1);
+    expect(sites[0].nodes).toEqual(['n1', 'n2']);
+  });
+
+  it('deux bâtiments → 2 sites, groupement par (site, batiment)', () => {
+    const sites = sitesFromTopology(
+      topo([
+        { name: 'n1', site: 'Neuilly', batiment: 'R', salle: 'S46' },
+        { name: 'n2', site: 'Neuilly', batiment: 'R', salle: 'S46' },
+        { name: 'n3', site: 'Neuilly', batiment: 'Q', salle: 'S87' },
+      ]),
+    );
+    expect(sites).toHaveLength(2);
+    expect(sites[0]).toMatchObject({ id: 'neuilly-r', name: 'Neuilly — R', nodes: ['n1', 'n2'] });
+    expect(sites[1]).toMatchObject({ id: 'neuilly-q', name: 'Neuilly — Q', nodes: ['n3'] });
+  });
+
+  it('même bâtiment mais sites différents → 2 sites (le site fait partie de la clé)', () => {
+    const sites = sitesFromTopology(
+      topo([
+        { name: 'n1', site: 'Site A', batiment: 'B1', salle: 'S1' },
+        { name: 'n2', site: 'Site B', batiment: 'B1', salle: 'S1' },
+      ]),
+    );
+    expect(sites).toHaveLength(2);
+    expect(sites[0].id).toBe('site-a-b1');
+    expect(sites[1].id).toBe('site-b-b1');
+  });
+
+  it('slug : accents insensibles + id uniques en cas de collision', () => {
+    // « Neuilly-Sud » / « B1 » et « Neuilly » / « Sud B1 » → même slug brut → suffixé.
+    const sites = sitesFromTopology(
+      topo([
+        { name: 'n1', site: 'Neuilly-Sud', batiment: 'B1', salle: '' },
+        { name: 'n2', site: 'Neuilly', batiment: 'Sud B1', salle: '' },
+      ]),
+    );
+    expect(sites.map((s) => s.id)).toEqual(['neuilly-sud-b1', 'neuilly-sud-b1-1']);
+  });
+
+  it('bâtiment vide → tous les nœuds groupés (même endroit → pas de PRA)', () => {
+    const sites = sitesFromTopology(
+      topo([
+        { name: 'n1', site: 'Neuilly', batiment: '', salle: '' },
+        { name: 'n2', site: 'Neuilly', batiment: '', salle: '' },
+      ]),
+    );
+    expect(sites).toHaveLength(1);
+    expect(sites[0].id).toBe('neuilly');
+  });
+
+  it('site ET bâtiment vides → id repli « site-N »', () => {
+    const sites = sitesFromTopology(topo([{ name: 'n1', site: '', batiment: '', salle: '' }]));
+    expect(sites).toHaveLength(1);
+    expect(sites[0].id).toBe('site-1');
+  });
+
+  it('intégration computePra : 2 bâtiments répartis → PRA calculée (et non « na »)', () => {
+    const sites = sitesFromTopology(
+      topo([
+        { name: 'n1', site: 'Neuilly', batiment: 'R', salle: 'S46' },
+        { name: 'n2', site: 'Neuilly', batiment: 'Q', salle: 'S87' },
+      ]),
+    );
+    const nodes = [node('n1', 8, 32), node('n2', 8, 32)];
+    const r = computePra(sites, nodes, [vm(1, 'n1', 6, 24)]);
+    expect(r.globalSeverity).toBe('warn'); // 6/8 cœurs, 24/32 Go → 75 %
   });
 });
