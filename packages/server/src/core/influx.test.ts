@@ -57,6 +57,18 @@ describe('buildLine', () => {
     expect(buildLine('m', { node: 'a b' }, { f: 1 }, 5)).toBe('m,node=a\\ b f=1 5');
   });
 
+  it('retire les antislashs de fin (InfluxDB 3 Core : « may not end with a backslash »)', () => {
+    // mountpoint Windows `C:\` (mesure vm_fs) → `C:` (l'antislash de fin est retiré).
+    expect(escapeTag('C:\\')).toBe('C:');
+    expect(escapeTag('C:\\Users\\')).toBe('C:\\\\Users');
+    expect(escapeTag('\\')).toBe('');
+    // Un antislash au milieu reste échappé (pas de retrait).
+    expect(escapeTag('a\\b')).toBe('a\\\\b');
+    expect(buildLine('vm_fs', { mountpoint: 'C:\\' }, { used_bytes: 1 }, 5)).toBe(
+      'vm_fs,mountpoint=C: used_bytes=1 5',
+    );
+  });
+
   it('encode les champs string avec guillemets échappés', () => {
     expect(escapeFieldString('say "hi"')).toBe('"say \\"hi\\""');
     expect(buildLine('m', {}, { name: 'a"b' }, 5)).toBe('m name="a\\"b" 5');

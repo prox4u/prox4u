@@ -30,7 +30,12 @@ export function influxTsToUnix(t: string | number | null): number {
 
 /** Échappement d'une valeur de tag line-protocol. */
 export function escapeTag(v: string): string {
-  return v.replace(/\\/g, '\\\\').replace(/,/g, '\\,').replace(/=/g, '\\=').replace(/ /g, '\\ ');
+  // InfluxDB 3 Core rejette un composant (mesure / clé ou valeur de tag / clé de
+  // champ) qui se termine par un antislash, même correctement échappé (HTTP 400
+  // « may not end with a backslash ») → on retire les antislashs de fin. Cas réel :
+  // un mountpoint Windows `C:\` d'une VM (mesure vm_fs) cassait tout le lot d'écriture.
+  const s = v.replace(/\\+$/, '');
+  return s.replace(/\\/g, '\\\\').replace(/,/g, '\\,').replace(/=/g, '\\=').replace(/ /g, '\\ ');
 }
 
 /** Encodage d'un champ string line-protocol. */
