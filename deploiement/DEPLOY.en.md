@@ -231,7 +231,7 @@ cp clusters.example.json clusters.json    # fill in one block per cluster (§2)
 chmod 600 clusters.json
 ```
 
-- **`clusters.json` → `topology` (recommended)**: physical topology per endpoint — the cluster's node list + `site` / `batiment` (building) / `salle` (room) for each node. **PRA sites are derived** from it (grouped by site + building). `10-proxmox-token.sh` auto-detects the nodes (PVE API `/cluster/nodes`) and asks for the location (shortcut "same location for all", or env `PVE_SITE` / `PVE_BATIMENT` / `PVE_SALLE` for non-interactive use) — the `clusters.json` block it prints already includes `topology`.
+- **`clusters.json` → `topology` (recommended)**: physical topology per endpoint — the cluster's node list + `site` / `batiment` (building) / `salle` (room) for each node. **PRA sites are derived** from it (grouped by site + building). `10-proxmox-token.sh` auto-detects the nodes (PVE API `/cluster/nodes`) and asks for the location (shortcut "same location for all", or env `PVE_SITE` / `PVE_BATIMENT` / `PVE_SALLE` for non-interactive use) — the `clusters.json` block it prints already includes `topology`. **The prompt shows the default `SITE_A_CHANGER` / `BATIMENT_A_CHANGER` / `SALLE_A_CHANGER`**: press Enter on empty → the keyword is written and the app **warns at startup** to fix it (editable later in `clusters.json` + restart).
 
   | Field | Type | Role |
   |---|---|---|

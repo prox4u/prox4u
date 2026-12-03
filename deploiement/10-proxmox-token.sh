@@ -197,8 +197,11 @@ fi
 # --- 5b. Topologie physique (site/bâtiment/salle) — PRA ----------------------
 # Nœuds auto-détectés via l'API PVE (/cluster/nodes) + localisation saisie
 # (raccourci « même endroit pour tous ») ou fournie par env (PVE_SITE /
-# PVE_BATIMENT / PVE_SALLE). Émise dans clusters.json (topology.nodes[]) :
-# les sites PRA en sont dérivés (groupement site+bâtiment).
+# PVE_BATIMENT / PVE_SALLE). Le défaut affiché dans le prompt est le mot-clé
+# A_CHANGER (#32) : valider à vide l'écrit dans clusters.json → l'app avertit
+# au démarrage de le corriger (modifiable par la suite dans clusters.json).
+# Émise dans clusters.json (topology.nodes[]) : les sites PRA en sont dérivés
+# (groupement site+bâtiment).
 TOPO_JSON=""
 if [[ $TEST_OK -eq 1 ]]; then
   NODES_RESP="$(curl -sk -m 10 -H "$AUTH" "$API/cluster/nodes" || true)"
@@ -233,25 +236,30 @@ for e in data:
       for n in "${TOPO_NODES[@]}"; do T_SITE[$n]="$PVE_SITE"; T_BAT[$n]="$PVE_BATIMENT"; T_SALLE[$n]="$PVE_SALLE"; done
       ok "Localisation appliquée à tous les nœuds (env PVE_SITE/PVE_BATIMENT/PVE_SALLE)"
     else
+      # Défaut affiché = mot-clé A_CHANGER (#32) : l'admin le voit dans le
+      # prompt et peut le modifier ; validé à vide → le mot-clé est écrit et
+      # l'avertissement de démarrage de l'app le rappelle de corriger.
       SAME="y"
       read -r -p "  Tous les nœuds au même endroit ? [O/n] " SAME || SAME="y"
       SAME="$(tr '[:upper:]' '[:lower:]' <<<"${SAME:-y}")"
       if [[ "$SAME" == "y" || "$SAME" == "o" ]]; then
-        read -r -p "  Site (lieu physique) " SITE_V || SITE_V=""
-        read -r -p "  Bâtiment " BAT_V || BAT_V=""
-        read -r -p "  Salle " SALLE_V || SALLE_V=""
+        read -r -p "  Site (lieu physique) [SITE_A_CHANGER] " SITE_V || SITE_V=""
+        read -r -p "  Bâtiment [BATIMENT_A_CHANGER] " BAT_V || BAT_V=""
+        read -r -p "  Salle [SALLE_A_CHANGER] " SALLE_V || SALLE_V=""
         for n in "${TOPO_NODES[@]}"; do
-          T_SITE[$n]="${SITE_V:-Site 1}"; T_BAT[$n]="${BAT_V:-Bâtiment 1}"; T_SALLE[$n]="${SALLE_V:-Salle 1}"
+          T_SITE[$n]="${SITE_V:-SITE_A_CHANGER}"; T_BAT[$n]="${BAT_V:-BATIMENT_A_CHANGER}"; T_SALLE[$n]="${SALLE_V:-SALLE_A_CHANGER}"
         done
       else
-        PREV_SITE=""; PREV_BAT=""; PREV_SALLE=""
+        # 1er nœud : défaut = mot-clé ; nœuds suivants : héritent de la valeur
+        # saisie (affichée dans le prompt, modifiable).
+        PREV_SITE="SITE_A_CHANGER"; PREV_BAT="BATIMENT_A_CHANGER"; PREV_SALLE="SALLE_A_CHANGER"
         for n in "${TOPO_NODES[@]}"; do
           read -r -p "  $n — site [$PREV_SITE] " v || v=""
-          T_SITE[$n]="${v:-${PREV_SITE:-Site 1}}"; PREV_SITE="${T_SITE[$n]}"
+          T_SITE[$n]="${v:-$PREV_SITE}"; PREV_SITE="${T_SITE[$n]}"
           read -r -p "  $n — bâtiment [$PREV_BAT] " v || v=""
-          T_BAT[$n]="${v:-${PREV_BAT:-Bâtiment 1}}"; PREV_BAT="${T_BAT[$n]}"
+          T_BAT[$n]="${v:-$PREV_BAT}"; PREV_BAT="${T_BAT[$n]}"
           read -r -p "  $n — salle [$PREV_SALLE] " v || v=""
-          T_SALLE[$n]="${v:-${PREV_SALLE:-Salle 1}}"; PREV_SALLE="${T_SALLE[$n]}"
+          T_SALLE[$n]="${v:-$PREV_SALLE}"; PREV_SALLE="${T_SALLE[$n]}"
         done
       fi
     fi
