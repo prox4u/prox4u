@@ -253,7 +253,10 @@ export class InfluxClient {
           await this.writeLp(this.cfg.rawDb, batch);
           this.flushed += batch.length;
           this.consecutiveFailures = 0;
-        } catch {
+        } catch (err) {
+          // Le motif est loggué (throttlé par logDrop) : sans ça, un échec d'écriture
+          // (HTTP 4xx/5xx, timeout, TLS) était invisible dans le journal.
+          const errMsg = (err as Error).message ?? String(err);
           this.failedBatches++;
           this.lastErrorAt = Date.now();
           this.consecutiveFailures++;
@@ -264,14 +267,14 @@ export class InfluxClient {
             this.lastDropAt = Date.now();
             this.consecutiveFailures = 0;
             this.logDrop(
-              `écriture InfluxDB en échec répété (${this.cfg.flushMaxRetries}) : ${batch.length} ligne(s) abandonnées`,
+              `écriture InfluxDB en échec répété (${this.cfg.flushMaxRetries}) : ${batch.length} ligne(s) abandonnées — ${errMsg}`,
             );
             break;
           }
           // Ré-enfile en tête (borné) — reprise au prochain flush / retry.
           const head = batch.slice(Math.max(0, batch.length + this.queue.length - this.cfg.queueMax));
           this.queue.unshift(...head);
-          this.logDrop(`écriture InfluxDB en échec : ${this.queue.length} ligne(s) conservée(s) en file`);
+          this.logDrop(`écriture InfluxDB en échec : ${this.queue.length} ligne(s) conservée(s) en file — ${errMsg}`);
           break;
         }
       }
