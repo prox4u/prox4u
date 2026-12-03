@@ -74,12 +74,24 @@ if [[ -z "$CUR_BIND" ]]; then
   LAN_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
   if [[ -n "$LAN_IP" ]]; then
     set_env INFLUX_LAN_BIND "$LAN_IP"
+    CUR_BIND="$LAN_IP"
     warn "INFLUX_LAN_BIND = $LAN_IP (auto-détectée — confirmez que c'est l'IP joignable depuis les nœuds Proxmox)"
   else
     ok "INFLUX_LAN_BIND vide — InfluxDB localhost-only (pas d'accès Telegraf distant)"
   fi
 else
   ok "INFLUX_LAN_BIND = $CUR_BIND (déjà configuré)"
+fi
+
+# 60-telegraf-nodes.sh : poser le défaut INFLUX_URL = adresse InfluxDB joignable
+# des nœuds PVE (INFLUX_LAN_BIND). Le défaut git est la valeur labo (192.168.1.180)
+# — sans ça, un script copié sur un nœud prod viserait le labo. Ne touche la ligne
+# que si elle est encore au défaut labo (customisation manuelle conservée) ;
+# idempotent (re-run → même valeur).
+S60="deploiement/60-telegraf-nodes.sh"
+if [[ -n "$CUR_BIND" && -f "$S60" ]] && grep -q '^INFLUX_URL=.*192\.168\.1\.180' "$S60"; then
+  sed -i "s|^INFLUX_URL=.*|INFLUX_URL=\"\${INFLUX_URL:-https://${CUR_BIND}:8181}\"|" "$S60"
+  ok "60-telegraf-nodes.sh : défaut INFLUX_URL = https://${CUR_BIND}:8181 (depuis INFLUX_LAN_BIND)"
 fi
 
 # EXPLORER_SESSION_KEY : générée si vide ou CHANGE_ME, jamais écrasée ensuite

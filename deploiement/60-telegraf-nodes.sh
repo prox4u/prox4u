@@ -29,10 +29,15 @@
 #   TELEGRAF_INFLUX_TOKEN  token d'écriture InfluxDB — REQUIS. Par défaut réutilise le
 #                          token admin de prox4u/.env ; un token dédié (write `raw`) peut
 #                          être passé ici sans toucher au reste.
-#   INFLUX_URL             URL InfluxDB 3 Core (défaut : https://192.168.1.180:8181)
+#   INFLUX_URL             URL InfluxDB 3 Core (défaut : https://192.168.1.180:8181 —
+#                          30-env-setup.sh le remplace par l'IP INFLUX_LAN_BIND du site)
 #   INFLUX_BUCKET          base cible (défaut : raw)
 #   INFLUX_ORG             organisation (défaut : influxdb)
 #   PING_TARGET            IP/hostname pour la sonde de latence (défaut : hôte InfluxDB)
+#   TELEGRAF_DEB           chemin d'un .deb telegraf local (repli : à côté du script ou
+#                          dans packages/ à côté du script — le kit embarque
+#                          deploiement/packages/). Trouvé → dpkg -i, PAS de dépôt
+#                          InfluxData (nœud sans internet / internet lent).
 #
 # Idempotent : relançable. Un telegraf.conf existant est sauvegardé en .bak.<ts> avant
 # d'être régénéré. Le service est (re)démarré.
@@ -59,6 +64,17 @@ die()  { echo "✗ $*" >&2; exit 1; }
 DRY_RUN=0
 [[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
 
+# .deb telegraf local (kit autonome) : via TELEGRAF_DEB, à côté du script, ou dans
+# packages/ à côté du script. Trouvé → dpkg -i, PAS de dépôt InfluxData (nœud sans
+# internet / internet lent — pas de téléchargement GPG ni de .deb depuis le repo).
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOCAL_DEB="${TELEGRAF_DEB:-}"
+if [[ -z "$LOCAL_DEB" ]]; then
+  for c in "$SCRIPT_DIR"/telegraf_*.deb "$SCRIPT_DIR"/packages/telegraf_*.deb; do
+    [[ -f "$c" ]] && { LOCAL_DEB="$c"; break; }
+  done
+fi
+
 run() {
   if [[ $DRY_RUN -eq 1 ]]; then
     local out="" a
@@ -80,6 +96,18 @@ ok "Tag nœud   : node=$NODE_TAG"
 ok "Cible ping : $PING_TARGET"
 [[ $DRY_RUN -eq 1 ]] && { echo "(mode --dry-run : rien ne sera exécuté)"; }
 
+# Fail-fast : InfluxDB doit être JOIGNABLE depuis ce nœud avant apt/config/service —
+# sinon Telegraf écrit dans le vide et l'échec n'est découvert qu'à la fin (self-test).
+# Toute réponse HTTP (même 401) = réseau OK.
+INFLUX_PROBE="$(curl -sk --max-time 5 -o /dev/null -w '%{http_code}' \
+  -H "Authorization: Bearer $TELEGRAF_INFLUX_TOKEN" "$INFLUX_URL/health" 2>/dev/null || true)"
+[[ "$INFLUX_PROBE" =~ ^[0-9]{3}$ ]] || INFLUX_PROBE="000"
+case "$INFLUX_PROBE" in
+  2??) ok "InfluxDB joignable (health $INFLUX_PROBE)" ;;
+  401|403) die "InfluxDB $INFLUX_URL répond mais rejette le token ($INFLUX_PROBE) — vérifier TELEGRAF_INFLUX_TOKEN" ;;
+  *) die "InfluxDB $INFLUX_URL injoignable depuis ce nœud (code $INFLUX_PROBE) — vérifier la route réseau / INFLUX_LAN_BIND / INFLUX_URL" ;;
+esac
+
 # ── 1. Dépôt InfluxData (requis pour telegraf — pas dans les dépôts Debian) ──
 # telegraf n'est PAS dans les dépôts Debian : il vient de repos.influxdata.com.
 # Si le dépôt n'est pas encore déclaré, on l'ajoute (clé GPG + source).
@@ -88,13 +116,15 @@ ok "Cible ping : $PING_TARGET"
 # télécharger la clé GPG (le réseau internet peut être instable sur le LAN).
 if command -v telegraf >/dev/null 2>&1; then
   ok "telegraf déjà installé — dépôt InfluxData ignoré (redéploiement, pas de téléchargement GPG)"
+elif [[ -n "$LOCAL_DEB" ]]; then
+  ok "telegraf : .deb local trouvé ($LOCAL_DEB) — dépôt InfluxData ignoré (pas de téléchargement GPG)"
 elif ! apt-config dump 2>/dev/null | grep -qi "repos.influxdata.com"; then
   if [[ $DRY_RUN -eq 1 ]]; then
     echo "[dry-run] ajouterait le dépôt InfluxData (clé GPG + /etc/apt/sources.list.d/influxdata.list)"
   else
     mkdir -p /etc/apt/keyrings
     keytmp="$(mktemp)"
-    if curl --silent --location -o "$keytmp" https://repos.influxdata.com/influxdata-archive.key \
+    if curl --silent --location --max-time 60 -o "$keytmp" https://repos.influxdata.com/influxdata-archive.key \
        && gpg --show-keys --with-colons "$keytmp" 2>/dev/null | grep -q "24C975CBA61A024EE1B631787C3D57159FC2F927"; then
       gpg --dearmor < "$keytmp" > /etc/apt/keyrings/influxdata-archive.gpg
       rm -f "$keytmp"
@@ -115,7 +145,7 @@ else
       echo "[dry-run] installerait la clé GPG InfluxData → /etc/apt/keyrings/influxdata-archive.gpg"
     else
       keytmp="$(mktemp)"
-      if curl --silent --location -o "$keytmp" https://repos.influxdata.com/influxdata-archive.key \
+      if curl --silent --location --max-time 60 -o "$keytmp" https://repos.influxdata.com/influxdata-archive.key \
          && gpg --show-keys --with-colons "$keytmp" 2>/dev/null | grep -q "24C975CBA61A024EE1B631787C3D57159FC2F927"; then
         mkdir -p /etc/apt/keyrings
         gpg --dearmor < "$keytmp" > /etc/apt/keyrings/influxdata-archive.gpg
@@ -139,7 +169,16 @@ if command -v telegraf >/dev/null 2>&1 && dpkg -s smartmontools lm-sensors >/dev
 else
   run apt-get update -qq || \
     warn "apt-get update a échelé — on continue avec les listes cachées. Sur le nœud : cat /etc/os-release && cat /etc/apt/sources.list"
-  run apt-get install -y -qq telegraf smartmontools lm-sensors
+  if command -v telegraf >/dev/null 2>&1; then
+    run apt-get install -y -qq smartmontools lm-sensors
+  elif [[ -n "$LOCAL_DEB" ]]; then
+    # .deb local du kit (aucun Depends — binaire Go autonome) : dpkg -i suffit,
+    # pas de téléchargement depuis repos.influxdata.com.
+    run dpkg -i "$LOCAL_DEB"
+    run apt-get install -y -qq smartmontools lm-sensors
+  else
+    run apt-get install -y -qq telegraf smartmontools lm-sensors
+  fi
 fi
 
 # ── 3. Détection des capteurs (lm-sensors) — non interactif ────────────────

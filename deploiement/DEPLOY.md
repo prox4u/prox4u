@@ -401,21 +401,29 @@ export TELEGRAF_INFLUX_TOKEN="<token admin InfluxDB>"   # = INFLUX_TOKEN du .env
 bash 60-telegraf-nodes.sh            # ou --dry-run pour l'aperçu (rien n'est exécuté)
 ```
 
+Le kit **embarque le .deb telegraf** (`deploiement/packages/telegraf_*.deb`) : copiez-le à
+côté du script sur le nœud (ou pointez `TELEGRAF_DEB=/chemin/telegraf.deb`) → le script fait
+`dpkg -i` **sans dépôt InfluxData ni internet** (nœuds prod sans accès / accès lent). Le dépôt
+InfluxData n'est utilisé qu'en repli (pas de .deb local).
+
 Le script est **idempotent et relançable** (redéploiement) : le `telegraf.conf` existant est
 sauvegardé (`.bak.<ts>`), les scripts exec sont écrasés, Telegraf est (re)démarré. Si Telegraf
 est déjà installé, il ne retélécharge **pas** la clé GPG InfluxData et ne relance pas `apt`
-(le réseau LAN→internet peut être instable).
+(le réseau LAN→internet peut être instable). Avant toute installation, une **sonde fail-fast**
+vérifie que l'InfluxDB est joignable depuis le nœud (sinon `die` — pas d'apt/config/service
+pour découvrir l'échec à la fin).
 
 ### 10.2 Variables d'environnement
 
 | Variable | Requête | Défaut | Note |
 |---|---|---|---|
 | `TELEGRAF_INFLUX_TOKEN` | **oui** | — | token API InfluxDB (= `INFLUX_TOKEN` du `.env` de l'app). **Différent en prod** → passer le token de prod |
-| `INFLUX_URL` | non | `https://192.168.1.180:8181` | adresse de l'InfluxDB — **à passer en prod** si différente (défaut = labo) |
+| `INFLUX_URL` | non | `https://192.168.1.180:8181` | adresse de l'InfluxDB — **30-env-setup.sh pose l'IP `INFLUX_LAN_BIND` du site** dans le script (le défaut git = labo) ; passer en variable pour surcharger |
 | `INFLUX_BUCKET` | non | `raw` | base cible |
 | `INFLUX_ORG` | non | `influxdb` | organisation (plugin `influxdb_v2`) |
 | `PING_TARGET` | non | = host:port de `INFLUX_URL` | cible du ping (plugin actuellement désactivé — pas de `CAP_NET_RAW`) |
 | `NODE_TAG` | non | `hostname` | tag `node` écrit dans InfluxDB — **doit correspondre au nom du nœud dans PVE** (sinon les données ne sont pas consommées par l'app) |
+| `TELEGRAF_DEB` | non | .deb à côté du script ou dans `packages/` | chemin d'un .deb telegraf local → `dpkg -i` sans dépôt InfluxData (le kit embarque `deploiement/packages/`) |
 
 > La clé GPG InfluxData (empreinte `24C9…F927`) est la clé de signature **officielle du
 > fournisseur** — identique dans tous les environnements, et plus téléchargée au redéploiement.
