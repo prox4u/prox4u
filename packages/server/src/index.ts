@@ -76,6 +76,15 @@ function buildEndpoints(): EndpointRuntime[] {
     logger.info(
       `topologie ${ep.id} : ${sites.length} site(s) ${ep.topology ? 'depuis clusters.json (topology)' : 'depuis sites.json'}`,
     );
+    // Filet de sécurité : mots-clés du template non remplis (SITE_A_CHANGER, …)
+    // → sans ça, tous les nœuds seraient groupés sous le même « site » et le
+    // PRA serait silencieusement « na ».
+    const unfilled = ep.topology?.nodes.filter((n) => /a_changer/i.test(`${n.site} ${n.batiment} ${n.salle}`)) ?? [];
+    if (unfilled.length > 0) {
+      logger.warn(
+        `topologie ${ep.id} : mots-clés non remplis pour ${unfilled.map((n) => n.name).join(', ')} — remplacer SITE_A_CHANGER / BATIMENT_A_CHANGER / SALLE_A_CHANGER dans clusters.json`,
+      );
+    }
     return {
       id: ep.id,
       name: ep.name,

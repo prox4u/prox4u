@@ -252,6 +252,7 @@ chmod 600 clusters.json
   ```
 
   **Rules**:
+  - The `clusters.example.json` template contains **keywords to replace** (`SITE_A_CHANGER`, `BATIMENT_A_CHANGER`, `SALLE_A_CHANGER`) + the real node names (as in Proxmox); the app **warns at startup** if keywords are left unfilled.
   - **PRA is only computed when nodes are spread across ≥ 2 buildings** (all nodes in the same building → `na` — "same location → no PRA").
   - Rooms within the same building share the risk (fire, power outage): PRA grouping is at the **building** level, not the room level.
   - The **global PRA** (cross-endpoint) reuses the same derivation: if a building goes down, the other buildings of **all** endpoints can absorb it (prerequisite: identical storage across sites — disk is excluded from the calculation).

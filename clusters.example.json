@@ -10,9 +10,9 @@
       "tokenValue": "CHANGE_ME",
       "topology": {
         "nodes": [
-          { "name": "pve-node1", "site": "Site principal", "batiment": "A", "salle": "S10" },
-          { "name": "pve-node2", "site": "Site principal", "batiment": "A", "salle": "S10" },
-          { "name": "pve-node3", "site": "Site principal", "batiment": "B", "salle": "S20" }
+          { "name": "pve-node1", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_A_CHANGER", "salle": "SALLE_A_CHANGER" },
+          { "name": "pve-node2", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_A_CHANGER", "salle": "SALLE_A_CHANGER" },
+          { "name": "pve-node3", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_B_A_CHANGER", "salle": "SALLE_A_CHANGER" }
         ]
       }
     }

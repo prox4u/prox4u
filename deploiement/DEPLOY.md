@@ -252,6 +252,7 @@ chmod 600 clusters.json
   ```
 
   **Règles** :
+  - Le template `clusters.example.json` contient des **mots-clés à remplacer** (`SITE_A_CHANGER`, `BATIMENT_A_CHANGER`, `SALLE_A_CHANGER`) + les noms de nœuds réels (tels que dans Proxmox) ; l'app **avertit au démarrage** si des mots-clés restent non remplis.
   - Le **PRA ne se calcule que si les nœuds sont répartis sur ≥ 2 bâtiments** (tous les nœuds dans le même bâtiment → `na` — « même endroit → pas de PRA »).
   - Les salles d'un même bâtiment partagent le risque (incendie, coupure) : le groupement PRA se fait au niveau **bâtiment**, pas salle.
   - Le **PRA global** (cross-endpoints) réutilise la même dérivation : si un bâtiment tombe, les autres bâtiments de **tous** les endpoints peuvent absorber (prérequis : stockage identique d'un site à l'autre — le disque est exclu du calcul).
