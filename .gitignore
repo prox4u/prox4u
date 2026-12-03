@@ -11,7 +11,9 @@ secret
 logs/
 
 # Données locales (InfluxDB : volume, token admin, état consolidateur)
-data/
+# /data/ ancré à la racine : un `data/` sans slash matcherait aussi
+# packages/web/src/core/data/ (SOURCE) — bug de 2026-12 (GitHub #23)
+/data/
 
 # Tarballs de release produits par deploiement/20-package-release.sh
 deploiement/releases/
