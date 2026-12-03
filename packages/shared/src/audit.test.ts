@@ -794,7 +794,7 @@ describe('runAudit acknowledged', () => {
     const base = input({
       vms: [vm({ vmid: 100, agentActive: false }), vm({ vmid: 101, agentActive: false })],
     });
-    const [f1, f2] = checkQemuWithoutAgent(base);
+    const [f1] = checkQemuWithoutAgent(base);
     const r = runAudit({ ...base, acknowledged: [{ key: auditAckKey(f1), ...ACK }] });
     expect(r.findings).toHaveLength(1);
     expect(r.findings[0].target.vmid).toBe(101);
