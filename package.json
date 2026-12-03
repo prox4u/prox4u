@@ -4,6 +4,9 @@
   "license": "Apache-2.0",
   "type": "module",
   "packageManager": "pnpm@12.4.2",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "concurrently -n server,web -c blue,green \"pnpm --filter @prox4u/server dev\" \"pnpm --filter @prox4u/web dev\"",
     "build": "pnpm -r build",

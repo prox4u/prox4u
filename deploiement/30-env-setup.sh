@@ -38,6 +38,11 @@ else
   ok ".env déjà présent (seules les variables à compléter sont remplies)"
 fi
 
+# data/ : absent dans un clone git vierge (gitignored) → le créer pour les
+# étapes suivantes (40-tls-init, 50-influxdb-init, chown du §5).
+mkdir -p data
+ok "data/ présent"
+
 env_get() { grep -E "^$1=" .env 2>/dev/null | head -1 | cut -d= -f2- || true; }
 set_env() { # $1 = variable, $2 = valeur → remplace la ligne ou l'ajoute
   if grep -q "^${1}=" .env; then

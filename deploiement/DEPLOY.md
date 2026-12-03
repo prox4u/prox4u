@@ -30,8 +30,8 @@ Serveur cible (app)                Serveurs Proxmox VE × N
 
 | Prérequis | Version | Installation |
 |---|---|---|
-| Node.js | ≥ 20 | paquet système recommandé (Nodesource) → `/usr/bin/node` |
-| pnpm | ≥ 9 | `npm install -g pnpm` |
+| Node.js | ≥ 20 (imposé par `engines` de `package.json`) | paquet système recommandé (Nodesource) → `/usr/bin/node` |
+| pnpm | ≥ 9 (épinglé 12.4.2 via `packageManager`) | `npm install -g pnpm` (ou `corepack enable`) |
 | Docker + plugin compose | récent | `docker compose version` doit répondre |
 
 ## 2. Tokens Proxmox — par cluster, sans GUI
@@ -90,9 +90,25 @@ Variables optionnelles du script : `PVE_APP_USER` (défaut `manager@pve`), `PVE_
 >
 > **⚠️ Piège `pveum acl modify`** : `pveum acl modify <path> --user <u> --role <R>` **REMPLACE** le rôle de l'utilisateur sur ce path. Lancer `pveum acl modify /vms --user manager@pve --role <R>` avec un `<R>` qui n'inclut **pas** `VM.Audit` **supprime** le droit de liste des VMs → `/cluster/resources` ne renvoie plus aucune VM → **inventaire vide**. Pour ajouter un droit agent sans casser la lecture : soit le rôle inclut déjà `VM.Audit` (cas du `ManagerReader` du kit), soit utiliser l'ACL additive `pveum acl add <path> --user <u> --role <R>` (qui **ajoute** un path/rôle sans remplacer).
 
-## 3. Transfert du kit
+## 3. Obtenir le code
 
-Le dossier `deploiement/` est **autonome** (procédure + scripts + tarball de l'application + unit systemd) : on déplace **tout le dossier**, rien d'autre.
+Utilisateur dédié à la cible (commun aux deux voies) :
+
+```bash
+sudo useradd -r -s /usr/sbin/nologin proxmox
+```
+
+**Voie principale — git** (le dépôt est autonome : source + kit de déploiement + templates, aucun tarball nécessaire) :
+
+```bash
+sudo mkdir -p /opt/prox4u
+sudo git clone https://git.prox4u.com/prox4u/prox4u.git /opt/prox4u
+# ou le mirror public : https://github.com/prox4u/prox4u.git
+```
+
+**Alternative — tarball** (pas de git sur la cible) : le dossier `deploiement/` est
+**autonome** (procédure + scripts + tarball de l'application + unit systemd) : on déplace
+**tout le dossier**, rien d'autre.
 
 ```bash
 # machine de développement :
@@ -106,10 +122,19 @@ Le tarball (dans `deploiement/releases/`) contient source + `dist/` pré-buildé
 
 ## 4. Installation de l'application
 
+**Voie git** (principale) — build sur la cible :
+
+```bash
+cd /opt/prox4u
+sudo ./deploiement/25-build.sh       # pnpm install (complet) + build shared → server → web
+sudo chown -R proxmox:proxmox /opt/prox4u
+```
+
+**Voie tarball** (alternative — `dist/` pré-buildé) :
+
 ```bash
 # serveur cible, depuis le kit :
 cd /tmp/deploiement
-sudo useradd -r -s /usr/sbin/nologin proxmox
 sudo mkdir -p /opt/prox4u
 sudo tar -xzf releases/prox4u-*.tar.gz -C /opt/prox4u
 cd /opt/prox4u
@@ -137,6 +162,7 @@ TLS_SAN_EXTRA="IP:<ip-du-serveur-app>" ./40-tls-init.sh /opt/prox4u
 ./50-influxdb-init.sh /opt/prox4u
 
 # ownership des données pour le conteneur non-root :
+# (data/ est créé par 30-env-setup.sh s'il est absent — clone git vierge)
 sudo chown -R proxmox:proxmox /opt/prox4u/data
 ```
 
@@ -256,7 +282,7 @@ chmod 600 clusters.json
 
 ```bash
 cd /opt/prox4u
-./up.sh                                # InfluxDB (Docker) + Explorer + application
+./up.sh                                # InfluxDB (Docker) + Explorer + application (build dist — §4)
 curl -k https://localhost:8080/api/health
 docker compose ps                      # influxdb → "healthy"
 tail -n 50 logs/server.log
@@ -276,17 +302,17 @@ Vérifications attendues :
 
 ```bash
 # 1. build à jour (le service exécute dist, pas la source) :
-pnpm --filter @prox4u/server build
+./deploiement/25-build.sh
 
-# 2. installer + activer le service (en root) :
-sudo ./deploiement/install-service.sh
+# 2. installer + activer le service (en root) — user + dossier d'installation :
+sudo ./deploiement/install-service.sh proxmox /opt/prox4u
 
 systemctl status prox4u
 ```
 
-Le script `install-service.sh` (idempotent) : vérifie le build → **libère le port 8080** (arrête le service user `prox4u` de la variante labo §8.1 + toute instance dev tsx) → copie l'unit dans `/etc/systemd/system/` → `daemon-reload` + `enable` + `start` → vérifie `/api/health`.
+Le script `install-service.sh` (idempotent) : vérifie le build → **libère le port 8080** (arrête le service user `prox4u` de la variante labo §8.1 + toute instance dev tsx) → **remplit le template de l'unit** (`__APP_USER__`/`__APP_DIR__`/`__NODE_BIN__`) et le copie dans `/etc/systemd/system/` → `daemon-reload` + `enable` + `start` → vérifie `/api/health`.
 
-L'unit (`deploiement/prox4u.service`) : `User=opencode`, `WorkingDirectory=/home/opencode/projet/prox4u`, `ExecStart=/usr/local/bin/node packages/server/dist/index.js`, `Restart=always` (RestartSec 5), `WantedBy=multi-user.target` → **démarrage au boot (sans login)** + redémarrage auto en cas de crash.
+L'unit (`deploiement/prox4u.service`, **template** — plus de valeur codée en dur) : `Restart=always` (RestartSec 5), `WantedBy=multi-user.target` → **démarrage au boot (sans login)** + redémarrage auto en cas de crash.
 
 > **Après tout changement serveur** : `pnpm --filter @prox4u/server build && sudo systemctl restart prox4u`.
 > Logs : `journalctl -u prox4u -f` (et `logs/server.log`).
@@ -299,7 +325,8 @@ Pour les environnements sans sudo (labo) : unit **user** (`deploiement/prox4u.us
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp deploiement/prox4u.user.service ~/.config/systemd/user/prox4u.service
+sed -e "s|__APP_DIR__|$(pwd)|g" -e "s|__NODE_BIN__|$(command -v node)|g" \
+  deploiement/prox4u.user.service > ~/.config/systemd/user/prox4u.service
 systemctl --user daemon-reload
 systemctl --user enable --now prox4u
 systemctl --user status prox4u
@@ -315,7 +342,7 @@ systemctl --user status prox4u
 
 | Opération | Commandes |
 |---|---|
-| **Mise à jour** | `./deploiement/20-package-release.sh` (dev) → `scp deploiement/releases/prox4u-*.tar.gz cible:/tmp/` → `sudo tar -xzf /tmp/prox4u-*.tar.gz -C /opt/prox4u` → `pnpm install --prod` → `sudo chown -R proxmox:proxmox /opt/prox4u` → `sudo systemctl restart prox4u` |
+| **Mise à jour** | **Voie git** : `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Voie tarball** : `./deploiement/20-package-release.sh` (dev) → `scp deploiement/releases/prox4u-*.tar.gz cible:/tmp/` → `sudo tar -xzf /tmp/prox4u-*.tar.gz -C /opt/prox4u` → `pnpm install --prod` → `sudo chown -R proxmox:proxmox /opt/prox4u` → `sudo systemctl restart prox4u` |
 | **Rotation d'un token PVE** | sur le PVE : `pveum user token del manager@pve manager && pveum user token add manager@pve manager --privsep 0` → mettre à jour `clusters.json` → `sudo systemctl restart prox4u` |
 | **Supprimer un endpoint** | retirer le bloc de `clusters.json` (+ son site dans `sites.json`) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |
@@ -545,3 +572,37 @@ fallback table `token` ≤ 20.x), auto-vérifié contre la nouvelle API (`/api/l
 > Cas d'usage typique : token perdu ou compromis → `bash /root/70-centreon-setup.sh
 > --token-only --rotate-token` sur le central, puis reporter le nouveau token dans Prox4u
 > (Admin → Centreon (NSCA)).
+
+## 12. Annexe — Matrice des fichiers (git / généré / secret)
+
+**Dans git** (distribués avec le dépôt) :
+
+| Fichier | Rôle |
+|---|---|
+| `packages/{shared,server,web}/src` | source de l'application |
+| `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package.json` | dépendances épinglées |
+| `.env.example`, `clusters.example.json`, `audit.example.json`, `sites.example.json`, `health.example.json` | templates de configuration |
+| `audit.json`, `health.json`, `sites.json`, `overcommit.json` | configs par défaut (sans secret, hot-reload) |
+| `deploiement/` (scripts 10→70, units, DEPLOY.md) | kit de déploiement |
+| `docker-compose.yml`, `up.sh`, `server.sh` | démarrage (InfluxDB + application) |
+
+**Générés sur la cible** (hors git — recréés par les scripts / l'app) :
+
+| Fichier | Généré par |
+|---|---|
+| `.env` | `30-env-setup.sh` (depuis `.env.example`) |
+| `clusters.json` | `10-proxmox-token.sh --write-clusters` (ou manuel depuis le template) |
+| `data/` (dossier) | `30-env-setup.sh` |
+| `data/tls/*` | `40-tls-init.sh` |
+| `data/influxdb/admin-token.json` | `50-influxdb-init.sh` |
+| `data/auth.json` | l'app — 1er démarrage (compte `admin`/`proX4u`, changement forcé) |
+| `data/centreon-nsca.json` | `70-centreon-setup.sh` ou l'UI admin |
+| `data/{audit-acks,sensor-thresholds,user-configs,nsca,…}` | l'app (auto-créés) |
+| `packages/*/dist` | `25-build.sh` |
+| `/etc/telegraf/*` (nœuds PVE) | `60-telegraf-nodes.sh` (scripts exec embarqués) |
+
+**Secrets** (jamais dans git) : `.env` (tokens PVE/InfluxDB/Centreon), `clusters.json`
+(tokens PVE), `data/tls/*` (clés privées), `data/influxdb/admin-token.json`,
+`data/centreon-nsca.json`.
+
+**Sauvegarde** (migration d'instance) : `data/` + `.env` + `clusters.json` + `sites.json` (§9).

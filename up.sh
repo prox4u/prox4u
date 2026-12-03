@@ -83,7 +83,50 @@ else
   echo "⚠ Explorer non démarré (optionnel) — ${DOCKER[*]} compose up -d explorer"
 fi
 
-# --- 4. Application --------------------------------------------------------
-./server.sh start
+# --- 4. Application (build dist — mode production) -------------------------
+# Le service exécute le build (node dist), PAS la source tsx (dev → server.sh).
+[[ -f packages/server/dist/index.js ]] || { err "build server absent → ./deploiement/25-build.sh"; exit 1; }
+[[ -f packages/web/dist/index.html ]]  || { err "build web absent (UI) → ./deploiement/25-build.sh"; exit 1; }
+
+LOG_DIR="$ROOT/logs"
+LOG_FILE="$LOG_DIR/server.log"
+mkdir -p "$LOG_DIR"
+
+# libérer le port : arrêt d'une instance dev (tsx) ou d'une instance dist précédente
+pkill -f "tsx.*src/index\.ts" 2>/dev/null || true
+pkill -f "node packages/server/dist/index\.js" 2>/dev/null || true
+for _ in $(seq 1 10); do
+  ss -tln 2>/dev/null | grep -q ":$PORT " || break
+  sleep 1
+done
+if ss -tln 2>/dev/null | grep -q ":$PORT "; then
+  err "port $PORT encore occupé — identifier avec : ss -tlnp | grep :$PORT"
+  exit 1
+fi
+
+ok "Application : démarrage du build dist"
+setsid nohup node packages/server/dist/index.js >> "$LOG_FILE" 2>&1 < /dev/null &
+
+# attente du /api/health (HTTPS si certificat configuré dans .env)
+TLS_CERT_V="$(env_get TLS_CERT)"
+if [[ -n "$TLS_CERT_V" && -f "$TLS_CERT_V" ]]; then
+  HEALTH_URL_APP="https://localhost:$PORT/api/health"
+  CURL_APP=(curl -sf -m 2 --cacert "$TLS_CERT_V")
+else
+  HEALTH_URL_APP="http://localhost:$PORT/api/health"
+  CURL_APP=(curl -sf -m 2)
+fi
+for i in $(seq 1 30); do
+  if "${CURL_APP[@]}" "$HEALTH_URL_APP" >/dev/null 2>&1; then
+    ok "Application healthy (après ${i} s)"
+    break
+  fi
+  if [[ $i -eq 30 ]]; then
+    err "application non healthy après 30 s — dernière ligne de $LOG_FILE :"
+    tail -1 "$LOG_FILE" >&2 || true
+    exit 1
+  fi
+  sleep 1
+done
 
 ok "Prêt → https://localhost:$PORT"

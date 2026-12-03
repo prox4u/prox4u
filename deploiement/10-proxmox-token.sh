@@ -5,11 +5,19 @@
 # Usage :
 #   ./deploiement/10-proxmox-token.sh              # crée le rôle, l'utilisateur, le token ; affiche le token
 #   ./deploiement/10-proxmox-token.sh --dry-run    # n'exécute rien, affiche les commandes qui seraient lancées
+#   ./deploiement/10-proxmox-token.sh --write-clusters <fichier>
+#       génère/fusionne aussi clusters.json (endpoint upserté, chmod 600) —
+#       à lancer sur le SERVEUR DE L'APPLICATION avec le token en variable, ou
+#       sur le PVE si le fichier est partagé. Ne fonctionne que si le token est
+#       créé par ce lancement (la valeur d'un token existant est inconnue).
 #
 # Variables optionnelles :
 #   PVE_APP_USER   utilisateur@realm à créer (défaut : manager@pve)
 #   PVE_TOKEN_ID   identifiant du token (défaut : manager)
 #   PVE_COMMENT    commentaire du compte/token
+#   CLUSTER_ID     id de l'endpoint dans clusters.json (défaut : hostname du PVE)
+#   CLUSTER_NAME   nom d'affichage (défaut : « Proxmox — <hostname> »)
+#   CLUSTER_URL    URL API PVE (défaut : https://<1re IP du PVE>:8006)
 #
 # Idempotent : relançable sans effet de bord. La valeur d'un token existant ne
 # peut pas être re-consultée → le script l'indique et donne la commande de rotation.
@@ -30,7 +38,22 @@ ROLE="ManagerReader"
 PRIVS='DA.Read,DA.Audit,VM.Audit,VM.GuestAgent.Audit,Sys.Audit,SDA.Audit,SDI.Audit,SN.Audit'
 
 DRY_RUN=0
-[[ "${1:-}" == "--dry-run" ]] && DRY_RUN=1
+WRITE_CLUSTERS=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1 ;;
+    --write-clusters)
+      [[ -n "${2:-}" ]] || { echo "✗ --write-clusters attend un argument <fichier>" >&2; exit 2; }
+      WRITE_CLUSTERS="$2"; shift ;;
+    *) ;;
+  esac
+  shift
+done
+
+# Identité de l'endpoint pour --write-clusters (surridable)
+CLUSTER_ID="${CLUSTER_ID:-$(hostname -s)}"
+CLUSTER_NAME="${CLUSTER_NAME:-Proxmox — $(hostname)}"
+CLUSTER_URL="${CLUSTER_URL:-https://$(hostname -I 2>/dev/null | awk '{print $1}'):8006}"
 
 ok()   { echo "✓ $*"; }
 warn() { echo "⚠ $*" >&2; }
@@ -121,17 +144,54 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" ]]; then
   fi
 fi
 
+# --- 5b. clusters.json (--write-clusters) ------------------------------------
+if [[ -n "$WRITE_CLUSTERS" ]]; then
+  if [[ $DRY_RUN -eq 1 ]]; then
+    echo "  \$ (python3) upsert endpoint '$CLUSTER_ID' → $WRITE_CLUSTERS"
+  elif [[ -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affichée à la création>" ]]; then
+    python3 - "$WRITE_CLUSTERS" "$CLUSTER_ID" "$CLUSTER_NAME" "$CLUSTER_URL" "$APP_USER" "$TOKEN_ID" "$TOKEN_VALUE" <<'PYEOF'
+import json, os, sys
+path, cid, cname, curl, user, tid, tval = sys.argv[1:8]
+data = {"default": cid, "endpoints": []}
+if os.path.exists(path):
+    with open(path) as f:
+        data = json.load(f)
+eps = data.setdefault("endpoints", [])
+ep = next((e for e in eps if e.get("id") == cid), None)
+action = "mis à jour" if ep else "ajouté"
+if ep is None:
+    ep = {}
+    eps.append(ep)
+ep.update({"id": cid, "name": cname, "url": curl, "user": user, "tokenId": tid, "tokenValue": tval})
+if not data.get("default"):
+    data["default"] = cid
+with open(path, "w") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+os.chmod(path, 0o600)
+print(f"clusters.json : endpoint '{cid}' {action} → {path} (chmod 600)")
+PYEOF
+  else
+    warn "Token non créé (déjà présent) → valeur inconnue, $WRITE_CLUSTERS non modifié."
+  fi
+fi
+
 # --- 6. Récapitulatif ---------------------------------------------------------
 echo
 echo "────────────────────────────────────────────────────────────────"
 if [[ "$TOKEN_VALUE" != "<valeur affichée à la création>" && -n "$TOKEN_VALUE" ]]; then
-  echo "À reporter dans clusters.json (serveur de l'application) :"
-  echo
-  echo "    \"user\"       : \"$APP_USER\""
-  echo "    \"tokenId\"    : \"$TOKEN_ID\""
-  echo "    \"tokenValue\" : \"$TOKEN_VALUE\""
-  echo
-  echo "Puis : chmod 600 clusters.json && ./server.sh restart"
+  if [[ -n "$WRITE_CLUSTERS" ]]; then
+    echo "clusters.json mis à jour (endpoint '$CLUSTER_ID') → redémarrer l'application."
+  else
+    echo "À reporter dans clusters.json (serveur de l'application) :"
+    echo
+    echo "    \"user\"       : \"$APP_USER\""
+    echo "    \"tokenId\"    : \"$TOKEN_ID\""
+    echo "    \"tokenValue\" : \"$TOKEN_VALUE\""
+    echo
+    echo "Puis : chmod 600 clusters.json && ./server.sh restart"
+    echo "(ou relancer avec --write-clusters clusters.json pour l'automatiser)"
+  fi
 elif [[ $DRY_RUN -eq 1 ]]; then
   echo "dry-run : la valeur du token sera affichée ici, une seule fois, à la création."
 else

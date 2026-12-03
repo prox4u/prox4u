@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
 # Prox4u — installation du service systemd SYSTÈME (à exécuter en ROOT)
 #
-# Usage : sudo ./deploiement/install-service.sh
+# Usage : sudo ./deploiement/install-service.sh [user] [dossier-install]
+#   user             user qui portera l'app (défaut : user courant si non-root,
+#                    sinon REQUIS — ex. proxmox)
+#   dossier-install  racine de l'application (défaut : dossier parent du kit)
 #
 # Ce que fait le script (idempotent) :
 #   1. vérifie le build (packages/server/dist/index.js) ;
 #   2. libère le port 8080 : arrête le service user `prox4u` (variante labo)
 #      et toute instance dev tsx éventuelle ;
-#   3. copie l'unit dans /etc/systemd/system/ ;
+#   3. remplit le template de l'unit (__APP_USER__/__APP_DIR__/__NODE_BIN__)
+#      et le copie dans /etc/systemd/system/ ;
 #   4. daemon-reload + enable + start ;
 #   5. affiche le status + vérifie /api/health.
 #
 # Après tout changement serveur :
-#   pnpm --filter @prox4u/server build && sudo systemctl restart prox4u
+#   ./deploiement/25-build.sh && sudo systemctl restart prox4u
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 UNIT_SRC="$ROOT/deploiement/prox4u.service"
 UNIT_DST="/etc/systemd/system/prox4u.service"
-APP_USER="opencode"
+APP_USER="${1:-}"
+APP_DIR="${2:-$ROOT}"
 PORT=8080
 
 err() { echo "✗ $*" >&2; }
@@ -27,11 +32,23 @@ ok()  { echo "✓ $*"; }
 # --- 0. root + prérequis ----------------------------------------------------
 [[ $EUID -eq 0 ]] || { err "à exécuter en root : sudo $0"; exit 1; }
 [[ -f "$UNIT_SRC" ]] || { err "unit absent : $UNIT_SRC"; exit 1; }
+if [[ -z "$APP_USER" ]]; then
+  err "user cible requis : sudo $0 <user> [dossier-install]  (ex. sudo $0 proxmox /opt/prox4u)"
+  exit 1
+fi
 id "$APP_USER" >/dev/null 2>&1 || { err "utilisateur $APP_USER inexistant"; exit 1; }
 
-if [[ ! -f "$ROOT/packages/server/dist/index.js" ]]; then
-  err "build absent : $ROOT/packages/server/dist/index.js"
-  err "→ pnpm --filter @prox4u/server build  (puis relancer ce script)"
+NODE_BIN="${NODE_BIN:-$(command -v node || true)}"
+if [[ -z "$NODE_BIN" ]]; then
+  for c in /usr/local/bin/node /usr/bin/node; do
+    [[ -x "$c" ]] && { NODE_BIN="$c"; break; }
+  done
+fi
+[[ -n "$NODE_BIN" ]] || { err "node introuvable (PATH, /usr/local/bin, /usr/bin)"; exit 1; }
+
+if [[ ! -f "$APP_DIR/packages/server/dist/index.js" ]]; then
+  err "build absent : $APP_DIR/packages/server/dist/index.js"
+  err "→ cd $APP_DIR && ./deploiement/25-build.sh  (puis relancer ce script)"
   exit 1
 fi
 
@@ -52,9 +69,19 @@ if ss -tln 2>/dev/null | grep -q ":$PORT "; then
 fi
 ok "port $PORT libre"
 
-# --- 2. installation de l'unit ----------------------------------------------
-install -m 0644 -o root -g root "$UNIT_SRC" "$UNIT_DST"
-ok "unit copié → $UNIT_DST"
+# --- 2. installation de l'unit (template rempli) ----------------------------
+UNIT_TMP="$(mktemp)"
+sed -e "s|__APP_USER__|$APP_USER|g" \
+    -e "s|__APP_DIR__|$APP_DIR|g" \
+    -e "s|__NODE_BIN__|$NODE_BIN|g" \
+    "$UNIT_SRC" > "$UNIT_TMP"
+if grep -q "__APP_\|__NODE_" "$UNIT_TMP"; then
+  err "placeholder non rempli dans l'unit — vérifier $UNIT_SRC"
+  rm -f "$UNIT_TMP"; exit 1
+fi
+install -m 0644 -o root -g root "$UNIT_TMP" "$UNIT_DST"
+rm -f "$UNIT_TMP"
+ok "unit installé → $UNIT_DST (user=$APP_USER dir=$APP_DIR node=$NODE_BIN)"
 
 systemctl daemon-reload
 

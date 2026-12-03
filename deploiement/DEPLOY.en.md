@@ -30,8 +30,8 @@ Target server (app)                Proxmox VE servers × N
 
 | Prerequisite | Version | Installation |
 |---|---|---|
-| Node.js | ≥ 20 | system package recommended (Nodesource) → `/usr/bin/node` |
-| pnpm | ≥ 9 | `npm install -g pnpm` |
+| Node.js | ≥ 20 (enforced by `engines` in `package.json`) | system package recommended (Nodesource) → `/usr/bin/node` |
+| pnpm | ≥ 9 (pinned 12.4.2 via `packageManager`) | `npm install -g pnpm` (or `corepack enable`) |
 | Docker + compose plugin | recent | `docker compose version` must respond |
 
 ## 2. Proxmox tokens — per cluster, no GUI
@@ -90,9 +90,25 @@ Optional script variables: `PVE_APP_USER` (default `manager@pve`), `PVE_TOKEN_ID
 >
 > **⚠️ `pveum acl modify` pitfall**: `pveum acl modify <path> --user <u> --role <R>` **REPLACES** the user's role on that path. Running `pveum acl modify /vms --user manager@pve --role <R>` with a `<R>` that does **not** include `VM.Audit` **removes** the VM listing right → `/cluster/resources` returns no VMs → **empty inventory**. To add an agent right without breaking read access: either the role already includes `VM.Audit` (the kit's `ManagerReader` case), or use the additive ACL `pveum acl add <path> --user <u> --role <R>` (which **adds** a path/role without replacing).
 
-## 3. Kit transfer
+## 3. Getting the code
 
-The `deploiement/` folder is **self-contained** (procedure + scripts + application tarball + systemd unit): move the **whole folder**, nothing else.
+Dedicated user on the target (common to both paths):
+
+```bash
+sudo useradd -r -s /usr/sbin/nologin proxmox
+```
+
+**Primary path — git** (the repo is self-contained: source + deployment kit + templates, no tarball needed):
+
+```bash
+sudo mkdir -p /opt/prox4u
+sudo git clone https://git.prox4u.com/prox4u/prox4u.git /opt/prox4u
+# or the public mirror: https://github.com/prox4u/prox4u.git
+```
+
+**Alternative — tarball** (no git on the target): the `deploiement/` folder is
+**self-contained** (procedure + scripts + application tarball + systemd unit): move the
+**whole folder**, nothing else.
 
 ```bash
 # development machine:
@@ -106,10 +122,19 @@ The tarball (in `deploiement/releases/`) contains source + pre-built `dist/`; no
 
 ## 4. Application installation
 
+**Git path** (primary) — build on the target:
+
+```bash
+cd /opt/prox4u
+sudo ./deploiement/25-build.sh       # pnpm install (full) + build shared → server → web
+sudo chown -R proxmox:proxmox /opt/prox4u
+```
+
+**Tarball path** (alternative — pre-built `dist/`):
+
 ```bash
 # target server, from the kit:
 cd /tmp/deploiement
-sudo useradd -r -s /usr/sbin/nologin proxmox
 sudo mkdir -p /opt/prox4u
 sudo tar -xzf releases/prox4u-*.tar.gz -C /opt/prox4u
 cd /opt/prox4u
@@ -137,6 +162,7 @@ TLS_SAN_EXTRA="IP:<app-server-ip>" ./40-tls-init.sh /opt/prox4u
 ./50-influxdb-init.sh /opt/prox4u
 
 # data ownership for the non-root container:
+# (data/ is created by 30-env-setup.sh if absent — fresh git clone)
 sudo chown -R proxmox:proxmox /opt/prox4u/data
 ```
 
@@ -256,7 +282,7 @@ chmod 600 clusters.json
 
 ```bash
 cd /opt/prox4u
-./up.sh                                # InfluxDB (Docker) + Explorer + application
+./up.sh                                # InfluxDB (Docker) + Explorer + application (dist build — §4)
 curl -k https://localhost:8080/api/health
 docker compose ps                      # influxdb → "healthy"
 tail -n 50 logs/server.log
@@ -277,15 +303,21 @@ Expected checks:
 ```bash
 cd /opt/prox4u
 
-# stop the manual instance (port 8080 will be taken by systemd):
+# 1. up-to-date build (the service runs dist, not the source):
+./deploiement/25-build.sh
+
+# 2. stop the manual instance (port 8080 will be taken by systemd):
 ./server.sh stop
 
-# the unit is in the kit (installed copy in the tree, durable after reboot):
-sudo cp deploiement/prox4u.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now prox4u
+# 3. install + enable the service (as root) — user + install dir:
+sudo ./deploiement/install-service.sh proxmox /opt/prox4u
+
 systemctl status prox4u
 ```
+
+The `install-service.sh` script (idempotent): checks the build → **frees port 8080** (stops the lab user service §8.1 + any dev tsx instance) → **fills the unit template** (`__APP_USER__`/`__APP_DIR__`/`__NODE_BIN__`) and copies it to `/etc/systemd/system/` → `daemon-reload` + `enable` + `start` → checks `/api/health`.
+
+The unit (`deploiement/prox4u.service`, **template** — no more hard-coded values): `Restart=always` (RestartSec 5), `WantedBy=multi-user.target` → **boot start (no login)** + auto-restart on crash.
 
 InfluxDB and Explorer are Docker containers with `restart: unless-stopped` → they start with the Docker service at boot. The systemd unit restarts the app on crash (`Restart=always`) and at boot.
 
@@ -295,7 +327,8 @@ For environments without sudo (lab): a **user** unit (`deploiement/prox4u.user.s
 
 ```bash
 mkdir -p ~/.config/systemd/user
-cp deploiement/prox4u.user.service ~/.config/systemd/user/prox4u.service
+sed -e "s|__APP_DIR__|$(pwd)|g" -e "s|__NODE_BIN__|$(command -v node)|g" \
+  deploiement/prox4u.user.service > ~/.config/systemd/user/prox4u.service
 systemctl --user daemon-reload
 systemctl --user enable --now prox4u
 systemctl --user status prox4u
@@ -311,7 +344,7 @@ systemctl --user status prox4u
 
 | Operation | Commands |
 |---|---|
-| **Update** | `./deploiement/20-package-release.sh` (dev) → `scp deploiement/releases/prox4u-*.tar.gz target:/tmp/` → `sudo tar -xzf /tmp/prox4u-*.tar.gz -C /opt/prox4u` → `pnpm install --prod` → `sudo chown -R proxmox:proxmox /opt/prox4u` → `sudo systemctl restart prox4u` |
+| **Update** | **Git path**: `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Tarball path**: `./deploiement/20-package-release.sh` (dev) → `scp deploiement/releases/prox4u-*.tar.gz target:/tmp/` → `sudo tar -xzf /tmp/prox4u-*.tar.gz -C /opt/prox4u` → `pnpm install --prod` → `sudo chown -R proxmox:proxmox /opt/prox4u` → `sudo systemctl restart prox4u` |
 | **PVE token rotation** | on the PVE: `pveum user token del manager@pve manager && pveum user token add manager@pve manager --privsep 0` → update `clusters.json` → `sudo systemctl restart prox4u` |
 | **Remove an endpoint** | remove the block from `clusters.json` (+ its site in `sites.json`) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |
@@ -526,3 +559,37 @@ API (`/api/latest/` + `X-AUTH-TOKEN` header) and printed **once only** at the en
 > Typical use case: lost or compromised token → `bash /root/70-centreon-setup.sh
 > --token-only --rotate-token` on the central, then report the new token in Prox4u
 > (Admin → Centreon (NSCA)).
+
+## 12. Appendix — File matrix (git / generated / secret)
+
+**In git** (shipped with the repo):
+
+| File | Role |
+|---|---|
+| `packages/{shared,server,web}/src` | application source |
+| `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package.json` | pinned dependencies |
+| `.env.example`, `clusters.example.json`, `audit.example.json`, `sites.example.json`, `health.example.json` | configuration templates |
+| `audit.json`, `health.json`, `sites.json`, `overcommit.json` | default configs (no secrets, hot-reload) |
+| `deploiement/` (scripts 10→70, units, DEPLOY.md) | deployment kit |
+| `docker-compose.yml`, `up.sh`, `server.sh` | startup (InfluxDB + application) |
+
+**Generated on the target** (not in git — recreated by the scripts / the app):
+
+| File | Generated by |
+|---|---|
+| `.env` | `30-env-setup.sh` (from `.env.example`) |
+| `clusters.json` | `10-proxmox-token.sh --write-clusters` (or manual from the template) |
+| `data/` (directory) | `30-env-setup.sh` |
+| `data/tls/*` | `40-tls-init.sh` |
+| `data/influxdb/admin-token.json` | `50-influxdb-init.sh` |
+| `data/auth.json` | the app — first start (account `admin`/`proX4u`, forced change) |
+| `data/centreon-nsca.json` | `70-centreon-setup.sh` or the admin UI |
+| `data/{audit-acks,sensor-thresholds,user-configs,nsca,…}` | the app (auto-created) |
+| `packages/*/dist` | `25-build.sh` |
+| `/etc/telegraf/*` (PVE nodes) | `60-telegraf-nodes.sh` (embedded exec scripts) |
+
+**Secrets** (never in git): `.env` (PVE/InfluxDB/Centreon tokens), `clusters.json`
+(PVE tokens), `data/tls/*` (private keys), `data/influxdb/admin-token.json`,
+`data/centreon-nsca.json`.
+
+**Backup** (instance migration): `data/` + `.env` + `clusters.json` + `sites.json` (§9).

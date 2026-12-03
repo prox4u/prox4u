@@ -4,9 +4,13 @@
 # pour les environnements labo où sudo n'est pas disponible. Même comportement
 # (Restart=always, démarrage auto), mais dans le scope utilisateur.
 #
+# TEMPLATE : les placeholders __APP_DIR__ / __NODE_BIN__ sont remplacés par
+# sed à l'installation (ne pas copier ce fichier tel quel).
+#
 # Installation :
 #   mkdir -p ~/.config/systemd/user
-#   cp deploiement/prox4u.user.service ~/.config/systemd/user/prox4u.service
+#   sed -e "s|__APP_DIR__|$(pwd)|g" -e "s|__NODE_BIN__|$(command -v node)|g" \
+#     deploiement/prox4u.user.service > ~/.config/systemd/user/prox4u.service
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now prox4u
 #   systemctl --user status prox4u
@@ -32,9 +36,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=/home/opencode/projet/prox4u
+WorkingDirectory=__APP_DIR__
 # .env est lu par l'app depuis WorkingDirectory (racine du repo)
-ExecStart=/usr/local/bin/node packages/server/dist/index.js
+ExecStart=__NODE_BIN__ packages/server/dist/index.js
 Restart=always
 RestartSec=5
 Environment=NODE_ENV=production

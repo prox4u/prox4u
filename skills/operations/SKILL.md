@@ -1,6 +1,6 @@
 ---
 name: operations
-description: Runbook production de Prox4u — kit de déploiement autonome (deploiement/), pointage INFLUX_URL vers un InfluxDB externe, agent Telegraf sur les nœuds PVE (60-telegraf-nodes.sh, 16 tables, DEPLOY.md §10), setup Centreon pour le module Alarmes & Centreon (70-centreon-setup.sh : groupe + compte admin global + token API + mdp NSCA + user de monitoring non-admin (console, ACL + topologie menu), DEPLOY.md §11), systemd/server.sh, logs, dépannage (WS, repli InfluxDB→RRD, TLS SAN, tokens PVE), activation Phase 1 du sharding multi-InfluxDB par endpoint (GitHub #18 : instances par endpoint + reconfig Telegraf par nœud + migration historique). Use when deploying, updating, or troubleshooting the app in production, or activating InfluxDB sharding.
+description: Runbook production de Prox4u — kit de déploiement autonome (deploiement/), **déploiement git-only** (git clone = voie principale, DEPLOY.md §3 ; build sur cible via 25-build.sh GitHub #23 ; validation automatisée scripts/verify-fresh-clone.sh), pointage INFLUX_URL vers un InfluxDB externe, agent Telegraf sur les nœuds PVE (60-telegraf-nodes.sh, 16 tables, DEPLOY.md §10), setup Centreon pour le module Alarmes & Centreon (70-centreon-setup.sh : groupe + compte admin global + token API + mdp NSCA + user de monitoring non-admin (console, ACL + topologie menu), DEPLOY.md §11), systemd (units templatés __APP_USER__/__APP_DIR__/__NODE_BIN__ + install-service.sh user+dir, GitHub #23)/server.sh, logs, dépannage (WS, repli InfluxDB→RRD, TLS SAN, tokens PVE), activation Phase 1 du sharding multi-InfluxDB par endpoint (GitHub #18 : instances par endpoint + reconfig Telegraf par nœud + migration historique). Use when deploying, updating, or troubleshooting the app in production, or activating InfluxDB sharding.
 ---
 
 # Prox4u — Runbook production
@@ -14,21 +14,25 @@ description: Runbook production de Prox4u — kit de déploiement autonome (depl
 - Réseau : sortant TCP 8006 vers chaque PVE · entrant TCP 8080 depuis les postes utilisateurs.
 
 ## 2. Kit de déploiement `deploiement/` (autonome)
-On déplace **tout le dossier** sur la cible et on déploie depuis lui :
+**Voie principale : git-only** — le dépôt est autonome (source + kit + templates) : `git clone` sur la cible + `25-build.sh` (DEPLOY.md §3-§4). Alternative : on déplace **tout le dossier** `deploiement/` (avec le tarball) sur la cible.
 
 | Script | Où | Rôle |
 |---|---|---|
-| `10-proxmox-token.sh` | chaque PVE (root) | Idempotent + auto-test : rôle `ManagerReader`, user `manager@pve`, token. La valeur du token est affichée **une seule fois** (`--dry-run` pour l'aperçu) |
-| `20-package-release.sh` | machine de dev | Build + tarball `releases/prox4u-<date>.tar.gz` (source + dist pré-buildé, **aucun secret** — garde-fou intégré) |
-| `30-env-setup.sh <dir> <user>` | serveur applicatif | Crée `.env` depuis le template (remplit INFLUX_UID/GID, EXPLORER_SESSION_KEY) |
+| `10-proxmox-token.sh` | chaque PVE (root) | Idempotent + auto-test : rôle `ManagerReader`, user `manager@pve`, token. La valeur du token est affichée **une seule fois** (`--dry-run` pour l'aperçu). `--write-clusters <fichier>` génère/fusionne `clusters.json` (upsert endpoint, chmod 600 ; env `CLUSTER_ID`/`CLUSTER_NAME`/`CLUSTER_URL`) |
+| `20-package-release.sh` | machine de dev | Build + tarball `releases/prox4u-<date>.tar.gz` (source + dist pré-buildé, **aucun secret** — garde-fou intégré) — voie alternative (pas de git sur la cible) |
+| `25-build.sh <dir>` | serveur applicatif | **Build production complet** (GitHub #23) : `pnpm install --frozen-lockfile` + `pnpm -r build` (shared → server → web) + vérif `packages/server/dist/index.js` + `packages/web/dist/index.html` — le maillon manquant du flux git-only (le tarball pré-buildait, le flux git non) |
+| `30-env-setup.sh <dir> <user>` | serveur applicatif | Crée `.env` depuis le template (remplit INFLUX_UID/GID, EXPLORER_SESSION_KEY) + `mkdir -p data` (absent dans un clone git vierge) |
 | `40-tls-init.sh <dir>` | serveur applicatif | Certificats auto-signés (app + InfluxDB) ; `TLS_SAN_EXTRA="IP:<ip>"` pour l'accès distant |
 | `50-influxdb-init.sh <dir>` | serveur applicatif | Token admin InfluxDB (met à jour `.env`) — seulement si l'app gère son propre InfluxDB |
 | `60-telegraf-nodes.sh` | chaque nœud PVE (root) | Agent Telegraf : 16 tables (SMART, capteurs, ZFS, systemd, I/O, réseau, quorum, reboot, updates) — idempotent, `--dry-run`, self-test. Env : `TELEGRAF_INFLUX_TOKEN` (requis), `INFLUX_URL`/`INFLUX_BUCKET`/`INFLUX_ORG` (défauts labo). Détail : `deploiement/DEPLOY.md` §10 |
 | `70-centreon-setup.sh` | central Centreon (root) | Module « Alarmes & Centreon » : groupe `groupeprox4u` + compte `prox4u` (admin global, CLAPI `CONTACT`) + **token API** (SQL `security_token`) + mdp **NSCA** (`nsca.cfg`) + **user monitoring non-admin** (console : CLAPI `CONTACT` `admin=0` + ACL groupe `ALL` + topologie menu `Monitoring` lecture seule + `centAcl.php` — mdp saisi, vide = sauté) — idempotent, `--dry-run`/`--remove`/`--rotate-token`/`--rotate-nsca`, 100 % interactif (crédos admin saisies par l'admin), auto-vérif + récap Page 3. Env : `CENTRON_URL`, `NSCA_PORT`, `NSCA_CFG_PATH`, `MON_USER_LOGIN`/`MON_GROUP`/`MON_TOPO_NAME`. Détail : `deploiement/DEPLOY.md` §11 |
-| `prox4u.service` | systemd | Unit système (`Restart=always`, user `proxmox`) — architecture cible |
-| `prox4u.user.service` | systemd user | Unit **user** (sans sudo, labo) — même comportement, scope utilisateur, exécute le build depuis le repo |
+| `prox4u.service` | systemd | Unit système (`Restart=always`) — architecture cible. **Template** (GitHub #23) : placeholders `__APP_USER__`/`__APP_DIR__`/`__NODE_BIN__` remplis par `install-service.sh` (plus de valeur labo codée en dur) |
+| `prox4u.user.service` | systemd user | Unit **user** (sans sudo, labo) — même comportement, scope utilisateur, exécute le build depuis le repo. **Template** : rempli par `sed` à l'installation (cf. en-tête du fichier) |
+| `install-service.sh [user] <dir>` | serveur applicatif (root) | Idempotent : vérif build → libère le port 8080 → **remplit le template de l'unit** → copie `/etc/systemd/system/` → enable + start → vérif `/api/health` |
 
-Ordre : tokens PVE → tarball → install `/opt/prox4u` + `pnpm install --prod` → 30 → 40 → (50 si besoin) → `clusters.json` + `sites.json` + `overcommit.json` → `./up.sh` → **60 sur chaque nœud PVE** (indépendant, peut être fait après) → **70 sur le central Centreon** (seulement si le module Alarmes & Centreon est utilisé, indépendant).
+Ordre (voie git, principale) : tokens PVE (`10`, avec `--write-clusters` si souhaité) → `git clone /opt/prox4u` → `25-build.sh` → 30 → 40 → (50 si besoin) → `clusters.json` + `sites.json` + `overcommit.json` → `./up.sh` → **60 sur chaque nœud PVE** (indépendant, peut être fait après) → **70 sur le central Centreon** (seulement si le module Alarmes & Centreon est utilisé, indépendant). Voie tarball : remplacer clone+build par scp du kit + `tar -xzf` + `pnpm install --prod`.
+
+> **Piège gitignore (GitHub #23, corrigé 2026-12)** : la règle `data/` (sans slash initial) matchait **tout** dossier `data` à tout niveau → `packages/web/src/core/data/` (3 fichiers source, 88 importeurs) était ignoré et jamais commité → build web en échec sur un clone vierge. Corrigé en `/data/` (ancré racine). Garde-fou : aucun fichier sous `packages/*/src/` ne doit être ignoré (vérifié par `scripts/verify-fresh-clone.sh`).
 
 - **`sites.json`** (mapping nœuds → bâtiments, requis PRA) : template `sites.example.json` (JSON strict, multi-endpoints/multi-bâtiments) + guide de remplissage champ par champ dans `deploiement/DEPLOY.md` §6. Mapper **tous** les nœuds (sinon « nœuds non mappés » hors PRA) ; PRA seulement si nœuds répartis sur ≥ 2 sites.
 
@@ -50,26 +54,27 @@ Le code de la **Phase 0 est dormant** : sans shard configuré, tout reste sur l'
 ## 4. Démarrage + vérification
 ```bash
 cd /opt/prox4u
-./up.sh                                # InfluxDB (Docker, dev local) + Explorer + application
+./up.sh                                # InfluxDB (Docker, dev local) + Explorer + application (build dist — 25-build.sh)
 curl -k https://localhost:8080/api/health   # → {"status":"ok",...}
 tail -n 50 logs/server.log
 ```
+`up.sh` démarre l'app en **dist** (`node packages/server/dist/index.js`, GitHub #23) — plus de tsx en prod (le dev tsx reste `server.sh`).
 Attendu : `/api/health` 200 · log `InfluxDB prêt : bases raw (31 j) + consolidated (∞)` (ou « repli RRD ») · navigateur → badge **LIVE**, endpoints en sidebar, Health Score calculé · un tick par endpoint sans erreur d'auth PVE.
 
 ## 5. Persistance au boot (service systemd SYSTÈME)
 ```bash
-pnpm --filter @prox4u/server build     # le service exécute dist, pas la source
-sudo ./deploiement/install-service.sh  # en root : libère le port 8080, copie l'unit, enable + start
+./deploiement/25-build.sh              # le service exécute dist, pas la source
+sudo ./deploiement/install-service.sh proxmox /opt/prox4u   # en root : [user] [dossier-install]
 systemctl status prox4u
 ```
-- L'unit `deploiement/prox4u.service` : `User=opencode`, `WorkingDirectory=/home/opencode/projet/prox4u`, `ExecStart=/usr/local/bin/node packages/server/dist/index.js`, `Restart=always`, `WantedBy=multi-user.target` → **boot sans login** + redémarrage auto.
+- L'unit `deploiement/prox4u.service` est un **template** (GitHub #23) : `install-service.sh` remplit `__APP_USER__`/`__APP_DIR__`/`__NODE_BIN__` (node auto-détecté : PATH, `/usr/local/bin`, `/usr/bin`) avant copie → `Restart=always`, `WantedBy=multi-user.target` → **boot sans login** + redémarrage auto.
 - Le script `install-service.sh` (idempotent) arrête d'abord le service user `prox4u` (variante §5.1) + le dev tsx pour libérer le port 8080.
 - **Après tout changement serveur** : `pnpm --filter @prox4u/server build && sudo systemctl restart prox4u` · logs `journalctl -u prox4u -f`.
 Conteneurs Docker éventuels : `restart: unless-stopped`.
 
 ### 5.1 Variante sans sudo — service systemd USER (alternative)
 Pour les environnements **sans sudo** : unit user `deploiement/prox4u.user.service` → `~/.config/systemd/user/prox4u.service` (exécute le build depuis le repo, `Restart=always`, `WantedBy=default.target`).
-- Installation : `mkdir -p ~/.config/systemd/user && cp deploiement/prox4u.user.service ~/.config/systemd/user/prox4u.service && systemctl --user daemon-reload && systemctl --user enable --now prox4u`.
+- Installation (unit **template** — remplissage par `sed`, GitHub #23) : `mkdir -p ~/.config/systemd/user && sed -e "s|__APP_DIR__|$(pwd)|g" -e "s|__NODE_BIN__|$(command -v node)|g" deploiement/prox4u.user.service > ~/.config/systemd/user/prox4u.service && systemctl --user daemon-reload && systemctl --user enable --now prox4u`.
 - Gestion : `systemctl --user {status|stop|restart} prox4u` · logs `journalctl --user -u prox4u -f`.
 - **Limite** : démarre au **login** de l'user, pas au boot froid — `sudo loginctl enable-linger $USER` (1×) pour le boot sans session.
 - Le script `install-service.sh` (service système, §5) **désactive et arrête** ce service user automatiquement (conflit port 8080).
@@ -81,7 +86,7 @@ Pour les environnements **sans sudo** : unit user `deploiement/prox4u.user.servi
 ## 6. Opérations courantes (day-2)
 | Opération | Commandes |
 |---|---|
-| **Mise à jour** | `20-package-release.sh` (dev) → scp tarball → `tar -xzf … -C /opt/prox4u` → `pnpm install --prod` → chown `proxmox:proxmox` → `systemctl restart prox4u` |
+| **Mise à jour** | **Voie git** : `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Voie tarball** : `20-package-release.sh` (dev) → scp tarball → `tar -xzf … -C /opt/prox4u` → `pnpm install --prod` → chown `proxmox:proxmox` → `systemctl restart prox4u` |
 | **Rotation token PVE** | sur le PVE : `pveum user token del manager@pve manager && pveum user token add manager@pve manager --privsep 0` → mettre à jour `clusters.json` → restart |
 | **Supprimer un endpoint** | retirer le bloc de `clusters.json` (+ son site dans `sites.json`) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |

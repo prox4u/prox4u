@@ -1,30 +1,32 @@
 # Prox4u — service systemd SYSTÈME (persistance au boot + redémarrage auto)
 #
+# TEMPLATE : les placeholders __APP_USER__ / __APP_DIR__ / __NODE_BIN__ sont
+# remplacés par install-service.sh (ne pas copier ce fichier tel quel).
+#
 # Installation (voir DEPLOY.md §8) — en root :
-#   sudo ./deploiement/install-service.sh
-# (ou manuellement : sudo cp deploiement/prox4u.service /etc/systemd/system/
-#  && sudo systemctl daemon-reload && sudo systemctl enable --now prox4u)
+#   sudo ./deploiement/install-service.sh [user] [dossier-install]
+# (ou manuellement : remplacer les placeholders par sed, puis
+#  sudo cp /etc/systemd/system/ + daemon-reload + enable --now prox4u)
 #
 # Prérequis :
-#   - build à jour : pnpm --filter @prox4u/server build  (le service exécute dist, pas la source)
-#   - utilisateur système `opencode` propriétaire de /home/opencode/projet/prox4u
-#   - Node.js en /usr/local/bin/node
+#   - build à jour : ./deploiement/25-build.sh  (le service exécute dist, pas la source)
+#   - utilisateur système propriétaire du dossier d'installation
 # InfluxDB tourne en conteneur Docker (restart: unless-stopped) → démarre avec Docker.
 # L'app gère InfluxDB indisponible au boot (repli RRD) si Docker n'est pas prêt.
 
 [Unit]
 Description=Prox4u - dashboard de supervision (supervision dashboard)
-Documentation=file:/home/opencode/projet/prox4u/deploiement/DEPLOY.md
+Documentation=file:__APP_DIR__/deploiement/DEPLOY.md
 After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=opencode
-Group=opencode
-WorkingDirectory=/home/opencode/projet/prox4u
+User=__APP_USER__
+Group=__APP_USER__
+WorkingDirectory=__APP_DIR__
 # .env est lu par l'application depuis WorkingDirectory (racine du repo)
-ExecStart=/usr/local/bin/node packages/server/dist/index.js
+ExecStart=__NODE_BIN__ packages/server/dist/index.js
 Restart=always
 RestartSec=5
 Environment=NODE_ENV=production
