@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fetch as undiciFetch } from 'undici';
-import { buildLine, escapeFieldString, escapeTag, influxTsToUnix, InfluxClient, type SqlRow } from './influx.js';
+import { buildLine, escapeFieldString, escapeTag, influxTsToUnix, InfluxClient, querySmartDevice, type SqlRow } from './influx.js';
 import type { InfluxConfig } from './config.js';
 
 // influx.ts importe `fetch` depuis `undici` (comme Prox4uClient) pour pouvoir
@@ -72,6 +72,33 @@ describe('buildLine', () => {
   it('encode les champs string avec guillemets échappés', () => {
     expect(escapeFieldString('say "hi"')).toBe('"say \\"hi\\""');
     expect(buildLine('m', {}, { name: 'a"b' }, 5)).toBe('m name="a\\"b" 5');
+  });
+});
+
+describe('querySmartDevice (robustesse schéma smart_device, GitHub #28)', () => {
+  it('retourne les colonnes complètes si la requête passe', async () => {
+    const run = vi.fn(async (cols: string[]) => [{ cols: cols.join(',') }]);
+    const rows = await querySmartDevice(run, ['a', 'b'], ['a']);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(rows).toEqual([{ cols: 'a,b' }]);
+  });
+
+  it('retente avec les colonnes de base sur « No field named »', async () => {
+    const run = vi.fn(async (cols: string[]) => {
+      if (cols.length > 1) throw new Error('InfluxDB query_sql raw → HTTP 500: No field named b');
+      return [{ cols: cols.join(',') }];
+    });
+    const rows = await querySmartDevice(run, ['a', 'b'], ['a']);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(rows).toEqual([{ cols: 'a' }]);
+  });
+
+  it('réjette toute autre erreur (pas de retry)', async () => {
+    const run = vi.fn(async () => {
+      throw new Error('fetch failed');
+    });
+    await expect(querySmartDevice(run, ['a', 'b'], ['a'])).rejects.toThrow('fetch failed');
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });
 

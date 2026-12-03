@@ -74,6 +74,28 @@ export function buildLine(
   return [measurement, tagPart].filter(Boolean).join(',') + ` ${fieldPart} ${tsSec}`;
 }
 
+/**
+ * Requête `smart_device` robuste au schéma : la config/version du plugin smart
+ * Telegraf varie (labo = attributs détaillés ; prod = « résumé de santé »
+ * health_ok/exit_status/power sans reallocated_sectors_count, etc.). InfluxDB 3
+ * Core (DuckDB) lève « No field named » si une colonne sélectionnée est absente
+ * → on retente avec le jeu de colonnes de base (toujours présent). Les colonnes
+ * manquantes → null côté appelant (pas de faux positif : le check audit gère les
+ * null). `run` reçoit la liste de colonnes et construit/exécute la requête.
+ */
+export async function querySmartDevice<T>(
+  run: (cols: string[]) => Promise<T[]>,
+  fullCols: string[],
+  baseCols: string[],
+): Promise<T[]> {
+  try {
+    return await run(fullCols);
+  } catch (err) {
+    if (/No field named/i.test((err as Error).message)) return await run(baseCols);
+    throw err;
+  }
+}
+
 /** délai de coalescence : regroupe les lignes d'un même tick en un seul lot */
 const FLUSH_DELAY_MS = 25;
 /** délai de retry après un lot en échec (sans attendre un nouveau tick) */

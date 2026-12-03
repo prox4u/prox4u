@@ -42,7 +42,7 @@ import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './
 import type { DataSource } from './data-source.js';
 import { probeTlsCert } from './endpoint-probe.js';
 import { AGENT_CONCURRENCY, mapLimit } from './prox4u-client.js';
-import { buildLine, type InfluxClient } from './influx.js';
+import { buildLine, querySmartDevice, type InfluxClient } from './influx.js';
 import { shardFor, type InfluxShardRouter, type InfluxShardStore } from './influx-shards.js';
 import type { InfluxArchiver } from './influx-archiver.js';
 import type { WsHub } from './ws-hub.js';
@@ -594,13 +594,18 @@ export class Poller {
     if (influx.enabled && !this.ctx.config.mock && nodes.length > 0) {
       try {
         const inList = nodes.map((n) => `'${n.node.replace(/'/g, "''")}'`).join(', ');
-        const rows = await influx.querySql<Record<string, string | number | null>>(
-          influx.rawDb,
-          `SELECT node, device, model, health_ok, reallocated_sectors_count, pending_sector_count,
-                  uncorrectable_sector_count, udma_crc_errors, percentage_used
-           FROM smart_device
-           WHERE node IN (${inList}) AND time >= now() - INTERVAL '1 hour'
-           ORDER BY time DESC`,
+        // Robuste au schéma : les attributs détaillés peuvent être absents selon la
+        // config du plugin smart (prod = résumé de santé sans reallocated_sectors_count).
+        const rows = await querySmartDevice<Record<string, string | number | null>>(
+          (cols) =>
+            influx.querySql(
+              influx.rawDb,
+              `SELECT ${cols.join(', ')} FROM smart_device
+               WHERE node IN (${inList}) AND time >= now() - INTERVAL '1 hour'
+               ORDER BY time DESC`,
+            ),
+          ['node', 'device', 'model', 'health_ok', 'reallocated_sectors_count', 'pending_sector_count', 'uncorrectable_sector_count', 'udma_crc_errors', 'percentage_used'],
+          ['node', 'device', 'model', 'health_ok'],
         );
         const map = new Map<string, AuditSmartDisk>();
         for (const r of rows) {

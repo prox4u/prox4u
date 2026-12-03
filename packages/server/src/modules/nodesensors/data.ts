@@ -1,5 +1,5 @@
 import type { FailedUnit, SensorReading, SensorAlarmData, SmartDevice, ZfsStatus } from '@prox4u/shared';
-import { influxTsToUnix, type SqlRow } from '../../core/influx.js';
+import { influxTsToUnix, querySmartDevice, type SqlRow } from '../../core/influx.js';
 import { fanOutQuery } from '../../core/influx-shards.js';
 import type { AppContext } from '../../core/poller.js';
 
@@ -46,12 +46,16 @@ export async function fetchSensorAlarmData(ctx: AppContext): Promise<SensorAlarm
   // --- SMART : dernier point par (node, device) ---
   let smart: SmartDevice[] = [];
   try {
-    const smartRows = await fanOutQuery<SqlRow>(ctx, 'raw',
-      `SELECT node, device, model, serial_no, health_ok, temp_c, power_on_hours, power_cycle_count,
-              reallocated_sectors_count, pending_sector_count, uncorrectable_sector_count, udma_crc_errors,
-              percentage_used, available_spare, critical_warning, time
-       FROM smart_device WHERE time >= now() - INTERVAL '1h'
-       ORDER BY time DESC`,
+    // Robuste au schéma : les attributs détaillés peuvent être absents selon la
+    // config du plugin smart (prod = résumé de santé sans reallocated_sectors_count).
+    const smartRows = await querySmartDevice<SqlRow>(
+      (cols) =>
+        fanOutQuery<SqlRow>(
+          ctx, 'raw',
+          `SELECT ${cols.join(', ')} FROM smart_device WHERE time >= now() - INTERVAL '1h' ORDER BY time DESC`,
+        ),
+      ['node', 'device', 'model', 'serial_no', 'health_ok', 'temp_c', 'power_on_hours', 'power_cycle_count', 'reallocated_sectors_count', 'pending_sector_count', 'uncorrectable_sector_count', 'udma_crc_errors', 'percentage_used', 'available_spare', 'critical_warning', 'time'],
+      ['node', 'device', 'model', 'serial_no', 'health_ok', 'temp_c', 'time'],
     );
     const smartMap = new Map<string, SmartDevice>();
     for (const r of smartRows) {
