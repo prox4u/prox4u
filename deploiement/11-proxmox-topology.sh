@@ -151,7 +151,11 @@ IFS='|' read -r EP_ID EP_NAME EP_URL EP_USER EP_TOKENID EP_TOKENVALUE TOPO_STATE
 
 # --- 3. Sondage (GET uniquement) -----------------------------------------------
 API_BASE="${EP_URL%/}/api2/json"
-AUTH="PVEAPIToken: ${EP_USER}!${EP_TOKENID}=${EP_TOKENVALUE}"
+# MÊME header d'auth que l'app (packages/server/src/core/prox4u-client.ts) :
+#   Authorization: PVEAPIToken=user@realm!tokenid=value
+# (la forme « PVEAPIToken: … » en header à part est refusée (401) par certaines
+#  PVE depuis un client distant — l'app n'utilise que la forme Authorization).
+AUTH="Authorization: PVEAPIToken=${EP_USER}!${EP_TOKENID}=${EP_TOKENVALUE}"
 NOPROXY_ARGS=()
 HOST="${EP_URL#*://}"; HOST="${HOST%%[:/]*}"
 if [[ "$HOST" == "localhost" || "$HOST" == "127.0.0.1" ]]; then
