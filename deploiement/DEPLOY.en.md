@@ -7,6 +7,7 @@ End-to-end procedure to deploy the application on a dedicated server, **outside 
 > **This `deploiement/` folder is the deployment deliverable — it is fully self-contained. Move the whole folder to the target and deploy from it**:
 > - `DEPLOY.en.md` — this procedure;
 > - `10-proxmox-token.sh` — to run **on each Proxmox server** (§2);
+> - `11-proxmox-topology.sh` — to run **on the app server**: read-only topology probe + generation of the `topology` block of `clusters.json` (§2.1);
 > - `20-package-release.sh` — to run **on the dev machine** to produce the tarball in `releases/` (§3);
 > - `releases/prox4u-<date>.tar.gz` — **the application itself** (produced by 20);
 > - `30-env-setup.sh`, `40-tls-init.sh`, `50-influxdb-init.sh` — installation **on the app server**, numbered in execution order, taking the install directory as argument (§5);
@@ -90,6 +91,25 @@ Optional script variables: `PVE_APP_USER` (default `prox4u@pve`), `PVE_TOKEN_ID`
 > **⚠️ PVE 9.1.1 caveat**: on that build the agent REST endpoints `agent/fs-info` ("not implemented") and `agent/exec` (HTTP 596 "Broken pipe") are **broken** — only **`agent/get-fsinfo`** works. That is why the app uses `get-fsinfo` (not `fs-info`/`exec`). On versions where `agent/exec` works, nothing changes on the app side.
 >
 > **⚠️ `pveum acl modify` pitfall**: `pveum acl modify <path> --user <u> --roles <R>` **REPLACES** the user's roles on that path. Running `pveum acl modify /vms --user prox4u@pve --roles <R>` with a `<R>` that does **not** include `VM.Audit` **removes** the VM listing right → `/cluster/resources` returns no VMs → **empty inventory**. That is why the script passes **the full role in a single command** (`--roles Prox4uReader`). To add a right without breaking read access: either the role already includes `VM.Audit` (the `Prox4uReader` case), or use the additive ACL `pveum acl add <path> --user <u> --roles <R>` (which **adds** a path/role without replacing).
+
+### 2.1 Topology probe — read-only (`11-proxmox-topology.sh`)
+
+Once the token is created, this script **probes** the endpoint (100% read-only — `GET` only, no `pveum`, no root, no token rotation) and **generates/updates the `topology` block** of `clusters.json` (PRA). Run from the **app server** (not a Proxmox node), driven by `clusters.json` — **text menu** to pick the cluster (multi-endpoint in prod):
+
+```bash
+# app server (user prox4u, /opt/prox4u):
+deploiement/11-proxmox-topology.sh                          # text menu: pick the endpoint
+deploiement/11-proxmox-topology.sh --endpoint VM-REC-46     # non-interactive (cron, runbook)
+deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --emit    # paste-ready topology block
+deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --write  # writes into clusters.json
+deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --json   # machine output
+```
+
+The report shows: **access** (API + token), **cluster** (name, quorum), **nodes** (name · IP · state/maintenance · VMs/CTs · PVE comment), **shared storage** (capacity/used), and **consistency with `clusters.json`** (API nodes missing, stale nodes, remaining `A_CHANGER`, IP/URL drift). **Quorum nodes** (0 VM + 0 CT) are detected and flagged — witnesses with no absorption capacity (if in a separate building, the main site's PRA will be `crit` — expected behavior).
+
+`--write` touches **only the `topology` field** of the selected endpoint (never `user`/`token`/`url`), with a `clusters.json.bak` backup and `chmod 600`. Careful merge: existing real values are **never** overwritten (order: existing value ≠ `A_CHANGER` → PVE node comment → `A_CHANGER` keyword).
+
+Exit codes: `0` = OK · `1` = hard error (file, API, token) · `2` = drift or remaining `A_CHANGER` (cron-able).
 
 ## 3. Getting the code
 
@@ -375,6 +395,7 @@ systemctl --user status prox4u
 |---|---|
 | **Update** | **Git path**: `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Tarball path**: `./deploiement/20-package-release.sh` (dev) → `scp deploiement/releases/prox4u-*.tar.gz target:/tmp/` → `sudo tar -xzf /tmp/prox4u-*.tar.gz -C /opt/prox4u` → `pnpm install --prod` → `sudo chown -R proxmox:proxmox /opt/prox4u` → `sudo systemctl restart prox4u` |
 | **PVE token rotation** | on the PVE: `pveum user token del prox4u@pve prox4u && pveum user token add prox4u@pve prox4u --privsep 0` (historical account: `manager@pve manager`) → update `clusters.json` (or re-run the script with `PVE_TOKEN_VALUE=<value>`) → `sudo systemctl restart prox4u` |
+| **Topology update** | on the app server: `./deploiement/11-proxmox-topology.sh` (menu) or `--endpoint <id> --write` — read-only on the PVE side, writes only the `topology` field (backup `.bak`) → `sudo systemctl restart prox4u` if `topology` changed (PRA) |
 | **Remove an endpoint** | remove the block from `clusters.json` (auth + `topology`) (+ its site in `sites.json` if legacy fallback) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |
 | **Backup** | all state is in `data/` (InfluxDB, consolidator state, **CSV archive `data/influx-archive/`**, TLS certificates, admin token) — copy `data/` + `.env` + `clusters.json` + `sites.json` |
@@ -644,7 +665,7 @@ API (`/api/latest/` + `X-AUTH-TOKEN` header) and printed **once only** at the en
 | File | Generated by |
 |---|---|
 | `.env` | `30-env-setup.sh` (from `.env.example`) |
-| `clusters.json` | `10-proxmox-token.sh` (`--write-clusters`, or the printed paste-ready block, or manual from the template) |
+| `clusters.json` | `10-proxmox-token.sh` (`--write-clusters`, or the printed paste-ready block, or manual from the template) · `topology` field: `11-proxmox-topology.sh --write` (backup `.bak`) |
 | `data/` (directory) | `30-env-setup.sh` |
 | `data/tls/*` | `40-tls-init.sh` |
 | `data/influxdb/admin-token.json` | `50-influxdb-init.sh` |

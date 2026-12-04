@@ -7,6 +7,7 @@ Procédure bout-en-bout pour déployer l'application sur un serveur dédié, **h
 > **Ce dossier `deploiement/` est le livrable de déploiement — tout y est, autonome. On déplace le dossier entier sur la cible et on déploie depuis lui** :
 > - `DEPLOY.md` — cette procédure ;
 > - `10-proxmox-token.sh` — à exécuter **sur chaque serveur Proxmox** (§2) ;
+> - `11-proxmox-topology.sh` — à exécuter **sur le serveur applicatif** : sonde topologie lecture seule + génération du bloc `topology` de `clusters.json` (§2.1) ;
 > - `20-package-release.sh` — à exécuter **sur la machine de dev** pour produire le tarball dans `releases/` (§3) ;
 > - `releases/prox4u-<date>.tar.gz` — **l'application elle-même** (produite par 20) ;
 > - `30-env-setup.sh`, `40-tls-init.sh`, `50-influxdb-init.sh` — installation **sur le serveur applicatif**, numérotés dans l'ordre d'exécution, prennent le dossier d'installation en argument (§5) ;
@@ -90,6 +91,25 @@ Variables optionnelles du script : `PVE_APP_USER` (défaut `prox4u@pve`), `PVE_T
 > **⚠️ Contrainte PVE 9.1.1** : sur cette build, les endpoints REST agent `agent/fs-info` (« not implemented ») et `agent/exec` (HTTP 596 « Broken pipe ») sont **cassés** — seul **`agent/get-fsinfo`** fonctionne. C'est pour cela que l'app utilise `get-fsinfo` (et non `fs-info`/`exec`). Sur les versions où `agent/exec` fonctionne, rien ne change côté app.
 >
 > **⚠️ Piège `pveum acl modify`** : `pveum acl modify <path> --user <u> --roles <R>` **REMPLACE** les rôles de l'utilisateur sur ce path. Lancer `pveum acl modify /vms --user prox4u@pve --roles <R>` avec un `<R>` qui n'inclut **pas** `VM.Audit` **supprime** le droit de liste des VMs → `/cluster/resources` ne renvoie plus aucune VM → **inventaire vide**. C'est pourquoi le script passe **le rôle complet en une seule commande** (`--roles Prox4uReader`). Pour ajouter un droit sans casser la lecture : soit le rôle inclut déjà `VM.Audit` (cas de `Prox4uReader`), soit utiliser l'ACL additive `pveum acl add <path> --user <u> --roles <R>` (qui **ajoute** un path/rôle sans remplacer).
+
+### 2.1 Sonde topologie — lecture seule (`11-proxmox-topology.sh`)
+
+Une fois le token créé, ce script **sonde** l'endpoint (100 % lecture seule — `GET` uniquement, aucun `pveum`, pas de root, pas de rotation de token) et **génère/met à jour le bloc `topology`** de `clusters.json` (PRA). À exécuter depuis le **serveur de l'app** (pas un nœud Proxmox), piloté par `clusters.json` — **menu texte** pour choisir le cluster (multi-endpoints en prod) :
+
+```bash
+# serveur de l'app (user prox4u, /opt/prox4u) :
+deploiement/11-proxmox-topology.sh                          # menu texte : choisir l'endpoint
+deploiement/11-proxmox-topology.sh --endpoint VM-REC-46     # non interactif (cron, runbook)
+deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --emit    # bloc topology prêt à coller
+deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --write  # écrit dans clusters.json
+deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --json   # sortie machine
+```
+
+Le rapport affiche : **accès** (API + token), **cluster** (nom, quorum), **nœuds** (nom · IP · état/maintenance · VMs/CTs · comment PVE), **stockages partagés** (capacité/utilisé), et la **cohérence avec `clusters.json`** (nœuds API manquants, nœuds obsolètes, `A_CHANGER` restants, dérive IP/URL). Les **nœuds quorum** (0 VM + 0 CT) sont détectés et marqués — témoins sans capacité d'absorption (s'ils sont dans un bâtiment séparé, le PRA du site principal sera `crit` — comportement attendu).
+
+`--write` ne touche **que le champ `topology`** de l'endpoint sélectionné (jamais `user`/`token`/`url`), avec backup `clusters.json.bak` et `chmod 600`. Fusion prudente : les valeurs réelles existantes ne sont **jamais** écrasées (ordre : valeur existante ≠ `A_CHANGER` → comment PVE du nœud → mot-clé `A_CHANGER`).
+
+Codes de sortie : `0` = OK · `1` = erreur dure (fichier, API, token) · `2` = dérive ou `A_CHANGER` restant (cron-able).
 
 ## 3. Obtenir le code
 
@@ -373,6 +393,7 @@ systemctl --user status prox4u
 |---|---|
 | **Mise à jour** | **Voie git** : `cd /opt/prox4u && git pull && ./deploiement/25-build.sh && sudo systemctl restart prox4u` · **Voie tarball** : `./deploiement/20-package-release.sh` (dev) → `scp deploiement/releases/prox4u-*.tar.gz cible:/tmp/` → `sudo tar -xzf /tmp/prox4u-*.tar.gz -C /opt/prox4u` → `pnpm install --prod` → `sudo chown -R proxmox:proxmox /opt/prox4u` → `sudo systemctl restart prox4u` |
 | **Rotation d'un token PVE** | sur le PVE : `pveum user token del prox4u@pve prox4u && pveum user token add prox4u@pve prox4u --privsep 0` (compte historique : `manager@pve manager`) → mettre à jour `clusters.json` (ou relancer le script avec `PVE_TOKEN_VALUE=<valeur>`) → `sudo systemctl restart prox4u` |
+| **Mise à jour topologie** | sur le serveur de l'app : `./deploiement/11-proxmox-topology.sh` (menu) ou `--endpoint <id> --write` — lecture seule côté PVE, écrit seul le champ `topology` (backup `.bak`) → `sudo systemctl restart prox4u` si `topology` modifiée (PRA) |
 | **Supprimer un endpoint** | retirer le bloc de `clusters.json` (auth + `topology`) (+ son site dans `sites.json` si repli legacy) → restart |
 | **Logs** | `logs/server.log` (app) · `docker compose logs influxdb` |
 | **Sauvegarde** | tout l'état est dans `data/` (InfluxDB, état du consolidateur, **archive CSV `data/influx-archive/`**, certificats TLS, token admin) — copier `data/` + `.env` + `clusters.json` + `sites.json` |
@@ -657,7 +678,7 @@ fallback table `token` ≤ 20.x), auto-vérifié contre la nouvelle API (`/api/l
 | Fichier | Généré par |
 |---|---|
 | `.env` | `30-env-setup.sh` (depuis `.env.example`) |
-| `clusters.json` | `10-proxmox-token.sh` (`--write-clusters`, ou bloc prêt à coller affiché, ou manuel depuis le template) |
+| `clusters.json` | `10-proxmox-token.sh` (`--write-clusters`, ou bloc prêt à coller affiché, ou manuel depuis le template) · champ `topology` : `11-proxmox-topology.sh --write` (backup `.bak`) |
 | `data/` (dossier) | `30-env-setup.sh` |
 | `data/tls/*` | `40-tls-init.sh` |
 | `data/influxdb/admin-token.json` | `50-influxdb-init.sh` |
