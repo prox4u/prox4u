@@ -174,16 +174,32 @@ if [[ $JSON_OUT -eq 1 ]]; then
 else
   echo "→ Endpoint $EP_ID — $EP_URL"
 fi
+# /version = check SOFT (informatif) : sur certaines PVE il exige une auth et
+# renvoie 401 même avec un token valide — il ne bloque PAS, il renseigne juste
+# la version PVE dans le rapport. Le vrai gate de joignabilité/auth est
+# /cluster/status ci-dessous.
 fetch /version
-[[ "$FETCH_CODE" == "200" ]] || die "API injoignable ($EP_URL) — HTTP $FETCH_CODE${FETCH_BODY:+ : ${FETCH_BODY:0:120}} (réseau, proxy ?)"
+RES_VERSION=""
+if [[ "$FETCH_CODE" == "200" ]]; then
+  RES_VERSION="$FETCH_BODY"
+fi
 
+# /cluster/status = check de joignabilité + d'auth (le vrai gate).
 fetch /cluster/status
-[[ "$FETCH_CODE" == "200" ]] || die "/cluster/status → HTTP $FETCH_CODE — token refusé (expiré/roté ? ACL ?) : ${FETCH_BODY:0:120}"
-RES_STATUS="$FETCH_BODY"
+case "$FETCH_CODE" in
+  200) RES_STATUS="$FETCH_BODY" ;;
+  401) die "/cluster/status → HTTP 401 — token refusé (expiré/roté ? ACL ? relancer 10-proxmox-token.sh) : ${FETCH_BODY:0:120}" ;;
+  000) die "API injoignable ($EP_URL) — pas de réponse (réseau, proxy ?) : ${FETCH_BODY:0:120}" ;;
+  *)   die "API injoignable ($EP_URL) — HTTP $FETCH_CODE : ${FETCH_BODY:0:120}" ;;
+esac
 
 fetch /cluster/resources
-[[ "$FETCH_CODE" == "200" ]] || die "/cluster/resources → HTTP $FETCH_CODE — token refusé (DA.Read manquant ? relancer 10-proxmox-token.sh) : ${FETCH_BODY:0:120}"
-RES_RESOURCES="$FETCH_BODY"
+case "$FETCH_CODE" in
+  200) RES_RESOURCES="$FETCH_BODY" ;;
+  401) die "/cluster/resources → HTTP 401 — token refusé (DA.Read manquant ? relancer 10-proxmox-token.sh) : ${FETCH_BODY:0:120}" ;;
+  000) die "API injoignable ($EP_URL) — pas de réponse (réseau, proxy ?) : ${FETCH_BODY:0:120}" ;;
+  *)   die "/cluster/resources → HTTP $FETCH_CODE : ${FETCH_BODY:0:120}" ;;
+esac
 
 # Liste des nœuds (dédupliquée) + comment PVE de chaque nœud (pré-remplissage)
 mapfile -t API_NODES < <(grep -o '"node":"[^"]*"' <<<"$RES_RESOURCES" | cut -d'"' -f4 | sort -u)
@@ -221,7 +237,7 @@ PYEOF
 # --- 4. Rapport + cohérence + --emit / --write ---------------------------------
 # La sortie python est la dernière commande : son code de sortie est celui du
 # script (0 = OK, 1 = erreur dure, 2 = dérive / A_CHANGER restant).
-export EP_ID EP_NAME EP_URL EP_USER EP_TOKENID TOPO_STATE RES_STATUS RES_RESOURCES
+export EP_ID EP_NAME EP_URL EP_USER EP_TOKENID TOPO_STATE RES_VERSION RES_STATUS RES_RESOURCES
 export NODE_COMMENTS EXISTING_TOPO EMIT WRITE JSON_OUT CLUSTERS_FILE
 python3 - <<'PYEOF'
 import json, os, re, shutil, sys
@@ -241,6 +257,14 @@ json_out = env("JSON_OUT") == "1"
 clusters_file = env("CLUSTERS_FILE")
 
 # --- Réponses API ---------------------------------------------------------------
+pve_version = ""
+raw_version = env("RES_VERSION").strip()
+if raw_version:
+    try:
+        pve_version = str(json.loads(raw_version).get("version") or "")
+    except Exception:
+        pve_version = ""
+
 try:
     status = json.loads(env("RES_STATUS"))
 except Exception:
@@ -393,6 +417,7 @@ if json_out:
         "name": ep_name,
         "url": ep_url,
         "auth": f"{ep_user}!{ep_tokenid}",
+        "pveVersion": pve_version,
         "cluster": {
             "name": cluster.get("name"),
             "quorum": cluster.get("quorum"),
@@ -432,8 +457,10 @@ else:
     print("─" * W)
     print()
     print("Accès")
-    print("✓ API joignable (/version → 200)")
+    print("✓ API joignable (/cluster/status → 200)")
     print(f"✓ Token validé (/cluster/resources → 200) — {ep_user}!{ep_tokenid}")
+    if pve_version:
+        print(f"PVE version : {pve_version}")
     print()
     print("Cluster")
     q = cluster.get("quorum")

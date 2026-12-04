@@ -105,7 +105,7 @@ deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --write  # écrit dans c
 deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --json   # sortie machine
 ```
 
-Le rapport affiche : **accès** (API + token), **cluster** (nom, quorum), **nœuds** (nom · IP · état/maintenance · VMs/CTs · comment PVE), **stockages partagés** (capacité/utilisé), et la **cohérence avec `clusters.json`** (nœuds API manquants, nœuds obsolètes, `A_CHANGER` restants, dérive IP/URL). Les **nœuds quorum** (0 VM + 0 CT) sont détectés et marqués — témoins sans capacité d'absorption (s'ils sont dans un bâtiment séparé, le PRA du site principal sera `crit` — comportement attendu).
+Le rapport affiche : **accès** (API + token, + version PVE si l'endpoint `/version` est accessible — check *soft*, certaines PVE renvoient 401 sur `/version` même avec un token valide sans bloquer le script), **cluster** (nom, quorum), **nœuds** (nom · IP · état/maintenance · VMs/CTs · comment PVE), **stockages partagés** (capacité/utilisé), et la **cohérence avec `clusters.json`** (nœuds API manquants, nœuds obsolètes, `A_CHANGER` restants, dérive IP/URL). Les **nœuds quorum** (0 VM + 0 CT) sont détectés et marqués — témoins sans capacité d'absorption (s'ils sont dans un bâtiment séparé, le PRA du site principal sera `crit` — comportement attendu).
 
 `--write` ne touche **que le champ `topology`** de l'endpoint sélectionné (jamais `user`/`token`/`url`), avec backup `clusters.json.bak` et `chmod 600`. Fusion prudente : les valeurs réelles existantes ne sont **jamais** écrasées (ordre : valeur existante ≠ `A_CHANGER` → comment PVE du nœud → mot-clé `A_CHANGER`).
 

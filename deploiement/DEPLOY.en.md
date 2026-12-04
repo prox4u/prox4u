@@ -105,7 +105,7 @@ deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --write  # writes into c
 deploiement/11-proxmox-topology.sh --endpoint VM-REC-46 --json   # machine output
 ```
 
-The report shows: **access** (API + token), **cluster** (name, quorum), **nodes** (name · IP · state/maintenance · VMs/CTs · PVE comment), **shared storage** (capacity/used), and **consistency with `clusters.json`** (API nodes missing, stale nodes, remaining `A_CHANGER`, IP/URL drift). **Quorum nodes** (0 VM + 0 CT) are detected and flagged — witnesses with no absorption capacity (if in a separate building, the main site's PRA will be `crit` — expected behavior).
+The report shows: **access** (API + token, + PVE version if the `/version` endpoint is reachable — *soft* check, some PVE return 401 on `/version` even with a valid token without blocking the script), **cluster** (name, quorum), **nodes** (name · IP · state/maintenance · VMs/CTs · PVE comment), **shared storage** (capacity/used), and **consistency with `clusters.json`** (API nodes missing, stale nodes, remaining `A_CHANGER`, IP/URL drift). **Quorum nodes** (0 VM + 0 CT) are detected and flagged — witnesses with no absorption capacity (if in a separate building, the main site's PRA will be `crit` — expected behavior).
 
 `--write` touches **only the `topology` field** of the selected endpoint (never `user`/`token`/`url`), with a `clusters.json.bak` backup and `chmod 600`. Careful merge: existing real values are **never** overwritten (order: existing value ≠ `A_CHANGER` → PVE node comment → `A_CHANGER` keyword).
 
