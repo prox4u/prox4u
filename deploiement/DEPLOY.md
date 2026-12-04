@@ -46,21 +46,20 @@ ssh root@<pve> /tmp/10-proxmox-token.sh
 
 Le script crée, par commandes `pveum` (aucune GUI) :
 
-1. le rôle complémentaire **`Prox4uAgent`** (`VM.GuestAgent.Audit` uniquement) — le seul privilège que le rôle prédéfini **`PVEAuditor`** (100 % lecture seule, PVE 8/9) n'inclut pas sur PVE 8 ; sur PVE 9 il est redondant (PVEAuditor l'inclut déjà) mais inoffensif — voir encadré ci-dessous ;
+1. le rôle **« admin readonly » `Prox4uReader`** — lecture seule sur tout le datacenter : `DA.Read,DA.Audit,VM.Audit,VM.GuestAgent.Audit,Sys.Audit,SDA.Audit,SDI.Audit,SN.Audit`. Le `DA.Read` est la clé : `/cluster/resources`, `/cluster/status`, `/nodes`, `/pools` et `/storage` l'exigent — le rôle prédéfini `PVEAuditor` n'inclut que des privilèges *Audit* (pas `DA.Read`) → un token `PVEAuditor` renvoie **401** sur `/cluster/resources`. Reprise du rôle historique `ManagerReader`, calibré sur les endpoints de l'app — voir encadré ci-dessous ;
 2. l'utilisateur dédié **`prox4u@pve`** (indépendant de LDAP/AD, révocable seul) ;
-3. le **token API** `prox4u` + droits sur tout le datacenter (les deux rôles accordés **en une seule commande** `acl modify` — voir piège ci-dessous) ;
+3. le **token API** `prox4u` + droits sur tout le datacenter (le rôle accordé par `acl modify` — voir piège ci-dessous) ;
 4. un **auto-test** (`GET /cluster/resources` + `/nodes/<n>/status` + `agent/get-fsinfo` sur une VM QEMU en cours d'exécution) qui confirme que les droits suffisent.
 
 > Les PVE déjà déployés avec le compte historique `manager@pve` **conservent leur compte** (pas de migration) — `clusters.json` référence le compte par endpoint.
 
-> **Accorder les rôles à un user de monitoring existant** (ex. `supervision@pam`, déjà utilisé dans `.env`/`clusters.json`) : le user doit avoir **`PVEAuditor`** (lecture seule globale) **+ `Prox4uAgent`** (`VM.GuestAgent.Audit` — occupation disque par partition) :
+> **Accorder les droits à un user de monitoring existant** (ex. `supervision@pam`, déjà utilisé dans `.env`/`clusters.json`) : le user doit avoir le rôle **`Prox4uReader`** (lecture seule datacenter, `DA.Read` inclus) :
 >
 > ```bash
-> # les DEUX rôles en une seule commande (acl modify REMPLACE l'ACL du user sur le path)
-> pveum acl modify / --user supervision@pam --roles PVEAuditor,Prox4uAgent
+> pveum acl modify / --user supervision@pam --roles Prox4uReader
 > ```
 >
-> Si tu utilises **ton propre rôle** (pas `PVEAuditor`), vérifie qu'il inclut au minimum `VM.Audit` (liste des VMs) **et** `VM.GuestAgent.Audit` (occupation disque) — sinon l'inventaire se vide ou le disque QEMU ne se remplit pas :
+> Si tu utilises **ton propre rôle** (pas `Prox4uReader`), vérifie qu'il inclut au minimum **`DA.Read`** (liste des nœuds/VMs — sans lui, `/cluster/resources` renvoie 401 avec un token) **et** `VM.GuestAgent.Audit` (occupation disque QEMU) — sinon l'inventaire se vide ou le disque QEMU ne se remplit pas :
 >
 > ```bash
 > pveum role modify <TonRole> --privs "DA.Read,DA.Audit,VM.Audit,VM.GuestAgent.Audit,Sys.Audit,SDA.Audit,SDI.Audit,SN.Audit"
@@ -83,14 +82,14 @@ Variables optionnelles du script : `PVE_APP_USER` (défaut `prox4u@pve`), `PVE_T
 >
 > - **Endpoint** : `GET /nodes/{n}/qemu/{vmid}/agent/get-fsinfo` — renvoie **un filesystem par partition** (point de montage + périphérique + `used-bytes`/`total-bytes`). Seuls les fs rattachés à un disque VM (champ `disk` non vide) sont retenus. Les vrais montages réseau (NFS/CIFS) n'ont pas de champ `disk` → automatiquement exclus.
 > - **Graphe par partition** : l'onglet Monitor affiche **un graphe par filesystem** (ex. `/` sur `sda1`, `/NFS` sur `sda6`) — espace utilisé + taille du fs (allocation de la partition), avec légende. Les données sont stockées dans la mesure InfluxDB `vm_fs` (une série par point de montage) + un agrégat total dans `vm_metrics` (`disk_bytes`/`disk_alloc_bytes`).
-> - **Privilège requis** : `VM.GuestAgent.Audit` **uniquement** (lecture agent). **Pas besoin** de `VM.GuestAgent.Unrestricted` (c'est le privilège d'exécution de commandes dans le guest, inutilisé ici). Le kit l'accorde via `PVEAuditor` (PVE 9, inclus) ou `Prox4uAgent` (PVE 8).
+> - **Privilège requis** : `VM.GuestAgent.Audit` **uniquement** (lecture agent). **Pas besoin** de `VM.GuestAgent.Unrestricted` (c'est le privilège d'exécution de commandes dans le guest, inutilisé ici). Le kit l'accorde via le rôle `Prox4uReader` (inclus dans la liste des privilèges).
 > - **Fréquence** : l'agent est interrogé **au plus toutes les 5 min** par VM (throttle côté poller) — l'usage disque change lentement, inutile de le relancer à chaque tick de 5 s.
 > - **LXC** : pas d'agent — un seul filesystem rootfs, usage venu du champ `disk` (utilisé) / `maxdisk` (alloué) de `/cluster/resources`, déjà réel.
 > - **Si l'agent est absent / VM arrêtée / PVE sans l'endpoint** : le champ est simplement omis (le graphe « démarre plus tard », comme l'I/O) — aucune erreur.
 >
 > **⚠️ Contrainte PVE 9.1.1** : sur cette build, les endpoints REST agent `agent/fs-info` (« not implemented ») et `agent/exec` (HTTP 596 « Broken pipe ») sont **cassés** — seul **`agent/get-fsinfo`** fonctionne. C'est pour cela que l'app utilise `get-fsinfo` (et non `fs-info`/`exec`). Sur les versions où `agent/exec` fonctionne, rien ne change côté app.
 >
-> **⚠️ Piège `pveum acl modify`** : `pveum acl modify <path> --user <u> --roles <R>` **REMPLACE** les rôles de l'utilisateur sur ce path. Lancer `pveum acl modify /vms --user prox4u@pve --roles <R>` avec un `<R>` qui n'inclut **pas** `VM.Audit` **supprime** le droit de liste des VMs → `/cluster/resources` ne renvoie plus aucune VM → **inventaire vide**. C'est pourquoi le script passe **les deux rôles en une seule commande** (`--roles PVEAuditor,Prox4uAgent`). Pour ajouter un droit sans casser la lecture : soit le rôle inclut déjà `VM.Audit` (cas de `PVEAuditor`), soit utiliser l'ACL additive `pveum acl add <path> --user <u> --roles <R>` (qui **ajoute** un path/rôle sans remplacer).
+> **⚠️ Piège `pveum acl modify`** : `pveum acl modify <path> --user <u> --roles <R>` **REMPLACE** les rôles de l'utilisateur sur ce path. Lancer `pveum acl modify /vms --user prox4u@pve --roles <R>` avec un `<R>` qui n'inclut **pas** `VM.Audit` **supprime** le droit de liste des VMs → `/cluster/resources` ne renvoie plus aucune VM → **inventaire vide**. C'est pourquoi le script passe **le rôle complet en une seule commande** (`--roles Prox4uReader`). Pour ajouter un droit sans casser la lecture : soit le rôle inclut déjà `VM.Audit` (cas de `Prox4uReader`), soit utiliser l'ACL additive `pveum acl add <path> --user <u> --roles <R>` (qui **ajoute** un path/rôle sans remplacer).
 
 ## 3. Obtenir le code
 

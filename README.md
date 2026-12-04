@@ -172,7 +172,7 @@ L'**alerte** et la **récupération** restent **immédiates** (dès que la fenê
 ## Prérequis
 
 - Node.js ≥ 20, pnpm ≥ 9
-- Proxmox VE 8/9 avec un **API token** en lecture seule — à créer **par commandes, sans GUI** : `deploiement/10-proxmox-token.sh` sur chaque serveur Proxmox (rôle prédéfini `PVEAuditor` + `Prox4uAgent` + user dédié `prox4u@pve` + token + auto-test)
+- Proxmox VE 8/9 avec un **API token** en lecture seule — à créer **par commandes, sans GUI** : `deploiement/10-proxmox-token.sh` sur chaque serveur Proxmox (rôle « admin readonly » `Prox4uReader` — `DA.Read` + audits + `VM.GuestAgent.Audit` — + user dédié `prox4u@pve` + token + auto-test)
 - Docker (optionnel) pour InfluxDB 3 Core
 
 > **Déploiement sur un autre serveur** : procédure complète dans [deploiement/DEPLOY.md](./deploiement/DEPLOY.md) — tarball via `deploiement/20-package-release.sh` (sans git), tokens par commandes, systemd au boot.

@@ -80,7 +80,7 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 | Version du module exposée | Administration → Versions | v4 (`vm-view_v4`) |
 | Module activé / masqué | Administration (catalogue des modules) | activé |
 | Layouts Résumé / Monitor | par utilisateur, par VM et par nœud (sauvegarde automatique) | layout par défaut |
-| Token PVE | `.env` du serveur | lecture seule (`PVEAuditor` + `Prox4uAgent`) |
+| Token PVE | `.env` du serveur | lecture seule (rôle « admin readonly » `Prox4uReader`) |
 | Agent invité (QGA) | sur chaque VM (obligatoire pour l'occupation par filesystem et la colonne Agent PVE) | — |
 | Agent hôte Telegraf | sur chaque nœud PVE (obligatoire pour les sections agent du Monitor) | — |
 

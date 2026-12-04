@@ -80,7 +80,7 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 | Exposed module version | Administration → Module catalog | v4 (`vm-view_v4`) |
 | Module enabled / hidden | Administration (Module catalog) | enabled |
 | Summary / Monitor layouts | per user, per VM and per node (automatic save) | default layout |
-| PVE token | server `.env` | read-only (`PVEAuditor` + `Prox4uAgent`) |
+| PVE token | server `.env` | read-only ("admin readonly" role `Prox4uReader`) |
 | Guest agent (QGA) | on each VM (required for per-filesystem usage and the PVE agent column) | — |
 | Telegraf host agent | on each PVE node (required for the agent sections of the Monitor) | — |
 

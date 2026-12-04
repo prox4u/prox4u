@@ -46,18 +46,17 @@ set -euo pipefail
 APP_USER="${PVE_APP_USER:-prox4u@pve}"
 TOKEN_ID="${PVE_TOKEN_ID:-prox4u}"
 COMMENT="${PVE_COMMENT:-App Prox4u — lecture seule}"
-# Rôle de base : PVEAuditor, rôle PRÉDÉFINI Proxmox 100 % lecture seule
-# (DA.Audit, VM.Audit, Sys.Audit, Pool.Audit, SDN.Audit…). Couvre /cluster/resources,
-# /cluster/status, /pools, /storage, /nodes/{n}/status, les RRD et l'audit Ceph.
-# (Présent sur PVE 8 et 9 ; sur PVE 9 il inclut déjà VM.GuestAgent.Audit.)
-BASE_ROLE="PVEAuditor"
-# Rôle complémentaire : le privilège que PVEAuditor n'inclut pas sur PVE 8 et dont
-# l'app a besoin — VM.GuestAgent.Audit → /nodes/{n}/qemu/{vmid}/agent/get-fsinfo
-# (occupation DISQUE RÉELLE des VMs QEMU, le RRD `disk` vaut 0 pour les QEMU).
-# Redondant sur PVE 9 (déjà dans PVEAuditor), inoffensif. Pas besoin de
+# Rôle unique « admin readonly » : lecture seule sur TOUT le datacenter.
+# DA.Read est la clé : /cluster/resources, /cluster/status, /nodes, /pools et
+# /storage l'exigent — le rôle prédéfini PVEAuditor n'inclut que des privilèges
+# *Audit* (DA.Audit, VM.Audit, Sys.Audit…) et PAS DA.Read → 401 sur
+# /cluster/resources avec un token (reprise du rôle historique ManagerReader,
+# calibré sur les endpoints de l'app).
+# VM.GuestAgent.Audit → /nodes/{n}/qemu/{vmid}/agent/get-fsinfo (occupation
+# DISQUE RÉELLE des VMs QEMU, le RRD `disk` vaut 0 pour les QEMU). Pas besoin de
 # VM.GuestAgent.Unrestricted (exécution dans le guest, inutilisée ici).
-EXTRA_ROLE="Prox4uAgent"
-EXTRA_PRIVS='VM.GuestAgent.Audit'
+ROLE="Prox4uReader"
+ROLE_PRIVS="DA.Read,DA.Audit,VM.Audit,VM.GuestAgent.Audit,Sys.Audit,SDA.Audit,SDI.Audit,SN.Audit"
 
 DRY_RUN=0
 WRITE_CLUSTERS=""
@@ -102,8 +101,7 @@ print("|".join(parts[:3]))
 
 # Existence (sans pveum → « absent », utile en --dry-run hors Proxmox).
 # Sortie JSON : robuste quel que soit le rendu texte (tableau à bordures selon la version).
-# PVEAuditor est prédéfini (toujours présent) → on ne teste que le rôle complémentaire.
-has_role()  { command -v pveum >/dev/null 2>&1 && pveum role list --output-format json 2>/dev/null | grep -Fq "\"roleid\":\"$EXTRA_ROLE\""; }
+has_role()  { command -v pveum >/dev/null 2>&1 && pveum role list --output-format json 2>/dev/null | grep -Fq "\"roleid\":\"$ROLE\""; }
 has_user()  { command -v pveum >/dev/null 2>&1 && pveum user list --output-format json 2>/dev/null | grep -Fq "\"userid\":\"$APP_USER\""; }
 has_token() { command -v pveum >/dev/null 2>&1 && pveum user token list "$APP_USER" --output-format json 2>/dev/null | grep -Fq "\"tokenid\":\"$TOKEN_ID\""; }
 
@@ -112,16 +110,16 @@ if [[ $DRY_RUN -eq 0 ]]; then
   command -v pveum >/dev/null 2>&1 || die "pveum introuvable — ce script doit tourner sur un serveur Proxmox VE"
 fi
 
-echo "→ Compte Prox4u : $APP_USER (token '$TOKEN_ID', rôles $BASE_ROLE + $EXTRA_ROLE)"
+echo "→ Compte Prox4u : $APP_USER (token '$TOKEN_ID', rôle $ROLE — admin readonly)"
 [[ $DRY_RUN -eq 1 ]] && echo "  (dry-run : aucune commande n'est exécutée)"
 echo
 
-# --- 1. Rôle complémentaire (PVEAuditor est prédéfini) -----------------------
+# --- 1. Rôle « admin readonly » ----------------------------------------------
 if has_role; then
-  ok "Rôle $EXTRA_ROLE déjà présent (base $BASE_ROLE prédéfinie)"
+  ok "Rôle $ROLE déjà présent (admin readonly)"
 else
-  run pveum role add "$EXTRA_ROLE" -privs "$EXTRA_PRIVS"
-  ok "Rôle $EXTRA_ROLE créé ($EXTRA_PRIVS) — complète $BASE_ROLE (lecture seule)"
+  run pveum role add "$ROLE" -privs "$ROLE_PRIVS"
+  ok "Rôle $ROLE créé ($ROLE_PRIVS) — lecture seule datacenter"
 fi
 
 # --- 2. Utilisateur dédié ----------------------------------------------------
@@ -158,10 +156,9 @@ else
 fi
 
 # --- 4. Droits sur tout le datacenter ----------------------------------------
-# acl modify --roles REMPLACE l'ACL du user sur le path → on passe les DEUX rôles
-# en une seule commande pour ne pas perdre l'un des deux.
-run pveum acl modify / -user "$APP_USER" --roles "$BASE_ROLE,$EXTRA_ROLE"
-ok "Rôles $BASE_ROLE + $EXTRA_ROLE accordés à $APP_USER sur / (datacenter)"
+# acl modify --roles REMPLACE l'ACL du user sur le path.
+run pveum acl modify / -user "$APP_USER" --roles "$ROLE"
+ok "Rôle $ROLE (admin readonly) accordé à $APP_USER sur / (datacenter)"
 
 # --- 5. Auto-test avec le token (validation réelle du bon fonctionnement) -----
 TEST_OK=0
@@ -193,7 +190,7 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affiché
       fi
     fi
 
-    # Validation du rôle complémentaire : VM.GuestAgent.Audit sur une VM QEMU qui tourne.
+    # Validation de VM.GuestAgent.Audit sur une VM QEMU qui tourne.
     QEMU_LINE="$(grep -o '{"[^{}]*"type":"qemu"[^{}]*}' <<<"$RESP" | grep '"status":"running"' | head -1)"
     QNODE="$(grep -o '"node":"[^"]*"' <<<"$QEMU_LINE" | head -1 | cut -d'"' -f4)"
     QVMID="$(grep -o '"vmid":[0-9]*' <<<"$QEMU_LINE" | head -1 | cut -d: -f2)"
@@ -202,7 +199,7 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affiché
       case "$CODE3" in
         200) ok "GET …/qemu/$QVMID/agent/get-fsinfo → 200 — VM.GuestAgent.Audit OK (occupation disque QEMU)";;
         500|595|596) ok "…/qemu/$QVMID/agent/get-fsinfo → HTTP $CODE3 — droit OK (agent invité absent/muet sur cette VM)";;
-        403) warn "…/qemu/$QVMID/agent/get-fsinfo → 403 — VM.GuestAgent.Audit MANQUANT (rôle $EXTRA_ROLE non appliqué ?)";;
+        403) warn "…/qemu/$QVMID/agent/get-fsinfo → 403 — VM.GuestAgent.Audit MANQUANT (rôle $ROLE non appliqué ?)";;
         *)   warn "…/qemu/$QVMID/agent/get-fsinfo → HTTP $CODE3";;
       esac
     else
@@ -213,7 +210,7 @@ if [[ $DRY_RUN -eq 0 && -n "$TOKEN_VALUE" && "$TOKEN_VALUE" != "<valeur affiché
     if [[ -z "$RESP" || "$RESP" == *"curl:"* ]]; then
       warn "curl n'a pas obtenu de réponse de l'API locale — vérifier la connexion (curl -skv $API/version) et les variables de proxy (env | grep -i proxy)."
     else
-      warn "Vérifier les droits : pveum acl list / -user $APP_USER"
+      warn "Vérifier les droits : pveum acl list | grep $APP_USER"
     fi
   fi
 fi

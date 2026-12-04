@@ -46,21 +46,20 @@ ssh root@<pve> /tmp/10-proxmox-token.sh
 
 The script creates, via `pveum` commands (no GUI):
 
-1. the complementary **`Prox4uAgent`** role (`VM.GuestAgent.Audit` only) — the single privilege the predefined **`PVEAuditor`** role (100% read-only, PVE 8/9) does not include on PVE 8; redundant on PVE 9 (PVEAuditor already includes it) but harmless — see the box below;
+1. the **"admin readonly" role `Prox4uReader`** — read-only over the whole datacenter: `DA.Read,DA.Audit,VM.Audit,VM.GuestAgent.Audit,Sys.Audit,SDA.Audit,SDI.Audit,SN.Audit`. `DA.Read` is the key: `/cluster/resources`, `/cluster/status`, `/nodes`, `/pools` and `/storage` require it — the predefined `PVEAuditor` role only includes *Audit* privileges (no `DA.Read`) → a `PVEAuditor` token returns **401** on `/cluster/resources`. Revival of the historical `ManagerReader` role, tuned to the app's endpoints — see the box below;
 2. the dedicated user **`prox4u@pve`** (independent from LDAP/AD, revocable on its own);
-3. the **API token** `prox4u` + rights on the whole datacenter (both roles granted **in a single** `acl modify` command — see the pitfall below);
+3. the **API token** `prox4u` + rights on the whole datacenter (the role granted via `acl modify` — see the pitfall below);
 4. a **self-test** (`GET /cluster/resources` + `/nodes/<n>/status` + `agent/get-fsinfo` on a running QEMU VM) confirming the rights are sufficient.
 
 > PVEs already deployed with the historical `manager@pve` account **keep their account** (no migration) — `clusters.json` references the account per endpoint.
 
-> **Granting the roles to an existing monitoring user** (e.g. `supervision@pam`, already in `.env`/`clusters.json`): the user needs **`PVEAuditor`** (global read-only) **+ `Prox4uAgent`** (`VM.GuestAgent.Audit` — per-partition disk usage):
+> **Granting the rights to an existing monitoring user** (e.g. `supervision@pam`, already in `.env`/`clusters.json`): the user needs the **`Prox4uReader`** role (datacenter read-only, `DA.Read` included):
 >
 > ```bash
-> # BOTH roles in a single command (acl modify REPLACES the user's ACL on the path)
-> pveum acl modify / --user supervision@pam --roles PVEAuditor,Prox4uAgent
+> pveum acl modify / --user supervision@pam --roles Prox4uReader
 > ```
 >
-> If you use **your own role** (not `PVEAuditor`), make sure it includes at least `VM.Audit` (VM listing) **and** `VM.GuestAgent.Audit` (disk usage) — otherwise the inventory empties or QEMU disk stays blank:
+> If you use **your own role** (not `Prox4uReader`), make sure it includes at least **`DA.Read`** (node/VM listing — without it, `/cluster/resources` returns 401 with a token) **and** `VM.GuestAgent.Audit` (QEMU disk usage) — otherwise the inventory empties or QEMU disk stays blank:
 >
 > ```bash
 > pveum role modify <YourRole> --privs "DA.Read,DA.Audit,VM.Audit,VM.GuestAgent.Audit,Sys.Audit,SDA.Audit,SDI.Audit,SN.Audit"
@@ -83,14 +82,14 @@ Optional script variables: `PVE_APP_USER` (default `prox4u@pve`), `PVE_TOKEN_ID`
 >
 > - **Endpoint**: `GET /nodes/{n}/qemu/{vmid}/agent/get-fsinfo` — returns **one filesystem per partition** (mount point + device + `used-bytes`/`total-bytes`). Only filesystems backed by a VM disk (non-empty `disk` field) are kept. Real network mounts (NFS/CIFS) have no `disk` field → automatically excluded.
 > - **Per-partition chart**: the Monitor tab shows **one chart per filesystem** (e.g. `/` on `sda1`, `/NFS` on `sda6`) — used space + fs size (partition allocation), with a legend. Data is stored in the InfluxDB `vm_fs` measurement (one series per mount point) + a total aggregate in `vm_metrics` (`disk_bytes`/`disk_alloc_bytes`).
-> - **Required privilege**: `VM.GuestAgent.Audit` **only** (agent read). `VM.GuestAgent.Unrestricted` is **not needed** (that is the privilege to run commands inside the guest, unused here). The kit grants it via `PVEAuditor` (PVE 9, included) or `Prox4uAgent` (PVE 8).
+> - **Required privilege**: `VM.GuestAgent.Audit` **only** (agent read). `VM.GuestAgent.Unrestricted` is **not needed** (that is the privilege to run commands inside the guest, unused here). The kit grants it via the `Prox4uReader` role (included in its privilege list).
 > - **Frequency**: the agent is queried **at most every 5 minutes** per VM (throttled in the poller) — disk usage changes slowly, no need to re-query on every 5 s tick.
 > - **LXC**: no agent — a single rootfs filesystem, usage from the `disk` (used) / `maxdisk` (allocated) fields of `/cluster/resources`, already real.
 > - **If the agent is absent / VM stopped / PVE without the endpoint**: the field is simply omitted (the chart "starts later", like I/O) — no error.
 >
 > **⚠️ PVE 9.1.1 caveat**: on that build the agent REST endpoints `agent/fs-info` ("not implemented") and `agent/exec` (HTTP 596 "Broken pipe") are **broken** — only **`agent/get-fsinfo`** works. That is why the app uses `get-fsinfo` (not `fs-info`/`exec`). On versions where `agent/exec` works, nothing changes on the app side.
 >
-> **⚠️ `pveum acl modify` pitfall**: `pveum acl modify <path> --user <u> --roles <R>` **REPLACES** the user's roles on that path. Running `pveum acl modify /vms --user prox4u@pve --roles <R>` with a `<R>` that does **not** include `VM.Audit` **removes** the VM listing right → `/cluster/resources` returns no VMs → **empty inventory**. That is why the script passes **both roles in a single command** (`--roles PVEAuditor,Prox4uAgent`). To add a right without breaking read access: either the role already includes `VM.Audit` (the `PVEAuditor` case), or use the additive ACL `pveum acl add <path> --user <u> --roles <R>` (which **adds** a path/role without replacing).
+> **⚠️ `pveum acl modify` pitfall**: `pveum acl modify <path> --user <u> --roles <R>` **REPLACES** the user's roles on that path. Running `pveum acl modify /vms --user prox4u@pve --roles <R>` with a `<R>` that does **not** include `VM.Audit` **removes** the VM listing right → `/cluster/resources` returns no VMs → **empty inventory**. That is why the script passes **the full role in a single command** (`--roles Prox4uReader`). To add a right without breaking read access: either the role already includes `VM.Audit` (the `Prox4uReader` case), or use the additive ACL `pveum acl add <path> --user <u> --roles <R>` (which **adds** a path/role without replacing).
 
 ## 3. Getting the code
 
