@@ -197,12 +197,23 @@ case "$FETCH_CODE" in
   *)   die "API injoignable ($EP_URL) — HTTP $FETCH_CODE : ${FETCH_BODY:0:120}" ;;
 esac
 
+# /cluster/resources (SANS paramètre) : nœuds (hastate/maintenance) + stockages.
+# NB : en PVE 9, sans `type=vm` il ne renvoie PAS les VMs (cf. prox4u-client.ts).
 fetch /cluster/resources
 case "$FETCH_CODE" in
   200) RES_RESOURCES="$FETCH_BODY" ;;
   401) die "/cluster/resources → HTTP 401 — token refusé (DA.Read manquant ? relancer 10-proxmox-token.sh) : ${FETCH_BODY:0:120}" ;;
   000) die "API injoignable ($EP_URL) — pas de réponse (réseau, proxy ?) : ${FETCH_BODY:0:120}" ;;
   *)   die "/cluster/resources → HTTP $FETCH_CODE : ${FETCH_BODY:0:120}" ;;
+esac
+
+# /cluster/resources?type=vm : les VMs/CTs (comptes par nœud) — même logique que l'app.
+fetch "/cluster/resources?type=vm"
+case "$FETCH_CODE" in
+  200) RES_VMS="$FETCH_BODY" ;;
+  401) die "/cluster/resources?type=vm → HTTP 401 — token refusé (DA.Read manquant ? relancer 10-proxmox-token.sh) : ${FETCH_BODY:0:120}" ;;
+  000) die "API injoignable ($EP_URL) — pas de réponse (réseau, proxy ?) : ${FETCH_BODY:0:120}" ;;
+  *)   die "/cluster/resources?type=vm → HTTP $FETCH_CODE : ${FETCH_BODY:0:120}" ;;
 esac
 
 # Liste des nœuds (dédupliquée) + comment PVE de chaque nœud (pré-remplissage)
@@ -241,7 +252,7 @@ PYEOF
 # --- 4. Rapport + cohérence + --emit / --write ---------------------------------
 # La sortie python est la dernière commande : son code de sortie est celui du
 # script (0 = OK, 1 = erreur dure, 2 = dérive / A_CHANGER restant).
-export EP_ID EP_NAME EP_URL EP_USER EP_TOKENID TOPO_STATE RES_VERSION RES_STATUS RES_RESOURCES
+export EP_ID EP_NAME EP_URL EP_USER EP_TOKENID TOPO_STATE RES_VERSION RES_STATUS RES_RESOURCES RES_VMS
 export NODE_COMMENTS EXISTING_TOPO EMIT WRITE JSON_OUT CLUSTERS_FILE
 python3 - <<'PYEOF'
 import json, os, re, shutil, sys
@@ -260,12 +271,15 @@ write = env("WRITE") == "1"
 json_out = env("JSON_OUT") == "1"
 clusters_file = env("CLUSTERS_FILE")
 
-# --- Réponses API ---------------------------------------------------------------
+# --- Réponses API (mêmes sources que l'app — cf. prox4u-client.ts) ----------------
 def unwrap(resp):
     # L'API PVE enveloppe la charge utile dans {"data": …} (cf. prox4u-client.ts).
     if isinstance(resp, dict) and "data" in resp:
         return resp["data"]
     return resp
+
+def as_list(x):
+    return x if isinstance(x, list) else []
 
 pve_version = ""
 raw_version = env("RES_VERSION").strip()
@@ -275,43 +289,74 @@ if raw_version:
     except Exception:
         pve_version = ""
 
+# /cluster/status : 1re entrée = le cluster (type ≠ node : name/quorate/quorum/nodes),
+# puis une entrée par nœud (type=node : name, ip, online).
 try:
-    status = unwrap(json.loads(env("RES_STATUS")))
+    status = as_list(unwrap(json.loads(env("RES_STATUS"))))
 except Exception:
     status = []
-if not isinstance(status, list):
-    status = []
-cluster = next((e for e in status if isinstance(e, dict) and "quorum" in e), {})
+cluster = next((e for e in status if isinstance(e, dict) and e.get("type") != "node"), {})
+status_nodes = [e for e in status if isinstance(e, dict) and e.get("type") == "node"]
 
+# /cluster/resources (SANS paramètre) : nœuds (hastate, maxcpu/maxmem) + stockages
+# partagés (listés par nœud → dédoublonnés). Pas de VMs en PVE 9 sans type=vm.
 try:
-    resources = unwrap(json.loads(env("RES_RESOURCES")))
+    resources = as_list(unwrap(json.loads(env("RES_RESOURCES"))))
 except Exception:
     resources = []
-if not isinstance(resources, list):
-    resources = []
+res_nodes = {e.get("node"): e for e in resources
+             if isinstance(e, dict) and e.get("type") == "node"}
+storage_map = {}
+for s in resources:
+    if not (isinstance(s, dict) and s.get("type") == "storage" and s.get("shared")):
+        continue
+    name = s.get("storage")
+    if not name:
+        continue
+    cur = storage_map.get(name)
+    if cur is None or (not cur.get("maxdisk") and s.get("maxdisk")):
+        storage_map[name] = s
+storages = list(storage_map.values())
 
-nodes = []
+# /cluster/resources?type=vm : compte des VMs/CTs par nœud (comme l'app).
+try:
+    vms = as_list(unwrap(json.loads(env("RES_VMS"))))
+except Exception:
+    vms = []
 vm_count = {}
 ct_count = {}
-for e in resources:
+for e in vms:
     if not isinstance(e, dict):
         continue
-    t = e.get("type")
-    if t == "node":
-        nodes.append(e)
-        vm_count[e.get("node")] = 0
-        ct_count[e.get("node")] = 0
-    elif t == "qemu":
-        n = e.get("node")
-        if n in vm_count:
-            vm_count[n] += 1
-    elif t == "lxc":
-        n = e.get("node")
-        if n in ct_count:
-            ct_count[n] += 1
+    n = e.get("node")
+    if e.get("type") == "qemu":
+        vm_count[n] = vm_count.get(n, 0) + 1
+    elif e.get("type") == "lxc":
+        ct_count[n] = ct_count.get(n, 0) + 1
 
-storages = [e for e in resources
-            if isinstance(e, dict) and e.get("type") == "storage" and e.get("shared")]
+# Nœuds : /cluster/status (name, ip, online) + /cluster/resources (hastate, capacités).
+nodes = []
+for c in status_nodes:
+    name = c.get("name") or c.get("node")
+    if not name:
+        continue
+    rn = res_nodes.get(name, {})
+    nodes.append({
+        "node": name,
+        "ip": c.get("ip") or rn.get("ip"),
+        "online": c.get("online") in (1, True),
+        "hastate": rn.get("hastate"),
+        "maxcpu": rn.get("maxcpu"),
+        "maxmem": rn.get("maxmem"),
+    })
+if not nodes:  # repli : nœuds de /cluster/resources (versions sans entrées status)
+    for n, rn in res_nodes.items():
+        if not n:
+            continue
+        nodes.append({
+            "node": n, "ip": rn.get("ip"), "online": True,
+            "hastate": rn.get("hastate"), "maxcpu": rn.get("maxcpu"), "maxmem": rn.get("maxmem"),
+        })
 
 comments = {}
 for line in env("NODE_COMMENTS").splitlines():
@@ -441,7 +486,7 @@ if json_out:
             {
                 "name": n.get("node"),
                 "ip": n.get("ip"),
-                "status": n.get("status"),
+                "online": n.get("online"),
                 "maintenance": n.get("hastate") == "maintenance",
                 "vms": vm_count.get(n.get("node"), 0),
                 "cts": ct_count.get(n.get("node"), 0),
@@ -478,11 +523,15 @@ else:
     print()
     print("Cluster")
     q = cluster.get("quorum")
+    # PVE 9 expose `quorate` (1/0) ; d'autres versions `quorum_state` ('ok'/'lost').
     quorate = cluster.get("quorate")
-    if q is None:
-        qstr = "inconnu"
+    if quorate is None:
+        quorate = 1 if cluster.get("quorum_state") == "ok" else (0 if cluster.get("quorum_state") == "lost" else None)
+    if q is None and quorate is None:
+        qstr = "inconnu (pas d'entrée cluster — standalone ?)"
     else:
-        qstr = f"quorum {q}" + (" — quorate ✓" if quorate else " — QUORUM PERDU ✗")
+        qstr = (f"quorum {q}" if q is not None else "quorum n/a") + (
+            " — quorate ✓" if quorate else (" — QUORUM PERDU ✗" if quorate == 0 else ""))
     print(f"Nom    : {cluster.get('name') or 'inconnu'}")
     print(f"Quorum : {qstr}")
     print()
@@ -491,7 +540,7 @@ else:
     for n in sorted(nodes, key=lambda x: x.get("node") or ""):
         name = n.get("node") or ""
         ip = n.get("ip") or "—"
-        st = n.get("status") or "—"
+        st = "online" if n.get("online") else "offline"
         if n.get("hastate") == "maintenance":
             st += " (maintenance)"
         vms = vm_count.get(name, 0)
