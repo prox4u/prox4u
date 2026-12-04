@@ -261,23 +261,33 @@ json_out = env("JSON_OUT") == "1"
 clusters_file = env("CLUSTERS_FILE")
 
 # --- Réponses API ---------------------------------------------------------------
+def unwrap(resp):
+    # L'API PVE enveloppe la charge utile dans {"data": …} (cf. prox4u-client.ts).
+    if isinstance(resp, dict) and "data" in resp:
+        return resp["data"]
+    return resp
+
 pve_version = ""
 raw_version = env("RES_VERSION").strip()
 if raw_version:
     try:
-        pve_version = str(json.loads(raw_version).get("version") or "")
+        pve_version = str(unwrap(json.loads(raw_version)).get("version") or "")
     except Exception:
         pve_version = ""
 
 try:
-    status = json.loads(env("RES_STATUS"))
+    status = unwrap(json.loads(env("RES_STATUS")))
 except Exception:
+    status = []
+if not isinstance(status, list):
     status = []
 cluster = next((e for e in status if isinstance(e, dict) and "quorum" in e), {})
 
 try:
-    resources = json.loads(env("RES_RESOURCES"))
+    resources = unwrap(json.loads(env("RES_RESOURCES")))
 except Exception:
+    resources = []
+if not isinstance(resources, list):
     resources = []
 
 nodes = []
