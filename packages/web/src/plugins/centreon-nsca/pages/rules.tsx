@@ -42,6 +42,10 @@ export function RulesPage() {
   const [rules, setRules] = useState<AlarmRule[]>([]);
   const [stats, setStats] = useState<AlarmStats | null>(null);
   const [pollers, setPollers] = useState<CentreonPoller[]>([]);
+  // Gestion des règles (création/édition/suppression/toggle/test/provision) :
+  // drapeau serveur `canManage` (admin OU groupe ALARM_ACTION_GROUPS). Les ack/
+  // unack restent visibles pour tous — le guard serveur fait foi (403 sinon).
+  const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -60,6 +64,7 @@ export function RulesPage() {
       setRules(data.rules);
       setStats(data.stats);
       setPollers(data.pollers);
+      setCanManage(data.canManage);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -169,9 +174,11 @@ export function RulesPage() {
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {t('topo.refresh')}
           </Button>
-          <Link to="/alarms/new" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">
-            <Plus className="h-3.5 w-3.5" /> {t('alarm.newRule')}
-          </Link>
+          {canManage && (
+            <Link to="/alarms/new" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">
+              <Plus className="h-3.5 w-3.5" /> {t('alarm.newRule')}
+            </Link>
+          )}
         </div>
       </div>
 
@@ -281,14 +288,25 @@ export function RulesPage() {
                     )}
                   </TableCell>
                   <TableCell>
-                    <button
-                      type="button"
-                      onClick={() => void toggleActive(r)}
-                      title={r.active ? t('alarm.action.deactivate') : t('alarm.action.activate')}
-                      className={`flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${r.active ? 'bg-ok/70' : 'bg-muted-foreground/30'}`}
-                    >
-                      <span className={`flex h-4 w-4 items-center justify-center rounded-full bg-white shadow transition-transform ${r.active ? 'translate-x-4' : ''}`} />
-                    </button>
+                    {canManage ? (
+                      <button
+                        type="button"
+                        onClick={() => void toggleActive(r)}
+                        title={r.active ? t('alarm.action.deactivate') : t('alarm.action.activate')}
+                        className={`flex h-5 w-9 items-center rounded-full p-0.5 transition-colors ${r.active ? 'bg-ok/70' : 'bg-muted-foreground/30'}`}
+                      >
+                        <span className={`flex h-4 w-4 items-center justify-center rounded-full bg-white shadow transition-transform ${r.active ? 'translate-x-4' : ''}`} />
+                      </button>
+                    ) : (
+                      // Lecture seule : le toggle est une écriture (PATCH) réservée
+                      // aux admins/groupes autorisés — badge non cliquable.
+                      <span
+                        className={`inline-block h-5 w-9 rounded-full p-0.5 ${r.active ? 'bg-ok/70' : 'bg-muted-foreground/30'}`}
+                        title={r.active ? t('alarm.state.active') : t('alarm.state.inactive')}
+                      >
+                        <span className={`block h-4 w-4 rounded-full bg-white shadow transition-transform ${r.active ? 'translate-x-4' : ''}`} />
+                      </span>
+                    )}
                   </TableCell>
                   <TableCell>
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${provisionTone(r)}`} title={r.provisionMessage}>
@@ -303,10 +321,14 @@ export function RulesPage() {
                       <Button variant="ghost" size="sm" title={r.acknowledgedAt ? t('alarm.action.unack') : t('alarm.action.ack')} onClick={() => void doAck(r)}>
                         {r.acknowledgedAt ? <Undo2 className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
                       </Button>
-                      <Button variant="ghost" size="sm" title={t('alarm.action.test')} onClick={() => void doTest(r)}><Send className="h-3.5 w-3.5" /></Button>
-                      <Button variant="ghost" size="sm" title={t('alarm.action.reprovision')} onClick={() => void doReprovision(r)}><RotateCw className="h-3.5 w-3.5" /></Button>
-                      <Button variant="ghost" size="sm" title={t('alarm.action.edit')} onClick={() => doEdit(r)}><Pencil className="h-3.5 w-3.5" /></Button>
-                      <Button variant="ghost" size="sm" title={t('alarm.action.delete')} onClick={() => void doDelete(r)}><Trash2 className="h-3.5 w-3.5 text-crit" /></Button>
+                      {canManage && (
+                        <>
+                          <Button variant="ghost" size="sm" title={t('alarm.action.test')} onClick={() => void doTest(r)}><Send className="h-3.5 w-3.5" /></Button>
+                          <Button variant="ghost" size="sm" title={t('alarm.action.reprovision')} onClick={() => void doReprovision(r)}><RotateCw className="h-3.5 w-3.5" /></Button>
+                          <Button variant="ghost" size="sm" title={t('alarm.action.edit')} onClick={() => doEdit(r)}><Pencil className="h-3.5 w-3.5" /></Button>
+                          <Button variant="ghost" size="sm" title={t('alarm.action.delete')} onClick={() => void doDelete(r)}><Trash2 className="h-3.5 w-3.5 text-crit" /></Button>
+                        </>
+                      )}
                     </div>
                   </TableCell>
                 </TableRow>

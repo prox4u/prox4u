@@ -76,6 +76,12 @@ const envSchema = z.object({
   // noms de groupes séparés par des virgules. Le rôle admin passe toujours.
   // Vide = seules les actions du rôle admin (aucun groupe).
   INFLUX_ACTION_GROUPS: z.string().default('Administrateurs,Exploitations'),
+  // Groupes autorisés à GÉRER les règles d'alarme Centreon (module autonome —
+  // ne réutilise PAS INFLUX_ACTION_GROUPS) : création / édition / suppression /
+  // test NSCA / provisioning (POST·PATCH·DELETE /api/alarms/rules*). Le rôle
+  // admin passe toujours. La lecture et les ack/unack restent ouverts à toute
+  // session. Vide = seules les actions du rôle admin (aucun groupe).
+  ALARM_ACTION_GROUPS: z.string().default('Administrateurs,Exploitations'),
   // Durée de vie des sessions d'authentification (heures, max 30 jours)
   AUTH_SESSION_TTL_HOURS: z.coerce.number().positive().max(720).default(12),
   // --- Centreon (module « Alarmes & Centreon ») : secrets via .env ---
@@ -180,6 +186,13 @@ export interface AppConfig {
    * Vide = seules les actions du rôle admin.
    */
   influxActionGroups: string[];
+  /**
+   * Noms des groupes autorisés à GÉRER les règles d'alarme Centreon
+   * (POST·PATCH·DELETE /api/alarms/rules*, test, provision). Le rôle admin
+   * passe toujours. Module autonome : indépendant de influxActionGroups.
+   * Vide = seules les actions du rôle admin.
+   */
+  alarmActionGroups: string[];
   /**
    * Centreon (module « Alarmes & Centreon ») : secrets fournis par le .env.
    * Si non vides, ils PRÉVAUTENT sur les valeurs de data/centreon-nsca.json
@@ -548,6 +561,9 @@ export function loadConfig(): AppConfig {
     auditFile: resolvePath('data/admin-audit.jsonl'),
     sessionTtlMs: env.AUTH_SESSION_TTL_HOURS * 3_600_000,
     influxActionGroups: env.INFLUX_ACTION_GROUPS.split(',')
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0),
+    alarmActionGroups: env.ALARM_ACTION_GROUPS.split(',')
       .map((s) => s.trim())
       .filter((s) => s.length > 0),
     centreon: {

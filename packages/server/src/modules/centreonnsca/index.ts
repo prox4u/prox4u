@@ -40,7 +40,7 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
     () => ctx.sensorThresholds?.getThresholds() ?? {},
   );
   engine.start();
-  registerAlarmRoutes(app, store, dataDir, poller, ctx.auth, () => sensorCache.get());
+  registerAlarmRoutes(app, store, dataDir, poller, ctx.auth, () => sensorCache.get(), ctx.config.alarmActionGroups);
   app.addHook('onClose', async () => {
     engine.stop();
   });

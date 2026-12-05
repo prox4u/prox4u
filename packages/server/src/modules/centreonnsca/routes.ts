@@ -32,11 +32,20 @@ import type { NscaStore } from './store.js';
  * appliquée par le module auth ; les actions d'écriture exigent la session.
  *
  * - GET  /api/alarms                 → règles + pollers + stats (+ métriques dispo)
+ *                                      + `canManage` (drapeau serveur : le user
+ *                                      peut-il gérer les règles — admin OU membre
+ *                                      d'un groupe ALARM_ACTION_GROUPS ; le front
+ *                                      masque les actions sans connaître les groupes)
  * - POST /api/alarms/rules           → création + provisioning Centreon
  * - PATCH /api/alarms/rules/:id      → édition (y compris toggle actif)
  * - DELETE /api/alarms/rules/:id     → suppression
  * - POST /api/alarms/rules/:id/test  → trame NSCA de test immédiate
  * - POST /api/alarms/rules/:id/provision → re-provisionnement CLAPI/REST
+ *
+ * Les écritures (POST/PATCH/DELETE ci-dessus + test/provision) sont réservées
+ * par le guard global (auth/guard.ts) au rôle admin OU aux membres des groupes
+ * ALARM_ACTION_GROUPS (403 `alarm-actions-group`) — effets externes Centreon/NSCA.
+ * La lecture et les ack/unack restent ouverts à toute session.
  * - POST /api/alarms/rules/:id/ack   → acknowledgment (moteur v2 — marqueur,
  *                                      ne coupe PAS les trames)
  * - POST /api/alarms/rules/:id/unack → retrait de l'ack
@@ -84,6 +93,23 @@ function maskConfig(cfg: CentreonConfig): Record<string, unknown> {
 }
 
 /**
+ * canManage : même logique que le guard (auth/guard.ts) pour les écritures de
+ * règles — rôle admin OU membre d'un des groupes ALARM_ACTION_GROUPS. Calculé
+ * côté SERVEUR pour que le front masque/affiche les actions sans connaître la
+ * liste des groupes (pattern `canAct` du module influxdb).
+ */
+function canManageRules(
+  authUser: { role: string; groupIds: string[] } | undefined,
+  auth: AuthContext,
+  alarmActionGroups: string[],
+): boolean {
+  if (!authUser) return false;
+  if (authUser.role === 'admin') return true;
+  const allowed = new Set(alarmActionGroups);
+  return authUser.groupIds.some((gid) => allowed.has(auth.store.groupById(gid)?.name ?? ''));
+}
+
+/**
  * IP de la cible de la règle (VM ou nœud Proxmox) depuis le snapshot du poller —
  * sert au provisioning REST à créer l'hôte Centreon s'il est absent. `undefined`
  * si inconnue (snapshot absent, cible cluster, VM sans IP rapportée).
@@ -109,8 +135,10 @@ export function registerAlarmRoutes(
   auth: AuthContext,
   /** Données capteurs (GitHub #4) — cibles des règles capteurs (sélecteurs du formulaire). Optionnel (mocks). */
   sensorData?: () => Promise<SensorAlarmData | null>,
+  /** Groupes autorisés à gérer les règles (ALARM_ACTION_GROUPS) — drapeau `canManage` de GET /api/alarms. */
+  alarmActionGroups: string[] = [],
 ): void {
-  app.get('/api/alarms', async () => {
+  app.get('/api/alarms', async (req) => {
     return {
       rules: store.listRules(),
       pollers: store.listPollers(),
@@ -118,6 +146,9 @@ export function registerAlarmRoutes(
       config: maskConfig(store.getConfig()),
       envSecrets: store.envSecretFlags(),
       metrics: { vm: VM_METRICS, node: NODE_METRICS, cluster: CLUSTER_METRICS },
+      // Le front masque les actions d'écriture (création/édition/suppression/
+      // test/provision) quand false — le guard serveur fait foi (403 sinon).
+      canManage: canManageRules(req.authUser, auth, alarmActionGroups),
     };
   });
 

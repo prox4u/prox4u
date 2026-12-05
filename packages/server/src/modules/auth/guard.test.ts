@@ -37,12 +37,21 @@ describe('registerAuthGuard', () => {
     audit.init();
     auth = { store, sessions: new SessionStore(3_600_000), provider: new LocalProvider(store), audit };
     app = Fastify();
-    // Groupes autorisés aux actions InfluxDB (défaut production).
-    registerAuthGuard(app, auth, ['Administrateurs', 'Exploitations']);
+    // Groupes autorisés aux actions InfluxDB ET à la gestion des règles
+    // d'alarme (défaut production — variables dédiées par module).
+    registerAuthGuard(app, auth, ['Administrateurs', 'Exploitations'], ['Administrateurs', 'Exploitations']);
     // routes dummy pour tester le filtrage du guard
     app.get('/api/admin/state', async () => ({ ok: 'admin' }));
     app.get('/api/alarms/config', async () => ({ ok: 'config-read' }));
     app.put('/api/alarms/config', async () => ({ ok: 'config-write' }));
+    app.get('/api/alarms/rules', async () => ({ ok: 'rules-read' }));
+    app.post('/api/alarms/rules', async () => ({ ok: 'rules-create' }));
+    app.patch('/api/alarms/rules/:id', async () => ({ ok: 'rules-update' }));
+    app.delete('/api/alarms/rules/:id', async () => ({ ok: 'rules-delete' }));
+    app.post('/api/alarms/rules/:id/test', async () => ({ ok: 'rules-test' }));
+    app.post('/api/alarms/rules/:id/provision', async () => ({ ok: 'rules-provision' }));
+    app.post('/api/alarms/rules/:id/ack', async () => ({ ok: 'rules-ack' }));
+    app.post('/api/alarms/rules/:id/unack', async () => ({ ok: 'rules-unack' }));
     app.get('/api/dashboard', async () => ({ ok: 'dash' }));
     app.post('/api/influxdb/actions/flush', async () => ({ ok: 'flush' }));
     app.post('/api/influxdb/actions/database/drop', async () => ({ ok: 'drop' }));
@@ -151,6 +160,83 @@ describe('registerAuthGuard', () => {
     it('la LECTURE (/api/influxdb) reste ouverte à toute session', async () => {
       expect((await app.inject({ method: 'GET', url: '/api/influxdb', headers: { cookie: cookie(user) } })).statusCode).toBe(200);
       expect((await app.inject({ method: 'GET', url: '/api/influxdb', headers: { cookie: cookie(userOther) } })).statusCode).toBe(200);
+    });
+  });
+
+  describe('règles d\'alarme — écritures (ALARM_ACTION_GROUPS)', () => {
+    let adminGroup: { id: string };
+    let expGroup: { id: string };
+    let otherGroup: { id: string };
+    let userAdmin: User;
+    let userExp: User;
+    let userOther: User;
+
+    beforeEach(() => {
+      adminGroup = auth.store.createGroup('Administrateurs', 'groupe admin');
+      expGroup = auth.store.createGroup('Exploitations', 'groupe exploitation');
+      otherGroup = auth.store.createGroup('Autres', 'groupe hors périmètre');
+      userAdmin = auth.store.createUser({
+        username: 'hank', displayName: 'Hank', passwordHash: 'h', role: 'user', groupIds: [adminGroup.id],
+      });
+      userExp = auth.store.createUser({
+        username: 'ivy', displayName: 'Ivy', passwordHash: 'h', role: 'user', groupIds: [expGroup.id],
+      });
+      userOther = auth.store.createUser({
+        username: 'judy', displayName: 'Judy', passwordHash: 'h', role: 'user', groupIds: [otherGroup.id],
+      });
+    });
+
+    const writes = [
+      { method: 'POST', url: '/api/alarms/rules' },
+      { method: 'PATCH', url: '/api/alarms/rules/r1' },
+      { method: 'DELETE', url: '/api/alarms/rules/r1' },
+      { method: 'POST', url: '/api/alarms/rules/r1/test' },
+      { method: 'POST', url: '/api/alarms/rules/r1/provision' },
+    ] as const;
+
+    it('rôle admin → 200 sur toutes les écritures', async () => {
+      for (const w of writes) {
+        const res = await app.inject({ ...w, headers: { cookie: cookie(admin) } });
+        expect(res.statusCode, `${w.method} ${w.url}`).toBe(200);
+      }
+    });
+
+    it('membre d\'« Exploitations » → 200 (création, édition, suppression, test, provision)', async () => {
+      for (const w of writes) {
+        const res = await app.inject({ ...w, headers: { cookie: cookie(userExp) } });
+        expect(res.statusCode, `${w.method} ${w.url}`).toBe(200);
+      }
+    });
+
+    it('membre d\'« Administrateurs » → 200', async () => {
+      const res = await app.inject({ method: 'POST', url: '/api/alarms/rules', headers: { cookie: cookie(userAdmin) } });
+      expect(res.statusCode).toBe(200);
+    });
+
+    it('user hors groupes → 403 alarm-actions-group sur toutes les écritures', async () => {
+      for (const w of writes) {
+        const res = await app.inject({ ...w, headers: { cookie: cookie(userOther) } });
+        expect(res.statusCode, `${w.method} ${w.url}`).toBe(403);
+        expect(res.json().code).toBe('alarm-actions-group');
+      }
+      // user sans aucun groupe
+      const res = await app.inject({ method: 'POST', url: '/api/alarms/rules', headers: { cookie: cookie(user) } });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('alarm-actions-group');
+    });
+
+    it('lecture + ack/unack ouverts à toute session (même hors groupes)', async () => {
+      const get = await app.inject({ method: 'GET', url: '/api/alarms/rules', headers: { cookie: cookie(userOther) } });
+      expect(get.statusCode).toBe(200);
+      const ack = await app.inject({ method: 'POST', url: '/api/alarms/rules/r1/ack', headers: { cookie: cookie(user) } });
+      expect(ack.statusCode).toBe(200);
+      const unack = await app.inject({ method: 'POST', url: '/api/alarms/rules/r1/unack', headers: { cookie: cookie(userOther) } });
+      expect(unack.statusCode).toBe(200);
+    });
+
+    it('PUT /api/alarms/config reste réservé aux admins (pas aux groupes)', async () => {
+      expect((await app.inject({ method: 'PUT', url: '/api/alarms/config', headers: { cookie: cookie(userExp) } })).statusCode).toBe(403);
+      expect((await app.inject({ method: 'PUT', url: '/api/alarms/config', headers: { cookie: cookie(admin) } })).statusCode).toBe(200);
     });
   });
 });

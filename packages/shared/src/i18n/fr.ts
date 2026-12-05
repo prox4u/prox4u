@@ -830,6 +830,7 @@ export const fr: Record<string, string> = {
   'alarm.title': 'Alarmes & Centreon',
   'alarm.hint': 'Règles de surveillance sur VMs et nœuds Proxmox. Chaque alarme devient un check passif transmis à Centreon via send_nsca.',
   'alarm.newRule': 'Créer une surveillance',
+  'alarm.manageOnly': "La gestion des règles d'alarme (création, édition, suppression, test, provisioning Centreon) est réservée aux administrateurs et aux membres des groupes autorisés (ALARM_ACTION_GROUPS).",
   'alarm.rules': 'Règles de surveillance actives',
   'alarm.col.name': 'Nom de la règle',
   'alarm.col.target': 'Cible',

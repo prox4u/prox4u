@@ -77,6 +77,33 @@ describe('registerAlarmRoutes', () => {
     expect(body.pollers.map((p: { id: string }) => p.id)).toEqual(['linux', 'windows', 'infra']);
     expect(body.metrics.vm).toContain('cpu_pct');
     expect(body.metrics.node).toContain('node_online');
+    // hook du beforeEach : authUser role=admin → canManage true
+    expect(body.canManage).toBe(true);
+  });
+
+  it('GET /api/alarms → canManage : false sans droit, true pour un membre du groupe autorisé', async () => {
+    const { registerAlarmRoutes: reg } = await import('./routes.js');
+    const buildApp = async (authUser: { id: string; role: string; groupIds: string[] }) => {
+      const app2 = Fastify();
+      app2.addHook('onRequest', async (req) => {
+        (req as { authUser?: unknown }).authUser = authUser;
+      });
+      const auth2 = {
+        store: {
+          userById: () => undefined,
+          groupById: (gid: string) => (gid === 'g-exp' ? { id: gid, name: 'Exploitations' } : undefined),
+        },
+      } as unknown as AuthContext;
+      reg(app2, store, dir, poller, auth2, undefined, ['Exploitations']);
+      await app2.ready();
+      return app2;
+    };
+    const plain = await buildApp({ id: 'u2', role: 'user', groupIds: [] });
+    expect((await plain.inject({ method: 'GET', url: '/api/alarms' })).json().canManage).toBe(false);
+    await plain.close();
+    const member = await buildApp({ id: 'u3', role: 'user', groupIds: ['g-exp'] });
+    expect((await member.inject({ method: 'GET', url: '/api/alarms' })).json().canManage).toBe(true);
+    await member.close();
   });
 
   it('POST /api/alarms/rules → crée + provisionne + upsert le mapping', async () => {

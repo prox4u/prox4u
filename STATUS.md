@@ -1,6 +1,6 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2026-12-03**
+> **Dernière mise à jour : 2026-12-05**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
 
@@ -3313,6 +3313,26 @@ poll réussi. Si le nœud primaire était HS **au démarrage** de l'app, l'endpo
   (lprox46qrmr1→172.18.248.87, lprox46r03→10.79.6.20, lprox46r04→10.79.6.21=primaire),
   ordre des champs name→url→site→batiment→salle ; **bout-en-bout** : schéma zod OK +
   liste de failover initiale `[primaire, 172.18.248.87, 10.79.6.20]` vérifiée via dist.
+
+---
+
+## ✅ Fait — Durcissement sécurité : gestion des règles d'alarme par groupes (livré 2026-12-05)
+
+### Implémentation
+- **Guard** (`auth/guard.ts`) : les écritures de règles d'alarme (`POST`/`PATCH`/`DELETE
+  /api/alarms/rules*`, `test`, `provision` — effets externes Centreon/NSCA) exigent le rôle
+  admin **ou** un membre des groupes `ALARM_ACTION_GROUPS` (nouvelle variable d'env **dédiée
+  au module**, défaut « Administrateurs, Exploitations », indépendante d'`INFLUX_ACTION_GROUPS`) ;
+  sinon **403 `alarm-actions-group`**. La lecture et les ack/unack restent ouverts à toute
+  session du module ; `PUT /api/alarms/config` (secrets) reste admin seul.
+- **API** : `GET /api/alarms` renvoie `canManage` (calcul serveur — pattern `canAct` InfluxDB).
+- **Web** : actions d'écriture masquées si `!canManage` (page règles : nouvelle règle, toggle,
+  test/reprovision/édition/suppression ; create/edit : encart `alarm.manageOnly`, i18n fr/en).
+- **Tests** : +7 (guard.test.ts → 20, routes.test.ts → 37) — **547/547 verts**.
+
+### Vérifications
+- `pnpm test` 547/547 · typecheck web OK · build complet · prod : `pnpm build` +
+  `systemctl restart prox4u` · curl test-user (403 écritures / ack OK) + test-admin (200).
 
 ---
 

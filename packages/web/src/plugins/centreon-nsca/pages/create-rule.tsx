@@ -20,6 +20,9 @@ export function CreateRulePage() {
   const [targets, setTargets] = useState<AlarmTargets | null>(null);
   const [pollers, setPollers] = useState<CentreonPoller[]>([]);
   const [metrics, setMetrics] = useState<{ vm: MetricIdList; node: MetricIdList; cluster: MetricIdList }>({ vm: [], node: [], cluster: [] });
+  // Création réservée (guard serveur) : admin OU membres ALARM_ACTION_GROUPS.
+  // Drapeau `canManage` de GET /api/alarms — accès direct par URL sans droit → encart.
+  const [canManage, setCanManage] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ rule: AlarmRule; provision: ProvisionOutcome } | null>(null);
@@ -31,6 +34,7 @@ export function CreateRulePage() {
       const [list, tgt] = await Promise.all([alarmsApi.list(), alarmsApi.targets()]);
       setPollers(list.pollers);
       setMetrics({ vm: list.metrics.vm, node: list.metrics.node, cluster: list.metrics.cluster ?? [] });
+      setCanManage(list.canManage);
       setTargets(tgt);
     } catch (e) {
       setError((e as Error).message);
@@ -79,6 +83,18 @@ export function CreateRulePage() {
     const res = await alarmsApi.create(payload);
     setResult(res);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  // Accès direct sans droit de gestion (admin OU groupe ALARM_ACTION_GROUPS) :
+  // encart explicite au lieu du formulaire (le guard serveur renverrait 403).
+  if (!loading && !canManage && !result) {
+    return (
+      <div className="space-y-3">
+        <h1 className="text-lg font-semibold tracking-tight">{t('alarm.form.title')}</h1>
+        <div className="rounded-xl border border-warn/40 bg-warn/10 p-3 text-sm text-warn">{t('alarm.manageOnly')}</div>
+        <Link to="/alarms" className="inline-flex h-8 items-center rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">{t('alarm.rules')}</Link>
+      </div>
+    );
   }
 
   if (result) {

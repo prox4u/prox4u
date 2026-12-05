@@ -830,6 +830,7 @@ export const en: Record<string, string> = {
   'alarm.title': 'Alarms & Centreon',
   'alarm.hint': 'Monitoring rules on Proxmox VMs and nodes. Each alarm becomes a passive check sent to Centreon via send_nsca.',
   'alarm.newRule': 'Create a monitor',
+  'alarm.manageOnly': 'Alarm rule management (create, edit, delete, test, Centreon provisioning) is restricted to administrators and members of the authorized groups (ALARM_ACTION_GROUPS).',
   'alarm.rules': 'Active monitoring rules',
   'alarm.col.name': 'Rule name',
   'alarm.col.target': 'Target',

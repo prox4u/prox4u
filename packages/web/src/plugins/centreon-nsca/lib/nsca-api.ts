@@ -131,6 +131,13 @@ export interface AlarmList {
   config: CentreonConfig;
   envSecrets: CentreonEnvSecrets;
   metrics: { vm: MetricId[]; node: MetricId[]; cluster: MetricId[] };
+  /**
+   * Le user courant peut-il GÉRER les règles (création/édition/suppression/
+   * test/provision) ? Calculé serveur (admin OU membre d'un groupe
+   * ALARM_ACTION_GROUPS) — le front masque les actions sans connaître les
+   * groupes. Le guard serveur fait foi (403 `alarm-actions-group` sinon).
+   */
+  canManage: boolean;
 }
 
 /** Payload GET /api/alarms/config. */
