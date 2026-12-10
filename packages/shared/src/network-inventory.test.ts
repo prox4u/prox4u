@@ -171,6 +171,76 @@ describe('buildNetworkInventory', () => {
   });
 });
 
+// --- vmNodes / onAllNodes (colonne « Nœuds » = nœuds à VMs, nom du cluster si tous) ----
+
+describe('buildNetworkInventory — vmNodes / onAllNodes', () => {
+  /** Pont déclaré sur les 3 nœuds, VMs de calcul sur pve2/pve3 seulement (cas prod OVS). */
+  function topoCalc(): NetworkTopology {
+    return {
+      endpointId: 'a',
+      switches: [],
+      nodes: [
+        node('pve1', true, [{ name: 'vmbr0', subnet: '10.79.6.0/24' }]),
+        node('pve2', true, [{ name: 'vmbr0', subnet: '10.79.6.0/24' }]),
+        node('pve3', true, [{ name: 'vmbr0', subnet: '10.79.6.0/24' }]),
+      ],
+      vms: [
+        vm(300, 'calc-1', 'running', 'pve2', [NET('net0', 'vmbr0', null)]),
+        vm(301, 'calc-2', 'running', 'pve3', [NET('net0', 'vmbr0', null)]),
+      ],
+      vlans: [],
+    };
+  }
+
+  it('vmNodes = nœuds hébergeant réellement des VMs du segment (≠ nodes = nœuds du pont)', () => {
+    const row = buildNetworkInventory(topoCalc())[0]!;
+    expect(row.nodes).toEqual(['pve1', 'pve2', 'pve3']);
+    expect(row.vmNodes).toEqual(['pve2', 'pve3']);
+  });
+
+  it('onAllNodes true : vmNodes couvre tous les nœuds à VMs (et > 1) → nom du cluster en UI', () => {
+    expect(buildNetworkInventory(topoCalc())[0]!.onAllNodes).toBe(true);
+  });
+
+  it('onAllNodes false : un nœud à VMs manque dans vmNodes', () => {
+    // Fixture topo() : VLAN 10 → VMs pve1+pve2 seulement, mais pve3 a une VM (105, natif).
+    const vlan10 = buildNetworkInventory(topo()).find((r) => r.vlan === 10)!;
+    expect(vlan10.vmNodes).toEqual(['pve1', 'pve2']);
+    expect(vlan10.onAllNodes).toBe(false);
+    // Natif vmbr0 : VMs 100 (pve1), 102 (pve2), 105 (pve3) → couvre tout.
+    const natif = buildNetworkInventory(topo()).find((r) => r.bridge === 'vmbr0' && r.vlan === null)!;
+    expect(natif.vmNodes).toEqual(['pve1', 'pve2', 'pve3']);
+    expect(natif.onAllNodes).toBe(true);
+  });
+
+  it('nœud seul → onAllNodes false même si couverture complète (pas de « cluster » parlant)', () => {
+    const t: NetworkTopology = {
+      endpointId: 'a',
+      switches: [],
+      nodes: [node('pve1', true, [{ name: 'vmbr0' }])],
+      vms: [vm(302, 'solo', 'running', 'pve1', [NET('net0', 'vmbr0', null)])],
+      vlans: [],
+    };
+    const row = buildNetworkInventory(t)[0]!;
+    expect(row.vmNodes).toEqual(['pve1']);
+    expect(row.onAllNodes).toBe(false);
+  });
+
+  it('la recherche couvre vmNodes (nœud hébergeant la VM sans héberger le pont)', () => {
+    const t: NetworkTopology = {
+      endpointId: 'a',
+      switches: [],
+      nodes: [node('pve1', true, [{ name: 'vmbr0' }])],
+      vms: [vm(303, 'orpheline', 'running', 'pve2', [NET('net0', 'vmbr0', null)])],
+      vlans: [],
+    };
+    const rows = buildNetworkInventory(t);
+    expect(rows[0]!.nodes).toEqual(['pve1']);
+    expect(rows[0]!.vmNodes).toEqual(['pve2']);
+    expect(filterNetworkRows(rows, 'pve2')).toHaveLength(1);
+  });
+});
+
 // --- buildNetworkInventoryAll -----------------------------------------------------
 
 describe('buildNetworkInventoryAll', () => {

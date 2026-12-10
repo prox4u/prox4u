@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, RefreshCw, RotateCcw, Shield, Zap } from 'lucide-react';
+import { AlertTriangle, ExternalLink, RefreshCw, RotateCcw, Shield, Zap } from 'lucide-react';
 import type { ImpactResult, NetworkFailure, NetworkTopology, SitePra, TopologyVm } from '@prox4u/shared';
 import { buildNetworkInventory, decodeNetSel, filterNetworkRows, impactAnalysis, segmentKey } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
@@ -325,7 +325,9 @@ export function TopologyPage() {
               />
 
               {/* Analyse d'impact incident */}
-              {impact && (impact.impactedVms.length > 0 || impact.degradedVms.length > 0) && <ImpactPanel impact={impact} />}
+              {impact && (impact.impactedVms.length > 0 || impact.degradedVms.length > 0) && (
+                <ImpactPanel impact={impact} endpointId={topo.endpointId} />
+              )}
 
               {/* Légende */}
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground">
@@ -365,7 +367,7 @@ export function TopologyPage() {
 
 // --- Panneau d'analyse d'impact incident -------------------------------------------
 
-function ImpactPanel({ impact }: { impact: ImpactResult }) {
+function ImpactPanel({ impact, endpointId }: { impact: ImpactResult; endpointId: string }) {
   const { t } = useTranslation();
   const tone = impact.severity === 'crit' ? 'crit' : 'warn';
   return (
@@ -378,17 +380,17 @@ function ImpactPanel({ impact }: { impact: ImpactResult }) {
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {impact.impactedVms.length > 0 && (
-          <VmList title={t('topo.incident.impacted')} vms={impact.impactedVms} tone="crit" />
+          <VmList title={t('topo.incident.impacted')} vms={impact.impactedVms} tone="crit" endpointId={endpointId} />
         )}
         {impact.degradedVms.length > 0 && (
-          <VmList title={t('topo.incident.degraded')} vms={impact.degradedVms} tone="warn" />
+          <VmList title={t('topo.incident.degraded')} vms={impact.degradedVms} tone="warn" endpointId={endpointId} />
         )}
       </div>
     </div>
   );
 }
 
-function VmList({ title, vms, tone }: { title: string; vms: TopologyVm[]; tone: 'crit' | 'warn' }) {
+function VmList({ title, vms, tone, endpointId }: { title: string; vms: TopologyVm[]; tone: 'crit' | 'warn'; endpointId: string }) {
   const { t } = useTranslation();
   return (
     <div>
@@ -399,7 +401,15 @@ function VmList({ title, vms, tone }: { title: string; vms: TopologyVm[]; tone: 
         {vms.map((v) => (
           <li key={v.vmid} className="flex items-center gap-2 text-xs">
             <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', v.status === 'running' ? 'bg-ok' : 'bg-muted-foreground/50')} />
-            <span className="truncate font-medium">{v.name}</span>
+            {/* Lien direct vers la Vue VM (même deep-link que le panneau d'audit). */}
+            <Link
+              to={`/vms?tree=${endpointId}/${v.node}&vm=${v.vmid}`}
+              title={t('topo.inv.vmLink')}
+              className="flex min-w-0 items-center gap-1 font-medium hover:text-primary hover:underline"
+            >
+              <span className="truncate">{v.name}</span>
+              <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+            </Link>
             <span className="ml-auto shrink-0 text-[10px] text-muted-foreground">
               {v.vmid} · {v.node} · {t(`topo.status.${v.status}`)}
             </span>
@@ -407,6 +417,20 @@ function VmList({ title, vms, tone }: { title: string; vms: TopologyVm[]; tone: 
         ))}
       </ul>
     </div>
+  );
+}
+
+/** Lien « Ouvrir dans Vue VM » — deep-link `/vms?tree=<endpoint>/<nœud>&vm=<vmid>` (détail VM/iface). */
+function VmLink({ endpointId, node, vmid }: { endpointId: string; node: string; vmid: number }) {
+  const { t } = useTranslation();
+  return (
+    <Link
+      to={`/vms?tree=${endpointId}/${node}&vm=${vmid}`}
+      className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+    >
+      <ExternalLink className="h-3 w-3" />
+      {t('topo.inv.vmLink')}
+    </Link>
   );
 }
 
@@ -536,6 +560,9 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
           label={t('topo.detail.traffic')}
           value={`${formatBytes(v.netInBps)}/s ↓ · ${formatBytes(v.netOutBps)}/s ↑`}
         />
+        <div className="mt-2">
+          <VmLink endpointId={topo.endpointId} node={v.node} vmid={v.vmid} />
+        </div>
       </>
     );
   } else if (sel.kind === 'iface') {
@@ -558,6 +585,9 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
           label={t('topo.iface.impact')}
           value={others === 0 ? t('topo.iface.down') : t('topo.iface.degraded', { n: others })}
         />
+        <div className="mt-2">
+          <VmLink endpointId={topo.endpointId} node={v.node} vmid={v.vmid} />
+        </div>
       </>
     );
   }

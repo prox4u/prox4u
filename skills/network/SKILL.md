@@ -68,6 +68,8 @@ Préfixes : `nav.topology`, `topo.*` (title, hint, loading, error, refresh, rese
 - Volumétrie VLAN (~200) : compter sur la recherche + le déroulé, ne pas tout rendre.
 - VM→pont : parsing de `bridge=` des interfaces netN/mpN de la config VM (côté serveur).
 - IPs par interface : jointure **par MAC** guest agent ↔ config PVE — les ifaces internes au guest (docker0, veth*, br-*) sont ignorées ; loopback (127./::1) et link-local (fe80::) filtrés au parsing. `agent/network-get-interfaces` est QEMU-only : LXC/VM arrêtée → `[]` (erreur PVE gérée).
+- **Colonne « Nœuds » de l'inventaire = `vmNodes`** (`NetworkRow`) : nœuds hébergeant **réellement des VMs** du segment — pas les nœuds du pont (`nodes`), qui divergent en cas OVS (pont déclaré ailleurs que les nœuds de calcul). `onAllNodes` (vmNodes couvre **tous** les nœuds à VMs, > 1) → la colonne affiche le **nom du cluster** (`endpointName`) au lieu de la liste ; recherche unifiée étendue à `vmNodes`.
+- **Liens VM → Vue VM** : `/vms?tree=<endpointId>/<node>&vm=<vmid>` (même deep-link que le panneau d'audit) — sous-tableau du déroulé d'inventaire (nom de VM cliquable), détails VM/iface du `DetailPanel` (lien « Ouvrir dans Vue VM », i18n `topo.inv.vmLink`) et panneau d'incident (`ImpactPanel`→`VmList`, `endpointId` passé par la page). Colonne serveur de la vue agrégée : `topo.inv.col.server` = « Cluster/Serveur ».
 
 ## 12. Référence — les couches réseau de l'API PVE 9 (à connaître avant d'étendre)
 

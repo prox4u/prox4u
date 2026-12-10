@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { ChevronRight, Download, Search } from 'lucide-react';
+import { ChevronRight, Download, ExternalLink, Search } from 'lucide-react';
 import {
   buildNetworkInventory,
   buildNetworkInventoryAll,
@@ -235,7 +236,11 @@ function FragmentRow({ row, isAll, open, onToggle, impacted }: { row: NetworkRow
           <Badge tone={row.kind === 'management' ? 'primary' : 'default'}>{t(`topo.inv.kind.${row.kind}`)}</Badge>
         </TableCell>
         <TableCell className="font-mono text-[11px] text-muted-foreground">{row.subnets.join(' ') || '—'}</TableCell>
-        <TableCell className="text-xs text-muted-foreground">{row.nodes.join(', ')}</TableCell>
+        {/* Nœuds = nœuds hébergeant réellement des VMs du segment (≠ nœuds du pont — ex. OVS) ;
+            segment sur TOUS les nœuds à VMs (> 1) → nom du cluster plutôt que la liste. */}
+        <TableCell className="text-xs text-muted-foreground">
+          {row.onAllNodes ? row.endpointName : row.vmNodes.join(', ') || '—'}
+        </TableCell>
         <TableCell className="text-right text-xs">
           <span className="font-medium">{row.running + row.stopped}</span>
           <span className="ml-1 text-[10px] text-muted-foreground">
@@ -280,7 +285,15 @@ function FragmentRow({ row, isAll, open, onToggle, impacted }: { row: NetworkRow
                     <tr key={`${v.vmid}-${v.iface}`}>
                       <TableCell className="text-xs font-medium">{v.iface}</TableCell>
                       <TableCell className="text-xs">
-                        <span className="font-medium">{v.name}</span>
+                        <Link
+                          to={`/vms?tree=${row.endpointId}/${v.node}&vm=${v.vmid}`}
+                          title={t('topo.inv.vmLink')}
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 font-medium hover:text-primary hover:underline"
+                        >
+                          {v.name}
+                          <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
+                        </Link>
                         <span className="ml-1 text-[10px] text-muted-foreground">{v.vmid}</span>
                       </TableCell>
                       <TableCell className="font-mono text-[11px]">{v.ip ?? (v.ipMode ? t(`common.ip.${v.ipMode}`) : '—')}</TableCell>

@@ -32,11 +32,11 @@ Schéma de câblage **auto-découvert** depuis l'API Proxmox (switches → nœud
 Le tableau au-dessus du schéma liste **une ligne par réseau** (segment pont + VLAN) avec :
 
 - **Type** : Interne Proxmox ou Externe ;
-- **Sous-réseau**, **Nœuds** connectés, **VMs** (en marche / arrêtées), **Trafic** ;
+- **Sous-réseau**, **Nœuds** hébergeant réellement des VMs du réseau (le **nom du cluster** s'affiche si le réseau couvre tous les serveurs), **VMs** (en marche / arrêtées), **Trafic** ;
 - **État** : Nominal / Dégradé / Hors service / Inconnu ;
 - **Impact si ça tombe** : combien de VMs seraient perdues ou dégradées.
 
-Cliquez sur une ligne pour la **déplier** et voir les VMs qui utilisent le réseau (interface, `MAC`, `IP`). Le bouton **Export CSV** exporte la vue courante : une ligne par interface VM sur un réseau (serveur, réseau, VLAN, type, sous-réseau, nœud, `vmid`, VM, interface, IP, `MAC`, état) — fichier `inventaire-reseaux-<date>.csv`.
+Cliquez sur une ligne pour la **déplier** et voir les VMs qui utilisent le réseau (interface, `MAC`, `IP`) — le clic sur un **nom de VM** l'ouvre directement dans la **Vue VM**. Le bouton **Export CSV** exporte la vue courante : une ligne par interface VM sur un réseau (serveur, réseau, VLAN, type, sous-réseau, nœud, `vmid`, VM, interface, IP, `MAC`, état) — fichier `inventaire-reseaux-<date>.csv`.
 
 ### 4. Simuler un incident réseau
 

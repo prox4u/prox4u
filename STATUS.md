@@ -3368,6 +3368,32 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — Topologie réseau : colonne « Nœuds » = nœuds à VMs + liens « Ouvrir dans Vue VM » (livré 2026-12-10)
+
+> Portage en version **communautaire** des améliorations d'inventaire réseau du fork de prod
+> (handoff §6) — pour converger les deux versions.
+
+### Implémentation
+- **`packages/shared/src/network-inventory.ts`** : `NetworkRow` gagne `vmNodes` (nœuds hébergeant
+  **réellement des VMs** du segment — ≠ `nodes` = nœuds du pont, divergence en cas OVS) et
+  `onAllNodes` (vmNodes couvre tous les nœuds à VMs de la topologie, > 1 → l'UI affiche le **nom du
+  cluster** au lieu de la liste). Recherche unifiée étendue à `vmNodes`.
+- **`packages/web/.../network-inventory.tsx`** : colonne « Nœuds » = `vmNodes` (ou nom du cluster si
+  `onAllNodes`) ; sous-tableau du déroulé : nom de VM **cliquable** → `/vms?tree=<endpointId>/<nœud>&vm=<vmid>`
+  (stopPropagation : le clic ne déplie plus la ligne).
+- **`packages/web/.../topology.tsx`** : panneau d'incident (`ImpactPanel`→`VmList`, `endpointId` passé
+  par la page) et détails **VM/iface** du `DetailPanel` → lien **« Ouvrir dans Vue VM »**
+  (`topo.inv.vmLink`), même deep-link que le panneau d'audit.
+- **i18n fr/en** : `topo.inv.col.server` = « Cluster/Serveur » / « Cluster/Server » ; nouvelle clé
+  `topo.inv.vmLink` = « Ouvrir dans Vue VM » / « Open in VM view ».
+
+### Tests & vérifications
+- **+5 tests shared** (`network-inventory.test.ts` : vmNodes ≠ nodes cas OVS, onAllNodes vrai/faux,
+  nœud seul, recherche par vmNodes) → **511/511 shared** · **557/557 server** (inchangé).
+- `pnpm --filter @prox4u/shared build` + `@prox4u/web build` (tsc --noEmit inclus) + `@prox4u/server build` : OK.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

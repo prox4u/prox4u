@@ -32,11 +32,11 @@ An **auto-discovered** wiring diagram from the Proxmox API (switches → nodes �
 The table above the diagram lists **one row per network** (bridge + VLAN segment) with:
 
 - **Type**: Proxmox internal or External;
-- **Subnet**, connected **Nodes**, **VMs** (running / stopped), **Traffic**;
+- **Subnet**, the **Nodes** actually hosting the network's VMs (the **cluster name** is shown when the network spans all servers), **VMs** (running / stopped), **Traffic**;
 - **State**: Nominal / Degraded / Down / Unknown;
 - **Impact if it fails**: how many VMs would be lost or degraded.
 
-Click a row to **expand** it and see the VMs that use the network (interface, `MAC`, `IP`). The **CSV export** button exports the current view: one row per VM interface on a network (server, network, VLAN, type, subnet, node, `vmid`, VM, interface, IP, `MAC`, state) — file `inventaire-reseaux-<date>.csv`.
+Click a row to **expand** it and see the VMs that use the network (interface, `MAC`, `IP`) — clicking a **VM name** opens it directly in **VM view**. The **CSV export** button exports the current view: one row per VM interface on a network (server, network, VLAN, type, subnet, node, `vmid`, VM, interface, IP, `MAC`, state) — file `inventaire-reseaux-<date>.csv`.
 
 ### 4. Simulate a network incident
 

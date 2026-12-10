@@ -46,6 +46,10 @@ export interface NetworkRow {
   subnets: string[];
   /** Nœuds hébergeant le pont de ce segment. */
   nodes: string[];
+  /** Nœuds hébergeant **réellement des VMs** sur ce segment (peut différer de `nodes` — ex. pont OVS déclaré sur un seul nœud mais VMs sur les autres). */
+  vmNodes: string[];
+  /** `vmNodes` couvre **tous** les nœuds à VMs de la topologie (et > 1) → l'UI affiche le nom du cluster plutôt que la liste des nœuds. */
+  onAllNodes: boolean;
   /** Interfaces des VMs branchées sur ce segment (une VM multi-ifaces apparaît plusieurs fois). */
   vms: NetworkVmRef[];
   /** Trafic agrégé des VMs du segment (PVE 9 : pas de détail par interface → agrégat par VM, compté une seule fois). */
@@ -128,6 +132,8 @@ export function buildNetworkInventory(topo: NetworkTopology): NetworkRow[] {
           kind: internal.has(key) ? 'management' : 'external',
           subnets: info ? [...info.subnets] : [],
           nodes: info ? [...info.nodes] : [],
+          vmNodes: [],
+          onAllNodes: false,
           vms: [],
           trafficIn: 0,
           trafficOut: 0,
@@ -153,12 +159,18 @@ export function buildNetworkInventory(topo: NetworkTopology): NetworkRow[] {
   }
 
   const list = [...rows.values()];
+  // Nœuds hébergeant au moins une VM (tous segments confondus) — pour `onAllNodes`.
+  const allVmNodes = new Set(topo.vms.map((v) => v.node));
   for (const row of list) {
     const info = bridges.get(row.bridge);
     if (info) row.severity = !info.anyOnline && info.anyDown ? 'crit' : info.anyDown ? 'warn' : 'ok';
     const impact = segmentImpact(topo, row.bridge, row.vlan);
     row.impactedCount = impact.impactedVms.length;
     row.degradedCount = impact.degradedVms.length;
+    // Nœuds hébergeant réellement des VMs sur ce segment (≠ `nodes` = nœuds du pont).
+    row.vmNodes = [...new Set(row.vms.map((v) => v.node))].sort();
+    // Segment présent sur TOUS les nœuds à VMs (> 1) → afficher le nom du cluster, pas la liste.
+    row.onAllNodes = row.vmNodes.length > 1 && [...allVmNodes].every((n) => row.vmNodes.includes(n));
   }
   list.sort((a, b) => a.bridge.localeCompare(b.bridge) || (a.vlan ?? -1) - (b.vlan ?? -1));
   return list;
@@ -206,8 +218,9 @@ export function decodeNetSel(s: string): { bridge: string; vlan: number | null }
 
 /**
  * Recherche libre + filtrage des lignes d'inventaire.
- * La recherche (insensible à la casse) porte sur : pont, VLAN, sous-réseau, nœud,
- * nom de VM, vmid, IP. `multiFilter` resserre ensuite (ET entre dimensions).
+ * La recherche (insensible à la casse) porte sur : pont, VLAN, sous-réseau, nœud
+ * (pont **ou** hébergeant des VMs), nom de VM, vmid, IP. `multiFilter` resserre
+ * ensuite (ET entre dimensions).
  */
 export function filterNetworkRows<T extends NetworkRow>(rows: T[], query: string, multiFilter?: InventoryFilter): T[] {
   const q = query.trim().toLowerCase();
@@ -223,6 +236,7 @@ export function filterNetworkRows<T extends NetworkRow>(rows: T[], query: string
       row.vlan !== null ? String(row.vlan) : '',
       ...row.subnets,
       ...row.nodes,
+      ...row.vmNodes,
       ...row.vms.flatMap((v) => [v.name, String(v.vmid), v.ip ?? '']),
     ]
       .join('\u0000')

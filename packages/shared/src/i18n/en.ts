@@ -384,7 +384,7 @@ export const en: Record<string, string> = {
   'topo.inv.search.placeholder': 'Search network, VLAN, IP, VM, vmid…',
   'topo.inv.export': 'CSV export',
   'topo.inv.empty': 'No network matches the search',
-  'topo.inv.col.server': 'Server',
+  'topo.inv.col.server': 'Cluster/Server',
   'topo.inv.col.network': 'Network',
   'topo.inv.col.subnet': 'Subnet',
   'topo.inv.col.nodes': 'Nodes',
@@ -401,6 +401,7 @@ export const en: Record<string, string> = {
   'topo.inv.noVms': 'No VM attached to this network',
   'topo.inv.select.all': 'All networks',
   'topo.inv.col.kind': 'Type',
+  'topo.inv.vmLink': 'Open in VM view',
   'topo.inv.kind.management': 'Proxmox internal',
   'topo.inv.kind.external': 'External',
 
