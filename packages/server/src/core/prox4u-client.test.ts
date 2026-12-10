@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import type { EndpointTopology } from '@prox4u/shared';
 import type { EndpointConfig } from './config.js';
-import { clusterAltUrls, diskStorageOf, iscsiHostVg, mapLimit, promoteUrl, Prox4uClient, topologyNodeUrls } from './prox4u-client.js';
+import {
+  clusterAltUrls,
+  diskStorageOf,
+  iscsiHostVg,
+  mapLimit,
+  parseNodeNetwork,
+  promoteUrl,
+  Prox4uClient,
+  topologyNodeUrls,
+  type RawNetIf,
+} from './prox4u-client.js';
 
 /**
  * PVE 9 ne renvoie plus le champ `storage` dans /cluster/resources :
@@ -221,5 +231,130 @@ describe('Prox4uClient (failover cold-start — init de la liste depuis la topol
       false,
     );
     expect(urlsOf(c)).toEqual(['https://10.0.0.1:8006', 'https://10.0.0.2:8006']);
+  });
+});
+
+/**
+ * Parsing réseau d'un nœud — types Open vSwitch (handoff topologie 2026-12).
+ * Avant le correctif, `getNetwork()` ne reconnaissait que `bridge`/`bond` : sur un
+ * nœud OVS tout tombait en NIC → `vmbr0` absent de `bridges[]` → topologie,
+ * inventaire, inférence de switch et détail « Pont » cassés.
+ */
+describe('parseNodeNetwork — Open vSwitch', () => {
+  /** Nœud OVS type prod : vmbr0 (OVSBridge) ← bond0 (OVSBond) + mgmt (OVSIntPort porteur de l'IP). */
+  const ovsNode: RawNetIf[] = [
+    { iface: 'vmbr0', type: 'OVSBridge', ovs_ports: 'bond0 mgmt', active: 1 },
+    { iface: 'bond0', type: 'OVSBond', ovs_bonds: 'nic0 nic1', active: 1 },
+    { iface: 'mgmt', type: 'OVSIntPort', cidr: '10.79.6.21/24', gateway: '10.79.6.254', ovs_bridge: 'vmbr0', active: 1 },
+    { iface: 'nic0', type: 'eth', active: 1 },
+    { iface: 'nic1', type: 'eth', active: 1 },
+  ];
+
+  it('OVSBridge → bridges (jamais nics), ports via ovs_ports ; OVSBond → bonds via ovs_bonds', () => {
+    const { nics, bridges, bonds } = parseNodeNetwork(ovsNode);
+    expect(bridges.map((b) => b.name)).toEqual(['vmbr0']);
+    expect(bridges[0]?.ports).toEqual(['bond0', 'mgmt']);
+    expect(bonds.map((b) => b.name)).toEqual(['bond0']);
+    expect(bonds[0]?.slaves).toEqual(['nic0', 'nic1']);
+    expect(nics.map((n) => n.name)).toEqual(['nic0', 'nic1']);
+  });
+
+  it('2ᵉ passe : le pont OVS (sans IP propre) hérite de l\'IP/sous-réseau de son OVSIntPort', () => {
+    const { bridges } = parseNodeNetwork(ovsNode);
+    expect(bridges[0]?.ip).toBe('10.79.6.21/24');
+    expect(bridges[0]?.subnet).toBe('10.79.6.0/24');
+  });
+
+  it('OVSIntPort rattaché à un pont → pas une NIC (son IP est portée par le pont)', () => {
+    const { nics } = parseNodeNetwork(ovsNode);
+    expect(nics.some((n) => n.name === 'mgmt')).toBe(false);
+  });
+
+  it('repli Linux : ovs_ports absent → bridge_ports ; ovs_bonds absent → bond_slaves', () => {
+    const { bridges, bonds } = parseNodeNetwork([
+      { iface: 'vmbr0', type: 'OVSBridge', bridge_ports: 'nic0' },
+      { iface: 'bond0', type: 'OVSBond', bond_slaves: 'nic0 nic1' },
+    ]);
+    expect(bridges[0]?.ports).toEqual(['nic0']);
+    expect(bonds[0]?.slaves).toEqual(['nic0', 'nic1']);
+  });
+
+  it('rattachement via ovs_bridge seul (port absent des ovs_ports listés)', () => {
+    const { bridges, nics } = parseNodeNetwork([
+      { iface: 'vmbr0', type: 'OVSBridge', active: 1 },
+      { iface: 'mgmt', type: 'OVSIntPort', cidr: '10.79.6.21/24', ovs_bridge: 'vmbr0' },
+    ]);
+    expect(bridges[0]?.ip).toBe('10.79.6.21/24');
+    expect(bridges[0]?.subnet).toBe('10.79.6.0/24');
+    expect(nics).toHaveLength(0);
+  });
+
+  it('OVSBridge avec IP propre → conservée (la 2ᵉ passe n\'écrase pas)', () => {
+    const { bridges } = parseNodeNetwork([
+      { iface: 'vmbr0', type: 'OVSBridge', cidr: '172.18.248.87/22', ovs_ports: 'mgmt' },
+      { iface: 'mgmt', type: 'OVSIntPort', cidr: '10.79.6.21/24', ovs_bridge: 'vmbr0' },
+    ]);
+    expect(bridges[0]?.ip).toBe('172.18.248.87/22');
+    expect(bridges[0]?.subnet).toBe('172.18.248.0/22');
+  });
+
+  it('filet : OVSIntPort avec IP orphelin (aucun pont) → NIC (pas de perte d\'IP)', () => {
+    const { nics, bridges } = parseNodeNetwork([
+      { iface: 'vmbr0', type: 'OVSBridge', ovs_ports: 'bond0' },
+      { iface: 'lovm', type: 'OVSIntPort', cidr: '192.168.50.5/24' },
+    ]);
+    expect(bridges).toHaveLength(1);
+    expect(bridges[0]?.ip).toBeNull();
+    expect(nics.map((n) => n.name)).toEqual(['lovm']);
+    expect(nics[0]?.subnet).toBe('192.168.50.0/24');
+  });
+
+  it('port OVS sans IP ni rattachement → ignoré ( artefact de structure, pas une NIC)', () => {
+    const { nics, bridges } = parseNodeNetwork([
+      { iface: 'vmbr0', type: 'OVSBridge', ovs_ports: 'nic0' },
+      { iface: 'nic0', type: 'OVSPort' },
+    ]);
+    expect(nics).toHaveLength(0);
+    expect(bridges[0]?.ports).toEqual(['nic0']);
+  });
+});
+
+describe('parseNodeNetwork — Linux (non-régression)', () => {
+  it('bridge/bond/eth classés comme avant le correctif OVS', () => {
+    const { nics, bridges, bonds } = parseNodeNetwork([
+      {
+        iface: 'vmbr0',
+        type: 'bridge',
+        bridge_ports: 'nic0 nic2',
+        cidr: '172.18.248.87/22',
+        gateway: '172.18.248.1',
+        comment: 'Gestion\n',
+        altnames: ['enx9c'],
+        active: 1,
+      },
+      { iface: 'nfs', type: 'bridge', bridge_ports: '' },
+      { iface: 'bond0', type: 'bond', bond_slaves: 'nic0 nic1', active: 1 },
+      { iface: 'nic0', type: 'eth', address: '10.0.0.5', netmask: '255.255.255.0' },
+    ]);
+    expect(bridges.map((b) => b.name)).toEqual(['vmbr0', 'nfs']);
+    expect(bridges[0]?.ports).toEqual(['nic0', 'nic2']);
+    expect(bridges[0]?.ip).toBe('172.18.248.87/22');
+    expect(bridges[0]?.subnet).toBe('172.18.248.0/22');
+    expect(bridges[0]?.gateway).toBe('172.18.248.1');
+    expect(bridges[0]?.comment).toBe('Gestion');
+    expect(bridges[0]?.altnames).toEqual(['enx9c']);
+    expect(bridges[1]?.ports).toEqual([]);
+    expect(bonds.map((b) => b.name)).toEqual(['bond0']);
+    expect(bonds[0]?.slaves).toEqual(['nic0', 'nic1']);
+    expect(nics.map((n) => n.name)).toEqual(['nic0']);
+    // repli address+netmask : netmask brut concaténé (comportement historique préservé,
+    // subnetOf ne reconnaît que la forme CIDR → subnet null)
+    expect(nics[0]?.ip).toBe('10.0.0.5/255.255.255.0');
+    expect(nics[0]?.subnet).toBeNull();
+  });
+
+  it('type inconnu (y compris OVS* non géré) → NIC, comportement historique', () => {
+    const { nics } = parseNodeNetwork([{ iface: 'bond0.10', type: 'OVSVlan', cidr: '10.79.9.1/24' }]);
+    expect(nics.map((n) => n.name)).toEqual(['bond0.10']);
   });
 });

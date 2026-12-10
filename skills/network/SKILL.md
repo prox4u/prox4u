@@ -97,3 +97,17 @@ PVE 9 introduit un nouveau type de ressource `network` mais **continue d'émettr
 - **Risque critique** : un rechargement qui casse le réseau de gestion d'un nœud n'affecte qu'un seul nœud en séquentiel, mais **peut faire tomber tout le cluster** si les rechargements sont simultanés.
 
 → Si on automatise l'application de configurations SDN : ne pas présupposer que l'API le fera toujours séquentiellement ; prévoir une limitation du parallélisme (ex. appliquer d'abord sur un nœud canari) pour éviter une défaillance en cascade.
+
+### 12.4 Open vSwitch : parsing de `/nodes/{n}/network` sur nœud OVS (corrigé 2026-12-10)
+Sur un nœud configuré en OVS, l'API renvoie des types **différents** de la pile Linux — avant le correctif, `getNetwork()` ne reconnaissait que `bridge`/`bond` : **tout type OVS tombait en NIC** → `vmbr0` absent de `topo.nodes[].bridges` → graphe, inventaire, inférence de switch et détail « Pont » cassés sur ces nœuds (symptôme prod : colonne « Nœuds » de `vmbr0` ne montrant que le nœud de quorum à pont Linux).
+
+- **Tri** (fonction pure `parseNodeNetwork`, exportée par `packages/server/src/core/prox4u-client.ts` — testée sans mock HTTP, suite `prox4u-client.test.ts`) :
+  - `OVSBridge` → **pont** — ports via `ovs_ports` (**repli** `bridge_ports`) ;
+  - `OVSBond` → **bond** — esclaves via `ovs_bonds` (**repli** `bond_slaves`) ;
+  - `OVSPort` / `OVSIntPort` → **ports de la structure OVS** (pas des NIC) ;
+  - types inconnus (y compris d'autres `OVS*`) → NIC (comportement historique préservé).
+- **IP du pont OVS** : un `OVSBridge` **n'a pas d'IP propre** — elle vit sur un `OVSIntPort` enfant (ex. `mgmt`). **2ᵉ passe** : le pont sans IP hérite de l'IP/sous-réseau du premier port OVS rattaché (membre de ses `ovs_ports` **ou** pointant vers lui via `ovs_bridge`). Un `OVSBridge` avec IP propre conserve la sienne.
+- **Filet de sécurité** : un port OVS **avec IP** rattaché à aucun `OVSBridge` → NIC (l'IP ne disparaît pas de l'inventaire) ; port OVS sans IP ni rattachement → ignoré (artefact de structure).
+- **Champ `ovs_bonds` jamais sondé en prod** (pas d'accès API depuis le dev) → les **deux variantes** sont gérées défensivement (`ovs_*` + repli Linux). à re-sonder depuis l'hôte prox4u si un jour besoin (`ovs_ports`/`ovs_bonds`/`ovs_bridge`, cf. rapport `.opencode/plan/rapport-ovs-handoff.md` §7.1).
+- **Effet en aval attendu** : `vmbr0` témoin (pont Linux, autre sous-réseau) et `vmbr0` OVS → l'inférence crée **2 switches « vmbr0 »** (correct : 2 L2 distincts).
+

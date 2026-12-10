@@ -13,7 +13,7 @@ An **auto-discovered** wiring diagram from the Proxmox API (switches → nodes �
 
 1. Open **Network topology** in the menu (route `/topology`).
 2. At the top, choose the **view**: **All servers** (aggregated view, inventory only) or a specific **endpoint** (Proxmox cluster).
-3. The diagram is displayed hierarchically: **switches** → **Proxmox nodes** → **Linux bridges** → **VLAN segments** → **VMs / containers**.
+3. The diagram is displayed hierarchically: **switches** → **Proxmox nodes** → **bridges** (Linux or Open vSwitch) → **VLAN segments** → **VMs / containers**.
 4. The **legend** under the diagram explains the elements: switch (inferred), node, bridge, segment, Proxmox internal network (shield icon), running / stopped VM.
 5. The **Refresh** button reloads the topology (the server caches it for 5 minutes per endpoint).
 6. After moving elements with the mouse, **Reset layout** puts the diagram back in order.
@@ -68,6 +68,7 @@ Clicking an element in the diagram opens the **Details** panel:
 ## What happens in the background
 
 - **Source**: Proxmox API (read-only) — NICs, bridges, VLANs and VM attachments (parsing of `bridge=` from the VM configuration interfaces).
+- **Open vSwitch (OVS)**: nodes configured with OVS are supported — OVS bridges (`vmbr0`), OVS bonds and OVS internal ports are recognized and drawn in the diagram as well as the inventory. An OVS bridge's management IP lives on a child internal port: Prox4u reports it on the bridge automatically.
 - **Server cache**: the topology is cached for **5 minutes per endpoint**; **Refresh** forces a reload.
 - **Live IPs (guest agent)**: for each running QEMU VM, Prox4u queries the **guest agent** (`network-get-interfaces`, **60 s** cache) and joins the result to the Proxmox configuration **by `MAC`** to display the real `IP` of each interface (IPv4 + IPv6). Stopped VM or LXC: static configuration IP.
 - **Inferred switches**: the Proxmox API does not see physical switches — Prox4u **infers** them (same bridge name + same subnet = same switch) and flags them "inferred" in the details.
@@ -107,6 +108,9 @@ Clicking an element in the diagram opens the **Details** panel:
 
 **Why are my switches "inferred"?**
 The Proxmox API does not see physical switches. Prox4u groups by bridge name + subnet: same bridge + same subnet = same switch. The details panel indicates this ("inferred").
+
+**Does it work with Open vSwitch (OVS)?**
+Yes — OVS nodes are supported: OVS bridges, bonds and internal ports are recognized and displayed in the diagram as well as in the inventory. An OVS bridge's management IP being carried by a child internal port, Prox4u reports it on the bridge automatically.
 
 **Why is there no diagram in the "All servers" view?**
 Intentional: the aggregated view is an inventory only (all endpoints). Choose a specific endpoint to display the diagram.

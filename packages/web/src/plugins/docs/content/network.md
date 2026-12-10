@@ -13,7 +13,7 @@ Schéma de câblage **auto-découvert** depuis l'API Proxmox (switches → nœud
 
 1. Ouvrez **Topologie réseau** dans le menu (route `/topology`).
 2. En haut, choisissez la **vue** : **Tous les serveurs** (vue agrégée, inventaire seul) ou un **endpoint** précis (cluster Proxmox).
-3. Le schéma s'affiche en hiérarchie : **switches** → **nœuds Proxmox** → **ponts Linux** → **segments VLAN** → **VMs / conteneurs**.
+3. Le schéma s'affiche en hiérarchie : **switches** → **nœuds Proxmox** → **ponts** (Linux ou Open vSwitch) → **segments VLAN** → **VMs / conteneurs**.
 4. La **légende** sous le schéma explique les éléments : switch (inféré), nœud, pont, segment, réseau interne Proxmox (icône bouclier), VM en marche / arrêtée.
 5. Le bouton **Actualiser** recharge la topologie (le serveur met en cache 5 minutes par endpoint).
 6. Après avoir déplacé des éléments à la souris, **Réinitialiser le layout** remet le schéma en ordre.
@@ -68,6 +68,7 @@ Le clic sur un élément du schéma ouvre le panneau **Détails** :
 ## Ce qui se passe en fond
 
 - **Source** : API Proxmox (lecture seule) — NICs, ponts, VLANs et branchements VM (parsing de `bridge=` des interfaces de la configuration VM).
+- **Open vSwitch (OVS)** : les nœuds configurés en OVS sont pris en charge — ponts OVS (`vmbr0`), bonds OVS et ports internes OVS sont reconnus et dessinés dans le schéma comme dans l'inventaire. L'adresse IP de gestion d'un pont OVS vit sur un port interne enfant : Prox4u la rapporte automatiquement sur le pont.
 - **Cache serveur** : la topologie est mise en cache **5 minutes par endpoint** ; **Actualiser** force le rechargement.
 - **IPs live (guest agent)** : pour chaque VM QEMU en marche, Prox4u interroge le **guest agent** (`network-get-interfaces`, cache **60 s**) et joint le résultat à la configuration Proxmox **par `MAC`** pour afficher les vraies `IP` de chaque interface (IPv4 + IPv6). VM arrêtée ou LXC : IP de configuration statique.
 - **Switches inférés** : l'API Proxmox ne voit pas les switches physiques — Prox4u les **infère** (même nom de pont + même sous-réseau = même switch) et le signale « inféré » dans les détails.
@@ -107,6 +108,9 @@ Le clic sur un élément du schéma ouvre le panneau **Détails** :
 
 **Pourquoi mes switches sont-ils « inférés » ?**
 L'API Proxmox ne voit pas les switches physiques. Prox4u regroupe par nom de pont + sous-réseau : même pont + même sous-réseau = même switch. Le panneau de détails l'indique (« inféré »).
+
+**Est-ce que ça marche avec Open vSwitch (OVS) ?**
+Oui — les nœuds OVS sont pris en charge : ponts OVS, bonds et ports internes OVS sont reconnus et affichés dans le schéma comme dans l'inventaire. L'IP de gestion d'un pont OVS étant portée par un port interne enfant, Prox4u la rapporte automatiquement sur le pont.
 
 **Pourquoi n'y a-t-il pas de schéma dans la vue « Tous les serveurs » ?**
 Volontaire : la vue agrégée est un inventaire seul (tous les endpoints). Choisissez un endpoint précis pour afficher le schéma.

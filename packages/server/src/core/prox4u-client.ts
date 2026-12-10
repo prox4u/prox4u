@@ -501,7 +501,8 @@ export class Prox4uClient implements DataSource {
    * Réseau des nœuds (GET /nodes/{n}/network).
    * Champs PVE 9 : NICs physiques = `type: "eth"`, appartenance NIC→pont dans
    * `bridge_ports` (chaîne espace-séparée), IP dans `cidr` ou `address`+`netmask`,
-   * passerelle dans `gateway`.
+   * passerelle dans `gateway`. Le tri Linux + Open vSwitch est délégué à
+   * `parseNodeNetwork` (fonction pure, testée sans mock HTTP).
    */
   async getNetwork(): Promise<NodeNetwork[]> {
     const { nodes } = await this.getNodes();
@@ -510,40 +511,7 @@ export class Prox4uClient implements DataSource {
         if (!n.online) return { node: n.node, online: false, ip: n.ip ?? null, nics: [], bridges: [], bonds: [] };
         try {
           const raw = await this.get<RawNetIf[]>(`/nodes/${n.node}/network`);
-          const nics: NodeNic[] = [];
-          const bridges: NodeBridge[] = [];
-          const bonds: NodeBond[] = [];
-          for (const e of raw) {
-            const ip = str(e.cidr) ?? (str(e.address) && str(e.netmask) ? `${e.address}/${e.netmask}` : null);
-            const comment = cleanComment(e.comment);
-            if (e.type === 'bridge') {
-              bridges.push({
-                name: str(e.iface) ?? '?',
-                ip,
-                subnet: subnetOf(ip),
-                gateway: str(e.gateway) ?? null,
-                ports: (str(e.bridge_ports) ?? '').split(/\s+/).filter(Boolean),
-                comment,
-                altnames: altnamesOf(e),
-                active: num01(e.active),
-              });
-            } else if (e.type === 'bond') {
-              bonds.push({
-                name: str(e.iface) ?? '?',
-                slaves: (str(e.bond_slaves) ?? '').split(/\s+/).filter(Boolean),
-                active: num01(e.active),
-              });
-            } else {
-              nics.push({
-                name: str(e.iface) ?? '?',
-                ip,
-                subnet: subnetOf(ip),
-                comment,
-                altnames: altnamesOf(e),
-                active: num01(e.active),
-              });
-            }
-          }
+          const { nics, bridges, bonds } = parseNodeNetwork(raw);
           return { node: n.node, online: true, ip: n.ip ?? null, nics, bridges, bonds };
         } catch {
           // nœud injoignable pour le réseau : topologie partielle (nœud affiché sans liens)
@@ -852,7 +820,7 @@ interface RawStorage {
 }
 
 /** Entrée brute de GET /nodes/{n}/network (seuls les champs utilisés). */
-interface RawNetIf {
+export interface RawNetIf {
   iface?: string;
   type?: string;
   cidr?: string | null;
@@ -862,6 +830,12 @@ interface RawNetIf {
   bridge_ports?: string | null;
   /** NICs esclaves d'un bond (type « bond », liste espace-séparée). */
   bond_slaves?: string | null;
+  /** OVS : ports du pont (type « OVSBridge », liste espace-séparée — repli `bridge_ports`). */
+  ovs_ports?: string | null;
+  /** OVS : NICs esclaves du bond (type « OVSBond », liste espace-séparée — repli `bond_slaves`). */
+  ovs_bonds?: string | null;
+  /** OVS : nom du pont parent (types « OVSIntPort » / « OVSPort »). */
+  ovs_bridge?: string | null;
   comment?: string | null;
   /** Noms alternatifs du device noyau (ex. `enx9c6b00dd220c` pour `nic0`). */
   altnames?: string[];
@@ -884,6 +858,118 @@ function altnamesOf(e: RawNetIf): string[] {
 /** PVE `active` (0/1) → boolean (null si champ absent). */
 function num01(v: unknown): boolean | null {
   return v === 1 || v === 0 ? v === 1 : null;
+}
+
+/** IP d'une entrée réseau : `cidr` ou `address`+`netmask` recomposé (null si aucune). */
+function netIpOf(e: RawNetIf): string | null {
+  return str(e.cidr) ?? (str(e.address) && str(e.netmask) ? `${e.address}/${e.netmask}` : null);
+}
+
+/** Liste espace-séparée → tableau ; la 1ʳᵉ variante non vide gagne (champ OVS, repli Linux). */
+function splitList(...candidates: (string | null | undefined)[]): string[] {
+  for (const v of candidates) {
+    const parts = (v ?? '').split(/\s+/).filter(Boolean);
+    if (parts.length > 0) return parts;
+  }
+  return [];
+}
+
+/**
+ * Parsing de la réponse brute de GET /nodes/{n}/network → nics/bridges/bonds d'un nœud.
+ * Fonction pure (aucun HTTP) — testable directement.
+ *
+ * Types **Linux** : `bridge` → pont (ports `bridge_ports`), `bond` → bond (esclaves
+ * `bond_slaves`), tout le reste (dont `eth`) → NIC.
+ * Types **Open vSwitch** (nœuds OVS — sinon `vmbr0` tombait en NIC et la topologie
+ * l'ignorait) :
+ *  - `OVSBridge` → pont (ports `ovs_ports`, repli `bridge_ports`) ;
+ *  - `OVSBond` → bond (esclaves `ovs_bonds`, repli `bond_slaves`) ;
+ *  - `OVSPort` / `OVSIntPort` → ports de la structure OVS (pas des NIC) : l'IP de
+ *    gestion d'un `OVSBridge` vit sur son `OVSIntPort` enfant → **2ᵉ passe** : le pont
+ *    sans IP propre hérite de l'IP/sous-réseau du premier port OVS rattaché (membre de
+ *    ses `ovs_ports` ou pointant vers lui via `ovs_bridge`).
+ * Filet de sécurité : un port OVS **avec IP** rattaché à aucun `OVSBridge` → NIC (l'IP
+ * ne disparaît pas de l'inventaire). Types inconnus (y compris d'autres `OVS*`) → NIC,
+ * comportement historique préservé.
+ */
+export function parseNodeNetwork(raw: RawNetIf[]): { nics: NodeNic[]; bridges: NodeBridge[]; bonds: NodeBond[] } {
+  const nics: NodeNic[] = [];
+  const bridges: NodeBridge[] = [];
+  const bonds: NodeBond[] = [];
+  /** Ponts OVS créés (même référence que dans `bridges`) pour la 2ᵉ passe IP. */
+  const ovsBridges: NodeBridge[] = [];
+  /** Ports OVS déjà rattachés à un pont (consommés par la 2ᵉ passe). */
+  const attachedPorts = new Set<RawNetIf>();
+  for (const e of raw) {
+    const type = e.type ?? '';
+    const ip = netIpOf(e);
+    const comment = cleanComment(e.comment);
+    if (type === 'bridge' || type === 'OVSBridge') {
+      const bridge: NodeBridge = {
+        name: str(e.iface) ?? '?',
+        ip,
+        subnet: subnetOf(ip),
+        gateway: str(e.gateway) ?? null,
+        ports: type === 'OVSBridge' ? splitList(e.ovs_ports, e.bridge_ports) : splitList(e.bridge_ports),
+        comment,
+        altnames: altnamesOf(e),
+        active: num01(e.active),
+      };
+      bridges.push(bridge);
+      if (type === 'OVSBridge') ovsBridges.push(bridge);
+    } else if (type === 'bond' || type === 'OVSBond') {
+      bonds.push({
+        name: str(e.iface) ?? '?',
+        slaves: type === 'OVSBond' ? splitList(e.ovs_bonds, e.bond_slaves) : splitList(e.bond_slaves),
+        active: num01(e.active),
+      });
+    } else if (type === 'OVSPort' || type === 'OVSIntPort') {
+      // Port de la structure OVS : ni NIC ni bond — consommé par la 2ᵉ passe ci-dessous
+      // (IP du pont) ; orphelin avec IP → NIC (filet de sécurité, plus bas).
+    } else {
+      nics.push({
+        name: str(e.iface) ?? '?',
+        ip,
+        subnet: subnetOf(ip),
+        comment,
+        altnames: altnamesOf(e),
+        active: num01(e.active),
+      });
+    }
+  }
+  // 2ᵉ passe : chaque OVSBridge sans IP propre hérite de l'IP de son premier port OVS
+  // enfant (membre de ses `ports`, ou `ovs_bridge` = nom du pont).
+  for (const bridge of ovsBridges) {
+    if (bridge.ip !== null) continue;
+    const portNames = new Set(bridge.ports);
+    for (const e of raw) {
+      if (e.type !== 'OVSIntPort' && e.type !== 'OVSPort') continue;
+      const name = str(e.iface);
+      const attached = (name !== undefined && portNames.has(name)) || str(e.ovs_bridge) === bridge.name;
+      if (!attached) continue;
+      attachedPorts.add(e);
+      const ip = netIpOf(e);
+      if (ip === null) continue;
+      bridge.ip = ip;
+      bridge.subnet = subnetOf(ip);
+      break;
+    }
+  }
+  // Filet de sécurité : port OVS avec IP, rattaché à aucun pont → NIC (pas de perte d'IP).
+  for (const e of raw) {
+    if ((e.type !== 'OVSIntPort' && e.type !== 'OVSPort') || attachedPorts.has(e)) continue;
+    const ip = netIpOf(e);
+    if (ip === null) continue;
+    nics.push({
+      name: str(e.iface) ?? '?',
+      ip,
+      subnet: subnetOf(ip),
+      comment: cleanComment(e.comment),
+      altnames: altnamesOf(e),
+      active: num01(e.active),
+    });
+  }
+  return { nics, bridges, bonds };
 }
 
 function offlineNode(node: string, ip: string | undefined): PveNodeStatus {

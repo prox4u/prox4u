@@ -1,6 +1,6 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2026-12-05**
+> **Dernière mise à jour : 2026-12-10**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
 
@@ -3333,6 +3333,38 @@ poll réussi. Si le nœud primaire était HS **au démarrage** de l'app, l'endpo
 ### Vérifications
 - `pnpm test` 547/547 · typecheck web OK · build complet · prod : `pnpm build` +
   `systemctl restart prox4u` · curl test-user (403 écritures / ack OK) + test-admin (200).
+
+---
+
+## ✅ Fait — Topologie réseau : ponts Open vSwitch reconnus par `getNetwork()` (bug parsing OVS, livré 2026-12-10)
+
+### Problème
+Sur un nœud configuré en **Open vSwitch**, `vmbr0` n'était pas reconnu comme pont : le parsing de
+`GET /nodes/{n}/network` ne connaissait que les types Linux `bridge`/`bond` — `OVSBridge`/`OVSBond`/
+`OVSPort`/`OVSIntPort` tombaient tous en **NIC** → absent de `topo.nodes[].bridges` → graphe de
+topologie, inventaire réseau, inférence de switch et détail « Pont » cassés sur ces nœuds (symptôme
+prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à pont Linux).
+
+### Implémentation (`packages/server/src/core/prox4u-client.ts`)
+- **Fonction pure `parseNodeNetwork(raw)`** (exportée, testable sans mock HTTP), appelée par
+  `getNetwork()` : `OVSBridge` → pont (ports = `ovs_ports`, **repli** `bridge_ports`) ; `OVSBond` →
+  bond (esclaves = `ovs_bonds`, **repli** `bond_slaves`) ; `OVSPort`/`OVSIntPort` → ports de la
+  structure OVS (pas des NIC) ; types inconnus → NIC (comportement historique préservé).
+- **2ᵉ passe IP** : un `OVSBridge` n'a pas d'IP propre (elle vit sur un `OVSIntPort` enfant) → le
+  pont sans IP hérite de l'IP/sous-réseau du premier port OVS rattaché (membre de ses `ovs_ports`
+  ou pointant vers lui via `ovs_bridge`) ; un pont avec IP propre conserve la sienne.
+- **Filet de sécurité** : port OVS **avec IP** rattaché à aucun pont → NIC (pas de perte d'IP dans
+  l'inventaire) ; port OVS sans IP ni rattachement → ignoré (artefact de structure).
+- `RawNetIf` exporté + champs `ovs_ports`/`ovs_bonds`/`ovs_bridge` ; les deux variantes de noms de
+  champs sont gérées **défensivement** (clés OVS non sondées en prod — pas d'accès API depuis le dev).
+
+### Tests & vérifications
+- **+10 tests** (`prox4u-client.test.ts` — fixture OVS type prod + non-régression Linux + replis +
+  filet orphelin) → **557/557 verts côté serveur**.
+- `pnpm --filter @prox4u/shared build` + `pnpm --filter @prox4u/server build` : OK.
+- Docs synchronisées : skill `network` **§12.4** · notice `/docs/network` FR + EN.
+- Handoff complet : `.opencode/plan/rapport-ovs-handoff.md` (diagnostic prod + sonde de confirmation
+  des clés OVS à lancer depuis l'hôte prox4u quand l'accès le permettra).
 
 ---
 
