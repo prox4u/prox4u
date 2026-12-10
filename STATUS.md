@@ -3420,6 +3420,23 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — topbar : suppression du segment « N serveurs Proxmox · N/N nœuds » (livré 2026-12-10)
+
+> Demande utilisateur : ce compteur global prête à confusion entre **clusters** et **nœuds
+> hors cluster** (un endpoint mono-nœud hors cluster affichait « 1 nœud » comme un cluster).
+
+- **Changement (web seul)** : suppression du bloc du segment + consts `nodesOnline`/`nodesTotal`
+  devenus morts (`packages/web/src/components/layout/topbar.tsx`). Badge santé, badge mock, thème,
+  langue, profil intacts. Clé i18n `topbar.endpoints` supprimée (FR+EN) ; `topbar.nodes` **conservée**
+  (réutilisée par les 4 vues d'ensemble hypervision : en-têtes de tableau + sous-titres).
+- **Vérification sur l'application** (Playwright, `test-admin`, 192.168.1.180:8080) : topbar sans
+  segment sur `/`, `/vms`, vue d'ensemble v2 ; badge « Dégradé · 75 » présent ; « 1/1 nœuds · 6/8 VMs »
+  toujours affiché dans les cartes hypervision ; 0 erreur console liée au changement (seuls 2× 401
+  pré-login sur `/api/auth/me` + `/api/auth/catalog-sync`, préexistants).
+- Builds shared+web OK · tests 557/557 ✓ · service `prox4u` redémarré sur les nouveaux `dist`.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

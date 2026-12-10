@@ -31,8 +31,6 @@ export function Topbar() {
 
   const eps = multi?.endpoints ?? [];
   const withSnap = eps.filter((e) => e.snapshot);
-  const nodesOnline = withSnap.reduce((s, e) => s + (e.snapshot!.cluster.nodesOnline), 0);
-  const nodesTotal = withSnap.reduce((s, e) => s + (e.snapshot!.cluster.nodesTotal), 0);
   const worst: HealthLabel | null = withSnap.length
     ? withSnap.reduce<HealthLabel>(
         (acc, e) => (LABEL_RANK[e.snapshot!.health.label] > LABEL_RANK[acc] ? e.snapshot!.health.label : acc),
@@ -44,16 +42,6 @@ export function Topbar() {
   return (
     <header className="sticky top-0 z-20 border-b bg-card/95 backdrop-blur transition-colors">
       <div className="flex h-14 items-center gap-3 px-4">
-        {multi && (
-          <div className="text-[11px] leading-tight text-muted-foreground">
-            <span className="font-medium text-foreground">{eps.length}</span> {t('topbar.endpoints')} ·{' '}
-            <span className="font-medium text-foreground">
-              {nodesOnline}/{nodesTotal}
-            </span>{' '}
-            {t('topbar.nodes')}
-          </div>
-        )}
-
         {worst && minScore !== null && (
           <Badge tone={LABEL_TONE[worst]}>
             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />

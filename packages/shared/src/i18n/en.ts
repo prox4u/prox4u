@@ -8,7 +8,7 @@ export const en: Record<string, string> = {
 
   'topbar.live': 'LIVE',
   'topbar.cluster': '{{name}} · {{nodes}} nodes',
-  'topbar.endpoints': 'Proxmox servers',
+
   'topbar.nodes': 'nodes',
   'topbar.reconnecting': 'reconnecting…',
   'topbar.mock': 'Demo mode (mock)',
