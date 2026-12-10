@@ -3580,6 +3580,31 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — catalogue admin regroupé par famille avec accordéon versions (livré 2026-12-10)
+
+> Demande utilisateur : « dans la vue catalogue, il faudrait regrouper les modules et avoir
+> un menu déroulant pour les versions pour ne pas être noyé » — la liste plate (une carte par
+> version, v1…v4 empilées par famille) noyait l'admin.
+
+- **Web** : `module-catalog.tsx` refactoré — regroupement par famille via
+  `groupPluginFamilies` (shared), familles triées **A→Z**, versions en ordre croissant.
+  Famille multi-versions = **accordéon repliable** (ChevronDown/Right, `aria-expanded`,
+  **replié par défaut**, en-tête : nom + « N version(s) » + id famille) ; famille
+  mono-version = carte simple sans chevron. Lignes de versions **inchangées** (nom +
+  badge vN, description + semver, id, toggle « pour tout le monde » **par version** —
+  la logique d'indépendance v1/v2/… est préservée). `useState` local pour l'état
+  déplié (pas de persistance).
+- **i18n** : `admin.catalog.versionsCount` FR/EN (« {{n}} version(s) »).
+- **Zéro changement serveur/shared/API** — le catalogue reste une entrée par version côté
+  serveur ; noms/descriptions des modules inchangés (seed `DEFAULT_MODULES`, FR-only,
+  comportement préexistant).
+- **Vérifié** : tests shared 542 & server 557 ✓ ; builds ✓ ; app réelle (Playwright,
+  test-admin) : 2 accordéons (Général/hypervision + Vue VM/vm-view, 4 versions chacun)
+  repliés par défaut, dépliage → 4 lignes v1→v4 + 4 toggles indépendants, cartes simples
+  mono-version, 0 erreur console.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

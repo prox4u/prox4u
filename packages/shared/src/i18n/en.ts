@@ -719,6 +719,7 @@ export const en: Record<string, string> = {
   'admin.tab.influxShards': 'InfluxDB shards',
   'admin.catalog.hint': 'Modules enabled here are visible to every user, in addition to those authorized per group. Each module version (_vN) is a separate, available entry; the newest one is the default on the shared URL (the others stay reachable via ?v=). Each version has its own "for everyone" toggle: enabling v1 has no effect on v2, and vice versa.',
   'admin.catalog.global': 'Enabled for everyone',
+  'admin.catalog.versionsCount': '{{n}} version(s)',
   'admin.groups.create': 'Create a group',
   'admin.groups.name': 'Name',
   'admin.groups.description': 'Description',

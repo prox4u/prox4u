@@ -718,6 +718,7 @@ export const fr: Record<string, string> = {
   'admin.tab.influxShards': 'Shards InfluxDB',
   'admin.catalog.hint': 'Les modules activés ici sont visibles par tous les utilisateurs, en plus de ceux autorisés par groupe. Chaque version d’un module (_vN) est une entrée distincte et disponible ; la plus récente sert de version par défaut sur l’URL partagée (les autres restent accessibles via ?v=). Chaque version a son propre basculement « pour tout le monde » : activer v1 n’a aucun effet sur v2, et réciproque.',
   'admin.catalog.global': 'Activé pour tout le monde',
+  'admin.catalog.versionsCount': '{{n}} version(s)',
   'admin.groups.create': 'Créer un groupe',
   'admin.groups.name': 'Nom',
   'admin.groups.description': 'Description',
