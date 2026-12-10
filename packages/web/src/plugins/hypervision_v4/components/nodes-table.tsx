@@ -7,6 +7,7 @@ import { Progress } from '../../../components/ui/progress';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { formatUptime } from '../../../lib/utils';
 import { useOvercommitConfig } from '../../../core/data/use-endpoint';
+import { NodeHaBadge, NodeMaintenanceIcon } from './node-state-badges';
 
 function MiniBar({ label, pct }: { label: string; pct: number }) {
   const config = useOvercommitConfig();
@@ -26,6 +27,8 @@ function MiniBar({ label, pct }: { label: string; pct: number }) {
 export function NodesTableBody({ nodes, sites }: { nodes: NodeHealth[]; sites: Site[] }) {
   const { t } = useTranslation();
   const siteName = (id: string | null) => sites.find((s) => s.id === id)?.name ?? '—';
+  // Ordre stable alphabétique — indépendant de l'ordre d'arrivée du snapshot WS.
+  const sorted = [...nodes].sort((a, b) => a.node.localeCompare(b.node));
 
   return (
     <div className="h-full overflow-y-auto">
@@ -43,9 +46,15 @@ export function NodesTableBody({ nodes, sites }: { nodes: NodeHealth[]; sites: S
             </TableRow>
           </TableHeader>
           <TableBody>
-            {nodes.map((n) => (
+            {sorted.map((n) => (
               <TableRow key={n.node} className={!n.online ? 'opacity-60' : ''}>
-                <TableCell className="font-medium">{n.node}</TableCell>
+                <TableCell className="font-medium">
+                  <span className="inline-flex items-center gap-1.5">
+                    {n.node}
+                    <NodeMaintenanceIcon node={n} />
+                    <NodeHaBadge node={n} />
+                  </span>
+                </TableCell>
                 <TableCell>{siteName(n.siteId)}</TableCell>
                 <TableCell>
                   {n.online ? (

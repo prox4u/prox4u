@@ -25,6 +25,7 @@ import {
   type InfluxStatus,
   type KpiSummary,
   type MultiDashboardSnapshot,
+  type NodeHaState,
   type NodeHealth,
   type PoolAggregate,
   type PraReport,
@@ -833,10 +834,11 @@ export class Poller {
   private async pollEndpoint(st: EndpointState): Promise<EndpointSnapshot> {
     const { rt } = st;
     try {
-      const [cluster, vms, storages] = await Promise.all([
+      const [cluster, vms, storages, haStates] = await Promise.all([
         rt.source.getNodes(),
         rt.source.getResources(),
         rt.source.getStorage(),
+        rt.source.getHaStates?.() ?? Promise.resolve<Record<string, NodeHaState>>({}),
       ]);
       const nodes = cluster.nodes;
 
@@ -891,6 +893,8 @@ export class Poller {
           version: n.version,
           cpuAllocCores: cpuAllocByNode.get(n.node) ?? 0,
           ramAllocBytes: ramAllocByNode.get(n.node) ?? 0,
+          // État HA (CRM + LRM) — null si le HA manager est indisponible ou le nœud hors HA.
+          ha: haStates[n.node] ?? null,
         } satisfies NodeHealth;
       });
 

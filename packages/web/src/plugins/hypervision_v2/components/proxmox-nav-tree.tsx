@@ -58,7 +58,8 @@ const nodeLinkClass = ({ isActive }: { isActive: boolean }) =>
 export function ProxmoxNavTree() {
   const { t } = useTranslation();
   const multi = useMulti();
-  const eps = multi?.endpoints ?? [];
+  // Ordre stable alphabétique (clusters puis nœuds) — même règle que la v4.
+  const eps = [...(multi?.endpoints ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   if (eps.length === 0) return null;
   return (
     <div className="space-y-1">
@@ -68,7 +69,7 @@ export function ProxmoxNavTree() {
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(ep)}`} />
             <span className="truncate">{ep.name}</span>
           </NavLink>
-          {(ep.snapshot?.nodes ?? []).map((n) => (
+          {[...(ep.snapshot?.nodes ?? [])].sort((a, b) => a.node.localeCompare(b.node)).map((n) => (
             <NavLink
               key={n.node}
               to={`/e/${encodeURIComponent(ep.id)}/n/${encodeURIComponent(n.node)}`}

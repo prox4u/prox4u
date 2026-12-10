@@ -2,6 +2,7 @@ import type {
   AgentFsUsage,
   NodeBond,
   NodeBridge,
+  NodeHaState,
   NodeNic,
   PveClusterStatus,
   PvePool,
@@ -116,6 +117,14 @@ export interface DataSource {
    * supportent pas (mock) → le poller ne sonde pas. `null` si injoignable.
    */
   probeNtpDrift?(nodeIp: string): Promise<number | null>;
+
+  /**
+   * État HA par nœud (CRM + LRM, GET /cluster/ha/status/manager_status) —
+   * alimente la clé à molette (maintenance) et le badge « HA » des listes de
+   * nœuds. Optionnel : absent des sources qui ne le supportent pas → le poller
+   * pose `ha: null`. `{}` si HA indisponible (jamais d'erreur bloquante).
+   */
+  getHaStates?(): Promise<Record<string, NodeHaState>>;
 
   /** historique RRD (nœud ou VM) */
   getRrddata(

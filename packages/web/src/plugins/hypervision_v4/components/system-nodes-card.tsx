@@ -38,6 +38,8 @@ function swapTone(p: number | null): Tone {
 /** Corps de la carte « Système » (tableau seul) — grille personnalisable v2. */
 export function SystemNodesBody({ rows, loading }: { rows: NodeSystemRow[]; loading: boolean }) {
   const { t } = useTranslation();
+  // Ordre stable alphabétique — indépendant de l'ordre d'arrivée des lignes.
+  const sorted = [...rows].sort((a, b) => a.node.localeCompare(b.node));
   return (
     <div className="h-full overflow-x-auto">
       {loading && rows.length === 0 ? (
@@ -57,7 +59,7 @@ export function SystemNodesBody({ rows, loading }: { rows: NodeSystemRow[]; load
               </tr>
             </TableHeader>
             <TableBody>
-              {rows.map((r) => (
+              {sorted.map((r) => (
                 <tr key={r.node}>
                   <TableCell className="font-medium">{r.node}</TableCell>
                   <TableCell className="tabular-nums">{r.nCpus > 0 ? r.nCpus : '—'}</TableCell>

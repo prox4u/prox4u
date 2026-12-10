@@ -578,6 +578,22 @@ export interface OsSlice {
 
 // --- Nœuds ---------------------------------------------------------------------------
 
+/**
+ * État d'un nœud vu par le HA manager (CRM + LRM) — source :
+ * `GET /cluster/ha/status/manager_status`. Parsing défensif côté serveur
+ * (`extractNodeHaStates`) : toute forme inattendue → états vides, jamais d'erreur.
+ */
+export interface NodeHaState {
+  /** le nœud fait partie de la pile HA (présent dans `node_status` du CRM). */
+  managed: boolean;
+  /** état vu par le CRM : 'online' | 'offline' | 'fence' | 'unknown' | 'maintenance' — null si inconnu. */
+  crmState: string | null;
+  /** état du LRM du nœud ('active', 'inactive', 'maintenance'…) — null si le LRM n'a rien reporté. */
+  lrmState: string | null;
+  /** demande de maintenance enregistrée par le CRM (PVE ≥ 9.2, patch fix #6144) — false si absente. */
+  maintenanceRequested: boolean;
+}
+
 export interface NodeHealth {
   node: string;
   online: boolean;
@@ -602,6 +618,12 @@ export interface NodeHealth {
   cpuAllocCores: number;
   /** RAM allouée aux VMs du nœud (maxmem, templates exclus) — ratio de surallocation RAM */
   ramAllocBytes: number;
+  /**
+   * État HA du nœud (CRM + LRM) — `null`/absent si le HA manager est indisponible,
+   * le cluster n'a pas de HA, ou le nœud n'y figure pas. Alimente la clé à molette
+   * (maintenance) et le badge « HA » des listes de nœuds.
+   */
+  ha?: NodeHaState | null;
 }
 
 /** VM compacte (snapshot) — listes par nœud, sans les flux réseau. */

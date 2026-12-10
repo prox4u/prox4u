@@ -2,6 +2,7 @@ import { NavLink } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { EndpointSnapshot, NodeHealth } from '@prox4u/shared';
 import { useMulti } from '../../../core/data/use-endpoint';
+import { NodeHaBadge, NodeMaintenanceIcon } from './node-state-badges';
 
 function dotClass(ep: EndpointSnapshot): string {
   if (!ep.ok) return 'bg-crit';
@@ -58,7 +59,9 @@ const nodeLinkClass = ({ isActive }: { isActive: boolean }) =>
 export function ProxmoxNavTree() {
   const { t } = useTranslation();
   const multi = useMulti();
-  const eps = multi?.endpoints ?? [];
+  // Ordre stable alphabétique (clusters puis nœuds) — indépendant de l'ordre
+  // d'arrivée du snapshot WS (même règle que la matrice vue d'ensemble).
+  const eps = [...(multi?.endpoints ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   if (eps.length === 0) return null;
   return (
     <div className="space-y-1">
@@ -68,7 +71,7 @@ export function ProxmoxNavTree() {
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dotClass(ep)}`} />
             <span className="truncate">{ep.name}</span>
           </NavLink>
-          {(ep.snapshot?.nodes ?? []).map((n) => (
+          {[...(ep.snapshot?.nodes ?? [])].sort((a, b) => a.node.localeCompare(b.node)).map((n) => (
             <NavLink
               key={n.node}
               to={`/e/${encodeURIComponent(ep.id)}/n/${encodeURIComponent(n.node)}`}
@@ -76,6 +79,8 @@ export function ProxmoxNavTree() {
               title={n.online ? n.node : `${n.node} — ${t('nodes.offline')}`}
             >
               <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${nodeDotClass(n)}`} />
+              <NodeMaintenanceIcon node={n} className="h-3 w-3" />
+              <NodeHaBadge node={n} />
               <span className="truncate">{n.node}</span>
             </NavLink>
           ))}

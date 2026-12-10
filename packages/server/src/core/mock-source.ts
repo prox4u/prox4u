@@ -1,4 +1,4 @@
-import type { AgentFsUsage, ParsedVmNet, PveClusterStatus, PveNodeStatus, PvePool, PveReplicationStatus, PveStorage, PveVmResource, PveVmSnapshot, QuorumState, RrddataPoint, VmAgentNetIf, VmOsInfo } from '@prox4u/shared';
+import type { AgentFsUsage, NodeHaState, ParsedVmNet, PveClusterStatus, PveNodeStatus, PvePool, PveReplicationStatus, PveStorage, PveVmResource, PveVmSnapshot, QuorumState, RrddataPoint, VmAgentNetIf, VmOsInfo } from '@prox4u/shared';
 import type { DataSource, NodeNetwork, Timeframe, VmConfigInfo } from './data-source.js';
 
 const GB = 1024 ** 3;
@@ -194,6 +194,27 @@ export class MockSource implements DataSource {
     const quorum = Math.floor(nodes.length / 2) + 1;
     const quorumState: QuorumState = this.scenario === 'critical' ? 'lost' : 'ok';
     return { nodes, quorum, quorumState };
+  }
+
+  /**
+   * Démo HA : tous les nœuds gérés par le HA manager (état CRM/LRM nominal).
+   * Scénario « critical » : le premier nœud en ligne est en maintenance —
+   * démo de l'icône clé à molette (mode maintenance nœud, patch PVE fix #6144).
+   */
+  async getHaStates(): Promise<Record<string, NodeHaState>> {
+    const offline = PROFILES[this.scenario].offline;
+    const all = this.sites.flatMap((s) => s.nodes);
+    const maintNode = this.scenario === 'critical' ? all.find((n) => n !== offline) : undefined;
+    const out: Record<string, NodeHaState> = {};
+    for (const n of all) {
+      out[n] = {
+        managed: true,
+        crmState: n === maintNode ? 'maintenance' : 'online',
+        lrmState: 'active',
+        maintenanceRequested: false,
+      };
+    }
+    return out;
   }
 
   async getResources(): Promise<PveVmResource[]> {

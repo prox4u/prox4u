@@ -6,6 +6,7 @@ import { usageSeverity } from '@prox4u/shared';
 import { Badge } from '../../../components/ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader } from '../../../components/ui/table';
 import { useOvercommitConfig } from '../../../core/data/use-endpoint';
+import { NodeHaBadge, NodeMaintenanceIcon } from './node-state-badges';
 
 interface MatrixRow {
   ep: EndpointSnapshot;
@@ -79,12 +80,16 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
             <tr key={`${ep.id}-${node.node}`}>
               <TableCell className="whitespace-nowrap text-muted-foreground">{firstOfCluster ? ep.name : ''}</TableCell>
               <TableCell>
-                <Link
-                  to={`/e/${encodeURIComponent(ep.id)}/n/${encodeURIComponent(node.node)}`}
-                  className="font-medium hover:text-primary hover:underline"
-                >
-                  {node.node}
-                </Link>
+                <span className="inline-flex items-center gap-1.5">
+                  <Link
+                    to={`/e/${encodeURIComponent(ep.id)}/n/${encodeURIComponent(node.node)}`}
+                    className="font-medium hover:text-primary hover:underline"
+                  >
+                    {node.node}
+                  </Link>
+                  <NodeMaintenanceIcon node={node} />
+                  <NodeHaBadge node={node} />
+                </span>
               </TableCell>
               <TableCell>
                 {node.online ? (

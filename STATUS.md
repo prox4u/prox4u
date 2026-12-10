@@ -3520,6 +3520,38 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — état des nœuds : maintenance (clé bleue) + HA + tri A→Z (livré 2026-12-10)
+
+> Demande utilisateur : sur la vue d'ensemble et partout où un nœud est affiché, montrer son
+> état — icône « clé à molette bleue » comme dans Proxmox si le nœud est en maintenance ; et
+> garder le même ordre alphabétique pour les nœuds/clusters. Élargi en cours de route (choix
+> utilisateur « 1-2 ») à l'état HA par nœud (CRM + LRM).
+
+- **Source** : `GET /cluster/ha/status/manager_status` (défensif, `{}` si HA absent/API absente —
+  jamais bloquant). Parsing pur `extractNodeHaStates` (shared, 10 tests) : `node_status`
+  (membre HA + état CRM `online|offline|fence|unknown|maintenance`), `lrm_status` (état LRM),
+  `node_request.maintenance` (PVE ≥ 9.2, patch fix #6144). `isNodeInMaintenance` = CRM OU LRM OU
+  demande CRM. **L'état `maintenance` existe déjà en PVE 9.1.x (CRM)** — pas besoin de 9.2.
+- **Shared** : `NodeHaState` + `NodeHealth.ha` ; exports + tests ; i18n FR/EN
+  (`nodes.maintenance`, `nodes.maintenance.tip`, `nodes.ha`, `nodes.ha.tip`).
+- **Server** : `DataSource.getHaStates?()` (optionnel, mock inclus) ; `PveClient.getHaStates()`
+  ; poller : 4ᵉ appel du `Promise.all` du tick + `ha` posé sur chaque `NodeHealth` ;
+  `MockSource` : démo HA (scénario critical = un nœud en maintenance par endpoint).
+- **Web (hypervision v4/v2/v3)** : composant partagé `node-state-badges` — `Wrench` lucide
+  **bleu** (`text-primary`) + infobulle native si maintenance, badge « HA » + infobulle
+  (état CRM + LRM) si géré par le HA manager — câblé sur l'arbre sidebar, la matrice
+  « Nœuds — tous les clusters » et la table « Santé des nœuds ».
+- **Tri A→Z garanti** (clusters puis nœuds, `localeCompare`) : arbre sidebar v2/v3/v4, table
+  Santé des nœuds v2/v4, carte Système ; la matrice l'avait déjà.
+- **Vérifié** : tests shared 535 (+10) & server 557 ✓ ; builds shared/server/web ✓ ; app réelle
+  (Playwright) : badge HA sidebar+matrice+table (tooltip « état CRM : online, LRM : active »),
+  0 erreur console ; instance démo `MOCK=1 MOCK_SCENARIO=critical PORT=8091` (fermée après) :
+  clé à molette bleue rendue et visible (rgb 130,141,248) sur pve1/pve7 dans sidebar + matrice,
+  3 arbres triés pve1→pve8. Lab PVE 9.1.1 : pas de maintenance réelle → clé absente (normal) ;
+  visible en prod dès qu'un nœud y passe en maintenance.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

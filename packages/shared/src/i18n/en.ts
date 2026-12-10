@@ -250,6 +250,11 @@ export const en: Record<string, string> = {
   'nodes.uptime': 'Uptime {{value}}',
   'nodes.offline': 'Offline',
   'nodes.disk': 'System disk',
+  'nodes.maintenance': 'Maintenance',
+  'nodes.maintenance.tip':
+    'Node in maintenance mode (wrench icon, as in Proxmox): its HA resources are migrated to the other cluster nodes until maintenance ends.',
+  'nodes.ha': 'HA',
+  'nodes.ha.tip': 'Node managed by the HA manager — CRM state: {{crm}}, LRM: {{lrm}}.',
 
   'alerts.nodeDown': 'Node {{node}} down',
   'alerts.cpuHigh': 'Cluster CPU at {{pct}} %',

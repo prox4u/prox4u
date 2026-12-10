@@ -249,6 +249,11 @@ export const fr: Record<string, string> = {
   'nodes.uptime': 'Uptime {{value}}',
   'nodes.offline': 'Hors ligne',
   'nodes.disk': 'Disque système',
+  'nodes.maintenance': 'Maintenance',
+  'nodes.maintenance.tip':
+    'Nœud en maintenance (clé à molette, comme dans Proxmox) : ses ressources HA sont migrées vers les autres nœuds du cluster jusqu’à la fin de la maintenance.',
+  'nodes.ha': 'HA',
+  'nodes.ha.tip': 'Nœud géré par le HA manager — état CRM : {{crm}}, LRM : {{lrm}}.',
 
   'alerts.nodeDown': 'Nœud {{node}} hors ligne',
   'alerts.cpuHigh': 'CPU cluster à {{pct}} %',

@@ -46,7 +46,7 @@ export function NodesTable({ nodes, sites }: { nodes: NodeHealth[]; sites: Site[
             </TableRow>
           </TableHeader>
           <TableBody>
-            {nodes.map((n) => (
+            {[...nodes].sort((a, b) => a.node.localeCompare(b.node)).map((n) => (
               <TableRow key={n.node} className={!n.online ? 'opacity-60' : ''}>
                 <TableCell className="font-medium">{n.node}</TableCell>
                 <TableCell>{siteName(n.siteId)}</TableCell>
