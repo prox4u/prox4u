@@ -29,11 +29,42 @@ describe('checkPasswordPolicy', () => {
 });
 
 describe('generateTemporaryPassword', () => {
+  // Alphabet « sûr » codé dans generateTemporaryPassword (pas de 0/O/1/l/I ambigus).
+  const SAFE = new Set('abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789'.split(''));
+
   it('produit 12 caractères conformes à la politique', () => {
     for (let i = 0; i < 50; i++) {
       const pw = generateTemporaryPassword();
       expect(pw).toHaveLength(12);
       expect(validatePassword(pw)).toBeNull();
+    }
+  });
+
+  it('n’utilise que l’alphabet sûr (pas de caractères ambigus)', () => {
+    for (let i = 0; i < 200; i++) {
+      for (const c of generateTemporaryPassword()) {
+        expect(SAFE.has(c)).toBe(true);
+      }
+    }
+  });
+
+  it('garantit ≥1 lettre et ≥1 chiffre (positions garanties mélangées)', () => {
+    for (let i = 0; i < 200; i++) {
+      const pw = generateTemporaryPassword();
+      expect(/[a-zA-Z]/.test(pw)).toBe(true);
+      expect(/[0-9]/.test(pw)).toBe(true);
+    }
+  });
+
+  it('le mélange déplace les caractères garantis (toutes les positions varient)', () => {
+    // La lettre et le chiffre garantis sont ajoutés en fin de tableau puis mélangés :
+    // un shuffle inefficace figerait des positions. Sur 3000 tirages, chaque position
+    // doit présenter plusieurs valeurs distinctes.
+    const N = 3000;
+    const runs = Array.from({ length: N }, () => generateTemporaryPassword());
+    for (let pos = 0; pos < 12; pos++) {
+      const distinct = new Set(runs.map((pw) => pw[pos]));
+      expect(distinct.size, `position ${pos} figée`).toBeGreaterThan(5);
     }
   });
 
