@@ -1,4 +1,4 @@
-import type { AgentFsUsage, NodeHaState, ParsedVmNet, PveClusterStatus, PveNodeStatus, PvePool, PveReplicationStatus, PveStorage, PveVmResource, PveVmSnapshot, QuorumState, RrddataPoint, VmAgentNetIf, VmOsInfo } from '@prox4u/shared';
+import type { AgentFsUsage, HaProbeResult, NodeHaState, ParsedVmNet, PveClusterStatus, PveNodeStatus, PvePool, PveReplicationStatus, PveStorage, PveVmResource, PveVmSnapshot, QuorumState, RrddataPoint, VmAgentNetIf, VmOsInfo } from '@prox4u/shared';
 import type { DataSource, NodeNetwork, Timeframe, VmConfigInfo } from './data-source.js';
 
 const GB = 1024 ** 3;
@@ -201,20 +201,21 @@ export class MockSource implements DataSource {
    * Scénario « critical » : le premier nœud en ligne est en maintenance —
    * démo de l'icône clé à molette (mode maintenance nœud, patch PVE fix #6144).
    */
-  async getHaStates(): Promise<Record<string, NodeHaState>> {
+  async getHaStates(): Promise<HaProbeResult> {
     const offline = PROFILES[this.scenario].offline;
     const all = this.sites.flatMap((s) => s.nodes);
     const maintNode = this.scenario === 'critical' ? all.find((n) => n !== offline) : undefined;
-    const out: Record<string, NodeHaState> = {};
+    const states: Record<string, NodeHaState> = {};
     for (const n of all) {
-      out[n] = {
+      states[n] = {
         managed: true,
         crmState: n === maintNode ? 'maintenance' : 'online',
         lrmState: 'active',
         maintenanceRequested: false,
+        off: false,
       };
     }
-    return out;
+    return { reachable: true, clusterHa: true, states };
   }
 
   async getResources(): Promise<PveVmResource[]> {

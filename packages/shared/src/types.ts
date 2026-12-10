@@ -592,6 +592,22 @@ export interface NodeHaState {
   lrmState: string | null;
   /** demande de maintenance enregistrée par le CRM (PVE ≥ 9.2, patch fix #6144) — false si absente. */
   maintenanceRequested: boolean;
+  /**
+   * true = l'API HA a répondu mais AUCUN nœud du cluster n'est membre de la pile
+   * HA (`node_status` vide) : HA désactivé ou non armé. Distinct de `null`
+   * (API HA injoignable) — permet le badge neutre « HA désactivé ».
+   */
+  off: boolean;
+}
+
+/** Résultat d'une sonde de l'état HA d'un cluster (un appel `manager_status`). */
+export interface HaProbeResult {
+  /** l'API HA a répondu avec un payload exploitable — false si endpoint indisponible / erreur. */
+  reachable: boolean;
+  /** le HA manager connaît au moins un nœud membre (pile HA armée avec membres). */
+  clusterHa: boolean;
+  /** états HA par nœud (vides si aucun membre). */
+  states: Record<string, NodeHaState>;
 }
 
 export interface NodeHealth {

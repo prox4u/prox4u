@@ -4,7 +4,9 @@ import {
   computeHealthScore,
   computePra,
   deriveQdeviceState,
+  HA_PROBE_UNAVAILABLE,
   qdeviceStateFromCorosync,
+  resolveNodeHa,
   runAudit,
   usageSeverity,
   type AgentFsUsage,
@@ -25,7 +27,6 @@ import {
   type InfluxStatus,
   type KpiSummary,
   type MultiDashboardSnapshot,
-  type NodeHaState,
   type NodeHealth,
   type PoolAggregate,
   type PraReport,
@@ -834,11 +835,11 @@ export class Poller {
   private async pollEndpoint(st: EndpointState): Promise<EndpointSnapshot> {
     const { rt } = st;
     try {
-      const [cluster, vms, storages, haStates] = await Promise.all([
+      const [cluster, vms, storages, haProbe] = await Promise.all([
         rt.source.getNodes(),
         rt.source.getResources(),
         rt.source.getStorage(),
-        rt.source.getHaStates?.() ?? Promise.resolve<Record<string, NodeHaState>>({}),
+        rt.source.getHaStates?.() ?? Promise.resolve(HA_PROBE_UNAVAILABLE),
       ]);
       const nodes = cluster.nodes;
 
@@ -893,8 +894,9 @@ export class Poller {
           version: n.version,
           cpuAllocCores: cpuAllocByNode.get(n.node) ?? 0,
           ramAllocBytes: ramAllocByNode.get(n.node) ?? 0,
-          // État HA (CRM + LRM) — null si le HA manager est indisponible ou le nœud hors HA.
-          ha: haStates[n.node] ?? null,
+          // État HA (CRM + LRM) — null si HA indisponible ; état `off` si le HA
+          // manager répond mais qu'aucun nœud n'est membre (badge « HA désactivé »).
+          ha: resolveNodeHa(n.node, haProbe),
         } satisfies NodeHealth;
       });
 

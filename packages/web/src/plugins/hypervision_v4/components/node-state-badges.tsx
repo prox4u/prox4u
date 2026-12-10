@@ -29,6 +29,15 @@ export function NodeMaintenanceIcon({ node, className = 'h-3.5 w-3.5' }: { node:
 export function NodeHaBadge({ node }: { node: NodeHealth }) {
   const { t } = useTranslation();
   const ha = node.ha;
+  // HA manager joignable mais AUCUN nœud membre (HA désactivé / non armé) :
+  // badge neutre — la vérification a eu lieu, l'absence est intentionnelle.
+  if (ha?.off) {
+    return (
+      <Badge tone="default" className="shrink-0 px-1.5 py-0 text-[10px] text-muted-foreground" title={t('nodes.haOff.tip')}>
+        {t('nodes.haOff')}
+      </Badge>
+    );
+  }
   if (!ha?.managed) return null;
   return (
     <Badge

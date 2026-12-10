@@ -255,6 +255,9 @@ export const en: Record<string, string> = {
     'Node in maintenance mode (wrench icon, as in Proxmox): its HA resources are migrated to the other cluster nodes until maintenance ends.',
   'nodes.ha': 'HA',
   'nodes.ha.tip': 'Node managed by the HA manager — CRM state: {{crm}}, LRM: {{lrm}}.',
+  'nodes.haOff': 'HA disabled',
+  'nodes.haOff.tip':
+    'HA manager reachable but no cluster member in the HA stack — HA disabled or not armed on this cluster.',
 
   'alerts.nodeDown': 'Node {{node}} down',
   'alerts.cpuHigh': 'Cluster CPU at {{pct}} %',

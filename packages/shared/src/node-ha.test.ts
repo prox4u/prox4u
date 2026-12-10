@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractNodeHaStates, isNodeInMaintenance } from './node-ha.js';
+import { extractHaProbe, extractNodeHaStates, isNodeInMaintenance, resolveNodeHa, HA_PROBE_UNAVAILABLE } from './node-ha.js';
 import type { NodeHealth } from './types.js';
 
 /** Forme réelle observée sur PVE 9.1.1 (GET /cluster/ha/status/manager_status). */
@@ -29,7 +29,7 @@ describe('extractNodeHaStates', () => {
   it('extrait les états CRM + LRM de la forme réelle PVE 9.1.1', () => {
     const states = extractNodeHaStates(LAB_MANAGER_STATUS);
     expect(states).toEqual({
-      proxmox: { managed: true, crmState: 'online', lrmState: 'active', maintenanceRequested: false },
+      proxmox: { managed: true, crmState: 'online', lrmState: 'active', maintenanceRequested: false, off: false },
     });
   });
 
@@ -51,7 +51,7 @@ describe('extractNodeHaStates', () => {
 
   it('un nœud uniquement dans lrm_status reste marqué non géré côté CRM', () => {
     const states = extractNodeHaStates({ lrm_status: { pve1: { state: 'active' } } });
-    expect(states.pve1).toEqual({ managed: false, crmState: null, lrmState: 'active', maintenanceRequested: false });
+    expect(states.pve1).toEqual({ managed: false, crmState: null, lrmState: 'active', maintenanceRequested: false, off: false });
   });
 
   it('toute forme inattendue → {} (le poller ne casse jamais)', () => {
@@ -69,18 +69,59 @@ describe('isNodeInMaintenance', () => {
   });
 
   it('true sur l’état CRM « maintenance »', () => {
-    expect(isNodeInMaintenance(node({ ha: { managed: true, crmState: 'maintenance', lrmState: 'active', maintenanceRequested: false } }))).toBe(true);
+    expect(isNodeInMaintenance(node({ ha: { managed: true, crmState: 'maintenance', lrmState: 'active', maintenanceRequested: false, off: false } }))).toBe(true);
   });
 
   it('true sur l’état LRM « maintenance » (CRM pas encore répercuté)', () => {
-    expect(isNodeInMaintenance(node({ ha: { managed: true, crmState: 'online', lrmState: 'maintenance', maintenanceRequested: false } }))).toBe(true);
+    expect(isNodeInMaintenance(node({ ha: { managed: true, crmState: 'online', lrmState: 'maintenance', maintenanceRequested: false, off: false } }))).toBe(true);
   });
 
   it('true sur une demande enregistrée par le CRM (fix #6144)', () => {
-    expect(isNodeInMaintenance(node({ ha: { managed: true, crmState: 'online', lrmState: 'active', maintenanceRequested: true } }))).toBe(true);
+    expect(isNodeInMaintenance(node({ ha: { managed: true, crmState: 'online', lrmState: 'active', maintenanceRequested: true, off: false } }))).toBe(true);
   });
 
   it('false en état HA normal', () => {
-    expect(isNodeInMaintenance(node({ ha: { managed: true, crmState: 'online', lrmState: 'active', maintenanceRequested: false } }))).toBe(false);
+    expect(isNodeInMaintenance(node({ ha: { managed: true, crmState: 'online', lrmState: 'active', maintenanceRequested: false, off: false } }))).toBe(false);
+  });
+});
+
+describe('extractHaProbe', () => {
+  it('forme réelle de ClusterProxmox (HA joignable, aucun membre) → clusterHa false', () => {
+    const probe = extractHaProbe({ manager_status: { node_status: {} }, quorum: { node: 'ProxSite2', quorate: '1' } });
+    expect(probe.reachable).toBe(true);
+    expect(probe.clusterHa).toBe(false);
+    expect(probe.states).toEqual({});
+  });
+
+  it('forme lab (un membre) → clusterHa true', () => {
+    const probe = extractHaProbe(LAB_MANAGER_STATUS);
+    expect(probe.reachable).toBe(true);
+    expect(probe.clusterHa).toBe(true);
+  });
+
+  it('payload inattendu → reachable false', () => {
+    expect(extractHaProbe('nope').reachable).toBe(false);
+    expect(extractHaProbe(undefined)).toEqual(HA_PROBE_UNAVAILABLE);
+  });
+});
+
+describe('resolveNodeHa', () => {
+  it('membre → son état réel', () => {
+    const probe = extractHaProbe(LAB_MANAGER_STATUS);
+    expect(resolveNodeHa('proxmox', probe)).toMatchObject({ managed: true, crmState: 'online', off: false });
+  });
+
+  it('API joignable sans membre → état off (badge « HA désactivé »)', () => {
+    const probe = extractHaProbe({ manager_status: { node_status: {} } });
+    expect(resolveNodeHa('ProxSite1', probe)).toEqual({ managed: false, crmState: null, lrmState: null, maintenanceRequested: false, off: true });
+  });
+
+  it('API injoignable → null (rien affiché)', () => {
+    expect(resolveNodeHa('pve1', HA_PROBE_UNAVAILABLE)).toBeNull();
+  });
+
+  it('cluster à membres mais nœud hors pile → null (pas de bruit)', () => {
+    const probe = extractHaProbe(LAB_MANAGER_STATUS);
+    expect(resolveNodeHa('autre-noeud', probe)).toBeNull();
   });
 });

@@ -3,7 +3,7 @@ export { computeHealthScore } from './health.js';
 export { computeInfluxSizing, SIZING_CONSTANTS } from './influx-sizing.js';
 export type { InfluxSizingInput, InfluxSizingResult } from './influx-sizing.js';
 export { deriveQuorumState, deriveQdeviceState, qdeviceStateFromCorosync } from './quorum.js';
-export { extractNodeHaStates, isNodeInMaintenance } from './node-ha.js';
+export { extractNodeHaStates, extractHaProbe, isNodeInMaintenance, resolveNodeHa, HA_PROBE_UNAVAILABLE } from './node-ha.js';
 export { computePra, sitesFromTopology } from './pra.js';
 export { linearRegression, buildForecast } from './capacity.js';
 export type { RegressionResult } from './capacity.js';

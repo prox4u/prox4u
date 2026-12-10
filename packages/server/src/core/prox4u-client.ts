@@ -1,14 +1,15 @@
 import { Agent, fetch } from 'undici';
 import {
   deriveQuorumState,
-  extractNodeHaStates,
+  extractHaProbe,
+  HA_PROBE_UNAVAILABLE,
   parseVmNets,
   subnetOf,
   type AgentFsUsage,
   type EndpointTopology,
+  type HaProbeResult,
   type NodeBond,
   type NodeBridge,
-  type NodeHaState,
   type NodeNic,
   type PveClusterStatus,
   type PveNodeStatus,
@@ -334,15 +335,16 @@ export class Prox4uClient implements DataSource {
 
   /**
    * État HA par nœud (CRM + LRM) — GET /cluster/ha/status/manager_status.
-   * Défensif : HA absent / désarmé / API non implémentée (PVE ancien) → `{}`,
-   * jamais d'erreur (le tick du poller ne doit pas dépendre du HA manager).
+   * Défensif : HA absent / désarmé / API non implémentée (PVE ancien) →
+   * {reachable: false}, jamais d'erreur (le tick du poller ne doit pas dépendre
+   * du HA manager).
    */
-  async getHaStates(): Promise<Record<string, NodeHaState>> {
+  async getHaStates(): Promise<HaProbeResult> {
     try {
       const data = await this.get<unknown>('/cluster/ha/status/manager_status');
-      return extractNodeHaStates(data);
+      return extractHaProbe(data);
     } catch {
-      return {};
+      return HA_PROBE_UNAVAILABLE;
     }
   }
 

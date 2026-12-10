@@ -1,4 +1,4 @@
-import type { NodeHaState, NodeHealth } from './types.js';
+import type { HaProbeResult, NodeHaState, NodeHealth } from './types.js';
 
 /**
  * Extrait les états HA par nœud du statut du HA manager
@@ -34,9 +34,42 @@ export function extractNodeHaStates(data: unknown): Record<string, NodeHaState> 
       crmState: typeof crm === 'string' ? crm : null,
       lrmState: typeof lrm?.state === 'string' ? lrm.state : null,
       maintenanceRequested: req?.maintenance === true || req?.maintenance === 1,
+      off: false,
     };
   }
   return out;
+}
+
+/** Sonde HA indisponible (API en erreur / payload inattendu) — repli sûr, jamais bloquant. */
+export const HA_PROBE_UNAVAILABLE: HaProbeResult = { reachable: false, clusterHa: false, states: {} };
+
+/**
+ * Transforme le payload brut de `GET /cluster/ha/status/manager_status` en résultat
+ * de sonde : `clusterHa` = au moins un nœud membre (pile HA réellement armée).
+ * Fonction pure testée.
+ */
+export function extractHaProbe(data: unknown): HaProbeResult {
+  const reachable = !!data && typeof data === 'object';
+  const states = extractNodeHaStates(data);
+  const clusterHa = Object.values(states).some((s) => s.managed);
+  return { reachable, clusterHa, states };
+}
+
+/**
+ * État HA posé sur un nœud du snapshot :
+ *  - membre de la pile HA → son état réel (CRM + LRM) ;
+ *  - sinon API HA joignable mais AUCUN membre (`!clusterHa`) → état `off`
+ *    (badge neutre « HA désactivé » — la vérification a eu lieu, le HA est éteint) ;
+ *  - sinon (API injoignable, ou cluster à membres mais nœud simplement hors pile) → null.
+ * Fonction pure testée.
+ */
+export function resolveNodeHa(node: string, probe: HaProbeResult): NodeHaState | null {
+  const s = probe.states[node];
+  if (s) return s;
+  if (probe.reachable && !probe.clusterHa) {
+    return { managed: false, crmState: null, lrmState: null, maintenanceRequested: false, off: true };
+  }
+  return null;
 }
 
 /**

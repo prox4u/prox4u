@@ -254,6 +254,9 @@ export const fr: Record<string, string> = {
     'Nœud en maintenance (clé à molette, comme dans Proxmox) : ses ressources HA sont migrées vers les autres nœuds du cluster jusqu’à la fin de la maintenance.',
   'nodes.ha': 'HA',
   'nodes.ha.tip': 'Nœud géré par le HA manager — état CRM : {{crm}}, LRM : {{lrm}}.',
+  'nodes.haOff': 'HA désactivé',
+  'nodes.haOff.tip':
+    'HA manager joignable mais aucun nœud membre de la pile HA — HA désactivé ou non armé sur ce cluster.',
 
   'alerts.nodeDown': 'Nœud {{node}} hors ligne',
   'alerts.cpuHigh': 'CPU cluster à {{pct}} %',

@@ -3552,6 +3552,34 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — badge « HA désactivé » quand la pile HA n'a aucun membre (livré 2026-12-10)
+
+> Demande utilisateur : le badge « HA » apparaissait sur le nœud du endpoint 1-nœud mais rien
+> sur ClusterProxmox (« le cluster est pourtant OK »). Diagnostic API : ClusterProxmox répond
+> (`manager_status` OK, quorum corosync OK) mais `node_status: {}` sur DEUX nœuds +
+> `/cluster/ha/status/current` → `fencing: standby` + `/cluster/ha/resources: []` — le HA
+> manager est joignable mais la pile HA n'est **pas armée / aucun nœud membre**. Le cluster
+> lui-même est sain (quorum corosync) ; seul le HA est en standby.
+
+- **Shared** : `NodeHaState.off` (API HA joignable mais zéro membre — distinct de `null` =
+  API injoignable) ; `HaProbeResult { reachable, clusterHa, states }` + `extractHaProbe` +
+  `resolveNodeHa` + `HA_PROBE_UNAVAILABLE` (fonctions pures, 7 tests : forme réelle
+  ClusterProxmox → `clusterHa: false`, etc.) ; i18n FR/EN `nodes.haOff` + `nodes.haOff.tip`.
+- **Server** : `getHaStates()` retourne `HaProbeResult` (client réel + mock) ; poller :
+  `ha: resolveNodeHa(n.node, haProbe)` — les nœuds d'un cluster sans membre HA reçoivent
+  l'état `off` au lieu de `null`.
+- **Web** : `NodeHaBadge` 3ᵉ cas — état `off` → badge **neutre gris** « HA désactivé » +
+  infobulle « HA manager joignable mais aucun nœud membre de la pile HA — HA désactivé ou
+  non armé sur ce cluster. » (badge « HA » des membres inchangé).
+- **Vérifié** : tests shared 542 (+7) & server 557 ✓ ; builds ✓ ; app réelle (Playwright) :
+  6 badges = « HA désactivé » (ProxSite1/ProxSite2) + « HA » (proxmox) sur sidebar/matrice,
+  tooltips exacts, 0 erreur console (hors 401 pré-login habituels).
+- **Enquête ProxSite1 (point rouge)** : cause réelle = **rootfs 94 % plein (6/7 Go)** →
+  sévérité crit ; ProxSite2 = 81 % → warn. Aucun bug de code — consommation disque réelle
+  (nettoyage/agrandissement rootfs côté hôte).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
