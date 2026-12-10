@@ -69,8 +69,8 @@ export function AuditGaugeBody({ audit }: { audit: AuditScore }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="relative">
-        <div ref={ref} className="min-h-[110px] w-full flex-1" />
+      <div className="relative flex min-h-[110px] flex-1">
+        <div ref={ref} className="w-full flex-1 min-h-0" />
         <span className="absolute right-0 top-0 text-muted-foreground" title={t('audit.gauge.info.tip')}>
           <Info className="h-3.5 w-3.5" />
         </span>

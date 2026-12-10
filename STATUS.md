@@ -3682,6 +3682,25 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — la jauge grandit avec le redimensionnement du widget (livré 2026-12-10)
+
+> Demande utilisateur (capture) : « pas visible et n'augmente pas avec le redimensionnement »
+> — la jauge restait figée à ~110 px en haut d'une carte agrandie, la liste absorbant tout
+> l'espace restant.
+
+- **Cause** : le wrapper `relative` du div du canvas était un block — le `flex-1` du canvas
+  y était inopérant, sa hauteur restait figée à son minimum ; seul `ul flex-1` grandissait.
+- **Correctif** (5 jauges : santé v1/v2/v3/v4 + configuration v4) : wrapper →
+  `relative flex min-h-[110px] flex-1` (il grandit avec le widget), div du canvas →
+  `w-full flex-1 min-h-0` (remplit le wrapper). Le `ResizeObserver` de `useEChart`
+  redessine le canvas dès qu'il grandit. Jauge et liste partagent désormais l'espace
+  excédentaire (split 50/50).
+- **Vérifié** : build ✓ ; app réelle (mesures DOM) : carte haute simulée → wrapper jauge
+  110 → **190 px** (elle grandit) + liste 190 ; carte 300 px → jauge 110 + liste 91 sans
+  scroll (2 pénalités) ; 0 erreur console.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
