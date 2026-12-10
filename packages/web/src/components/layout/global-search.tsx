@@ -285,7 +285,7 @@ export function GlobalSearch() {
                         aria-selected={active}
                         onClick={() => go(item)}
                         onMouseEnter={() => setActiveIdx(idx)}
-                        className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs ${active ? 'bg-muted' : ''}`}
+                        className={`flex w-full items-center gap-2 py-1.5 pl-7 pr-3 text-left text-xs ${active ? 'bg-muted' : ''}`}
                       >
                         <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                         <span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
