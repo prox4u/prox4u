@@ -3717,6 +3717,22 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — cartes endpoint : liste des problèmes quand le score < 100 (livré 2026-12-10)
+
+> Demande utilisateur : « si inférieur à 100, il faut la liste des problèmes ».
+
+- **Web** (4 vues : overview v1/v2/v3/v4) : sous le score de chaque carte endpoint, la
+  **liste des pénalités** du Health Score (`snap.health.penalties` — raison + « −points »
+  en rouge) s'affiche quand il y en a (score < 100) ; score 100 → rien (pas de bruit).
+  Liste `flex-1 min-h-0 overflow-y-auto` (scroll seulement si elle dépasse la carte),
+  raisons tronquées avec **infobulle native** (texte complet au survol). Score rendu
+  `whitespace-nowrap` (« 100 / 100 » ne se casse plus sur les cartes étroites).
+- **Vérifié** : build ✓ ; app réelle (Playwright) : carte 100 → aucune liste ; carte 75 →
+  « Stockage à 98 % (> 90 %) −15 » + « Bascule N-1 possible… −10 » ; clic carte →
+  navigation intacte ; capture visuelle ; 0 erreur console.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

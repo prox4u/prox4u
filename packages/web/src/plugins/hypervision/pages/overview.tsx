@@ -125,16 +125,17 @@ function EndpointHealthCard({ ep }: { ep: EndpointSnapshot }) {
           <Badge tone="crit">{t('common.error')}</Badge>
         )}
       </CardHeader>
-      <CardContent className="relative flex items-end justify-between gap-3">
+      <CardContent className="relative flex flex-col gap-2">
         {ep.ok && snap ? (
           // Corps entier cliquable vers le détail endpoint — la flèche est
           // l'affordance (décalage + coloration au survol), plus un ornement mort.
+            <>
           <Link
             to={`/e/${encodeURIComponent(ep.id)}`}
             className="group flex w-full items-end justify-between gap-3"
           >
             <div>
-                            <div className="text-3xl font-bold tabular-nums">
+                            <div className="whitespace-nowrap text-3xl font-bold tabular-nums">
                 {Math.round(snap.health.score)}
                 <span className="ml-1 text-sm font-normal text-muted-foreground">/ 100</span>
               </div>
@@ -145,6 +146,17 @@ function EndpointHealthCard({ ep }: { ep: EndpointSnapshot }) {
             </div>
             <ArrowRight className="h-4 w-4 text-muted-foreground transition-all group-hover:translate-x-0.5 group-hover:text-primary" />
           </Link>
+            {snap.health.penalties.length > 0 && (
+              <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto text-xs text-muted-foreground">
+                {snap.health.penalties.map((p) => (
+                  <li key={p.reasonKey} className="flex items-center justify-between gap-2">
+                    <span className="truncate" title={t(p.reasonKey, p.params)}>{t(p.reasonKey, p.params)}</span>
+                    <span className="shrink-0 font-medium text-crit">−{p.points}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
         ) : (
           <div className="flex items-start gap-2 text-xs text-crit">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
