@@ -177,6 +177,8 @@ export const en: Record<string, string> = {
   'dashboard.health.noPenalty': 'No penalty — perfect score',
 
   'health.nominal': 'Nominal',
+  'health.gauge.info.tip':
+    'Health score out of 100: 100 − penalties (lost quorum, offline nodes, VMs without agent…). Thresholds: ≥ 80 Nominal · 50–79 Degraded · < 50 Critical. Penalties are listed below.',
   'health.degraded': 'Degraded',
   'health.critical': 'Critical',
   'health.score': 'Health Score',
@@ -1102,6 +1104,8 @@ export const en: Record<string, string> = {
   // --- Audit / best-practices (P3 — 2nd configuration score) ---
   'nav.audit': 'Audit / best-practices',
   'audit.title': 'Audit / best-practices',
+  'audit.gauge.info.tip':
+    'Configuration score out of 100: 100 − audit penalties (best-practices). Thresholds: ≥ 80 Compliant · 50–79 To improve · < 50 To review. Findings below are clickable to the concerned VM, node or storage.',
   'audit.score': 'Configuration score',
   'audit.scoreDesc': '2nd score (configuration) alongside the health score (resources). Pure checks on already-polled data — each finding is clickable to its target.',
   'audit.label.compliant': 'Compliant',

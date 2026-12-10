@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Info } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
 import type { AuditScore } from '@prox4u/shared';
 import { useEChart } from '../../../hooks/use-echart';
@@ -50,10 +51,12 @@ export function AuditGaugeBody({ audit }: { audit: AuditScore }) {
           detail: {
             valueAnimation: true,
             offsetCenter: [0, 0],
-            fontSize: 34,
-            fontWeight: 700,
-            color,
-            formatter: (v: number) => `${Math.round(v)}`,
+            // « score /100 » — l'échelle est lisible sans regarder les graduations.
+            formatter: (v: number) => `{val|${Math.round(v)}}\n{sub|/ 100}`,
+            rich: {
+              val: { fontSize: 34, fontWeight: 700, color },
+              sub: { fontSize: 13, color: '#94a3b8' },
+            },
           },
           data: [{ value: audit.score }],
         },
@@ -66,7 +69,28 @@ export function AuditGaugeBody({ audit }: { audit: AuditScore }) {
 
   return (
     <div className="flex h-full flex-col">
-      <div ref={ref} className="min-h-[150px] w-full flex-1" />
+      <div className="relative">
+        <div ref={ref} className="min-h-[150px] w-full flex-1" />
+        <span className="absolute right-0 top-0 text-muted-foreground" title={t('audit.gauge.info.tip')}>
+          <Info className="h-3.5 w-3.5" />
+        </span>
+      </div>
+      {/* Légende des zones de score — la couleur du badge s'explique. */}
+      <div className="mt-1 flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 text-[10px] text-muted-foreground">
+        <span className="flex items-center gap-1">
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: '#10b981' }} />
+          ≥ 80 · {t('audit.label.compliant')}
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: '#f59e0b' }} />
+          50–79 · {t('audit.label.toImprove')}
+        </span>
+        <span className="flex items-center gap-1">
+          <span className="h-1.5 w-1.5 rounded-full" style={{ background: '#ef4444' }} />
+          {'< 50 · '}
+          {t('audit.label.toReview')}
+        </span>
+      </div>
       <ul className="mt-2 max-h-28 shrink-0 space-y-1 overflow-y-auto">
         {audit.findings.map((f, i) => (
           <li key={`${f.check}-${i}`} className="flex items-center justify-between gap-2 text-xs">

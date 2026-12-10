@@ -3638,6 +3638,31 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — jauges lisibles (« /100 », légende, ⓘ) + flèches cartes endpoint cliquables (livré 2026-12-10)
+
+> Demande utilisateur (captures) : « la flèche en bas n'est pas fonctionnelle, ce type de
+> graphique on ne sait pas qu'il est sur 100, de plus il faudrait un ⓘ pour expliquer le
+> graphique via infobulle » → option A validée : correctif partout (4 vues + 5 jauges).
+
+- **Flèches** (vue d'ensemble v1/v2/v3/v4) : la flèche `→` des cartes endpoint était un
+  ornement décoratif (seul le titre était un lien). Le **corps entier** (score + « n/x
+  nœuds · y/z VMs » + flèche) est désormais un `<Link>` vers `/e/:id`, flèche avec
+  `group-hover` (décalage + coloration primaire) — affordance assumée.
+- **Jauges** (santé ×4 : v1/v2/v3/v4 · configuration ×1 : v4, réutilisée page endpoint) :
+  - valeur centrale en **rich text ECharts empilé** : score en grand + « / 100 » en petit
+    gris dessous (échelle explicite sans lire les graduations ; empilement vertical choisi
+    après vérif visuelle — la version horizontale heurtait l'étiquette d'axe « 100 ») ;
+  - **légende des zones** sous la jauge : ≥ 80 / 50–79 / < 50 avec pastilles de couleur
+    (libellés i18n existants `health.*` / `audit.label.*`) ;
+  - icône **ⓘ** (lucide, infobulle native `title` via span) en haut à droite : explication
+    du score (100 − pénalités, seuils, liste ci-dessous).
+- **i18n** : `health.gauge.info.tip` + `audit.gauge.info.tip` FR/EN.
+- **Vérifié** : tests 542 + 557 ✓ ; builds ✓ ; app réelle (Playwright) : clic zone flèche →
+  navigation `/e/proxmox` ✓, icônes ⓘ + légendes ×2 sur la page endpoint (santé + config),
+  capture visuelle « 100 / 100 » empilé propre (page endpoint v2), 0 erreur console.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

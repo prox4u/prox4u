@@ -133,7 +133,12 @@ function EndpointHealthBody({ ep }: { ep: EndpointSnapshot }) {
   return (
     <div className="flex h-full items-end justify-between gap-3">
       {ep.ok && snap ? (
-        <>
+        // Corps entier cliquable vers le détail endpoint — la flèche est
+        // l'affordance (décalage + coloration au survol), plus un ornement mort.
+        <Link
+          to={`/e/${encodeURIComponent(ep.id)}`}
+          className="group flex w-full items-end justify-between gap-3"
+        >
           <div>
             <div className="text-3xl font-bold tabular-nums">{Math.round(snap.health.score)}</div>
             <div className="mt-1 text-xs text-muted-foreground">
@@ -141,8 +146,8 @@ function EndpointHealthBody({ ep }: { ep: EndpointSnapshot }) {
               {snap.kpis.vmsTotal} VMs
             </div>
           </div>
-          <ArrowRight className="h-4 w-4 text-muted-foreground" />
-        </>
+          <ArrowRight className="h-4 w-4 text-muted-foreground transition-all group-hover:translate-x-0.5 group-hover:text-primary" />
+        </Link>
       ) : (
         <div className="flex items-start gap-2 text-xs text-crit">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />

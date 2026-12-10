@@ -176,6 +176,8 @@ export const fr: Record<string, string> = {
   'dashboard.health.noPenalty': 'Aucune pénalité — score parfait',
 
   'health.nominal': 'Nominal',
+  'health.gauge.info.tip':
+    'Score de santé sur 100 : 100 − pénalités (quorum perdu, nœuds hors ligne, VMs sans agent…). Seuils : ≥ 80 Nominal · 50–79 Dégradé · < 50 Critique. Les pénalités sont listées ci-dessous.',
   'health.degraded': 'Dégradé',
   'health.critical': 'Critique',
   'health.score': 'Health Score',
@@ -1101,6 +1103,8 @@ export const fr: Record<string, string> = {
   // --- Audit / best-practices (P3 — 2ᵉ score de configuration) ---
   'nav.audit': 'Audit / best-practices',
   'audit.title': 'Audit / best-practices',
+  'audit.gauge.info.tip':
+    'Score de configuration sur 100 : 100 − pénalités d’audit (best-practices). Seuils : ≥ 80 Conforme · 50–79 À améliorer · < 50 À revoir. Les constats ci-dessous sont cliquables vers la VM, le nœud ou le stockage concerné.',
   'audit.score': 'Score de configuration',
   'audit.scoreDesc': '2ᵉ score (configuration) en complément du health score (ressources). Checks purs sur les données déjà pollées — chaque constat est cliquable vers la cible concernée.',
   'audit.label.compliant': 'Conforme',
