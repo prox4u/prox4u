@@ -3701,6 +3701,22 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — cartes endpoint de la vue d'ensemble : « / 100 » + ⓘ explicatif (livré 2026-12-10)
+
+> Demande utilisateur : « où sont les /100 et les explications ? » — les jauges les avaient,
+> pas les cartes endpoint (score en brut « 100 » / « 75 »).
+
+- **Web** (4 vues : overview v1/v2/v3/v4) : le grand score des cartes endpoint est suivi
+  d'un « **/ 100** » petit/gris ; icône **ⓘ** en haut à droite du corps de carte (frère du
+  `<Link>` — cliquer l'ⓘ ne navigue pas), infobulle native via nouvelle clé
+  `endpoint.score.info.tip` FR/EN (« Score de santé sur 100 : 100 − pénalités… Seuils :
+  ≥ 80 / 50–79 / < 50. Cliquez la carte pour le détail du endpoint. »).
+- **Vérifié** : build ✓ ; app réelle (Playwright) : « 100 / 100 » + « 75 / 100 » sur les
+  2 cartes, 2 icônes ⓘ avec infobulle, clic ⓘ → pathname inchangé (`/`), clic carte →
+  navigation intacte (lot précédent), 0 erreur console.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

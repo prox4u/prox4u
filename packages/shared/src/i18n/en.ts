@@ -179,6 +179,8 @@ export const en: Record<string, string> = {
   'health.nominal': 'Nominal',
   'health.gauge.info.tip':
     'Health score out of 100: 100 − penalties (lost quorum, offline nodes, VMs without agent…). Thresholds: ≥ 80 Nominal · 50–79 Degraded · < 50 Critical. Penalties are listed below.',
+  'endpoint.score.info.tip':
+    'Health score out of 100: 100 − penalties (lost quorum, offline nodes, VMs without agent…). Thresholds: ≥ 80 Nominal · 50–79 Degraded · < 50 Critical. Click the card for endpoint details.',
   'health.degraded': 'Degraded',
   'health.critical': 'Critical',
   'health.score': 'Health Score',

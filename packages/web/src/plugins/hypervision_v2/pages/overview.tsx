@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, OctagonAlert } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Info, Loader2, OctagonAlert } from 'lucide-react';
 import type {
   EndpointSnapshot,
   KpiSummary,
@@ -131,7 +131,7 @@ function EndpointHealthBody({ ep }: { ep: EndpointSnapshot }) {
   const { t } = useTranslation();
   const snap = ep.snapshot;
   return (
-    <div className="flex h-full items-end justify-between gap-3">
+    <div className="relative flex h-full items-end justify-between gap-3">
       {ep.ok && snap ? (
         // Corps entier cliquable vers le détail endpoint — la flèche est
         // l'affordance (décalage + coloration au survol), plus un ornement mort.
@@ -140,7 +140,10 @@ function EndpointHealthBody({ ep }: { ep: EndpointSnapshot }) {
           className="group flex w-full items-end justify-between gap-3"
         >
           <div>
-            <div className="text-3xl font-bold tabular-nums">{Math.round(snap.health.score)}</div>
+                        <div className="text-3xl font-bold tabular-nums">
+              {Math.round(snap.health.score)}
+              <span className="ml-1 text-sm font-normal text-muted-foreground">/ 100</span>
+            </div>
             <div className="mt-1 text-xs text-muted-foreground">
               {snap.cluster.nodesOnline}/{snap.cluster.nodesTotal} {t('topbar.nodes')} · {snap.kpis.vmsRunning}/
               {snap.kpis.vmsTotal} VMs
@@ -154,6 +157,14 @@ function EndpointHealthBody({ ep }: { ep: EndpointSnapshot }) {
           <span className="line-clamp-2">{ep.error ?? t('endpoint.noData')}</span>
         </div>
       )}
+          {ep.ok && snap && (
+            <span
+              className="absolute right-0 top-0 text-muted-foreground"
+              title={t('endpoint.score.info.tip')}
+            >
+              <Info className="h-3.5 w-3.5" />
+            </span>
+          )}
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowRight, CheckCircle2, Loader2, OctagonAlert } from 'lucide-react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Info, Loader2, OctagonAlert } from 'lucide-react';
 import { ResponsiveGridLayout, useContainerWidth, type Breakpoints, type Layout } from 'react-grid-layout';
 import type {
   EndpointSnapshot,
@@ -125,7 +125,7 @@ function EndpointHealthCard({ ep }: { ep: EndpointSnapshot }) {
           <Badge tone="crit">{t('common.error')}</Badge>
         )}
       </CardHeader>
-      <CardContent className="flex items-end justify-between gap-3">
+      <CardContent className="relative flex items-end justify-between gap-3">
         {ep.ok && snap ? (
           // Corps entier cliquable vers le détail endpoint — la flèche est
           // l'affordance (décalage + coloration au survol), plus un ornement mort.
@@ -134,7 +134,10 @@ function EndpointHealthCard({ ep }: { ep: EndpointSnapshot }) {
             className="group flex w-full items-end justify-between gap-3"
           >
             <div>
-              <div className="text-3xl font-bold tabular-nums">{Math.round(snap.health.score)}</div>
+                            <div className="text-3xl font-bold tabular-nums">
+                {Math.round(snap.health.score)}
+                <span className="ml-1 text-sm font-normal text-muted-foreground">/ 100</span>
+              </div>
               <div className="mt-1 text-xs text-muted-foreground">
                 {snap.cluster.nodesOnline}/{snap.cluster.nodesTotal} {t('topbar.nodes')} · {snap.kpis.vmsRunning}/
                 {snap.kpis.vmsTotal} VMs
@@ -148,6 +151,14 @@ function EndpointHealthCard({ ep }: { ep: EndpointSnapshot }) {
             <span className="line-clamp-2">{ep.error ?? t('endpoint.noData')}</span>
           </div>
         )}
+            {ep.ok && snap && (
+              <span
+                className="absolute right-0 top-0 text-muted-foreground"
+                title={t('endpoint.score.info.tip')}
+              >
+                <Info className="h-3.5 w-3.5" />
+              </span>
+            )}
       </CardContent>
     </Card>
   );

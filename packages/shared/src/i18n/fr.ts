@@ -178,6 +178,8 @@ export const fr: Record<string, string> = {
   'health.nominal': 'Nominal',
   'health.gauge.info.tip':
     'Score de santé sur 100 : 100 − pénalités (quorum perdu, nœuds hors ligne, VMs sans agent…). Seuils : ≥ 80 Nominal · 50–79 Dégradé · < 50 Critique. Les pénalités sont listées ci-dessous.',
+  'endpoint.score.info.tip':
+    'Score de santé sur 100 : 100 − pénalités (quorum perdu, nœuds hors ligne, VMs sans agent…). Seuils : ≥ 80 Nominal · 50–79 Dégradé · < 50 Critique. Cliquez la carte pour le détail du endpoint.',
   'health.degraded': 'Dégradé',
   'health.critical': 'Critique',
   'health.score': 'Health Score',
