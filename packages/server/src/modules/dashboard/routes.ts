@@ -23,7 +23,7 @@ import type { AppContext, EndpointRuntime, Poller } from '../../core/poller.js';
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const DAY_SEC = 86_400;
 
-const METRICS_TIMEFRAMES: MetricsTimeframe[] = ['hour', 'day', 'week', 'month'];
+const METRICS_TIMEFRAMES: MetricsTimeframe[] = ['5m', 'hour', 'day', 'week', 'month', 'year', 'all'];
 
 interface CacheEntry<T> {
   at: number;
@@ -68,13 +68,23 @@ function clusterFilterOrAll(ctx: AppContext, epId: string): string {
   return epId === 'all' ? '1=1' : clusterFilter(ctx, epId);
 }
 
-/** Bucket + fenêtre SQL par timeframe (raw ≤ 7 j, consolidated pour le mois). */
+/** Bucket + fenêtre SQL par timeframe (raw ≤ 7 j, consolidated au-delà). `all` = rétention complète (fenêtre 10 ans = pas de borne réelle). */
 const TF_SQL: Record<MetricsTimeframe, { bucket: string; window: string; db: 'raw' | 'agg' }> = {
+  '5m': { bucket: '1 minute', window: '5 minutes', db: 'raw' },
   hour: { bucket: '1 minute', window: '1 hour', db: 'raw' },
   day: { bucket: '5 minutes', window: '24 hours', db: 'raw' },
   week: { bucket: '1 hour', window: '7 days', db: 'raw' },
   month: { bucket: '1 day', window: '30 days', db: 'agg' },
+  year: { bucket: '1 day', window: '365 days', db: 'agg' },
+  all: { bucket: '1 day', window: '3650 days', db: 'agg' },
 };
+
+/** Timeframe PVE (rrddata) le plus proche pour le repli RRD (5m → hour, all → year). */
+function rrdTimeframe(tf: MetricsTimeframe): 'hour' | 'day' | 'week' | 'month' | 'year' {
+  if (tf === '5m') return 'hour';
+  if (tf === 'all') return 'year';
+  return tf;
+}
 
 /**
  * Filtre SQL par endpoint. Les lignes legacy (écrites avant l'introduction du
@@ -502,7 +512,7 @@ async function computeMetrics(
   }
   const filtered = pairs.filter((p) => !node || p.node.node === node);
   const series = await Promise.all(
-    filtered.map((p) => p.src.getRrddata('node', p.node.node, undefined, timeframe)),
+    filtered.map((p) => p.src.getRrddata('node', p.node.node, undefined, rrdTimeframe(timeframe))),
   );
 
   interface Acc {

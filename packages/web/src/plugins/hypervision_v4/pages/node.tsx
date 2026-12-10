@@ -23,7 +23,6 @@ import { layoutsEqual, widgetIdFrom, type CoreWidgetDef } from '../../../core/wi
 // Réemploi cross-plugin (vm-view_v4) — composants du Monitor nœud (import statique,
 // bundlé au build : fonctionne quel que soit l'état du plugin vm-view).
 import {
-  TIMEFRAMES,
   ALL_COLS,
   useNodeDiskio,
   useNodeNet,
@@ -55,6 +54,7 @@ import {
 import { CpuCoresBody } from '../../vm-view_v4/components/cpu-cores-card';
 import { FwDecodeBlock } from '../../vm-view_v4/components/node-net-card';
 import { CapacityBody, HostDetailsBody, StatBody, VmTableBody, nodeDefaultLayout } from '../components/node-widgets';
+import { RangeSelector } from '../../../core/widgets/range-selector';
 
 /** Tick de rafraîchissement des graphiques (identique au Monitor nœud vm-view_v4). */
 const REFRESH_MS = 60_000;
@@ -637,19 +637,7 @@ export function NodePage() {
       {/* Barre d'outils : timeframes + personnalisation (bibliothèque/reset) + export CSV. */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border bg-secondary p-0.5">
-            {TIMEFRAMES.map((x) => (
-              <button
-                key={x}
-                onClick={() => setTf(x)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  tf === x ? 'bg-primary text-primary-foreground shadow' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t(`metrics.tf.${x}`)}
-              </button>
-            ))}
-          </div>
+          <RangeSelector value={tf} onChange={setTf} />
           <WidgetToolbar
             libraryOpen={libraryOpen}
             onToggleLibrary={() => setLibraryOpen((o) => !o)}

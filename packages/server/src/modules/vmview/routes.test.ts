@@ -3,7 +3,7 @@ import { VM_METRICS_TF, vmMetricsRowsToPoints } from './routes.js';
 
 describe('VM_METRICS_TF', () => {
   it('couvre les 4 timeframes avec des buckets croissants (raw ≤ 31 j, agg pour le mois)', () => {
-    expect(Object.keys(VM_METRICS_TF).sort()).toEqual(['day', 'hour', 'month', 'week']);
+    expect(Object.keys(VM_METRICS_TF).sort()).toEqual(['5m', 'all', 'day', 'hour', 'month', 'week', 'year']);
     // raw : hour (1 min), day (5 min), week (1 h) ; consolidated : month (1 j)
     expect(VM_METRICS_TF.hour).toEqual({ bucket: '1 minute', window: '1 hour', db: 'raw' });
     expect(VM_METRICS_TF.month).toEqual({ bucket: '1 day', window: '30 days', db: 'agg' });

@@ -161,11 +161,15 @@ export interface InfluxShardHealth {
   };
 }
 
-/** Buckets adaptatifs : 24 h → 5 min · 7 j → 15 min · 30 j → 1 h. */
+/** Buckets adaptatifs par échelle unifiée (5m → tous) : granularité proportionnée à la fenêtre. */
 const HISTORY_TF: Record<InfluxHistoryRange, { bucket: string; window: string; bucketSec: number }> = {
-  '24h': { bucket: '5 minutes', window: '24 hours', bucketSec: 300 },
-  '7d': { bucket: '15 minutes', window: '7 days', bucketSec: 900 },
-  '30d': { bucket: '1 hour', window: '30 days', bucketSec: 3600 },
+  '5m': { bucket: '1 minute', window: '5 minutes', bucketSec: 60 },
+  hour: { bucket: '1 minute', window: '1 hour', bucketSec: 60 },
+  day: { bucket: '5 minutes', window: '24 hours', bucketSec: 300 },
+  week: { bucket: '15 minutes', window: '7 days', bucketSec: 900 },
+  month: { bucket: '1 hour', window: '30 days', bucketSec: 3600 },
+  year: { bucket: '6 hours', window: '365 days', bucketSec: 21600 },
+  all: { bucket: '1 day', window: '3650 days', bucketSec: 86400 },
 };
 const HISTORY_CACHE_TTL_MS = 5 * 60_000;
 
@@ -240,7 +244,8 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, po
 
   app.get('/api/influxdb/history', async (req, _reply): Promise<InfluxHistoryResponse> => {
     const q = req.query as { range?: string };
-    const range: InfluxHistoryRange = q.range === '7d' ? '7d' : q.range === '30d' ? '30d' : '24h';
+    const range: InfluxHistoryRange =
+      q.range && q.range in HISTORY_TF ? (q.range as InfluxHistoryRange) : 'day';
     const cached = historyCache.get(range);
     if (cached && Date.now() - cached.at < HISTORY_CACHE_TTL_MS) return cached.value;
 

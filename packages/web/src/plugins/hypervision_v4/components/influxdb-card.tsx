@@ -10,14 +10,14 @@ import { chartTheme } from '../../../lib/chart-theme';
 import { Badge } from '../../../components/ui/badge';
 import { Skeleton } from '../../../components/ui/skeleton';
 
-/** Charge l'historique 24 h (cache serveur 5 min) — refresh 5 min. */
+/** Charge l'historique 24 h (échelle « day » — cache serveur 5 min) — refresh 5 min. */
 function useInfluxHistory24h(): { data: InfluxHistoryResponse | null; loading: boolean } {
   const [data, setData] = useState<InfluxHistoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let cancelled = false;
     const load = () => {
-      fetchInfluxHistory('24h')
+      fetchInfluxHistory('day')
         .then((r) => {
           if (!cancelled) setData(r);
         })

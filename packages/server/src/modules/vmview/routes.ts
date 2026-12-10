@@ -219,10 +219,13 @@ export function registerVmInventory(app: FastifyInstance, ctx: AppContext, polle
  * raw couvre 31 j (hour/day/week), consolidated pour le mois.
  */
 export const VM_METRICS_TF: Record<MetricsTimeframe, { bucket: string; window: string; db: 'raw' | 'agg' }> = {
+  '5m': { bucket: '1 minute', window: '5 minutes', db: 'raw' },
   hour: { bucket: '1 minute', window: '1 hour', db: 'raw' },
   day: { bucket: '5 minutes', window: '24 hours', db: 'raw' },
   week: { bucket: '1 hour', window: '7 days', db: 'raw' },
   month: { bucket: '1 day', window: '30 days', db: 'agg' },
+  year: { bucket: '1 day', window: '365 days', db: 'agg' },
+  all: { bucket: '1 day', window: '3650 days', db: 'agg' },
 };
 
 /** Ligne SQL du /api/vm-metrics (date_bin + AVG). */

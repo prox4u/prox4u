@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EChartsOption } from 'echarts';
-import type { KpiSummary, Severity } from '@prox4u/shared';
+import type { KpiSummary, MetricsTimeframe, Severity } from '@prox4u/shared';
 import { computeOvercommit, usageSeverity } from '@prox4u/shared';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Skeleton } from '../../../components/ui/skeleton';
@@ -10,6 +10,7 @@ import { useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
 import { fetchMetrics } from '../../../core/api/apiClient';
+import { RangeSelector } from '../../../core/widgets/range-selector';
 import type { MetricsResponse } from '../../../core/api/types';
 
 export type ResourceMetric = 'cpu' | 'ram' | 'storage';
@@ -19,8 +20,15 @@ const SEV_COLOR: Record<Severity, string> = { ok: '#10b981', warn: '#f59e0b', cr
 /** Ligne d'allocation : indigo pointillés (distingue l'alloué de l'usage réel). */
 const ALLOC_COLOR = '#6366f1';
 
-function timeLabel(t: number): string {
-  return new Date(t * 1000).toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+function timeLabel(t: number, tf: MetricsTimeframe): string {
+  const d = new Date(t * 1000);
+  if (tf === '5m' || tf === 'hour' || tf === 'day') {
+    return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  }
+  if (tf === 'year' || tf === 'all') {
+    return d.toLocaleDateString('fr-FR', { month: '2-digit', year: '2-digit' });
+  }
+  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
 }
 
 /**
@@ -43,10 +51,11 @@ export function ResourceChartBody({ metric, endpointId, kpis }: { metric: Resour
   const theme = useTheme((s) => s.theme);
   const config = useOvercommitConfig();
   const [data, setData] = useState<MetricsResponse | null>(null);
+  const [tf, setTf] = useState<MetricsTimeframe>('week');
 
   useEffect(() => {
     let cancelled = false;
-    fetchMetrics('week', endpointId ?? 'all')
+    fetchMetrics(tf, endpointId ?? 'all')
       .then((d) => {
         if (!cancelled) setData(d);
       })
@@ -54,7 +63,7 @@ export function ResourceChartBody({ metric, endpointId, kpis }: { metric: Resour
     return () => {
       cancelled = true;
     };
-  }, [endpointId]);
+  }, [endpointId, tf]);
 
   const ct = chartTheme(theme);
   const current = kpis ? resourceCurrent(metric, kpis) : null;
@@ -90,7 +99,7 @@ export function ResourceChartBody({ metric, endpointId, kpis }: { metric: Resour
         data: times,
         axisLine: { lineStyle: { color: ct.axisLine } },
         axisTick: { show: false },
-        axisLabel: { color: ct.axisLabel, fontSize: 10, formatter: (v: string) => timeLabel(Number(v)) },
+        axisLabel: { color: ct.axisLabel, fontSize: 10, formatter: (v: string) => timeLabel(Number(v), tf) },
       },
       yAxis: {
         type: 'value',
@@ -146,13 +155,16 @@ export function ResourceChartBody({ metric, endpointId, kpis }: { metric: Resour
         },
       ],
     };
-  }, [data, metric, sev, allocPct, ct, t, config]);
+  }, [data, metric, sev, allocPct, ct, t, config, tf]);
 
   const ref = useEChart(option);
   const hasData = !!data && data.points.length > 0;
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col gap-1">
+      <div className="flex justify-end">
+        <RangeSelector value={tf} onChange={setTf} />
+      </div>
       {!hasData ? (
         <Skeleton className="min-h-[140px] w-full flex-1" />
       ) : (
@@ -177,7 +189,7 @@ export function ResourceChart({ metric, endpointId, kpis }: { metric: ResourceMe
     <Card>
       <CardHeader draggable className="flex-row items-center justify-between gap-2">
         <CardTitle>
-          {t(`metrics.${metric === 'storage' ? 'disk' : metric}`)} — {t('res.window')}
+          {t(`metrics.${metric === 'storage' ? 'disk' : metric}`)}
         </CardTitle>
         <span className={`text-sm font-semibold tabular-nums ${sev === 'crit' ? 'text-crit' : sev === 'warn' ? 'text-warn' : 'text-ok'}`}>
           {current.toFixed(0)} %

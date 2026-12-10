@@ -9,8 +9,8 @@ import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
 import { fetchMetrics } from '../../../core/api/apiClient';
 import type { MetricsResponse } from '../../../core/api/types';
+import { RangeSelector } from '../../../core/widgets/range-selector';
 
-const TIMEFRAMES: MetricsTimeframe[] = ['hour', 'day', 'week', 'month'];
 
 function formatBps(v: number): string {
   if (v >= 1e9) return `${(v / 1e9).toFixed(1)} Go/s`;
@@ -21,8 +21,11 @@ function formatBps(v: number): string {
 
 function timeLabel(t: number, tf: MetricsTimeframe): string {
   const d = new Date(t * 1000);
-  if (tf === 'hour' || tf === 'day') {
+  if (tf === '5m' || tf === 'hour' || tf === 'day') {
     return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  }
+  if (tf === 'year' || tf === 'all') {
+    return d.toLocaleDateString('fr-FR', { month: '2-digit', year: '2-digit' });
   }
   return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
 }
@@ -184,19 +187,7 @@ export function MetricsPanel({ endpointId, node }: { endpointId?: string; node?:
             </span>
           )}
         </div>
-        <div className="flex rounded-lg border bg-secondary p-0.5">
-          {TIMEFRAMES.map((x) => (
-            <button
-              key={x}
-              onClick={() => setTf(x)}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                tf === x ? 'bg-primary text-primary-foreground shadow' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {t(`metrics.tf.${x}`)}
-            </button>
-          ))}
-        </div>
+        <RangeSelector value={tf} onChange={setTf} />
       </CardHeader>
       <CardContent className="flex flex-col">
         {loading && !data ? (

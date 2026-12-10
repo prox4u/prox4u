@@ -7,10 +7,8 @@ import { useEChart } from '../../../hooks/use-echart';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
-import { Select } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
-
-const RANGES: InfluxHistoryRange[] = ['24h', '7d', '30d'];
+import { RangeSelector } from '../../../core/widgets/range-selector';
 
 /** Charge l'historique InfluxDB pour un range (cache serveur 5 min). */
 function useInfluxHistory(range: InfluxHistoryRange): { data: InfluxHistoryResponse | null; loading: boolean } {
@@ -123,7 +121,7 @@ export function InfluxHistoryCharts() {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const ct = chartTheme(theme);
-  const [range, setRange] = useState<InfluxHistoryRange>('24h');
+  const [range, setRange] = useState<InfluxHistoryRange>('day');
   const { data, loading } = useInfluxHistory(range);
 
   const points = data?.points ?? [];
@@ -140,18 +138,7 @@ export function InfluxHistoryCharts() {
     <Card className="border">
       <CardHeader className="flex-row items-center justify-between space-y-0">
         <CardTitle className="text-sm">{t('influxdb.charts.title')}</CardTitle>
-        <Select
-          value={range}
-          onChange={(e) => setRange(e.target.value as InfluxHistoryRange)}
-          className="h-8 w-28 text-xs"
-          aria-label={t('influxdb.charts.range')}
-        >
-          {RANGES.map((r) => (
-            <option key={r} value={r}>
-              {t(`influxdb.charts.range.${r}`)}
-            </option>
-          ))}
-        </Select>
+        <RangeSelector value={range} onChange={setRange} />
       </CardHeader>
       <CardContent className="p-3">
         {sourceNote && !loading && (

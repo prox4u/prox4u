@@ -15,8 +15,8 @@ import { NodeSystemCard } from './node-system-card';
 import { CpuCoresCard } from './cpu-cores-card';
 import { NodeDiskioCard } from './node-diskio-card';
 import { NodeNetCard } from './node-net-card';
+import { RangeSelector } from '../../../core/widgets/range-selector';
 
-const TIMEFRAMES: MetricsTimeframe[] = ['hour', 'day', 'week', 'month'];
 /** Auto-refresh pendant que l'onglet est ouvert (données pushées toutes les 5 s côté serveur). */
 const REFRESH_MS = 60_000;
 
@@ -204,19 +204,7 @@ export function NodeMonitor({ endpointId, node }: Props) {
 
       {/* Barre d'outils : timeframes + export CSV — pilote aussi la section I/O disques. */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex rounded-lg border bg-secondary p-0.5">
-          {TIMEFRAMES.map((x) => (
-            <button
-              key={x}
-              onClick={() => setTf(x)}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                tf === x ? 'bg-primary text-primary-foreground shadow' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {t(`metrics.tf.${x}`)}
-            </button>
-          ))}
-        </div>
+        <RangeSelector value={tf} onChange={setTf} />
         <button
           onClick={exportCsv}
           disabled={!hasData}

@@ -29,8 +29,8 @@ import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
 import { ExportCsvButton } from '../../../core/widgets/export-csv-button';
 import { widgetIdFrom, layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
+import { RangeSelector } from '../../../core/widgets/range-selector';
 
-const TIMEFRAMES: MetricsTimeframe[] = ['hour', 'day', 'week', 'month'];
 /** Auto-refresh pendant que l'onglet est ouvert (données pushées toutes les 5 s côté serveur). */
 const REFRESH_MS = 60_000;
 
@@ -782,19 +782,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
       {/* Barre d'outils : timeframes + personnalisation (bibliothèque/reset) + export CSV. */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg border bg-secondary p-0.5">
-            {TIMEFRAMES.map((x) => (
-              <button
-                key={x}
-                onClick={() => setTf(x)}
-                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                  tf === x ? 'bg-primary text-primary-foreground shadow' : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {t(`metrics.tf.${x}`)}
-              </button>
-            ))}
-          </div>
+          <RangeSelector value={tf} onChange={setTf} />
           <WidgetToolbar
             libraryOpen={libraryOpen}
             onToggleLibrary={() => setLibraryOpen((o) => !o)}

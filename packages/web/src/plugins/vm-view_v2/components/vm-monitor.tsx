@@ -22,8 +22,8 @@ import { chartTheme } from '../../../lib/chart-theme';
 import { pctOption, rateOption, timeLabel, downloadCsvFile } from '../../../lib/monitor-charts';
 import { fetchVmDiskio, fetchVmMetrics, fetchVmFs, fetchVmNet } from '../../../core/api/apiClient';
 import { formatBps, formatBytes } from '../../../lib/utils';
+import { RangeSelector } from '../../../core/widgets/range-selector';
 
-const TIMEFRAMES: MetricsTimeframe[] = ['hour', 'day', 'week', 'month'];
 /** Auto-refresh pendant que l'onglet est ouvert (données pushées toutes les 5 s côté serveur). */
 const REFRESH_MS = 60_000;
 
@@ -269,19 +269,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
     <div className="flex flex-col gap-3">
       {/* Barre d'outils : timeframes + export CSV. */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex rounded-lg border bg-secondary p-0.5">
-          {TIMEFRAMES.map((x) => (
-            <button
-              key={x}
-              onClick={() => setTf(x)}
-              className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                tf === x ? 'bg-primary text-primary-foreground shadow' : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {t(`metrics.tf.${x}`)}
-            </button>
-          ))}
-        </div>
+        <RangeSelector value={tf} onChange={setTf} />
         <button
           onClick={exportCsv}
           disabled={!hasData}

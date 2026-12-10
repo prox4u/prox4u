@@ -17,7 +17,7 @@ import type {
   VmNetResponse,
   ZfsArcResponse,
 } from '@prox4u/shared';
-import type { InfluxHistoryResponse } from '@prox4u/shared';
+import type { InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
 import type {
   CapacityResponse,
   InfluxDbResponse,
@@ -193,7 +193,7 @@ export function fetchInfluxDb(): Promise<InfluxDbResponse> {
 }
 
 /** Historique InfluxDB (file/abandons/latence/enfilement) — graphiques, cache serveur 5 min. */
-export function fetchInfluxHistory(range: '24h' | '7d' | '30d' = '24h'): Promise<InfluxHistoryResponse> {
+export function fetchInfluxHistory(range: InfluxHistoryRange = 'day'): Promise<InfluxHistoryResponse> {
   return getJson<InfluxHistoryResponse>(`/api/influxdb/history?range=${range}`);
 }
 

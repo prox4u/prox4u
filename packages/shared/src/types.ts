@@ -323,7 +323,8 @@ export interface InfluxStatus {
 }
 
 /** Fenêtres d'historique InfluxDB (GET /api/influxdb/history). */
-export type InfluxHistoryRange = '24h' | '7d' | '30d';
+/** Échelles de temps de l'historique InfluxDB — tokens unifiés (MetricsTimeframe). */
+export type InfluxHistoryRange = MetricsTimeframe;
 
 /** Point d'historique InfluxDB (agrégation par bucket depuis influxdb_self). */
 export interface InfluxHistoryPoint {
@@ -885,7 +886,14 @@ export interface ClusterNetwork {
 
 // --- Métriques historiques (GET /api/metrics) ------------------------------------------------
 
-export type MetricsTimeframe = 'hour' | 'day' | 'week' | 'month';
+/**
+ * Échelles de temps des graphiques — UNIFIÉES sur toutes les vues (panneaux
+ * métriques, monitors VM/nœud, graphiques figés, historique InfluxDB) :
+ * 5m · 1h · 1j · 1sem · 1 mois · 1 an · tous (historique complet, rétention
+ * Influx limitée). « 1mn » exclu : les buckets raw sont plus grossiers que
+ * 1 minute pour la plupart des mesures.
+ */
+export type MetricsTimeframe = '5m' | 'hour' | 'day' | 'week' | 'month' | 'year' | 'all';
 
 export interface MetricsPoint {
   /** unix seconds */

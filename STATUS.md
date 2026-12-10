@@ -3733,6 +3733,35 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — échelles de temps unifiées sur tous les graphiques (livré 2026-12-10)
+
+> Demande utilisateur : « changer l'échelle de temps … et toujours avec l'exportation
+> des DATA suivant le choix du temps, sur tous les graphiques ». « 1mn » supprimé
+> (buckets raw plus grossiers que 1 minute) ; « tous » = historique complet de la rétention.
+
+- **Échelles unifiées** `MetricsTimeframe = '5m' | 'hour' | 'day' | 'week' | 'month' | 'year' | 'all'`
+  (shared) — libellés FR `5m/1h/1j/1sem/1 mois/1 an/tous`, EN `5m/1h/1d/1w/1mo/1y/all`
+  (`metrics.tf.*`, parité FR/EN). `InfluxHistoryRange` = alias de `MetricsTimeframe`
+  (les anciens tokens `24h/7d/30d` remplacés, défaut `day`).
+- **Serveur** : `/api/metrics`, `/api/vm-metrics`, `/api/vm-diskio`, `/api/node-diskio`,
+  `/api/node-net` acceptent les 7 tokens (`TF_SQL` / `VM_METRICS_TF` / `HOST_DISKIO_TF`
+  étendues — `all` = fenêtre SQL 3650 j, buckets journaliers) ; repli RRD `rrdTimeframe()`
+  (5m→hour, all→year) ; `/api/influxdb/history?range=` parse tous les tokens.
+- **Web** : composant partagé `RangeSelector` + `TIME_RANGES`
+  (`core/widgets/range-selector.tsx`) branché partout — panneaux métriques v1-v4,
+  page nœud v4, monitors VM/nœud v2-v4, **resource-charts v1-v4 autrefois figés à
+  7 j (défaut `week` + sélecteur)**, historique InfluxDB (select 24h/7j/30j →
+  RangeSelector), carte InfluxDB overview (`day`). Axe X adapté à l'échelle
+  (HH:MM ≤ 1 j, JJ/MM sinon, MM/AA pour 1 an/tous). **Export CSV suit la sélection**
+  (points chargés = fenêtre choisie, `tf` dans le nom de fichier).
+- **Vérifié** : tests 542 shared + 557 server ✓ ; typecheck web propre, serveur = 11
+  erreurs préexistantes hors périmètre ; app réelle (Playwright) : sélecteur 7 options
+  sur page nœud / endpoint (7 graphiques) / Monitor VM / page InfluxDB ; `timeframe=all`
+  → 200 + données ; `vm-metrics?timeframe=day` + `influxdb/history?range=week` émis au
+  clic ; 0 erreur console. Captures `.playwright-mcp/node-range.png` + `endpoint-range.png`.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

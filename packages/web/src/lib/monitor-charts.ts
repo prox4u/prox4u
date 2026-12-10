@@ -26,8 +26,11 @@ export interface PctBands {
 /** Libellé d'axe X selon le timeframe (heure:minute en 1 h / 24 h, jour/mois sinon). */
 export function timeLabel(t: number, tf: MetricsTimeframe): string {
   const d = new Date(t * 1000);
-  if (tf === 'hour' || tf === 'day') {
+  if (tf === '5m' || tf === 'hour' || tf === 'day') {
     return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  }
+  if (tf === 'year' || tf === 'all') {
+    return d.toLocaleDateString('fr-FR', { month: '2-digit', year: '2-digit' });
   }
   return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
 }

@@ -113,7 +113,7 @@ export function EndpointPage() {
     for (const metric of ['cpu', 'ram', 'storage'] as const) {
       defs.push({
         id: `res-${metric}`,
-        title: `${metricLabel(metric)} — ${t('res.window')}`,
+        title: `${metricLabel(metric)}`,
         default: { w: 4, h: 3 },
         minW: 3,
         minH: 2,

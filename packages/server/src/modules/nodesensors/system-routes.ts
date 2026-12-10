@@ -55,10 +55,14 @@ export type InfluxRow = Record<string, string | number | null>;
  * couvert par raw (pas de consolidated pour diskio — counters).
  */
 export const HOST_DISKIO_TF: Record<MetricsTimeframe, { bucket: string; bucketSec: number; window: string }> = {
+  '5m': { bucket: '1 minute', bucketSec: 60, window: '5 minutes' },
   hour: { bucket: '1 minute', bucketSec: 60, window: '1 hour' },
   day: { bucket: '5 minutes', bucketSec: 300, window: '24 hours' },
   week: { bucket: '1 hour', bucketSec: 3600, window: '7 days' },
   month: { bucket: '1 day', bucketSec: 86400, window: '30 days' },
+  // raw (rétention 31 j) : au-delà, la requête ne renvoie que ce que la rétention couvre.
+  year: { bucket: '1 day', bucketSec: 86400, window: '365 days' },
+  all: { bucket: '1 day', bucketSec: 86400, window: '3650 days' },
 };
 
 /** Literal SQL (DuckDB) : échappe les guillemets simples. */

@@ -267,17 +267,17 @@ describe('GET /api/influxdb', () => {
 });
 
 describe('GET /api/influxdb/history', () => {
-  it('24h : points mappés (t unix, valeurs numériques), source=influx', async () => {
+  it('day : points mappés (t unix, valeurs numériques), source=influx', async () => {
     const rows = [
       { t: '2026-11-23T10:00:00Z', queue_depth: 5, dropped_total: 0, query_ms: 10, enqueued_total: 100 },
       { t: '2026-11-23T10:05:00Z', queue_depth: 7, dropped_total: 2, query_ms: 20, enqueued_total: 200 },
     ];
     const ctx = makeCtx({ historyRows: rows });
     const app = await boot(ctx, admin);
-    const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=24h' });
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=day' });
     expect(res.statusCode).toBe(200);
     const body = res.json();
-    expect(body.range).toBe('24h');
+    expect(body.range).toBe('day');
     expect(body.source).toBe('influx');
     expect(body.points).toHaveLength(2);
     expect(body.points[0]).toEqual({
@@ -298,7 +298,7 @@ describe('GET /api/influxdb/history', () => {
     ];
     const ctx = makeCtx({ historyRows: rows });
     const app = await boot(ctx, admin);
-    const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=24h' });
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=day' });
     const body = res.json();
     expect(body.source).toBe('influx');
     expect(body.points).toHaveLength(4); // 10:00 · 10:05 · 10:10 · 10:15
@@ -314,35 +314,35 @@ describe('GET /api/influxdb/history', () => {
     await app.close();
   });
 
-  it('range invalide → défaut 24h', async () => {
+  it('range invalide → défaut day', async () => {
     const ctx = makeCtx({ historyRows: [] });
     const app = await boot(ctx, admin);
     const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=bogus' });
-    expect(res.json().range).toBe('24h');
+    expect(res.json().range).toBe('day');
     await app.close();
   });
 
   it('table absente (erreur SQL) → points=[], source=empty', async () => {
     const ctx = makeCtx({ historyError: new Error('cannot find table influxdb_self') });
     const app = await boot(ctx, admin);
-    const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=7d' });
-    expect(res.json()).toEqual({ range: '7d', points: [], source: 'empty' });
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=week' });
+    expect(res.json()).toEqual({ range: 'week', points: [], source: 'empty' });
     await app.close();
   });
 
   it('InfluxDB désactivé → source=disabled', async () => {
     const ctx = makeCtx({ enabled: false });
     const app = await boot(ctx, admin);
-    const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=30d' });
-    expect(res.json()).toEqual({ range: '30d', points: [], source: 'disabled' });
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=month' });
+    expect(res.json()).toEqual({ range: 'month', points: [], source: 'disabled' });
     await app.close();
   });
 
   it('cache 5 min : la 2ᵉ requête ne re-query pas', async () => {
     const ctx = makeCtx({ historyRows: [{ t: '2026-11-23T10:00:00Z', queue_depth: 1, dropped_total: 0, query_ms: 1, enqueued_total: 1 }] });
     const app = await boot(ctx, admin);
-    await app.inject({ method: 'GET', url: '/api/influxdb/history?range=24h' });
-    await app.inject({ method: 'GET', url: '/api/influxdb/history?range=24h' });
+    await app.inject({ method: 'GET', url: '/api/influxdb/history?range=day' });
+    await app.inject({ method: 'GET', url: '/api/influxdb/history?range=day' });
     const qs = (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql;
     expect(qs).toHaveBeenCalledTimes(1);
     await app.close();
