@@ -10,26 +10,37 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui
 import { Skeleton } from '../../../components/ui/skeleton';
 import { RangeSelector } from '../../../core/widgets/range-selector';
 
-/** Charge l'historique InfluxDB pour un range (cache serveur 5 min). */
-function useInfluxHistory(range: InfluxHistoryRange): { data: InfluxHistoryResponse | null; loading: boolean } {
-  const [data, setData] = useState<InfluxHistoryResponse | null>(null);
+/**
+ * Charge l'historique InfluxDB PAR range — une entrée par range DISTINCT présent
+ * dans la vue (chaque graphe a sa propre échelle ; cache serveur 5 min par clé).
+ */
+function useInfluxHistoryByRange(rangesKey: string): { byRange: Record<string, InfluxHistoryResponse | null>; loading: boolean } {
+  const [byRange, setByRange] = useState<Record<string, InfluxHistoryResponse | null>>({});
   const [loading, setLoading] = useState(true);
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetchInfluxHistory(range)
-      .then((r) => {
-        if (!cancelled) setData(r);
-      })
-      .catch((err) => console.warn('chargement influxdb-history en échec', err))
+    const list = rangesKey.split(',').filter(Boolean) as InfluxHistoryRange[];
+    Promise.all(
+      list.map(async (range) => {
+        try {
+          return [range, await fetchInfluxHistory(range)] as const;
+        } catch (err) {
+          console.warn('chargement influxdb-history en échec', err);
+          return [range, null] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!cancelled) setByRange((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+    })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [range]);
-  return { data, loading };
+  }, [rangesKey]);
+  return { byRange, loading };
 }
 
 /**
@@ -125,18 +136,30 @@ export function InfluxHistoryCharts() {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const ct = chartTheme(theme);
-  const [range, setRange] = useState<InfluxHistoryRange>('day');
-  const { data, loading } = useInfluxHistory(range);
+  // Échelle PAR graphe (id → range) — indépendante d'un graphe à l'autre.
+  const [rangeMap, setRangeMap] = useState<Record<string, InfluxHistoryRange>>({});
+  const rangeOf = (id: string): InfluxHistoryRange => rangeMap[id] ?? 'day';
+  const setRangeOf = (id: string, r: InfluxHistoryRange) => setRangeMap((m) => ({ ...m, [id]: r }));
+  const rangesKey = useMemo(() => [...new Set([...Object.values(rangeMap), 'day'])].join(','), [rangeMap]);
+  const { byRange, loading } = useInfluxHistoryByRange(rangesKey);
 
-  const points = data?.points ?? [];
-  const empty = !loading && (data?.source !== 'influx' || points.length === 0);
-  const queue = useMemo(() => points.map((p) => [p.t * 1000, p.queueDepth] as [number, number]), [points]);
-  const dropped = useMemo(() => points.map((p) => [p.t * 1000, p.dropped] as [number, number]), [points]);
-  const queryMs = useMemo(() => points.map((p) => [p.t * 1000, p.queryMs] as [number, number]), [points]);
-  const rate = useMemo(() => writeRate(points), [points]);
+  // Séries à L'ÉCHELE DU GRAPHE (chaque MiniChart lit sa propre entrée).
+  const seriesOf = (id: string, get: (p: InfluxHistoryResponse['points'][number]) => number | null): Array<[number, number]> => {
+    const pts = byRange[rangeOf(id)]?.points ?? [];
+    return pts.map((p) => [p.t * 1000, get(p)] as [number, number]);
+  };
+  const queue = useMemo(() => seriesOf('queue', (p) => p.queueDepth), [byRange, rangeMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const dropped = useMemo(() => seriesOf('dropped', (p) => p.dropped), [byRange, rangeMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const queryMs = useMemo(() => seriesOf('queryMs', (p) => p.queryMs), [byRange, rangeMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const rate = useMemo(() => writeRate(byRange[rangeOf('rate')]?.points ?? []), [byRange, rangeMap]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Source « day » : bandeau d'état (désactivé / vide).
+  const cat = byRange.day ?? null;
+  const catEmpty = !loading && (cat?.source !== 'influx' || (cat?.points.length ?? 0) === 0);
+  const empty = catEmpty;
 
   const sourceNote =
-    data?.source === 'disabled' ? t('influxdb.charts.disabled') : data?.source === 'empty' ? t('influxdb.charts.empty') : null;
+    cat?.source === 'disabled' ? t('influxdb.charts.disabled') : cat?.source === 'empty' ? t('influxdb.charts.empty') : null;
 
   return (
     <Card className="border">
@@ -148,10 +171,10 @@ export function InfluxHistoryCharts() {
           <div className="mb-2 text-xs text-muted-foreground">{sourceNote}</div>
         )}
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <MiniChart title={t('influxdb.charts.queue')} unit={t('influxdb.charts.unit.lines')} tf={range} onTf={setRange} series={queue} color={ct.cpu} loading={loading} empty={empty} />
-          <MiniChart title={t('influxdb.charts.dropped')} unit={t('influxdb.charts.unit.lines')} tf={range} onTf={setRange} series={dropped} color={ct.disk} loading={loading} empty={empty} />
-          <MiniChart title={t('influxdb.charts.queryMs')} unit="ms" tf={range} onTf={setRange} series={queryMs} color={ct.ram} loading={loading} empty={empty} />
-          <MiniChart title={t('influxdb.charts.rate')} unit={t('influxdb.charts.unit.linesPerSec')} tf={range} onTf={setRange} series={rate} color={ct.netIn} loading={loading} empty={empty} />
+          <MiniChart title={t('influxdb.charts.queue')} unit={t('influxdb.charts.unit.lines')} tf={rangeOf('queue')} onTf={(r) => setRangeOf('queue', r)} series={queue} color={ct.cpu} loading={loading} empty={empty} />
+          <MiniChart title={t('influxdb.charts.dropped')} unit={t('influxdb.charts.unit.lines')} tf={rangeOf('dropped')} onTf={(r) => setRangeOf('dropped', r)} series={dropped} color={ct.disk} loading={loading} empty={empty} />
+          <MiniChart title={t('influxdb.charts.queryMs')} unit="ms" tf={rangeOf('queryMs')} onTf={(r) => setRangeOf('queryMs', r)} series={queryMs} color={ct.ram} loading={loading} empty={empty} />
+          <MiniChart title={t('influxdb.charts.rate')} unit={t('influxdb.charts.unit.linesPerSec')} tf={rangeOf('rate')} onTf={(r) => setRangeOf('rate', r)} series={rate} color={ct.netIn} loading={loading} empty={empty} />
         </div>
       </CardContent>
     </Card>

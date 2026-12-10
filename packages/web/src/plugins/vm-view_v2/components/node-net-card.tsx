@@ -9,6 +9,7 @@ import { useEChart } from '../../../hooks/use-echart';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
 import { downloadCsvFile, rateOption } from '../../../lib/monitor-charts';
+import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
 /** Trous = null (jamais d'interpolation) ; le graphe se met à jour à chaque tick 60 s. */
 const REFRESH_MS = 60_000;
@@ -24,9 +25,10 @@ const CHART_H = 240;
  * double-comptage sinon). Source des mesures : agent Telegraf (table net,
  * 10 s) — pas l'agrégat Proxmox du graphe « Réseau » ci-dessus. La LISTE des
  * interfaces est dispo même avant le (re)déploiement de l'agent (état vide par
- * carte). Nœud fixe (celui affiché), timeframe piloté par la barre d'outils.
+ * carte). Nœud fixe (celui affiché), échelle PROPRE à la carte (pastille inline
+ * dans l'en-tête).
  */
-export function NodeNetCard({ node, timeframe }: { node: string; timeframe: MetricsTimeframe }) {
+export function NodeNetCard({ node, timeframe, onTf }: { node: string; timeframe: MetricsTimeframe; onTf: (r: MetricsTimeframe) => void }) {
   const { t } = useTranslation();
   const [data, setData] = useState<NodeNetResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -73,7 +75,12 @@ export function NodeNetCard({ node, timeframe }: { node: string; timeframe: Metr
 
   return (
     <div className="flex flex-col gap-3">
-      <p className="px-1 text-[11px] text-muted-foreground">{t('overview.netif.hint')}</p>
+      {/* Échelle PROPRE à la section réseau (toutes les interfaces la partagent —
+          un fetch unique) + aide-mémoire. */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="px-1 text-[11px] text-muted-foreground">{t('overview.netif.hint')}</p>
+        <RangeSelectorInline value={timeframe} onChange={onTf} />
+      </div>
       {fwMachines.length > 0 && <FwDecodeBlock list={fwMachines} />}
       {loading && ifaces.length === 0 ? (
         <Skeleton className="w-full" style={{ height: CHART_H }} />

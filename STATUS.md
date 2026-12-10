@@ -3789,6 +3789,47 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — échelle de temps INDÉPENDANTE par graphique (livré 2026-12-10)
+
+> Demande utilisateur : chaque graphique a **sa propre échelle** (5m/1h/1j/1sem/1 mois/
+> 1 an/tous) — changer l'échelle d'un graphique ne touche plus les autres.
+> Choix validé : **NON persistante** (reprend du défaut `day`/`hour` à chaque chargement).
+
+- **Motif `tfMap`** (parent de chaque monitor/page) : `useState<Record<string, tf>>`
+  clé = id du widget ; `tfOf(id)`/`setTfOf(id, r)`, défaut `'day'` ;
+  `tfsKey` = union des échelles distinctes **+ `'day'` toujours présente** (la source
+  « day » sert de catalogue : ids dynamiques `netif-*`/`diskio-*`/`fs-*`, états
+  dégradés, montage de la grille). **Un fetch par échelle DISTINCTE par source**
+  (les serveurs cachent 5 min par clé) — les anciennes données restent affichées.
+- **Hook générique `useTfFetch<T>`** (vm-view_v4 `node-monitor.tsx`, exporté) :
+  `{ byTf, loading, done }` — `useNodeDiskio`/`useNodeNet`/`useNodeTemps`/
+  `useSmartTemps`/`useZfsArc`/`useNodeHostHistory` refactorés en `(node, tfsKey)` ;
+  réemployés par la page nœud v4. Monitor VM v4/v3 : `useVmMonitorData(tfsKey)` →
+  `Record<string, VmTfData>` (+`EMPTY_TF`) ; v2 : `byTf` local + `pveKey` (4 graphes
+  PVE uniquement — les cartes I/O disques & réseau fetchent chacune de leur côté).
+- **Catalogues par widget** : chaque def lit `byTf[tfOf(id)]` (options ECharts,
+  pastille `RangeSelector value={tfOf(id)}`, export CSV du widget **à SA échelle**,
+  boucle `netif-*` par id) ; **export CSV général de la toolbar supprimé** partout
+  (chaque graphique a son export dans le slot extra).
+- **Fichiers** : monitors VM v2/v3/v4, monitors nœud v2/v3/v4, page nœud v4
+  (hypervision), `/influxdb` history-charts (`rangeMap` + `useInfluxHistoryByRange`,
+  4 MiniChart indépendants). Vue VM v2 nœud : cartes `NodeDiskioCard`/`NodeNetCard`
+  avec échelle propre via **`RangeSelectorInline`** (variante inline additive de
+  `range-selector.tsx`, sans ancrage absolu — pour les sections sans zone de tracé
+  `relative`). Hypervision v1-v4 : déjà indépendantes (état local par panneau).
+- **Bug découvert + corrigé (`useEChart`)** : au changement d'échelle vers une scale
+  non encore fetchée, le corps passait par le squelette (div du graphe démonté) ; à
+  retour de données, l'effet `[option]` ré-utilisait l'instance ECharts **liée au div
+  détaché** → graphique vide. Correctif : ré-init si `chartRef.current.getDom() !==
+  ref.current` (dispose de l'ancienne).
+- **Vérifié** : tsc web propre ; 542 + 557 tests ✓ ; app réelle (Playwright, compte
+  test-admin) : page nœud v4 — CPU→1sem seul (les 22 autres widgets restent à 1j),
+  requêtes `timeframe=day|week|month|hour` parallèles par source, diskio→1 mois→1h
+  rendu intact (2 canvas) ; Monitor VM v4 — CPU→1 mois indépendant, canvas OK ;
+  /influxdb — graphe 1→1sem, les 3 autres à 1j, `range=day|week` ; 0 erreur console.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

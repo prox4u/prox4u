@@ -12,7 +12,11 @@ export function useEChart(option: echarts.EChartsOption | null): React.RefObject
 
   useEffect(() => {
     if (!option || !ref.current) return;
-    if (!chartRef.current) {
+    // Le div peut avoir été REMONTÉ entre-temps (ex. squelette pendant un fetch,
+    // puis retour du tracé) : l'instance ECharts serait alors liée à un div
+    // détaché — on la ré-inite sur le div courant.
+    if (!chartRef.current || chartRef.current.getDom() !== ref.current) {
+      chartRef.current?.dispose();
       chartRef.current = echarts.init(ref.current);
     }
     chartRef.current.setOption(option, true);

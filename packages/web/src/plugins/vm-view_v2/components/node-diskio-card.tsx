@@ -11,6 +11,7 @@ import { useEChart } from '../../../hooks/use-echart';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
 import { timeLabel, downloadCsvFile } from '../../../lib/monitor-charts';
+import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
 /** Palette par device (clefs chartTheme) — lecture = trait plein, écriture = pointillé. */
 const PALETTE = ['diskRead', 'diskWrite', 'cpu', 'ram', 'netIn', 'disk'] as const;
@@ -30,10 +31,10 @@ interface DevicePoint {
  * Monitor nœud (Vue VM v2) — section « I/O disques (nœud) » : débits (lecture/écriture)
  * et saturation (busy % + IOPS) PAR DEVICE PHYSIQUE (nvme0n1, sda…) — disques entiers
  * seulement, device-mapper et partitions exclus (I/O double-comptée). Nœud fixe (celui
- * affiché), timeframe piloté par la barre d'outils de l'onglet. Les trous (nœud éteint,
- * reboot) restent visibles : c'est le signal, pas un défaut.
+ * affiché), échelle PROPRE à la carte (pastille inline dans l'en-tête). Les trous
+ * (nœud éteint, reboot) restent visibles : c'est le signal, pas un défaut.
  */
-export function NodeDiskioCard({ node, timeframe }: { node: string; timeframe: MetricsTimeframe }) {
+export function NodeDiskioCard({ node, timeframe, onTf }: { node: string; timeframe: MetricsTimeframe; onTf: (r: MetricsTimeframe) => void }) {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const ct = chartTheme(theme);
@@ -257,6 +258,7 @@ export function NodeDiskioCard({ node, timeframe }: { node: string; timeframe: M
     <Card>
       <CardHeader className="flex-row items-center justify-between gap-2">
         <CardTitle title={t('overview.diskio.hint')}>{t('overview.diskio')}</CardTitle>
+        <RangeSelectorInline value={timeframe} onChange={onTf} />
         <button
           onClick={exportCsv}
           disabled={!data || data.devices.length === 0}

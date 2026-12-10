@@ -38,8 +38,18 @@ export function NodeMonitor({ endpointId, node }: Props) {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const config = useOvercommitConfig();
-  const [tf, setTf] = useState<MetricsTimeframe>('day');
-  const [data, setData] = useState<MetricsResponse | null>(null);
+  // Échelle PAR graphique (id → timeframe) — indépendante d'un graphe à l'autre.
+  const [tfMap, setTfMap] = useState<Record<string, MetricsTimeframe>>({});
+  const tfOf = (id: string): MetricsTimeframe => tfMap[id] ?? 'day';
+  const setTfOf = (id: string, r: MetricsTimeframe) => setTfMap((m) => ({ ...m, [id]: r }));
+  // Les 4 graphes PVE fetchent PAR échelle (une requête par échelle DISTINCTE ;
+  // les sections I/O disques et réseau ont leur propre échelle et fetchent
+  // chacune de leur côté).
+  const pveKey = useMemo(
+    () => [...new Set(['cpu', 'ram', 'rootfs', 'net'].map((id) => tfMap[id] ?? 'day'))].join(','),
+    [tfMap],
+  );
+  const [byTf, setByTf] = useState<Record<string, MetricsResponse | null>>({});
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
   const [sysRows, setSysRows] = useState<NodeSystemRow[]>([]);
@@ -53,18 +63,31 @@ export function NodeMonitor({ endpointId, node }: Props) {
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    fetchMetrics(tf, endpointId, node)
-      .then((d) => {
-        if (!cancelled) setData(d);
-      })
-      .catch((err) => console.warn('chargement métriques nœud en échec', err))
+    const list = pveKey.split(',').filter(Boolean) as MetricsTimeframe[];
+    Promise.all(
+      list.map(async (tf) => {
+        try {
+          return [tf, await fetchMetrics(tf, endpointId, node)] as const;
+        } catch (err) {
+          console.warn('chargement métriques nœud en échec', err);
+          return [tf, null] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!cancelled) setByTf((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+    })
       .finally(() => {
         if (!cancelled) setLoading(false);
       });
     return () => {
       cancelled = true;
     };
-  }, [endpointId, node, tf, tick]);
+  }, [endpointId, node, pveKey, tick]);
+
+  const get = (id: string): MetricsResponse | null => byTf[tfOf(id)] ?? null;
+  // Source « day » : bannière « données insuffisantes ».
+  const cat = byTf.day ?? null;
+  const hasData = !!cat && cat.points.length > 0;
 
   /** Système hôte (Telegraf 10 s) — source indépendante de node_metrics : dernier point
    *  du nœud affiché, partagé par les sections « Système » et « CPU par cœur ». */
@@ -90,45 +113,51 @@ export function NodeMonitor({ endpointId, node }: Props) {
   const sysRow = sysRows.find((r) => r.node === node);
 
   const ct = chartTheme(theme);
-  const hasData = !!data && data.points.length > 0;
   /** Graphe PVE affiché tant que la 1ʳᵉ série n'est pas revenue (skeleton pendant le
    *  chargement) ; les sections agent hôte sont indépendantes et restent montées. */
   const showCharts = hasData || loading;
-  const times = useMemo(() => (hasData && data ? data.points.map((p) => p.time) : []), [hasData, data]);
   const bands = { warnPct: config.usage.warnPct, critPct: config.usage.critPct };
 
-  /** CPU : % de la capacité du nœud (0–100) + bandes de seuils overcommit.json. */
+  // Options PAR graphe : chaque option lit SES données (son échelle tfMap[id]).
+  const cpuTf = tfOf('cpu');
+  const cpuD = get('cpu');
   const cpuOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return pctOption(ct, tf, times, [
-      { name: t('metrics.cpu'), data: data.points.map((p) => p.cpuPct), color: ct.cpu },
+    if (!cpuD || cpuD.points.length === 0) return null;
+    return pctOption(ct, cpuTf, cpuD.points.map((p) => p.time), [
+      { name: t('metrics.cpu'), data: cpuD.points.map((p) => p.cpuPct), color: ct.cpu },
     ], bands);
-  }, [hasData, data, times, tf, ct, t, config]);
+  }, [cpuD, cpuTf, ct, t, config]);
 
   /** RAM : % de la mémoire du nœud (0–100) + bandes de seuils. */
+  const ramTf = tfOf('ram');
+  const ramD = get('ram');
   const ramOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return pctOption(ct, tf, times, [
-      { name: t('metrics.ram'), data: data.points.map((p) => p.ramPct), color: ct.ram },
+    if (!ramD || ramD.points.length === 0) return null;
+    return pctOption(ct, ramTf, ramD.points.map((p) => p.time), [
+      { name: t('metrics.ram'), data: ramD.points.map((p) => p.ramPct), color: ct.ram },
     ], bands);
-  }, [hasData, data, times, tf, ct, t, config]);
+  }, [ramD, ramTf, ct, t, config]);
 
   /** Disque système (rootfs) : % d'occupation. */
+  const rootfsTf = tfOf('rootfs');
+  const rootfsD = get('rootfs');
   const diskOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return pctOption(ct, tf, times, [
-      { name: t('node.kpi.rootfs'), data: data.points.map((p) => p.storagePct), color: ct.disk },
+    if (!rootfsD || rootfsD.points.length === 0) return null;
+    return pctOption(ct, rootfsTf, rootfsD.points.map((p) => p.time), [
+      { name: t('node.kpi.rootfs'), data: rootfsD.points.map((p) => p.storagePct), color: ct.disk },
     ]);
-  }, [hasData, data, times, tf, ct, t]);
+  }, [rootfsD, rootfsTf, ct, t]);
 
   /** Réseau : RX + TX (bits/s, unité PVE — même convention que le dashboard). */
+  const netTf = tfOf('net');
+  const netD = get('net');
   const netOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return rateOption(ct, tf, times, [
-      { name: t('network.rx'), data: data.points.map((p) => p.netInBps), color: ct.netIn },
-      { name: t('network.tx'), data: data.points.map((p) => p.netOutBps), color: ct.netOut },
+    if (!netD || netD.points.length === 0) return null;
+    return rateOption(ct, netTf, netD.points.map((p) => p.time), [
+      { name: t('network.rx'), data: netD.points.map((p) => p.netInBps), color: ct.netIn },
+      { name: t('network.tx'), data: netD.points.map((p) => p.netOutBps), color: ct.netOut },
     ]);
-  }, [hasData, data, times, tf, ct, t]);
+  }, [netD, netTf, ct, t]);
 
   const cpuRef = useEChart(cpuOption);
   const ramRef = useEChart(ramOption);
@@ -148,37 +177,36 @@ export function NodeMonitor({ endpointId, node }: Props) {
    * Export CSV du timeframe affiché (on exporte ce qu'on voit) — BOM UTF-8 + échappement.
    * `scope` = all (général) / cpu / ram / disk / net → nom de fichier + colonnes.
    */
-  const downloadCsv = (scope: string, cols: typeof ALL_COLS) => {
-    if (!data || data.points.length === 0) return;
+  const downloadCsv = (scope: string, cols: typeof ALL_COLS, srcData: MetricsResponse | null, srcTf: MetricsTimeframe) => {
+    if (!srcData || srcData.points.length === 0) return;
     const header = ['timestamp', ...cols.map((c) => c.label)];
-    const rows = data.points.map((p) => [
+    const rows = srcData.points.map((p) => [
       new Date(p.time * 1000).toISOString(),
       ...cols.map((c) => {
         const v = c.get(p);
         return v != null ? String(v) : '';
       }),
     ]);
-    downloadCsvFile(`node-metrics-${node}-${scope}-${tf}-${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
+    downloadCsvFile(`node-metrics-${node}-${scope}-${srcTf}-${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
   };
 
-  /** Export général (barre d'outils) : toutes les colonnes. */
-  const exportCsv = () => downloadCsv('all', ALL_COLS);
-
   /** Carte graphe (titre + source + export CSV du graphe + zone de rendu). */
-  const chartCard = (title: string, ref: RefObject<HTMLDivElement>, showSource: boolean, onExport?: () => void) => (
+  const chartCard = (title: string, ref: RefObject<HTMLDivElement>, showSource: boolean, onExport: (() => void) | undefined, id: string) => {
+    const d = get(id);
+    return (
     <Card>
       <CardHeader draggable={false} className="flex-row items-center justify-between gap-2">
         <CardTitle>{title}</CardTitle>
         <div className="flex items-center gap-1.5">
-          {showSource && data && hasData && (
-            <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${data.source === 'influx' ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground'}`}>
-              {t(`metrics.source.${data.source}`)}
+          {showSource && d && d.points.length > 0 && (
+            <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${d.source === 'influx' ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground'}`}>
+              {t(`metrics.source.${d.source}`)}
             </span>
           )}
           {onExport && (
             <button
               onClick={onExport}
-              disabled={!hasData}
+              disabled={!d || d.points.length === 0}
               title={t('vm.mon.export')}
               className="rounded-md border p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
             >
@@ -188,37 +216,25 @@ export function NodeMonitor({ endpointId, node }: Props) {
         </div>
       </CardHeader>
       <CardContent className="relative flex flex-col">
-        <RangeSelector value={tf} onChange={setTf} />
-        {loading && !hasData ? (
+        <RangeSelector value={tfOf(id)} onChange={(r) => setTfOf(id, r)} />
+        {loading && !d ? (
           <Skeleton className="min-h-[260px] w-full flex-1" />
         ) : (
           <div ref={ref} className={`min-h-[260px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
         )}
       </CardContent>
     </Card>
-  );
+    );
+  };
 
   return (
     <div className="flex flex-col gap-3">
       {/* Système — agent hôte (Telegraf 10 s) : load / iowait / swap / uptime du nœud affiché. */}
       <NodeSystemCard row={sysRow} loading={sysLoading} />
 
-      {/* Barre d'outils : export CSV (les échelles sont dans chaque graphe) — pilote aussi la section I/O disques. */}
-      <div className="flex items-center justify-end gap-2">
-        <button
-          onClick={exportCsv}
-          disabled={!hasData}
-          title={t('vm.mon.export')}
-          className="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
-        >
-          <Download className="h-3.5 w-3.5" />
-          {t('vm.mon.export')}
-        </button>
-      </div>
-
       {/* Pas de série PVE : InfluxDB indisponible (sans repli RRD) ou nœud trop récent /
        * hors ligne. Les sections agent hôte (ci-dessous) ont une source indépendante. */}
-      {!loading && (!data || !hasData) && (
+      {!loading && !hasData && (
         <div className="rounded-lg border px-3 py-6 text-center text-xs text-muted-foreground">
           {t('vm.node.insufficient')}
         </div>
@@ -227,14 +243,14 @@ export function NodeMonitor({ endpointId, node }: Props) {
       {/* Un graphe PVE par ligne (pleine largeur, plus de profondeur) + export CSV par
        * graphe, entrecoupé des sections agent hôte (groupées par thème). */}
       <div className="flex flex-col gap-3">
-        {showCharts && chartCard(t('metrics.cpu'), cpuRef, true, () => downloadCsv('cpu', ALL_COLS.slice(0, 1)))}
+        {showCharts && chartCard(t('metrics.cpu'), cpuRef, true, () => downloadCsv('cpu', ALL_COLS.slice(0, 1), cpuD, cpuTf), 'cpu')}
         <CpuCoresCard row={sysRow} loading={sysLoading} />
-        {showCharts && chartCard(t('metrics.ram'), ramRef, false, () => downloadCsv('ram', ALL_COLS.slice(1, 2)))}
-        {showCharts && chartCard(t('node.kpi.rootfs'), diskRef, false, () => downloadCsv('disk', ALL_COLS.slice(2, 3)))}
-        <NodeDiskioCard node={node} timeframe={tf} />
-        {showCharts && chartCard(t('vm.mon.net'), netRef, false, () => downloadCsv('net', ALL_COLS.slice(3)))}
+        {showCharts && chartCard(t('metrics.ram'), ramRef, false, () => downloadCsv('ram', ALL_COLS.slice(1, 2), ramD, ramTf), 'ram')}
+        {showCharts && chartCard(t('node.kpi.rootfs'), diskRef, false, () => downloadCsv('disk', ALL_COLS.slice(2, 3), rootfsD, rootfsTf), 'rootfs')}
+        <NodeDiskioCard node={node} timeframe={tfOf('diskio')} onTf={(r) => setTfOf('diskio', r)} />
+        {showCharts && chartCard(t('vm.mon.net'), netRef, false, () => downloadCsv('net', ALL_COLS.slice(3), netD, netTf), 'net')}
         {/* Réseau PAR INTERFACE hôte (agent Telegraf, tap des VMs exclus). */}
-        <NodeNetCard node={node} timeframe={tf} />
+        <NodeNetCard node={node} timeframe={tfOf('netif')} onTf={(r) => setTfOf('netif', r)} />
       </div>
     </div>
   );

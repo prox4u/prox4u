@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Download } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { EChartsOption } from 'echarts';
 import type {
@@ -62,42 +61,13 @@ interface Props {
  * de nœud est visible sur chaque graphique).
  */
 
-/** I/O disques du nœud (Telegraf) — fetch hoisté au niveau monitor (le catalogue
- *  a besoin des données pour le slot « export CSV » du widget `diskio`). */
-function useNodeDiskio(node: string, timeframe: MetricsTimeframe) {
-  const [data, setData] = useState<NodeDiskioResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [tick, setTick] = useState(0);
-
-  useEffect(() => {
-    const id = setInterval(() => setTick((x) => x + 1), REFRESH_MS);
-    return () => clearInterval(id);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    fetchNodeDiskio(node, timeframe)
-      .then((d) => {
-        if (!cancelled) setData(d);
-      })
-      .catch((err) => console.warn('chargement node-diskio en échec', err))
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [node, timeframe, tick]);
-
-  return { data, loading };
-}
-
-/** Réseau par interface du nœud (Telegraf + PVE) — fetch hoisté au niveau monitor
- *  (le catalogue a besoin de la LISTE DES INTERFACES pour les widgets dynamiques
- *  `netif-<iface>`). `done` = premier chargement terminé (la grille se monte alors). */
-function useNodeNet(node: string, timeframe: MetricsTimeframe) {
-  const [data, setData] = useState<NodeNetResponse | null>(null);
+/**
+ * Fetch PAR échelle de temps — une entrée par échelle DISTINCTE présente dans la
+ * vue (chaque graphique a sa propre échelle ; les serveurs cachent 5 min par clé).
+ * Les anciennes données restent affichées pendant un re-fetch.
+ */
+function useTfFetch<T>(node: string, tfsKey: string, fetcher: (node: string, tf: MetricsTimeframe) => Promise<T>) {
+  const [byTf, setByTf] = useState<Record<string, T | null>>({});
   const [loading, setLoading] = useState(true);
   const [done, setDone] = useState(false);
   const [tick, setTick] = useState(0);
@@ -109,12 +79,21 @@ function useNodeNet(node: string, timeframe: MetricsTimeframe) {
 
   useEffect(() => {
     let cancelled = false;
+    const list = tfsKey.split(',').filter(Boolean) as MetricsTimeframe[];
     setLoading(true);
-    fetchNodeNet(node, timeframe)
-      .then((d) => {
-        if (!cancelled) setData(d);
+    Promise.all(
+      list.map(async (tf) => {
+        try {
+          return [tf, await fetcher(node, tf)] as const;
+        } catch (err) {
+          console.warn(`chargement (${tf}) en échec`, err);
+          return [tf, null] as const;
+        }
+      }),
+    )
+      .then((entries) => {
+        if (!cancelled) setByTf((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
       })
-      .catch((err) => console.warn('chargement node-net en échec', err))
       .finally(() => {
         if (!cancelled) {
           setLoading(false);
@@ -124,9 +103,20 @@ function useNodeNet(node: string, timeframe: MetricsTimeframe) {
     return () => {
       cancelled = true;
     };
-  }, [node, timeframe, tick]);
+  }, [node, tfsKey, tick, fetcher]);
 
-  return { data, loading, done };
+  return { byTf, loading, done };
+}
+
+/** I/O disques du nœud (Telegraf) — PAR échelle. */
+function useNodeDiskio(node: string, tfsKey: string) {
+  return useTfFetch<NodeDiskioResponse>(node, tfsKey, fetchNodeDiskio);
+}
+
+/** Réseau par interface du nœud — PAR échelle (la LISTE DES INTERFACES sert au
+ *  catalogue `netif-*` via la source « day »). */
+function useNodeNet(node: string, tfsKey: string) {
+  return useTfFetch<NodeNetResponse>(node, tfsKey, fetchNodeNet);
 }
 
 /** Colonnes CSV par point — l'export général couvre les 5 champs, chaque graphe les siens. */
@@ -509,14 +499,23 @@ export function NodeMonitor({ endpointId, node }: Props) {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const config = useOvercommitConfig();
-  const [tf, setTf] = useState<MetricsTimeframe>('day');
-  const [data, setData] = useState<MetricsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [tick, setTick] = useState(0);
+  // Échelle PAR graphique (id widget → timeframe) — indépendante d'un widget à l'autre.
+  const [tfMap, setTfMap] = useState<Record<string, MetricsTimeframe>>({});
+  const tfOf = (id: string): MetricsTimeframe => tfMap[id] ?? 'day';
+  const setTfOf = (id: string, r: MetricsTimeframe) => setTfMap((m) => ({ ...m, [id]: r }));
+  const tfsKey = useMemo(() => [...new Set([...Object.values(tfMap), 'day'])].join(','), [tfMap]);
+  const metrics = useTfFetch<MetricsResponse>(node, tfsKey, (n, tf) => fetchMetrics(tf, endpointId, n));
+  const diskio = useNodeDiskio(node, tfsKey);
+  const net = useNodeNet(node, tfsKey);
   const [sysRows, setSysRows] = useState<NodeSystemRow[]>([]);
   const [sysLoading, setSysLoading] = useState(true);
-  const { data: diskioData, loading: diskioLoading } = useNodeDiskio(node, tf);
-  const { data: netData, loading: netLoading, done: netDone } = useNodeNet(node, tf);
+  // Source « day » = catalogue (ids dynamiques netif-*, états dégradés, ready).
+  const data = metrics.byTf.day ?? null;
+  const loading = metrics.loading;
+  const hasData = !!data && data.points.length > 0;
+  const catNet = net.byTf.day ?? null;
+  const netLoading = net.loading;
+  const netDone = net.done;
 
   // Personnalisation par utilisateur : scope = « endpoint/nomDuNœud » (le
   // hostname PVE est le seul identifiant stable du nœud — renommage = nouveau scope).
@@ -525,27 +524,6 @@ export function NodeMonitor({ endpointId, node }: Props) {
   const updatePage = useUserConfig((s) => s.updatePage);
   const clearPage = useUserConfig((s) => s.clearPage);
   const [libraryOpen, setLibraryOpen] = useState(false);
-
-  useEffect(() => {
-    const id = setInterval(() => setTick((x) => x + 1), REFRESH_MS);
-    return () => clearInterval(id);
-  }, []);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    fetchMetrics(tf, endpointId, node)
-      .then((d) => {
-        if (!cancelled) setData(d);
-      })
-      .catch((err) => console.warn('chargement métriques nœud en échec', err))
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [endpointId, node, tf, tick]);
 
   /** Système hôte (Telegraf 10 s) — source indépendante de node_metrics : dernier point
    *  du nœud affiché, partagé par les sections « Système » et « CPU par cœur ». */
@@ -571,45 +549,55 @@ export function NodeMonitor({ endpointId, node }: Props) {
   const sysRow = sysRows.find((r) => r.node === node);
 
   const ct = chartTheme(theme);
-  const hasData = !!data && data.points.length > 0;
-  const times = useMemo(() => (hasData && data ? data.points.map((p) => p.time) : []), [hasData, data]);
   const bands = { warnPct: config.usage.warnPct, critPct: config.usage.critPct };
 
-  /** CPU : % de la capacité du nœud (0–100) + bandes de seuils overcommit.json. */
+  // Options par widget : chaque graphe lit SES données (son échelle tfMap[id]).
+  const cpuTf = tfOf('cpu');
+  const cpuD = metrics.byTf[cpuTf] ?? null;
   const cpuOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return pctOption(ct, tf, times, [
-      { name: t('metrics.cpu'), data: data.points.map((p) => p.cpuPct), color: ct.cpu },
+    if (!cpuD || cpuD.points.length === 0) return null;
+    return pctOption(ct, cpuTf, cpuD.points.map((p) => p.time), [
+      { name: t('metrics.cpu'), data: cpuD.points.map((p) => p.cpuPct), color: ct.cpu },
     ], bands);
-  }, [hasData, data, times, tf, ct, t, config]);
+  }, [cpuD, cpuTf, ct, t, config]);
 
   /** RAM : % de la mémoire du nœud (0–100) + bandes de seuils. */
+  const ramTf = tfOf('ram');
+  const ramD = metrics.byTf[ramTf] ?? null;
   const ramOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return pctOption(ct, tf, times, [
-      { name: t('metrics.ram'), data: data.points.map((p) => p.ramPct), color: ct.ram },
+    if (!ramD || ramD.points.length === 0) return null;
+    return pctOption(ct, ramTf, ramD.points.map((p) => p.time), [
+      { name: t('metrics.ram'), data: ramD.points.map((p) => p.ramPct), color: ct.ram },
     ], bands);
-  }, [hasData, data, times, tf, ct, t, config]);
+  }, [ramD, ramTf, ct, t, config]);
 
   /** Disque système (rootfs) : % d'occupation. */
+  const rootfsTf = tfOf('rootfs');
+  const rootfsD = metrics.byTf[rootfsTf] ?? null;
   const diskOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return pctOption(ct, tf, times, [
-      { name: t('node.kpi.rootfs'), data: data.points.map((p) => p.storagePct), color: ct.disk },
+    if (!rootfsD || rootfsD.points.length === 0) return null;
+    return pctOption(ct, rootfsTf, rootfsD.points.map((p) => p.time), [
+      { name: t('node.kpi.rootfs'), data: rootfsD.points.map((p) => p.storagePct), color: ct.disk },
     ]);
-  }, [hasData, data, times, tf, ct, t]);
+  }, [rootfsD, rootfsTf, ct, t]);
 
   /** Réseau : RX + TX (bits/s, unité PVE — même convention que le dashboard). */
+  const netTf = tfOf('net');
+  const netD = metrics.byTf[netTf] ?? null;
   const netOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return rateOption(ct, tf, times, [
-      { name: t('network.rx'), data: data.points.map((p) => p.netInBps), color: ct.netIn },
-      { name: t('network.tx'), data: data.points.map((p) => p.netOutBps), color: ct.netOut },
+    if (!netD || netD.points.length === 0) return null;
+    return rateOption(ct, netTf, netD.points.map((p) => p.time), [
+      { name: t('network.rx'), data: netD.points.map((p) => p.netInBps), color: ct.netIn },
+      { name: t('network.tx'), data: netD.points.map((p) => p.netOutBps), color: ct.netOut },
     ]);
-  }, [hasData, data, times, tf, ct, t]);
+  }, [netD, netTf, ct, t]);
 
-  const ifaces = netData?.interfaces ?? [];
-  const hasAnyPoints = (netData?.rows.length ?? 0) > 0;
+  // I/O disques : données à L'ÉCHELE DU WIDGET.
+  const tfDiskio = tfOf('diskio');
+  const diskioW = diskio.byTf[tfDiskio] ?? null;
+
+  const ifaces = catNet?.interfaces ?? [];
+  const hasAnyPoints = (catNet?.rows.length ?? 0) > 0;
 
   /** Machines concernées par les interfaces fw\* (pare-feu PVE) — bloc « Décryptage ». */
   const fwMachines = useMemo(() => {
@@ -647,22 +635,22 @@ export function NodeMonitor({ endpointId, node }: Props) {
         minH: 3,
         extra: () => (
           <span className="flex items-center gap-1.5">
-            {data && hasData && (
+            {cpuD && cpuD.points.length > 0 && (
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                  data.source === 'influx' ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground'
+                  cpuD.source === 'influx' ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground'
                 }`}
               >
-                {t(`metrics.source.${data.source}`)}
+                {t(`metrics.source.${cpuD.source}`)}
               </span>
             )}
-            <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'cpu', ALL_COLS.slice(0, 1))} />
+            <ExportCsvButton disabled={!cpuD || cpuD.points.length === 0} onClick={() => exportNodeCsv(cpuD, node, cpuTf, 'cpu', ALL_COLS.slice(0, 1))} />
           </span>
         ),
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <StaticChartBody option={cpuOption} loading={loading} hasData={hasData} />
+            <RangeSelector value={cpuTf} onChange={(r) => setTfOf('cpu', r)} />
+            <StaticChartBody option={cpuOption} loading={metrics.loading} hasData={!!cpuD && cpuD.points.length > 0} />
           </div>
         ),
       },
@@ -688,11 +676,11 @@ export function NodeMonitor({ endpointId, node }: Props) {
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'ram', ALL_COLS.slice(1, 2))} />,
+        extra: () => <ExportCsvButton disabled={!ramD || ramD.points.length === 0} onClick={() => exportNodeCsv(ramD, node, ramTf, 'ram', ALL_COLS.slice(1, 2))} />,
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <StaticChartBody option={ramOption} loading={loading} hasData={hasData} />
+            <RangeSelector value={ramTf} onChange={(r) => setTfOf('ram', r)} />
+            <StaticChartBody option={ramOption} loading={metrics.loading} hasData={!!ramD && ramD.points.length > 0} />
           </div>
         ),
       },
@@ -702,11 +690,11 @@ export function NodeMonitor({ endpointId, node }: Props) {
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'disk', ALL_COLS.slice(2, 3))} />,
+        extra: () => <ExportCsvButton disabled={!rootfsD || rootfsD.points.length === 0} onClick={() => exportNodeCsv(rootfsD, node, rootfsTf, 'disk', ALL_COLS.slice(2, 3))} />,
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <StaticChartBody option={diskOption} loading={loading} hasData={hasData} />
+            <RangeSelector value={rootfsTf} onChange={(r) => setTfOf('rootfs', r)} />
+            <StaticChartBody option={diskOption} loading={metrics.loading} hasData={!!rootfsD && rootfsD.points.length > 0} />
           </div>
         ),
       },
@@ -718,14 +706,14 @@ export function NodeMonitor({ endpointId, node }: Props) {
         minH: 5,
         extra: () => (
           <ExportCsvButton
-            disabled={!diskioData || diskioData.devices.length === 0}
-            onClick={() => exportNodeDiskioCsv(diskioData, node, tf)}
+            disabled={!diskioW || diskioW.devices.length === 0}
+            onClick={() => diskioW && exportNodeDiskioCsv(diskioW, node, tfDiskio)}
           />
         ),
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <NodeDiskioBody data={diskioData} loading={diskioLoading} timeframe={tf} />
+            <RangeSelector value={tfDiskio} onChange={(r) => setTfOf('diskio', r)} />
+            <NodeDiskioBody data={diskioW} loading={diskio.loading} timeframe={tfDiskio} />
           </div>
         ),
       },
@@ -735,35 +723,38 @@ export function NodeMonitor({ endpointId, node }: Props) {
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'net', ALL_COLS.slice(3))} />,
+        extra: () => <ExportCsvButton disabled={!netD || netD.points.length === 0} onClick={() => exportNodeCsv(netD, node, netTf, 'net', ALL_COLS.slice(3))} />,
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <StaticChartBody option={netOption} loading={loading} hasData={hasData} />
+            <RangeSelector value={netTf} onChange={(r) => setTfOf('net', r)} />
+            <StaticChartBody option={netOption} loading={metrics.loading} hasData={!!netD && netD.points.length > 0} />
           </div>
         ),
       },
     );
     // Réseau PAR INTERFACE hôte (agent Telegraf) — UN WIDGET PAR INTERFACE.
     for (const iface of ifaces) {
-      const rows = (netData?.rows ?? []).filter((r) => iface.kernels.includes(r.iface));
+      const id = `netif-${widgetIdFrom(iface.name)}`;
+      const tfi = tfOf(id);
+      const netW = net.byTf[tfi] ?? catNet;
+      const rows = (netW?.rows ?? []).filter((r) => iface.kernels.includes(r.iface));
       defs.push({
-        id: `netif-${widgetIdFrom(iface.name)}`,
+        id,
         title: iface.name,
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={rows.length === 0} onClick={() => exportNodeNetIfaceCsv(iface, rows, node, tf)} />,
+        extra: () => <ExportCsvButton disabled={rows.length === 0} onClick={() => exportNodeNetIfaceCsv(iface, rows, node, tfi)} />,
         render: () => (
             <div className="relative h-full">
-              <RangeSelector value={tf} onChange={setTf} />
-              <NodeNetIfaceBody iface={iface} rows={rows} hasAnyPoints={hasAnyPoints} loading={netLoading} timeframe={tf}/>
+              <RangeSelector value={tfi} onChange={(r) => setTfOf(id, r)} />
+              <NodeNetIfaceBody iface={iface} rows={rows} hasAnyPoints={hasAnyPoints} loading={net.loading} timeframe={tfi}/>
             </div>
         ),
       });
     }
     return defs;
-  }, [sysRow, sysLoading, data, hasData, diskioData, diskioLoading, netData, netLoading, ifaces, hasAnyPoints, node, tf, cpuOption, ramOption, diskOption, netOption, loading, t]);
+  }, [sysRow, sysLoading, metrics, diskio, net, catNet, ifaces, hasAnyPoints, tfMap, node, cpuOption, ramOption, diskOption, netOption, t]);
 
   // Clé du catalogue (ids) — stable tant que le parc d'interfaces ne change pas.
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
@@ -808,7 +799,8 @@ export function NodeMonitor({ endpointId, node }: Props) {
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Barre d'outils : timeframes + personnalisation (bibliothèque/reset) + export CSV. */}
+      {/* Barre d'outils : personnalisation (bibliothèque/reset) — les échelles sont
+          dans chaque graphique, l'export CSV par widget (slot extra). */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <WidgetToolbar
@@ -818,15 +810,6 @@ export function NodeMonitor({ endpointId, node }: Props) {
             libraryCount={merged?.library.length ?? 0}
           />
         </div>
-        <button
-          onClick={() => exportNodeCsv(data, node, tf, 'all', ALL_COLS)}
-          disabled={!hasData}
-          title={t('vm.mon.export')}
-          className="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
-        >
-          <Download className="h-3.5 w-3.5" />
-          {t('vm.mon.export')}
-        </button>
       </div>
 
       {!ready ? (

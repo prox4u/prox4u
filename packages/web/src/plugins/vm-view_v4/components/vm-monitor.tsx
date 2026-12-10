@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Download } from 'lucide-react';
+
 import { useTranslation } from 'react-i18next';
 import type { EChartsOption } from 'echarts';
 import type {
@@ -65,14 +65,25 @@ interface Props {
  * est visible sur chaque graphique).
  */
 
-/** Données du monitor (4 sources) — garde les anciennes données pendant un re-fetch. */
-function useVmMonitorData(endpointId: string, vmid: number) {
-  const [tf, setTf] = useState<MetricsTimeframe>('day');
-  const [data, setData] = useState<VmMetricsResponse | null>(null);
-  const [fsData, setFsData] = useState<VmFsResponse | null>(null);
-  const [diskioData, setDiskioData] = useState<VmDiskioResponse | null>(null);
-  const [netData, setNetData] = useState<VmNetResponse | null>(null);
-  const [loading, setLoading] = useState(true);
+/** Jeu de données complet d'une échelle (4 sources). */
+interface VmTfData {
+  data: VmMetricsResponse | null;
+  fsData: VmFsResponse | null;
+  diskioData: VmDiskioResponse | null;
+  netData: VmNetResponse | null;
+  loading: boolean;
+  hasData: boolean;
+}
+const EMPTY_TF: VmTfData = { data: null, fsData: null, diskioData: null, netData: null, loading: true, hasData: false };
+
+/**
+ * Données du monitor (4 sources) PAR échelle de temps — chaque graphique a sa
+ * propre échelle (tfMap côté parent), donc un fetch par échelle DISTINCTE
+ * présente dans la vue (les serveurs cachent 5 min par clé). Les anciennes
+ * données restent affichées pendant un re-fetch (catalogue stable).
+ */
+function useVmMonitorData(endpointId: string, vmid: number, tfsKey: string) {
+  const [byTf, setByTf] = useState<Record<string, VmTfData>>({});
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -82,40 +93,36 @@ function useVmMonitorData(endpointId: string, vmid: number) {
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
+    const list = tfsKey.split(',').filter(Boolean) as MetricsTimeframe[];
     // vm-diskio et vm-net isolés (.catch → null) : leur échec ne doit pas casser le reste.
-    // Les anciennes données restent affichées (opacité 50 %) pendant le re-fetch —
-    // le catalogue de widgets (ids dynamiques) reste donc stable entre deux ticks.
-    Promise.all([
-      fetchVmMetrics(endpointId, vmid, tf),
-      fetchVmFs(endpointId, vmid, tf),
-      fetchVmDiskio(endpointId, vmid, tf).catch((err) => {
-        console.warn('chargement vm-diskio en échec', err);
-        return null;
+    Promise.all(
+      list.map(async (tf) => {
+        const [d, fs, dio, net] = await Promise.all([
+          fetchVmMetrics(endpointId, vmid, tf).catch((err) => {
+            console.warn('chargement métriques VM en échec', err);
+            return null;
+          }),
+          fetchVmFs(endpointId, vmid, tf).catch(() => null),
+          fetchVmDiskio(endpointId, vmid, tf).catch((err) => {
+            console.warn('chargement vm-diskio en échec', err);
+            return null;
+          }),
+          fetchVmNet(endpointId, vmid, tf).catch((err) => {
+            console.warn('chargement vm-net en échec', err);
+            return null;
+          }),
+        ]);
+        return [tf, { data: d, fsData: fs, diskioData: dio, netData: net, loading: false, hasData: !!d && d.points.length > 0 }] as const;
       }),
-      fetchVmNet(endpointId, vmid, tf).catch((err) => {
-        console.warn('chargement vm-net en échec', err);
-        return null;
-      }),
-    ]).then(([d, fs, dio, net]) => {
-      if (!cancelled) {
-        setData(d);
-        setFsData(fs);
-        setDiskioData(dio);
-        setNetData(net);
-      }
-    })
-      .catch((err) => console.warn('chargement métriques VM en échec', err))
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    ).then((entries) => {
+      if (!cancelled) setByTf((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+    });
     return () => {
       cancelled = true;
     };
-  }, [endpointId, vmid, tf, tick]);
+  }, [endpointId, vmid, tfsKey, tick]);
 
-  const hasData = !!data && data.points.length > 0;
-  return { tf, setTf, data, fsData, diskioData, netData, loading, hasData };
+  return byTf;
 }
 
 /** Colonnes CSV (général) : cpu/mem/io/réseau. L'occupation par partition est exportée par son propre graphe. */
@@ -531,7 +538,17 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const config = useOvercommitConfig();
-  const { tf, setTf, data, fsData, diskioData, netData, loading, hasData } = useVmMonitorData(endpointId, vmid);
+  // Échelle PAR graphique (id widget → timeframe) — changer l'échelle d'un
+  // graphique ne touche plus les autres. Le catalogue (ids dynamiques, états
+  // dégradés) utilise toujours la source « day ».
+  const [tfMap, setTfMap] = useState<Record<string, MetricsTimeframe>>({});
+  const tfOf = (id: string): MetricsTimeframe => tfMap[id] ?? 'day';
+  const setTfOf = (id: string, r: MetricsTimeframe) => setTfMap((m) => ({ ...m, [id]: r }));
+  const tfsKey = useMemo(() => [...new Set([...Object.values(tfMap), 'day'])].join(','), [tfMap]);
+  const byTf = useVmMonitorData(endpointId, vmid, tfsKey);
+  const get = (id: string): VmTfData => byTf[tfOf(id)] ?? EMPTY_TF;
+  const cat = byTf.day ?? EMPTY_TF;
+  const { data, fsData, diskioData, netData } = cat;
 
   // Personnalisation par utilisateur : scope = « endpoint/vmid » (vmid stable
   // au renommage de la VM — le nom n'entre jamais dans la clé).
@@ -542,23 +559,26 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
   const [libraryOpen, setLibraryOpen] = useState(false);
 
   const ct = chartTheme(theme);
-  const times = useMemo(() => (hasData && data ? data.points.map((p) => p.time) : []), [hasData, data]);
 
-  /** CPU : % du CPU alloué (0–100) + bandes de seuils overcommit.json. */
+  // Option par graphique : chaque graphe lit SES données (son échelle tfMap[id]).
+  const cpuTf = tfOf('cpu');
+  const cpuD = get('cpu');
   const cpuOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
+    if (!cpuD.hasData || !cpuD.data) return null;
     return pctOption(
       ct,
-      tf,
-      times,
-      [{ name: t('vm.mon.cpu'), data: data.points.map((p) => p.cpuPct), color: ct.cpu, areaAlpha: '55' }],
+      cpuTf,
+      cpuD.data.points.map((p) => p.time),
+      [{ name: t('vm.mon.cpu'), data: cpuD.data.points.map((p) => p.cpuPct), color: ct.cpu, areaAlpha: '55' }],
       { warnPct: config.usage.warnPct, critPct: config.usage.critPct },
     );
-  }, [hasData, data, times, tf, ct, t, config]);
+  }, [cpuD, cpuTf, ct, t, config]);
 
   /** RAM : utilisée (octets) + ligne pointillée d'allocation si connue. */
+  const memTf = tfOf('mem');
+  const memD = get('mem');
   const memOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
+    if (!memD.hasData || !memD.data) return null;
     return {
       animation: false,
       grid: { top: 24, right: 16, bottom: 20, left: 56 },
@@ -573,10 +593,10 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
       xAxis: {
         type: 'category',
         boundaryGap: false,
-        data: times,
+        data: memD.data.points.map((p) => p.time),
         axisLine: { lineStyle: { color: ct.axisLine } },
         axisTick: { show: false },
-        axisLabel: { color: ct.axisLabel, fontSize: 10, formatter: (v: string) => timeLabel(Number(v), tf) },
+        axisLabel: { color: ct.axisLabel, fontSize: 10, formatter: (v: string) => timeLabel(Number(v), memTf) },
       },
       yAxis: {
         type: 'value',
@@ -589,7 +609,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
           type: 'line',
           smooth: true,
           symbol: 'none',
-          data: data.points.map((p) => p.memBytes),
+          data: memD.data.points.map((p) => p.memBytes),
           lineStyle: { width: 2, color: ct.ram },
           itemStyle: { color: ct.ram },
           areaStyle: {
@@ -621,25 +641,29 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         },
       ],
     };
-  }, [hasData, data, times, tf, ct, t, maxmemBytes]);
+  }, [memD, memTf, ct, t, maxmemBytes]);
 
   /** Disques I/O : lecture + écriture (octets/s). */
+  const diskTf = tfOf('disk');
+  const diskD = get('disk');
   const diskOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return rateOption(ct, tf, times, [
-      { name: t('vm.mon.disk.read'), data: data.points.map((p) => p.diskReadBps), color: ct.diskRead },
-      { name: t('vm.mon.disk.write'), data: data.points.map((p) => p.diskWriteBps), color: ct.diskWrite },
+    if (!diskD.hasData || !diskD.data) return null;
+    return rateOption(ct, diskTf, diskD.data.points.map((p) => p.time), [
+      { name: t('vm.mon.disk.read'), data: diskD.data.points.map((p) => p.diskReadBps), color: ct.diskRead },
+      { name: t('vm.mon.disk.write'), data: diskD.data.points.map((p) => p.diskWriteBps), color: ct.diskWrite },
     ]);
-  }, [hasData, data, times, tf, ct, t]);
+  }, [diskD, diskTf, ct, t]);
 
   /** Réseau : RX + TX (bits/s, unité PVE — même convention que le dashboard). */
+  const netTf = tfOf('net');
+  const netD = get('net');
   const netOption = useMemo<EChartsOption | null>(() => {
-    if (!hasData || !data) return null;
-    return rateOption(ct, tf, times, [
-      { name: t('network.rx'), data: data.points.map((p) => p.netInBps), color: ct.netIn },
-      { name: t('network.tx'), data: data.points.map((p) => p.netOutBps), color: ct.netOut },
+    if (!netD.hasData || !netD.data) return null;
+    return rateOption(ct, netTf, netD.data.points.map((p) => p.time), [
+      { name: t('network.rx'), data: netD.data.points.map((p) => p.netInBps), color: ct.netIn },
+      { name: t('network.tx'), data: netD.data.points.map((p) => p.netOutBps), color: ct.netOut },
     ]);
-  }, [hasData, data, times, tf, ct, t]);
+  }, [netD, netTf, ct, t]);
 
   // Catalogue de widgets — ORDRE VISUEL v2 : cpu, mem, disk, [diskio-*], [fs-*],
   // net, [net-*]. Le nom de la VM est le SOUS-TITRE de chaque carte.
@@ -655,22 +679,22 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         minH: 3,
         extra: () => (
           <span className="flex items-center gap-1.5">
-            {data && hasData && (
+            {cpuD.data && cpuD.hasData && (
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
-                  data.source === 'influx' ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground'
+                  cpuD.data.source === 'influx' ? 'bg-primary/15 text-primary' : 'bg-secondary text-muted-foreground'
                 }`}
               >
-                {t(`metrics.source.${data.source}`)}
+                {t(`metrics.source.${cpuD.data.source}`)}
               </span>
             )}
-            <ExportCsvButton disabled={!hasData} onClick={() => exportStaticCsv(data, vmName, tf, 'cpu', ALL_COLS.slice(0, 1))} />
+            <ExportCsvButton disabled={!cpuD.hasData} onClick={() => exportStaticCsv(cpuD.data, vmName, cpuTf, 'cpu', ALL_COLS.slice(0, 1))} />
           </span>
         ),
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <StaticChartBody option={cpuOption} loading={loading} hasData={hasData} />
+            <RangeSelector value={cpuTf} onChange={(r) => setTfOf('cpu', r)} />
+            <StaticChartBody option={cpuOption} loading={cpuD.loading} hasData={cpuD.hasData} />
           </div>
         ),
       },
@@ -680,11 +704,11 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportStaticCsv(data, vmName, tf, 'mem', ALL_COLS.slice(1, 2))} />,
+        extra: () => <ExportCsvButton disabled={!memD.hasData} onClick={() => exportStaticCsv(memD.data, vmName, memTf, 'mem', ALL_COLS.slice(1, 2))} />,
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <StaticChartBody option={memOption} loading={loading} hasData={hasData} />
+            <RangeSelector value={memTf} onChange={(r) => setTfOf('mem', r)} />
+            <StaticChartBody option={memOption} loading={memD.loading} hasData={memD.hasData} />
           </div>
         ),
       },
@@ -694,45 +718,57 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportStaticCsv(data, vmName, tf, 'disk', ALL_COLS.slice(2, 4))} />,
+        extra: () => <ExportCsvButton disabled={!diskD.hasData} onClick={() => exportStaticCsv(diskD.data, vmName, diskTf, 'disk', ALL_COLS.slice(2, 4))} />,
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <StaticChartBody option={diskOption} loading={loading} hasData={hasData} />
+            <RangeSelector value={diskTf} onChange={(r) => setTfOf('disk', r)} />
+            <StaticChartBody option={diskOption} loading={diskD.loading} hasData={diskD.hasData} />
           </div>
         ),
       },
     );
     // I/O PAR DISQUE de la VM (agent hôte + mapping device-mapper) — UN WIDGET PAR DISQUE.
     for (const s of diskioData?.series ?? []) {
+      const id = `diskio-${widgetIdFrom(s.label)}`;
+      const d = get(id);
+      const tfi = tfOf(id);
+      const series = d.diskioData?.series.find((x) => x.label === s.label);
       defs.push({
-        id: `diskio-${widgetIdFrom(s.label)}`,
+        id,
         title: `${t('vm.mon.perDevice')} — ${s.label}`,
         subtitle,
         default: { w: 12, h: 5 },
         minH: 4,
-        extra: () => <ExportCsvButton disabled={s.points.length === 0} onClick={() => exportPerDeviceCsv(s, vmName, tf)} />,
+        extra: () => (
+          <ExportCsvButton disabled={!series || series.points.length === 0} onClick={() => series && exportPerDeviceCsv(series, vmName, tfi)} />
+        ),
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <PerDeviceBody series={s} tf={tf} loading={loading} />
+            <RangeSelector value={tfi} onChange={(r) => setTfOf(id, r)} />
+            {series && <PerDeviceBody series={series} tf={tfi} loading={d.loading} />}
           </div>
         ),
       });
     }
     // Occupation disque PAR FILESYSTEM (agent invité QEMU / rootfs LXC) — UN WIDGET PAR FS.
     for (const s of fsData?.series ?? []) {
+      const id = `fs-${widgetIdFrom(s.mountpoint)}`;
+      const d = get(id);
+      const tfi = tfOf(id);
+      const series = d.fsData?.series.find((x) => x.mountpoint === s.mountpoint);
       defs.push({
-        id: `fs-${widgetIdFrom(s.mountpoint)}`,
+        id,
         title: `${t('vm.mon.diskUsage')} — ${s.mountpoint}`,
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={s.points.length === 0} onClick={() => exportFsCsv(s, vmName, tf)} />,
+        extra: () => (
+          <ExportCsvButton disabled={!series || series.points.length === 0} onClick={() => series && exportFsCsv(series, vmName, tfi)} />
+        ),
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <FsUsageBody series={s} tf={tf} loading={loading} hasData={hasData} />
+            <RangeSelector value={tfi} onChange={(r) => setTfOf(id, r)} />
+            {series && <FsUsageBody series={series} tf={tfi} loading={d.loading} hasData={series.points.length > 0} />}
           </div>
         ),
       });
@@ -743,33 +779,39 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
       subtitle,
       default: { w: 12, h: 4 },
       minH: 3,
-      extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportStaticCsv(data, vmName, tf, 'net', ALL_COLS.slice(4))} />,
+      extra: () => <ExportCsvButton disabled={!netD.hasData} onClick={() => exportStaticCsv(netD.data, vmName, netTf, 'net', ALL_COLS.slice(4))} />,
       render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <StaticChartBody option={netOption} loading={loading} hasData={hasData} />
+            <RangeSelector value={netTf} onChange={(r) => setTfOf('net', r)} />
+            <StaticChartBody option={netOption} loading={netD.loading} hasData={netD.hasData} />
           </div>
         ),
     });
     // Réseau PAR CARTE de la VM (agent hôte, joint MAC → tap) — UN WIDGET PAR CARTE.
     for (const s of netData?.series ?? []) {
+      const id = `net-${widgetIdFrom(s.iface)}`;
+      const d = get(id);
+      const tfi = tfOf(id);
+      const series = d.netData?.series.find((x) => x.iface === s.iface);
       defs.push({
-        id: `net-${widgetIdFrom(s.iface)}`,
+        id,
         title: `${t('vm.mon.netPerIface')} — ${s.label}`,
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={s.points.length === 0} onClick={() => exportPerIfaceCsv(s, vmName, tf)} />,
+        extra: () => (
+          <ExportCsvButton disabled={!series || series.points.length === 0} onClick={() => series && exportPerIfaceCsv(series, vmName, tfi)} />
+        ),
         render: () => (
           <div className="relative h-full">
-            <RangeSelector value={tf} onChange={setTf} />
-            <PerIfaceBody series={s} tf={tf} loading={loading} />
+            <RangeSelector value={tfi} onChange={(r) => setTfOf(id, r)} />
+            {series && <PerIfaceBody series={series} tf={tfi} loading={d.loading} />}
           </div>
         ),
       });
     }
     return defs;
-  }, [data, hasData, fsData, diskioData, netData, loading, tf, vmName, cpuOption, memOption, diskOption, netOption, t]);
+  }, [byTf, tfMap, vmName, cpuOption, memOption, diskOption, netOption, t]);
 
   // Clé du catalogue (ids) — stable tant que le parc disques/fs/cartes ne change pas.
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
@@ -814,7 +856,8 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Barre d'outils : timeframes + personnalisation (bibliothèque/reset) + export CSV. */}
+      {/* Barre d'outils : personnalisation (bibliothèque/reset) — les échelles sont
+          dans chaque graphique, l'export CSV par widget (slot extra). */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <WidgetToolbar
@@ -824,15 +867,6 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
             libraryCount={merged?.library.length ?? 0}
           />
         </div>
-        <button
-          onClick={() => exportStaticCsv(data, vmName, tf, 'all', ALL_COLS)}
-          disabled={!hasData}
-          title={t('vm.mon.export')}
-          className="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
-        >
-          <Download className="h-3.5 w-3.5" />
-          {t('vm.mon.export')}
-        </button>
       </div>
 
       {!ready ? (
