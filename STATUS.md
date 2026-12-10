@@ -3468,6 +3468,40 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — recherche globale : delta item exact + RBAC préfiltre + a11y (livré 2026-12-10)
+
+> Suite de la recherche globale (voir entrée précédente). Bug constaté par l'utilisateur :
+> « si je retire un module, le préfiltre donne encore ce module ».
+
+### Ce qui a été livré
+- **RBAC préfiltre (le bug)** : catégories dérivées de `visibleModuleIds` via `parsePluginVersion`
+  (mapping catégorie → famille : vm→vm-view, node/cluster→hypervision, storage→storage, network→network).
+  Catégorie masquée du préfiltre **et** des résultats tant que le module est retiré (sinon deep-link
+  vers « ModuleDisabled ») ; chip dont la catégorie devient invisible retirée automatiquement.
+- **Item exact partout** : builders purs partagés `vmLink`/`nodeLink`/`clusterLink`/`storageLink`/
+  `networkLink` dans `global-search.ts` (point de vérité unique index + tests).
+  - **Stockage** : nouvelle ancre `?sel=<endpointId>/<datastore>` (= clé de ligne) — la page déplie,
+    **surligne** (ring primaire) et **scroll** la datastore en vue (`storage.tsx` + `storage-inventory.tsx`,
+    LUN ou VG enfant). Remplace le `?q=` (filtrage simple) pour les liens de recherche.
+  - **Réseau** : pont → `/topology?view=<ep>&net=<pont>:n` (segment natif via `encodeNetSel` ;
+    la vue endpoint est requise par le param `net` — un vmid/pont homonyme inter-endpoints est ciblé exact).
+- **A11y** : `role=combobox` + `aria-expanded`/`aria-controls`/`aria-activedescendant` sur le champ,
+  `role=listbox`/`group`/`option` + `aria-selected` sur le dropdown.
+- **Hors périmètre (acté)** : debounce (index client-side, filtering instantané) et
+  `docs/content/search.md` (modèle doc = par module, à trancher séparément).
+- Tests shared : +1 (builders) → 14 au total sur global-search.
+
+### Vérification sur l'application (Playwright, `test-admin`, 192.168.1.180:8080)
+- **Scénario du bug** : retirer le module Réseaux (Profil → Modules) → « Réseau » disparaît du
+  préfiltre, « vmbr0 » → « Aucun résultat » ; restauration → préfiltre + résultats revenus ✓
+- Deep-link storage exact `/storage?sel=proxmox%2Frapide` → ligne trouvée, **surlignée**, scrollée ✓ ;
+  clic résultat « rapide » depuis la recherche → même URL, même highlight ✓
+- Clic résultat réseau → `/topology?view=proxmox&net=vmbr0%3An`, graphe restreint au segment ✓
+- Roles ARIA présents dans le DOM (combobox/listbox/option) ✓ · **0 erreur console** ✓
+- Tests shared 525 + server 557 ✓ · typecheck shared/web 0 erreur.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

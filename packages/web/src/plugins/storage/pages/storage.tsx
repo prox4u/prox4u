@@ -21,6 +21,8 @@ export function StoragePage() {
   const view = searchParams.get('view') ?? 'all';
   const query = searchParams.get('q') ?? '';
   const typeSel = searchParams.get('type') ?? '';
+  /** Sélection « item exact » (recherche globale topbar) : `<endpointId>/<datastore>` = clé de ligne. */
+  const sel = searchParams.get('sel') ?? '';
   const range = (searchParams.get('range') === 'month' ? 'month' : 'year') as 'year' | 'month';
   const setRange = (r: 'year' | 'month') =>
     setSearchParams((p) => {
@@ -101,6 +103,7 @@ export function StoragePage() {
               onQueryChange={setQuery}
               typeSel={typeSel}
               onTypeChange={setType}
+              sel={sel}
               range={range}
               onRangeChange={setRange}
             />

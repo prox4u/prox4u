@@ -5,8 +5,13 @@ import {
   SEARCH_MAX_PER_CATEGORY,
   SEARCH_MAX_TOTAL,
   buildSearchIndex,
+  clusterLink,
+  networkLink,
+  nodeLink,
   normalizeSearch,
   searchGlobal,
+  storageLink,
+  vmLink,
 } from './global-search.js';
 
 // --- Fixtures (minimal — cast accepté, cf. pattern engine.test.ts) ----------------
@@ -84,18 +89,31 @@ describe('buildSearchIndex', () => {
     expect(vm.haystack).toContain('debian-test'); // diacritiques supprimés
   });
 
-  it('deep-links conformes aux pages existantes', () => {
+  it('deep-links « item exact » conformes aux ancres des pages', () => {
     const vm = index.find((i) => i.title === 'Débian-Test')!;
     expect(vm.href).toBe('/vms?tree=lab%2Fpve1&vm=100');
     const node = index.find((i) => i.title === 'pve2')!;
     expect(node.href).toBe('/e/lab/n/pve2');
-    expect(index.find((i) => i.category === 'storage')!.href).toBe('/storage?q=local-lvm');
-    expect(index.find((i) => i.category === 'network')!.href).toBe('/topology?q=vmbr0');
+    expect(index.find((i) => i.category === 'storage')!.href).toBe('/storage?sel=lab%2Flocal-lvm');
+    expect(index.find((i) => i.category === 'network')!.href).toBe('/topology?view=lab&net=vmbr0%3An');
     expect(index.find((i) => i.category === 'cluster')!.href).toBe('/e/lab');
   });
 
   it('fonctionne sans topologies (catégorie réseau vide)', () => {
     expect(buildSearchIndex(ENDPOINTS, null).filter((i) => i.category === 'network')).toHaveLength(0);
+  });
+});
+
+// --- Builders de liens « item exact » ------------------------------------------------
+
+describe('link builders', () => {
+  it('produisent les ancres exactes des pages cibles', () => {
+    expect(vmLink('lab', 'pve 1', 100)).toBe('/vms?tree=lab%2Fpve%201&vm=100');
+    expect(nodeLink('lab', 'pve1')).toBe('/e/lab/n/pve1');
+    expect(clusterLink('lab')).toBe('/e/lab');
+    expect(storageLink('lab', 'local-lvm')).toBe('/storage?sel=lab%2Flocal-lvm');
+    // pont → segment natif (encodeNetSel « pont:n »), vue endpoint requise par net=
+    expect(networkLink('lab', 'vmbr0')).toBe('/topology?view=lab&net=vmbr0%3An');
   });
 });
 

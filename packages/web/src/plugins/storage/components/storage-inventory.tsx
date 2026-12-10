@@ -61,6 +61,11 @@ interface Props {
   /** Type sélectionné dans le déroulé — '' = tous. */
   typeSel: string;
   onTypeChange: (t: string) => void;
+  /**
+   * Sélection « item exact » (deep-link recherche globale) : clé de ligne
+   * `<endpointId>/<datastore>` — la ligne est dépliée, surlignée et scrollée en vue.
+   */
+  sel?: string;
   /** Portée d'historique des graphiques d'occupation : 1 an (défaut) ou 31 j. */
   range: 'year' | 'month';
   onRangeChange: (r: 'year' | 'month') => void;
@@ -135,7 +140,7 @@ function groupMatches(g: StorageGroup, query: string, typeSel: string): boolean 
   return haystack.includes(q);
 }
 
-export function StorageInventory({ endpoints, endpointNames, view, onViewChange, query, onQueryChange, typeSel, onTypeChange, range, onRangeChange }: Props) {
+export function StorageInventory({ endpoints, endpointNames, view, onViewChange, query, onQueryChange, typeSel, onTypeChange, sel = '', range, onRangeChange }: Props) {
   const { t } = useTranslation();
   const config = useOvercommitConfig();
   // Déploiement multiple : chaque ligne est indépendante (l'utilisateur contrôle
@@ -213,6 +218,26 @@ export function StorageInventory({ endpoints, endpointNames, view, onViewChange,
       ).map((row) => groups.find((g) => g.row.key === row.key)!),
     [groups, query, typeSel, config, sort],
   );
+
+  // Deep-link « item exact » (?sel=<ep>/<datastore>) : déplier la ligne (LUN ou VG),
+  // la surligner et la scrollér en vue. Rejoué quand la liste change (chargé/rafraîchi).
+  useEffect(() => {
+    if (!sel) return;
+    const top = groups.find((g) => g.row.key === sel);
+    const parent = top ? undefined : groups.find((g) => g.children.some((c) => c.key === sel));
+    if (!top && !parent) return;
+    setExpandedKeys((cur) => {
+      const next = new Set(cur);
+      next.add((top ?? parent)!.row.key);
+      if (!top) next.add(sel);
+      return next;
+    });
+  }, [sel, groups]);
+  useEffect(() => {
+    if (!sel) return;
+    const el = document.getElementById(`storage-sel-${sel}`);
+    el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [sel, visibleGroups]);
 
   const exportCsv = () => {
     // Inventaire plat : une ligne par VM sur un datastore (le vrai « quoi est stocké où »).
@@ -347,6 +372,7 @@ export function StorageInventory({ endpoints, endpointNames, view, onViewChange,
               <TopRow
                 key={g.row.key}
                 group={g}
+                selKey={sel}
                 expandedKeys={expandedKeys}
                 vmLimits={vmLimits}
                 history={history}
@@ -404,6 +430,7 @@ function SortHead({
  */
 function TopRow({
   group,
+  selKey,
   expandedKeys,
   vmLimits,
   history,
@@ -411,6 +438,8 @@ function TopRow({
   onToggle,
 }: {
   group: StorageGroup;
+  /** clé de la ligne surlignée (deep-link ?sel=) — LUN ou VG enfant. */
+  selKey?: string;
   expandedKeys: Set<string>;
   vmLimits: Map<string, number>;
   history: Record<string, DatastoreHistoryEntry[]>;
@@ -427,7 +456,7 @@ function TopRow({
   const expandable = children.length > 0 || row.vms.length > 0 || row.hasCapacity;
   return (
     <>
-      <RowCells row={row} sev={sev} open={open} expandable={expandable} indent={false} onToggle={() => onToggle(row.key)} />
+      <RowCells row={row} sev={sev} open={open} expandable={expandable} indent={false} selKey={selKey} onToggle={() => onToggle(row.key)} />
       {open &&
         children.map((c) => {
           const cOpen = expandedKeys.has(c.key);
@@ -435,7 +464,7 @@ function TopRow({
           const cHist = history[c.endpointId]?.find((h) => h.storage === c.storage);
           return (
             <Fragment key={c.key}>
-              <RowCells row={c} sev={cSev} open={cOpen} expandable={c.vms.length > 0 || c.hasCapacity} indent onToggle={() => onToggle(c.key)} />
+              <RowCells row={c} sev={cSev} open={cOpen} expandable={c.vms.length > 0 || c.hasCapacity} indent selKey={selKey} onToggle={() => onToggle(c.key)} />
               {cOpen && (
                 <VmDrilldown
                   row={c}
@@ -461,6 +490,7 @@ function RowCells({
   open,
   expandable,
   indent,
+  selKey,
   onToggle,
 }: {
   row: StorageRowAll;
@@ -469,12 +499,19 @@ function RowCells({
   expandable: boolean;
   /** true = VG enfant du LUN (indenté sous le parent). */
   indent: boolean;
+  /** clé de la ligne surlignée (deep-link ?sel=) — id `storage-sel-<clé>` pour le scroll. */
+  selKey?: string;
   onToggle: () => void;
 }) {
   const { t } = useTranslation();
   const Icon = TYPE_ICON[row.type];
+  const selected = selKey !== undefined && selKey !== '' && row.key === selKey;
   return (
-    <TableRow className={cn(expandable && 'cursor-pointer', indent && 'bg-muted/10')} onClick={expandable ? onToggle : undefined}>
+    <TableRow
+      id={selected ? `storage-sel-${row.key}` : undefined}
+      className={cn(expandable && 'cursor-pointer', indent && 'bg-muted/10', selected && 'bg-primary/10 ring-1 ring-inset ring-primary/40')}
+      onClick={expandable ? onToggle : undefined}
+    >
       <TableCell className="w-6 px-1">
         {expandable ? (
           <ChevronRight className={cn('h-3.5 w-3.5 text-muted-foreground transition-transform', open && 'rotate-90')} />

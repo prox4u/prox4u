@@ -6,12 +6,14 @@ import { Boxes, Check, HardDrive, Monitor, Router, Search, Server, X } from 'luc
 import {
   SEARCH_CATEGORIES,
   buildSearchIndex,
+  parsePluginVersion,
   searchGlobal,
   type NetworkTopology,
   type SearchCategory,
   type SearchItem,
 } from '@prox4u/shared';
 import { useMulti } from '../../core/data/use-endpoint';
+import { useAuth } from '../../store/auth';
 
 /**
  * Recherche globale (centre de la topbar) — index construit depuis les snapshots
@@ -37,6 +39,20 @@ const STATE_TONE: Record<NonNullable<SearchItem['state']>, 'ok' | 'warn' | 'crit
   paused: 'warn',
   unknown: 'warn',
   offline: 'crit',
+};
+
+/**
+ * Famille de plugin requise pour que la destination d'une catégorie soit accessible.
+ * Un deep-link vers un module désactivé tomberait sur « ModuleDisabled » : la catégorie
+ * est donc masquée du préfiltre ET des résultats tant que le module ne l'est pas
+ * (même source que la sidebar : `visibleModuleIds` = autorisé ∩ préférences).
+ */
+const CAT_FAMILY: Record<SearchCategory, string> = {
+  vm: 'vm-view',
+  node: 'hypervision',
+  cluster: 'hypervision',
+  storage: 'storage',
+  network: 'network',
 };
 
 export function GlobalSearch() {
@@ -66,15 +82,34 @@ export function GlobalSearch() {
   };
 
   const index = useMemo(() => buildSearchIndex(multi?.endpoints ?? [], topos), [multi, topos]);
-  const results = useMemo(() => searchGlobal(index, query, cats), [index, query, cats]);
+
+  // Catégories visibles selon les modules de l'utilisateur (bug : un module retiré
+  // continuait d'apparaître au préfiltre → deep-links vers « ModuleDisabled »).
+  const visibleModuleIds = useAuth((s) => s.visibleModuleIds);
+  const visibleCats = useMemo(() => {
+    const fams = new Set(visibleModuleIds.map((id) => parsePluginVersion(id).family));
+    return SEARCH_CATEGORIES.filter((c) => fams.has(CAT_FAMILY[c]));
+  }, [visibleModuleIds]);
+  // Une chip dont la catégorie devient invisible (retrait module en direct) est retirée.
+  useEffect(() => {
+    setCats((prev) => {
+      const next = prev.filter((c) => visibleCats.includes(c));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [visibleCats]);
+
+  const results = useMemo(
+    () => searchGlobal(index, query, cats).filter((r) => visibleCats.includes(r.category)),
+    [index, query, cats, visibleCats],
+  );
 
   // Groupés par catégorie, dans SEARCH_CATEGORIES (ordre d'affichage fixe).
   const groups = useMemo(
     () =>
-      SEARCH_CATEGORIES.map((cat) => ({ cat, items: results.filter((r) => r.category === cat) })).filter(
-        (g) => g.items.length > 0,
-      ),
-    [results],
+      SEARCH_CATEGORIES.filter((c) => visibleCats.includes(c))
+        .map((cat) => ({ cat, items: results.filter((r) => r.category === cat) }))
+        .filter((g) => g.items.length > 0),
+    [results, visibleCats],
   );
 
   // Clic extérieur → fermeture du dropdown + du popover de filtre.
@@ -155,6 +190,11 @@ export function GlobalSearch() {
           placeholder={t('search.placeholder')}
           className="h-full min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
           aria-label={t('search.placeholder')}
+          role="combobox"
+          aria-expanded={open && query.trim() !== ''}
+          aria-controls="global-search-listbox"
+          aria-autocomplete="list"
+          aria-activedescendant={open && groups.length > 0 ? `gs-opt-${activeIdx}` : undefined}
         />
         {/* Pastilles des filtres actifs + bouton préfiltre */}
         {cats.map((c) => (
@@ -189,7 +229,7 @@ export function GlobalSearch() {
           <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
             {t('search.filter')}
           </div>
-          {SEARCH_CATEGORIES.map((c) => {
+          {SEARCH_CATEGORIES.filter((c) => visibleCats.includes(c)).map((c) => {
             const Icon = CAT_ICON[c];
             const checked = cats.includes(c);
             return (
@@ -215,14 +255,19 @@ export function GlobalSearch() {
 
       {/* Dropdown de résultats */}
       {open && query.trim() !== '' && (
-        <div className="absolute left-0 right-0 top-full z-50 mt-1 max-h-96 overflow-y-auto rounded-lg border bg-card shadow-lg">
+        <div
+          id="global-search-listbox"
+          role="listbox"
+          aria-label={t('search.placeholder')}
+          className="absolute left-0 right-0 top-full z-50 mt-1 max-h-96 overflow-y-auto rounded-lg border bg-card shadow-lg"
+        >
           {groups.length === 0 ? (
             <div className="px-3 py-4 text-center text-xs text-muted-foreground">{t('search.noResults')}</div>
           ) : (
             groups.map((g) => {
               const Icon = CAT_ICON[g.cat];
               return (
-                <div key={g.cat}>
+                <div key={g.cat} role="group" aria-label={t(`search.cat.${g.cat}`)}>
                   <div className="sticky top-0 flex items-center gap-1.5 border-b bg-muted/60 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur">
                     <Icon className="h-3 w-3" />
                     {t(`search.cat.${g.cat}`)}
@@ -234,7 +279,10 @@ export function GlobalSearch() {
                     return (
                       <button
                         key={item.id}
+                        id={`gs-opt-${idx}`}
                         type="button"
+                        role="option"
+                        aria-selected={active}
                         onClick={() => go(item)}
                         onMouseEnter={() => setActiveIdx(idx)}
                         className={`flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs ${active ? 'bg-muted' : ''}`}

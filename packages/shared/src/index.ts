@@ -184,6 +184,11 @@ export {
   normalizeSearch,
   buildSearchIndex,
   searchGlobal,
+  vmLink,
+  nodeLink,
+  clusterLink,
+  storageLink,
+  networkLink,
 } from './global-search.js';
 export type { SearchCategory, SearchItem } from './global-search.js';
 export { resources, DEFAULT_LANG } from './i18n/index.js';

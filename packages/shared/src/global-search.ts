@@ -1,5 +1,6 @@
 import type { DashboardSnapshot, EndpointSnapshot } from './types.js';
 import type { NetworkTopology } from './network.js';
+import { encodeNetSel } from './network-inventory.js';
 
 /**
  * Recherche globale (topbar) — index + moteur purs, consommés par le composant
@@ -51,12 +52,29 @@ export function normalizeSearch(s: string): string {
     .trim();
 }
 
-/** Deep-links existants : vm-view (tree-scoped), hypervision (endpoint/nœud), storage, topology. */
-function vmHref(epId: string, node: string, vmid: number): string {
+/**
+ * Builders de liens « item exact » — point de vérité unique partagé index + tests.
+ * Item exact = la page cible ouvre/sélectionne la cible, pas juste filtrée :
+ * - VM : `/vms?tree=<ep>/<nœud>&vm=<vmid>` (résolution tree-scoped) ;
+ * - nœud : `/e/<ep>/n/<nœud>` ; cluster : `/e/<ep>` ;
+ * - datastore : `/storage?sel=<ep>/<datastore>` (surbrillance + scroll côté page) ;
+ * - pont : `/topology?view=<ep>&net=<pont>:n` — sélection du segment natif du pont
+ *   (encodeNetSel), la vue endpoint étant requise par le param `net` de la topologie.
+ */
+export function vmLink(epId: string, node: string, vmid: number): string {
   return `/vms?tree=${encodeURIComponent(`${epId}/${node}`)}&vm=${vmid}`;
 }
-function nodeHref(epId: string, node: string): string {
+export function nodeLink(epId: string, node: string): string {
   return `/e/${encodeURIComponent(epId)}/n/${encodeURIComponent(node)}`;
+}
+export function clusterLink(epId: string): string {
+  return `/e/${encodeURIComponent(epId)}`;
+}
+export function storageLink(epId: string, storage: string): string {
+  return `/storage?sel=${encodeURIComponent(`${epId}/${storage}`)}`;
+}
+export function networkLink(epId: string, bridge: string): string {
+  return `/topology?view=${encodeURIComponent(epId)}&net=${encodeURIComponent(encodeNetSel(bridge, null))}`;
 }
 
 /**
@@ -77,7 +95,7 @@ export function buildSearchIndex(
       category: 'cluster',
       title: ep.name,
       subtitle: snap ? `${snap.cluster.nodesOnline}/${snap.cluster.nodesTotal}` : ep.url ?? '',
-      href: `/e/${encodeURIComponent(ep.id)}`,
+      href: clusterLink(ep.id),
       state: ep.ok ? 'online' : 'offline',
       haystack: normalizeSearch(`${ep.name} ${ep.id} ${ep.url ?? ''}`),
     });
@@ -91,7 +109,7 @@ export function buildSearchIndex(
         category: 'node',
         title: n.node,
         subtitle: `${ep.name} · CPU ${n.cpuPct}% · RAM ${n.ramPct}%`,
-        href: nodeHref(ep.id, n.node),
+        href: nodeLink(ep.id, n.node),
         state: n.online ? 'online' : 'offline',
         haystack: normalizeSearch(`${n.node} ${ep.name} ${n.ip ?? ''}`),
       });
@@ -104,7 +122,7 @@ export function buildSearchIndex(
         category: 'vm',
         title: v.name,
         subtitle: `#${v.vmid} · ${v.node} · ${v.type === 'lxc' ? 'LXC' : 'VM'}`,
-        href: vmHref(ep.id, v.node, v.vmid),
+        href: vmLink(ep.id, v.node, v.vmid),
         state: v.status,
         haystack: normalizeSearch(`${v.name} ${v.vmid} ${v.node} ${v.ipAddresses.join(' ')}`),
       });
@@ -117,7 +135,7 @@ export function buildSearchIndex(
         category: 'storage',
         title: s.storage,
         subtitle: `${ep.name} · ${s.type} · ${s.pct}%`,
-        href: `/storage?q=${encodeURIComponent(s.storage)}`,
+        href: storageLink(ep.id, s.storage),
         state: null,
         haystack: normalizeSearch(`${s.storage} ${s.type} ${ep.name}`),
       });
@@ -136,7 +154,7 @@ export function buildSearchIndex(
           category: 'network',
           title: b.name,
           subtitle: `${topo.endpointId} · ${b.subnet ?? '—'}`,
-          href: `/topology?q=${encodeURIComponent(b.name)}`,
+          href: networkLink(topo.endpointId, b.name),
           state: null,
           haystack: normalizeSearch(`${b.name} ${b.subnet ?? ''} ${topo.endpointId}`),
         });
