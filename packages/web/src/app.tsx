@@ -38,7 +38,7 @@ export default function App() {
       .then((r) => {
         if (r.created > 0) void refresh(); // nouvelles entrées → re-hydrater
       })
-      .catch(() => {}); // pas de session (page /login) → sans objet
+      .catch(() => {}); // pas de session (page /login) ou non-admin (403) → sans objet
   }, [refresh]);
 
   // Personnalisation d'interface par utilisateur : chargement de la config

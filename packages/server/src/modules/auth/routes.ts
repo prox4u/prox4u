@@ -150,9 +150,16 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, secure
    * Synchronisation du catalogue des modules : le web envoie les ids de tous
    * ses plugins enregistrés (toutes versions) ; le serveur crée les entrées
    * manquantes (état hérité de la famille) pour que chaque version ait son
-   * propre toggle « pour tout le monde ». Idempotent, sans session = 401.
+   * propre toggle « pour tout le monde ». Idempotent.
+   *
+   * Réservé AUX ADMINS (préfixe /api/admin/ — guard) : toute session peut
+   * créer des entrées catalogue (audit sécurité 2026-12-05, item 2). Le web
+   * appelle cette route au boot et après login en avalant le 403 non-admin ;
+   * les nouvelles versions de modules sont donc provisionnées au prochain
+   * boot/login d'un admin (sans effet sur la visibilité entre-temps : une
+   * entrée de version manquante n'est simplement pas visible).
    */
-  app.put('/api/auth/catalog-sync', async (req, reply) => {
+  app.put('/api/admin/catalog-sync', async (req, reply) => {
     const body = (req.body ?? {}) as { ids?: unknown };
     if (!Array.isArray(body.ids) || body.ids.some((id) => typeof id !== 'string')) {
       return reply.code(400).send({ error: 'bad request', code: 'bad-ids' });

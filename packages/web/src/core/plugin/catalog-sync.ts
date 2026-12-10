@@ -7,6 +7,10 @@ import { registry } from './registry';
  * versions — seul le web le sait). Idempotent : `created > 0` signifie que de
  * nouvelles entrées (état hérité de la famille) ont été créées → relancer un
  * /me pour rafraîchir la visibilité.
+ *
+ * Route réservée aux admins (`/api/admin/catalog-sync`, audit sécurité
+ * 2026-12-05 item 2) : le 403 non-admin est avalé par les appelants — les
+ * nouvelles versions sont provisionnées au prochain boot/login d'un admin.
  */
 export function syncModuleCatalog(): Promise<{ ok: boolean; created: number }> {
   return authApi.catalogSync(registry.list().map((p) => p.manifest.id));

@@ -62,9 +62,9 @@ export const authApi = {
   /** Préférences de modules — uniquement parmi les modules autorisés. */
   setPreferences: (moduleIds: string[]) =>
     request<AuthPayload>('/api/auth/preferences', { method: 'PUT', body: JSON.stringify({ moduleIds }) }),
-  /** Synchronise le catalogue serveur avec les versions de plugins enregistrées. */
+  /** Synchronise le catalogue serveur avec les versions de plugins enregistrées (admin — 403 sinon, avalé par les appelants). */
   catalogSync: (ids: string[]) =>
-    request<{ ok: boolean; created: number }>('/api/auth/catalog-sync', { method: 'PUT', body: JSON.stringify({ ids }) }),
+    request<{ ok: boolean; created: number }>('/api/admin/catalog-sync', { method: 'PUT', body: JSON.stringify({ ids }) }),
 };
 
 /** Vue d'administration : utilisateurs, groupes (membres + modules), catalogue. */
