@@ -3394,6 +3394,32 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — vm-view : deep-link `?vm=` restreint au `tree` (collision de vmids inter-endpoints — livré 2026-12-10)
+
+> Découvert en **vérifiant sur l'application** (instance `prox4u.service` 192.168.1.180:8080,
+> Playwright) le portage inventaire réseau §6 : `/vms?tree=clusterproxmox/ProxSite1&vm=100`
+> ouvrait la VM **#100 de l'AUTRE endpoint** (deux vmid 100 dans les clusters du lab).
+
+### Cause racine & correctif
+- `selectedRow` des pages vm-view (v1→v4) résolvait `vm` **globalement par vmid seul** (1ᵉr endpoint
+  correspondante) — `tree` ne servait qu'à la surbrillance de l'arbre.
+- **Correctif (4 pages, code identique)** : passes de résolution `<ep>/<nœud>` strict → `<ep>` seul →
+  **global uniquement si `tree` absent** ('dc' = comportement historique) ; `tree` explicite + VM
+  introuvable → pas de détail (jamais ouvrir la VM d'un autre endpoint). Bénéfice : deep-links de la
+  topologie réseau (sous-tableau, panneau d'incident, détails VM/iface) et du panneau d'audit.
+
+### Vérification sur l'application (Playwright, compte `test-admin` — skill `general` §11)
+- `?tree=clusterproxmox/ProxSite1&vm=100` → **debian13** (`#100 · ClusterProxmox — 2 nœuds / ProxSite1`) ✓
+- Régression `?vm=100` seul → résolution globale (1ʳᵉ correspondance, historique) ✓ · clic feuille VM
+  dans l'arbre → VM correcte + params `tree`/`node`/`vm` ✓
+- Inventaire réseau : en-tête « Cluster/Serveur » ✓ · colonne « Nœuds » = `vmNodes` (endpoint mono-nœud)
+  / nom du cluster (`onAllNodes`, 2 nœuds) ✓ · liens VM sous-tableau + `DetailPanel` + panneau d'incident
+  → `/vms?tree=…&vm=…` avec title « Ouvrir dans Vue VM » ✓ · **zéro erreur console** ✓
+- Builds web (tsc --noEmit inclus) + shared + server OK · service `prox4u` redémarré sur les nouveaux
+  `dist` (healthcheck OK). Règle « toujours vérifier sur l'application » ajoutée à la skill `general` §9.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

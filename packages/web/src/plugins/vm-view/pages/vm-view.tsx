@@ -68,16 +68,34 @@ export function VmViewPage() {
     return out;
   }, [endpoints, treeSel]);
 
-  // VM détaillée : recherche globale (indépendante des filtres du tableau).
+  // VM détaillée : si `tree` identifie un endpoint (et un nœud), la recherche y est restreinte
+  // d'abord — un vmid n'est pas unique inter-endpoints (deep-link /vms?tree=<ep>/<nœud>&vm=<vmid>
+  // émis par la topologie réseau et le panneau d'audit). `tree` absent (= « dc ») → global.
   const selectedRow = useMemo<VmRow | null>(() => {
     if (!vmSel) return null;
     const vmid = Number(vmSel);
-    for (const ep of endpoints) {
-      const v = (ep.snapshot?.vms ?? []).find((x) => x.vmid === vmid);
-      if (v) return { vm: v, endpointId: ep.id };
+    const scopes: { epId?: string; node?: string }[] = [];
+    if (treeSel !== 'dc') {
+      const parts = treeSel.split('/');
+      const epId = parts[0];
+      if (epId) {
+        if (parts.length >= 2) scopes.push({ epId, node: parts[1] });
+        scopes.push({ epId });
+      }
+    } else {
+      scopes.push({}); // pas de périmètre → recherche globale (comportement historique)
+    }
+    for (const scope of scopes) {
+      for (const ep of endpoints) {
+        if (scope.epId && ep.id !== scope.epId) continue;
+        let vms = ep.snapshot?.vms ?? [];
+        if (scope.node) vms = vms.filter((x) => x.node === scope.node);
+        const v = vms.find((x) => x.vmid === vmid);
+        if (v) return { vm: v, endpointId: ep.id };
+      }
     }
     return null;
-  }, [endpoints, vmSel]);
+  }, [endpoints, vmSel, treeSel]);
 
   return (
     <div className="space-y-4">

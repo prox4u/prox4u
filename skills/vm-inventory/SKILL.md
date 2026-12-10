@@ -54,7 +54,7 @@ Page `/vms` : **inventaire des VMs et conteneurs LXC** du parc multi-endpoints, 
 - `buildVmTree(rootLabel, endpoints, vmsByEndpoint)` : `VmTreeNode { id ('dc' | epId | 'epId/node'), kind, vmCount, runningCount, children? }`.
 
 ## 5. Conventions spécifiques
-- **Sync URL** (deep-links) : `tree` (absent = 'dc') · `q` · `status` · `type` · `vm` (vmid détaillé). Le tri est en état local (non synchronisé).
+- **Sync URL** (deep-links) : `tree` (absent = 'dc') · `q` · `status` · `type` · `vm` (vmid détaillé) · `node`. **La résolution de `vm` est restreinte au `tree`** quand celui-ci identifie un endpoint (et optionnellement un nœud) : passes `<ep>/<nœud>` strict → `<ep>` seul → **global uniquement si `tree` absent** ('dc', comportement historique) — un vmid n'est **pas unique inter-endpoints** (deep-link `/vms?tree=<ep>/<nœud>&vm=<vmid>` émis par la topologie réseau et le panneau d'audit ; sans cette restriction, un vmid dupliqué ouvrait la VM du premier endpoint). Code identique v1→v4. Le tri est en état local (non synchronisé).
 - **i18n** : préfixe `vm.*` + `nav.vmView` (fr/en dans `@proxmox/shared/i18n`). Libellés VM/LXC du tableau non traduits (termes techniques).
 - **Code couleur statuts** : running = ok (vert) · paused = warn (ambre) · stopped/unknown = default. Barres d'utilisation détail : <80 % primary, ≥80 % warn, ≥90 % crit.
 - **Limite données connue** : PVE 9 renvoie `disk=0` dans `/cluster/resources` selon le stockage → « 0 o / X To » au tableau (pas de crash) ; le détail affiche la même valeur live.
