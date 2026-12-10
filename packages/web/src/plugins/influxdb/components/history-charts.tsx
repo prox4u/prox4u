@@ -57,10 +57,13 @@ interface MiniChartProps {
   color: string;
   loading: boolean;
   empty: boolean;
+  /** Échelle de temps + setter (pastille superposée dans le graphe). */
+  tf?: InfluxHistoryRange;
+  onTf?: (r: InfluxHistoryRange) => void;
 }
 
 /** Graphe de série temporelle compact (1 série). */
-function MiniChart({ title, unit, series, color, loading, empty }: MiniChartProps) {
+function MiniChart({ title, unit, series, color, loading, empty, tf, onTf }: MiniChartProps) {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const ct = chartTheme(theme);
@@ -98,7 +101,8 @@ function MiniChart({ title, unit, series, color, loading, empty }: MiniChartProp
       <CardHeader className="pb-1">
         <CardTitle className="text-sm">{title}</CardTitle>
       </CardHeader>
-      <CardContent className="p-0">
+      <CardContent className="relative p-0">
+        {tf && onTf && <RangeSelector value={tf} onChange={onTf} />}
         {loading ? (
           <div className="p-3">
             <Skeleton className="h-32 w-full" />
@@ -138,17 +142,16 @@ export function InfluxHistoryCharts() {
     <Card className="border">
       <CardHeader className="flex-row items-center justify-between space-y-0">
         <CardTitle className="text-sm">{t('influxdb.charts.title')}</CardTitle>
-        <RangeSelector value={range} onChange={setRange} />
       </CardHeader>
       <CardContent className="p-3">
         {sourceNote && !loading && (
           <div className="mb-2 text-xs text-muted-foreground">{sourceNote}</div>
         )}
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-          <MiniChart title={t('influxdb.charts.queue')} unit={t('influxdb.charts.unit.lines')} series={queue} color={ct.cpu} loading={loading} empty={empty} />
-          <MiniChart title={t('influxdb.charts.dropped')} unit={t('influxdb.charts.unit.lines')} series={dropped} color={ct.disk} loading={loading} empty={empty} />
-          <MiniChart title={t('influxdb.charts.queryMs')} unit="ms" series={queryMs} color={ct.ram} loading={loading} empty={empty} />
-          <MiniChart title={t('influxdb.charts.rate')} unit={t('influxdb.charts.unit.linesPerSec')} series={rate} color={ct.netIn} loading={loading} empty={empty} />
+          <MiniChart title={t('influxdb.charts.queue')} unit={t('influxdb.charts.unit.lines')} tf={range} onTf={setRange} series={queue} color={ct.cpu} loading={loading} empty={empty} />
+          <MiniChart title={t('influxdb.charts.dropped')} unit={t('influxdb.charts.unit.lines')} tf={range} onTf={setRange} series={dropped} color={ct.disk} loading={loading} empty={empty} />
+          <MiniChart title={t('influxdb.charts.queryMs')} unit="ms" tf={range} onTf={setRange} series={queryMs} color={ct.ram} loading={loading} empty={empty} />
+          <MiniChart title={t('influxdb.charts.rate')} unit={t('influxdb.charts.unit.linesPerSec')} tf={range} onTf={setRange} series={rate} color={ct.netIn} loading={loading} empty={empty} />
         </div>
       </CardContent>
     </Card>

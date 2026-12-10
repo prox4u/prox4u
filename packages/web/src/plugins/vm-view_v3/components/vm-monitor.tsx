@@ -667,7 +667,12 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
             <ExportCsvButton disabled={!hasData} onClick={() => exportStaticCsv(data, vmName, tf, 'cpu', ALL_COLS.slice(0, 1))} />
           </span>
         ),
-        render: () => <StaticChartBody option={cpuOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={cpuOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
       {
         id: 'mem',
@@ -676,7 +681,12 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportStaticCsv(data, vmName, tf, 'mem', ALL_COLS.slice(1, 2))} />,
-        render: () => <StaticChartBody option={memOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={memOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
       {
         id: 'disk',
@@ -685,7 +695,12 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportStaticCsv(data, vmName, tf, 'disk', ALL_COLS.slice(2, 4))} />,
-        render: () => <StaticChartBody option={diskOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={diskOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
     );
     // I/O PAR DISQUE de la VM (agent hôte + mapping device-mapper) — UN WIDGET PAR DISQUE.
@@ -697,7 +712,12 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         default: { w: 12, h: 5 },
         minH: 4,
         extra: () => <ExportCsvButton disabled={s.points.length === 0} onClick={() => exportPerDeviceCsv(s, vmName, tf)} />,
-        render: () => <PerDeviceBody series={s} tf={tf} loading={loading} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <PerDeviceBody series={s} tf={tf} loading={loading} />
+          </div>
+        ),
       });
     }
     // Occupation disque PAR FILESYSTEM (agent invité QEMU / rootfs LXC) — UN WIDGET PAR FS.
@@ -709,7 +729,12 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={s.points.length === 0} onClick={() => exportFsCsv(s, vmName, tf)} />,
-        render: () => <FsUsageBody series={s} tf={tf} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <FsUsageBody series={s} tf={tf} loading={loading} hasData={hasData} />
+          </div>
+        ),
       });
     }
     defs.push({
@@ -719,7 +744,12 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
       default: { w: 12, h: 4 },
       minH: 3,
       extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportStaticCsv(data, vmName, tf, 'net', ALL_COLS.slice(4))} />,
-      render: () => <StaticChartBody option={netOption} loading={loading} hasData={hasData} />,
+      render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={netOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
     });
     // Réseau PAR CARTE de la VM (agent hôte, joint MAC → tap) — UN WIDGET PAR CARTE.
     for (const s of netData?.series ?? []) {
@@ -730,7 +760,12 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={s.points.length === 0} onClick={() => exportPerIfaceCsv(s, vmName, tf)} />,
-        render: () => <PerIfaceBody series={s} tf={tf} loading={loading} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <PerIfaceBody series={s} tf={tf} loading={loading} />
+          </div>
+        ),
       });
     }
     return defs;
@@ -782,7 +817,6 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
       {/* Barre d'outils : timeframes + personnalisation (bibliothèque/reset) + export CSV. */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <RangeSelector value={tf} onChange={setTf} />
           <WidgetToolbar
             libraryOpen={libraryOpen}
             onToggleLibrary={() => setLibraryOpen((o) => !o)}

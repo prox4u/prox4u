@@ -255,7 +255,8 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
           )}
         </div>
       </CardHeader>
-      <CardContent className="flex flex-col">
+      <CardContent className="relative flex flex-col">
+        <RangeSelector value={tf} onChange={setTf} />
         {loading && !hasData ? (
           <Skeleton className="min-h-[260px] w-full flex-1" />
         ) : (
@@ -267,9 +268,8 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
 
   return (
     <div className="flex flex-col gap-3">
-      {/* Barre d'outils : timeframes + export CSV. */}
-      <div className="flex items-center justify-between gap-2">
-        <RangeSelector value={tf} onChange={setTf} />
+      {/* Barre d'outils : export CSV général (les échelles sont dans chaque graphe). */}
+      <div className="flex items-center justify-end gap-2">
         <button
           onClick={exportCsv}
           disabled={!hasData}
@@ -294,12 +294,12 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
           {chartCard(t('vm.mon.mem'), memRef, false, () => downloadCsv('mem', ALL_COLS.slice(1, 2)))}
           {chartCard(t('metrics.disk'), diskRef, false, () => downloadCsv('disk', ALL_COLS.slice(2, 4)))}
           {/* I/O PAR DISQUE de la VM (agent hôte + mapping device-mapper). */}
-          <PerDeviceDiskSection data={diskioData} tf={tf} loading={loading} vmName={vmName} />
+          <PerDeviceDiskSection data={diskioData} tf={tf} onTf={setTf} loading={loading} vmName={vmName} />
           {/* Occupation disque par partition (agent invité QEMU / rootfs LXC). */}
-          <FsOccupancySection fsData={fsData} vmName={vmName} tf={tf} loading={loading} hasData={hasData} maxdiskBytes={maxdiskBytes} />
+          <FsOccupancySection fsData={fsData} vmName={vmName} tf={tf} onTf={setTf} loading={loading} hasData={hasData} maxdiskBytes={maxdiskBytes} />
           {chartCard(t('vm.mon.net'), netRef, false, () => downloadCsv('net', ALL_COLS.slice(4)))}
           {/* Réseau PAR INTERFACE de la VM (agent hôte, joint MAC → tap). */}
-          <PerIfaceNetSection data={netData} tf={tf} loading={loading} vmName={vmName} />
+          <PerIfaceNetSection data={netData} tf={tf} onTf={setTf} loading={loading} vmName={vmName} />
         </div>
       )}
     </div>
@@ -314,6 +314,7 @@ function FsOccupancySection({
   fsData,
   vmName,
   tf,
+  onTf,
   loading,
   hasData,
   maxdiskBytes,
@@ -321,6 +322,7 @@ function FsOccupancySection({
   fsData: VmFsResponse | null;
   vmName: string;
   tf: MetricsTimeframe;
+  onTf: (r: MetricsTimeframe) => void;
   loading: boolean;
   hasData: boolean;
   maxdiskBytes: number | null;
@@ -343,7 +345,7 @@ function FsOccupancySection({
   return (
     <div className="flex flex-col gap-3">
       {fsData.series.map((s) => (
-        <FsUsageChart key={s.mountpoint} series={s} vmName={vmName} tf={tf} loading={loading} hasData={hasData} />
+        <FsUsageChart key={s.mountpoint} series={s} vmName={vmName} tf={tf} onTf={onTf} loading={loading} hasData={hasData} />
       ))}
       {maxdiskBytes != null && maxdiskBytes > 0 && (
         <p className="px-1 text-[11px] text-muted-foreground">
@@ -355,7 +357,7 @@ function FsOccupancySection({
 }
 
 /** Graphe d'occupation d'UN filesystem (partition) : utilisé + taille (allocation). */
-function FsUsageChart({ series, vmName, tf, loading, hasData }: { series: VmFsSeries; vmName: string; tf: MetricsTimeframe; loading: boolean; hasData: boolean }) {
+function FsUsageChart({ series, vmName, tf, onTf, loading, hasData }: { series: VmFsSeries; vmName: string; tf: MetricsTimeframe; onTf: (r: MetricsTimeframe) => void; loading: boolean; hasData: boolean }) {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const ct = chartTheme(theme);
@@ -460,7 +462,8 @@ function FsUsageChart({ series, vmName, tf, loading, hasData }: { series: VmFsSe
           <Download className="h-3.5 w-3.5" />
         </button>
       </CardHeader>
-      <CardContent className="flex flex-col">
+      <CardContent className="relative flex flex-col">
+        <RangeSelector value={tf} onChange={onTf} />
         {loading && !hasData ? (
           <Skeleton className="min-h-[260px] w-full flex-1" />
         ) : (
@@ -482,11 +485,13 @@ function FsUsageChart({ series, vmName, tf, loading, hasData }: { series: VmFsSe
 function PerDeviceDiskSection({
   data,
   tf,
+  onTf,
   loading,
   vmName,
 }: {
   data: VmDiskioResponse | null;
   tf: MetricsTimeframe;
+  onTf: (r: MetricsTimeframe) => void;
   loading: boolean;
   vmName: string;
 }) {
@@ -523,7 +528,7 @@ function PerDeviceDiskSection({
     <div className="flex flex-col gap-3">
       <p className="px-1 text-[11px] text-muted-foreground">{t('vm.mon.perDevice.hint')}</p>
       {data.series.map((s) => (
-        <PerDeviceChart key={`${s.node}-${s.device}`} series={s} tf={tf} loading={loading} vmName={vmName} />
+        <PerDeviceChart key={`${s.node}-${s.device}`} series={s} tf={tf} onTf={onTf} loading={loading} vmName={vmName} />
       ))}
     </div>
   );
@@ -533,11 +538,13 @@ function PerDeviceDiskSection({
 function PerDeviceChart({
   series,
   tf,
+  onTf,
   loading,
   vmName,
 }: {
   series: VmDiskioSeries;
   tf: MetricsTimeframe;
+  onTf: (r: MetricsTimeframe) => void;
   loading: boolean;
   vmName: string;
 }) {
@@ -738,7 +745,8 @@ function PerDeviceChart({
           <Download className="h-3.5 w-3.5" />
         </button>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2">
+      <CardContent className="relative flex flex-col gap-2">
+        <RangeSelector value={tf} onChange={onTf} />
         {loading && times.length === 0 ? (
           <Skeleton className="min-h-[160px] w-full" />
         ) : times.length === 0 ? (
@@ -768,11 +776,13 @@ function PerDeviceChart({
 function PerIfaceNetSection({
   data,
   tf,
+  onTf,
   loading,
   vmName,
 }: {
   data: VmNetResponse | null;
   tf: MetricsTimeframe;
+  onTf: (r: MetricsTimeframe) => void;
   loading: boolean;
   vmName: string;
 }) {
@@ -809,7 +819,7 @@ function PerIfaceNetSection({
     <div className="flex flex-col gap-3">
       <p className="px-1 text-[11px] text-muted-foreground">{t('vm.mon.netPerIface.hint')}</p>
       {data.series.map((s) => (
-        <PerIfaceChart key={s.iface} series={s} tf={tf} loading={loading} vmName={vmName} />
+        <PerIfaceChart key={s.iface} series={s} tf={tf} onTf={onTf} loading={loading} vmName={vmName} />
       ))}
     </div>
   );
@@ -819,11 +829,13 @@ function PerIfaceNetSection({
 function PerIfaceChart({
   series,
   tf,
+  onTf,
   loading,
   vmName,
 }: {
   series: VmNetSeries;
   tf: MetricsTimeframe;
+  onTf: (r: MetricsTimeframe) => void;
   loading: boolean;
   vmName: string;
 }) {
@@ -879,7 +891,8 @@ function PerIfaceChart({
           <Download className="h-3.5 w-3.5" />
         </button>
       </CardHeader>
-      <CardContent className="flex flex-col gap-2">
+      <CardContent className="relative flex flex-col gap-2">
+        <RangeSelector value={tf} onChange={onTf} />
         {loading && times.length === 0 ? (
           <Skeleton className="min-h-[160px] w-full" />
         ) : note ? (

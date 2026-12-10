@@ -659,7 +659,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
             <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'cpu', ALL_COLS.slice(0, 1))} />
           </span>
         ),
-        render: () => <StaticChartBody option={cpuOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={cpuOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
       {
         id: 'cpubars',
@@ -684,7 +689,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'ram', ALL_COLS.slice(1, 2))} />,
-        render: () => <StaticChartBody option={ramOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={ramOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
       {
         id: 'rootfs',
@@ -693,7 +703,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'disk', ALL_COLS.slice(2, 3))} />,
-        render: () => <StaticChartBody option={diskOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={diskOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
       {
         id: 'diskio',
@@ -707,7 +722,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
             onClick={() => exportNodeDiskioCsv(diskioData, node, tf)}
           />
         ),
-        render: () => <NodeDiskioBody data={diskioData} loading={diskioLoading} timeframe={tf} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <NodeDiskioBody data={diskioData} loading={diskioLoading} timeframe={tf} />
+          </div>
+        ),
       },
       {
         id: 'net',
@@ -716,7 +736,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'net', ALL_COLS.slice(3))} />,
-        render: () => <StaticChartBody option={netOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={netOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
     );
     // Réseau PAR INTERFACE hôte (agent Telegraf) — UN WIDGET PAR INTERFACE.
@@ -730,7 +755,10 @@ export function NodeMonitor({ endpointId, node }: Props) {
         minH: 3,
         extra: () => <ExportCsvButton disabled={rows.length === 0} onClick={() => exportNodeNetIfaceCsv(iface, rows, node, tf)} />,
         render: () => (
-          <NodeNetIfaceBody iface={iface} rows={rows} hasAnyPoints={hasAnyPoints} loading={netLoading} timeframe={tf} />
+            <div className="relative h-full">
+              <RangeSelector value={tf} onChange={setTf} />
+              <NodeNetIfaceBody iface={iface} rows={rows} hasAnyPoints={hasAnyPoints} loading={netLoading} timeframe={tf}/>
+            </div>
         ),
       });
     }
@@ -783,7 +811,6 @@ export function NodeMonitor({ endpointId, node }: Props) {
       {/* Barre d'outils : timeframes + personnalisation (bibliothèque/reset) + export CSV. */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <RangeSelector value={tf} onChange={setTf} />
           <WidgetToolbar
             libraryOpen={libraryOpen}
             onToggleLibrary={() => setLibraryOpen((o) => !o)}

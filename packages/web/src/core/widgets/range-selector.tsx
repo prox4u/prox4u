@@ -9,7 +9,12 @@ import type { MetricsTimeframe } from '@prox4u/shared';
  */
 export const TIME_RANGES: MetricsTimeframe[] = ['5m', 'hour', 'day', 'week', 'month', 'year', 'all'];
 
-/** Sélecteur d'échelle de temps (boutons compacts, retour à la ligne si étroit). */
+/**
+ * Sélecteur d'échelle de temps — variante OVERLAY : pastille compacte semi-
+ * transparente ancrée en haut à droite du tracé (conteneur parent `relative`).
+ * Une pastille par graphique ; l'état (`value`) est partagé par la vue, donc
+ * toutes les pastilles d'une même vue restent synchronisées.
+ */
 export function RangeSelector({
   value,
   onChange,
@@ -19,12 +24,12 @@ export function RangeSelector({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap justify-end gap-0.5 rounded-lg border bg-secondary p-0.5">
+    <div className="absolute top-1 right-1.5 z-10 flex max-w-[calc(100%-0.75rem)] flex-wrap justify-end gap-0.5 rounded-md border bg-background/80 p-0.5 shadow-sm backdrop-blur-sm">
       {TIME_RANGES.map((x) => (
         <button
           key={x}
           onClick={() => onChange(x)}
-          className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+          className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
             value === x ? 'bg-primary text-primary-foreground shadow' : 'text-muted-foreground hover:text-foreground'
           }`}
         >

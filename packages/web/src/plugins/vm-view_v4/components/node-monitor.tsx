@@ -1372,7 +1372,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
             <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'cpu', ALL_COLS.slice(0, 1))} />
           </span>
         ),
-        render: () => <StaticChartBody option={cpuOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={cpuOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
       {
         id: 'cpubars',
@@ -1397,7 +1402,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'ram', ALL_COLS.slice(1, 2))} />,
-        render: () => <StaticChartBody option={ramOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={ramOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
       {
         id: 'rootfs',
@@ -1406,7 +1416,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'disk', ALL_COLS.slice(2, 3))} />,
-        render: () => <StaticChartBody option={diskOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={diskOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
       {
         id: 'diskio',
@@ -1420,7 +1435,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
             onClick={() => exportNodeDiskioCsv(diskioData, node, tf)}
           />
         ),
-        render: () => <NodeDiskioBody data={diskioData} loading={diskioLoading} timeframe={tf} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <NodeDiskioBody data={diskioData} loading={diskioLoading} timeframe={tf} />
+          </div>
+        ),
       },
       {
         id: 'net',
@@ -1429,7 +1449,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => <ExportCsvButton disabled={!hasData} onClick={() => exportNodeCsv(data, node, tf, 'net', ALL_COLS.slice(3))} />,
-        render: () => <StaticChartBody option={netOption} loading={loading} hasData={hasData} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <StaticChartBody option={netOption} loading={loading} hasData={hasData} />
+          </div>
+        ),
       },
       // ── v4 : bibliothèque complétée (référence ProxMenux) — jauges hôte Telegraf ──
       {
@@ -1441,7 +1466,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
         extra: () => (
           <ExportCsvButton disabled={!tempsData || tempsData.series.length === 0} onClick={() => exportNodeTempsCsv(tempsData, node, tf)} />
         ),
-        render: () => <HostTempsBody data={tempsData} loading={tempsLoading} timeframe={tf} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <HostTempsBody data={tempsData} loading={tempsLoading} timeframe={tf} />
+          </div>
+        ),
       },
       {
         id: 'smart-temps',
@@ -1452,7 +1482,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
         extra: () => (
           <ExportCsvButton disabled={!smartTempsData || smartTempsData.series.length === 0} onClick={() => exportSmartTempsCsv(smartTempsData, node, tf)} />
         ),
-        render: () => <SmartTempsBody data={smartTempsData} loading={smartTempsLoading} timeframe={tf} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <SmartTempsBody data={smartTempsData} loading={smartTempsLoading} timeframe={tf} />
+          </div>
+        ),
       },
       {
         id: 'smart-health',
@@ -1477,7 +1512,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
         extra: () => (
           <ExportCsvButton disabled={!zfsArcData || zfsArcData.points.length === 0} onClick={() => exportZfsArcCsv(zfsArcData, node, tf)} />
         ),
-        render: () => <ZfsArcBody data={zfsArcData} loading={zfsArcLoading} timeframe={tf} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <ZfsArcBody data={zfsArcData} loading={zfsArcLoading} timeframe={tf} />
+          </div>
+        ),
       },
       {
         id: 'load',
@@ -1491,7 +1531,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
             onClick={() => exportHostHistoryCsv(hostHistData, node, tf, 'load')}
           />
         ),
-        render: () => <LoadBody data={hostHistData} loading={hostHistLoading} timeframe={tf} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <LoadBody data={hostHistData} loading={hostHistLoading} timeframe={tf} />
+          </div>
+        ),
       },
       {
         id: 'swap',
@@ -1505,7 +1550,12 @@ export function NodeMonitor({ endpointId, node }: Props) {
             onClick={() => exportHostHistoryCsv(hostHistData, node, tf, 'swap')}
           />
         ),
-        render: () => <SwapBody data={hostHistData} loading={hostHistLoading} timeframe={tf} />,
+        render: () => (
+          <div className="relative h-full">
+            <RangeSelector value={tf} onChange={setTf} />
+            <SwapBody data={hostHistData} loading={hostHistLoading} timeframe={tf} />
+          </div>
+        ),
       },
     );
     // Réseau PAR INTERFACE hôte (agent Telegraf) — UN WIDGET PAR INTERFACE.
@@ -1519,7 +1569,10 @@ export function NodeMonitor({ endpointId, node }: Props) {
         minH: 3,
         extra: () => <ExportCsvButton disabled={rows.length === 0} onClick={() => exportNodeNetIfaceCsv(iface, rows, node, tf)} />,
         render: () => (
-          <NodeNetIfaceBody iface={iface} rows={rows} hasAnyPoints={hasAnyPoints} loading={netLoading} timeframe={tf} />
+            <div className="relative h-full">
+              <RangeSelector value={tf} onChange={setTf} />
+              <NodeNetIfaceBody iface={iface} rows={rows} hasAnyPoints={hasAnyPoints} loading={netLoading} timeframe={tf}/>
+            </div>
         ),
       });
     }
@@ -1601,7 +1654,6 @@ export function NodeMonitor({ endpointId, node }: Props) {
       {/* Barre d'outils : timeframes + personnalisation (bibliothèque/reset) + export CSV. */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          <RangeSelector value={tf} onChange={setTf} />
           <WidgetToolbar
             libraryOpen={libraryOpen}
             onToggleLibrary={() => setLibraryOpen((o) => !o)}

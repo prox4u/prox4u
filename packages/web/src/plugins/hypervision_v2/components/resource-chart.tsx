@@ -156,10 +156,8 @@ export function ResourceChartBody({ metric, endpointId, kpis }: { metric: Resour
   const hasData = !!data && data.points.length > 0;
 
   return (
-    <div className="flex h-full flex-col gap-1">
-      <div className="flex justify-end">
-        <RangeSelector value={tf} onChange={setTf} />
-      </div>
+    <div className="relative flex h-full flex-col">
+      <RangeSelector value={tf} onChange={setTf} />
       {!hasData ? (
         <Skeleton className="min-h-[140px] w-full flex-1" />
       ) : (

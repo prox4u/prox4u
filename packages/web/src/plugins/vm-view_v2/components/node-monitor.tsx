@@ -187,7 +187,8 @@ export function NodeMonitor({ endpointId, node }: Props) {
           )}
         </div>
       </CardHeader>
-      <CardContent className="flex flex-col">
+      <CardContent className="relative flex flex-col">
+        <RangeSelector value={tf} onChange={setTf} />
         {loading && !hasData ? (
           <Skeleton className="min-h-[260px] w-full flex-1" />
         ) : (
@@ -202,9 +203,8 @@ export function NodeMonitor({ endpointId, node }: Props) {
       {/* Système — agent hôte (Telegraf 10 s) : load / iowait / swap / uptime du nœud affiché. */}
       <NodeSystemCard row={sysRow} loading={sysLoading} />
 
-      {/* Barre d'outils : timeframes + export CSV — pilote aussi la section I/O disques. */}
-      <div className="flex items-center justify-between gap-2">
-        <RangeSelector value={tf} onChange={setTf} />
+      {/* Barre d'outils : export CSV (les échelles sont dans chaque graphe) — pilote aussi la section I/O disques. */}
+      <div className="flex items-center justify-end gap-2">
         <button
           onClick={exportCsv}
           disabled={!hasData}

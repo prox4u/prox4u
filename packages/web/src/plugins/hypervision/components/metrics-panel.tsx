@@ -187,9 +187,9 @@ export function MetricsPanel({ endpointId, node }: { endpointId?: string; node?:
             </span>
           )}
         </div>
-        <RangeSelector value={tf} onChange={setTf} />
       </CardHeader>
-      <CardContent className="flex flex-col">
+      <CardContent className="relative flex flex-col">
+        <RangeSelector value={tf} onChange={setTf} />
         {loading && !data ? (
           <Skeleton className="min-h-[200px] w-full flex-1" />
         ) : (

@@ -161,10 +161,8 @@ export function ResourceChart({ metric, endpointId, kpis }: { metric: ResourceMe
           {current.toFixed(0)} %
         </span>
       </CardHeader>
-      <CardContent className="flex flex-col">
-        <div className="mb-1 flex justify-end">
-          <RangeSelector value={tf} onChange={setTf} />
-        </div>
+      <CardContent className="relative flex flex-col">
+        <RangeSelector value={tf} onChange={setTf} />
         {!hasData ? (
           <Skeleton className="min-h-[140px] w-full flex-1" />
         ) : (

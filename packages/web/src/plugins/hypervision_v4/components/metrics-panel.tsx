@@ -296,14 +296,16 @@ export function MetricsPanelBody({
               onClick={() => exportClusterCsv(data, endpointId, tf, metric as 'cpu' | 'ram' | 'net')}
             />
           )}
-          <RangeSelector value={tf} onChange={setTf} />
         </div>
       </div>
-      {loading && !data ? (
-        <Skeleton className="min-h-[200px] w-full flex-1" />
-      ) : (
-        <div ref={ref} className={`min-h-[200px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
-      )}
+      <div className="relative flex min-h-[200px] flex-1 flex-col">
+        <RangeSelector value={tf} onChange={setTf} />
+        {loading && !data ? (
+          <Skeleton className="min-h-[200px] w-full flex-1" />
+        ) : (
+          <div ref={ref} className={`min-h-[200px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+        )}
+      </div>
     </div>
   );
 }

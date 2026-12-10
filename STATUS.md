@@ -3762,6 +3762,33 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — sélecteur d'échelles superposé dans chaque graphique (livré 2026-12-10)
+
+> Demande utilisateur : « je voulais cette fonctionnalité **sur le graphique** et non en
+> général » — le sélecteur doit être **dans le tracé**, pas dans une barre d'outils.
+> Choix validé : **une pastille par graphique** (même état synchronisé par vue).
+
+- **`RangeSelector` → variante overlay** : pastille compacte semi-transparente
+  (`bg-background/80` + backdrop-blur + ombre) ancrée `absolute top-1 right-1.5` dans le
+  conteneur `relative` du graphe ; `flex-wrap` + `max-w` → se replie sur 2-3 lignes dans
+  les petites cartes sans débordement.
+- **Déplacé dans le tracé** (barres d'outils épurées — restent : bouton export CSV,
+  bibliothèque, reset) : panneaux métriques v1-v4 (CardContent `relative` + pastille),
+  resource-charts v1-v4, monitors VM/nœud v2 (`chartCard` + prop `onTf` transitée par les
+  sections fs/disques/réseau), monitors v3/v4 + page nœud v4 (wrapper
+  `relative h-full` + pastille autour de chaque body temporel : StaticChartBody,
+  PerDevice/FsUsage/PerIface/NodeDiskio/NodeNetIface/HostTemps/SmartTemps/ZfsArc/
+  Load/Swap — les corps non temporels (KPI, détails hôte, capacités, tables, santé
+  SMART) n'en reçoivent pas), historique InfluxDB (props `tf`/`onTf` de MiniChart,
+  une pastille par mini-graphe, sélecteur retiré de l'en-tête de carte).
+- **Vérifié** : typecheck web ✓ ; 542 + 557 tests ✓ ; app réelle (Playwright) :
+  endpoint 7 pastilles (1 ligne sur graphiques larges, 2-3 lignes sur cartes étroites),
+  page nœud 23 pastilles, Monitor VM 7 pastilles, /influxdb 4 pastilles ; clic → requête
+  `timeframe=day` émis + sélection surlignée ; barres d'outils sans sélecteur ;
+  0 erreur console. Captures `.playwright-mcp/overlay-*.png`.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
