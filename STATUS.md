@@ -3605,6 +3605,23 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — « Mon profil → Modules » regroupé par famille (accordéon), idem catalogue (livré 2026-12-10)
+
+> Demande utilisateur : « idem dans [Mon profil → Modules] » — même liste plate
+> (une case par version, v1…v4 empilées) à regrouper.
+
+- **Web** : `module-selector.tsx` refactoré avec le MÊME pattern que le catalogue admin :
+  regroupement par famille via `groupPluginFamilies` (familles A→Z, versions croissantes),
+  famille multi-versions = **accordéon repliable replié par défaut** (en-tête : nom +
+  « N version(s) » + id famille), famille mono-version = carte simple. Cases à cocher
+  **par version inchangées** (bascule serveur `toggleModule` par id exact). Réutilisation
+  de la clé i18n `admin.catalog.versionsCount` (déjà FR/EN).
+- **Vérifié** : build web ✓ ; app réelle (Playwright, test-admin, /profile → Modules) :
+  2 accordéons (Général 4 versions, Vue VM 3 versions) repliés par défaut, dépliage →
+  cases v1→v4 cohérentes avec le serveur (v2/v3/v4 cochées, v1 non), 0 erreur console.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
