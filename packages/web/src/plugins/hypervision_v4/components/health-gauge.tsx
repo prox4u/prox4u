@@ -60,7 +60,7 @@ export function HealthGaugeBody({ health }: { health: HealthScore }) {
   return (
     <div className="flex h-full flex-col">
       <div className="relative">
-        <div ref={ref} className="min-h-[150px] w-full flex-1" />
+        <div ref={ref} className="min-h-[110px] w-full flex-1" />
         <span className="absolute right-0 top-0 text-muted-foreground" title={t('health.gauge.info.tip')}>
           <Info className="h-3.5 w-3.5" />
         </span>
@@ -81,7 +81,7 @@ export function HealthGaugeBody({ health }: { health: HealthScore }) {
           {t('health.critical')}
         </span>
       </div>
-      <ul className="mt-2 max-h-28 shrink-0 space-y-1 overflow-y-auto">
+      <ul className="mt-2 min-h-[56px] flex-1 space-y-1 overflow-y-auto">
         {health.penalties.map((p) => (
           <li key={p.reasonKey} className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>{t(p.reasonKey, p.params)}</span>

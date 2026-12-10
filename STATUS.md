@@ -3663,6 +3663,25 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — barre de défilement de la liste des constats/pénalités : scroll seulement si nécessaire (livré 2026-12-10)
+
+> Demande utilisateur (capture) : « pourquoi la barre vertical après redimensionnement ?
+> peut-on la supprimer ? » — la liste des constats était plafonnée à `max-h-28` (112 px)
+> avec `overflow-y-auto` : après agrandissement du widget, la barre restait alors qu'il y
+> avait de la place vide.
+
+- **Web** (5 jauges : santé v1/v2/v3/v4 + configuration v4) : liste passée de
+  `max-h-28 shrink-0 overflow-y-auto` à `mt-2 min-h-[56px] flex-1 space-y-1 overflow-y-auto` :
+  la liste remplit l'espace restant sous la jauge + légende ; la barre de défilement
+  n'apparaît **que si le contenu dépasse réellement** la hauteur du widget. Jauge :
+  `min-h-[150px]` → `min-h-[110px]` pour laisser une place lisible à la liste dans les
+  cartes courtes (300 px : jauge 110 + liste 57 ≈ 3 constats au lieu de 17 px auparavant).
+- **Vérifié** : build ✓ ; app réelle (Playwright, mesure DOM) : carte haute simulée →
+  `scrollHeight == clientHeight` → **plus de barre** ; carte 300 px → liste 57 px scrollable
+  (légitime, 6 constats) ; 0 erreur console.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

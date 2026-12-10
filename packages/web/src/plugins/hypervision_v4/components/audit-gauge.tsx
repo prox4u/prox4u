@@ -70,7 +70,7 @@ export function AuditGaugeBody({ audit }: { audit: AuditScore }) {
   return (
     <div className="flex h-full flex-col">
       <div className="relative">
-        <div ref={ref} className="min-h-[150px] w-full flex-1" />
+        <div ref={ref} className="min-h-[110px] w-full flex-1" />
         <span className="absolute right-0 top-0 text-muted-foreground" title={t('audit.gauge.info.tip')}>
           <Info className="h-3.5 w-3.5" />
         </span>
@@ -91,7 +91,7 @@ export function AuditGaugeBody({ audit }: { audit: AuditScore }) {
           {t('audit.label.toReview')}
         </span>
       </div>
-      <ul className="mt-2 max-h-28 shrink-0 space-y-1 overflow-y-auto">
+      <ul className="mt-2 min-h-[56px] flex-1 space-y-1 overflow-y-auto">
         {audit.findings.map((f, i) => (
           <li key={`${f.check}-${i}`} className="flex items-center justify-between gap-2 text-xs">
             <span className={`truncate ${SEV_TEXT[f.severity]}`} title={t(f.messageKey, f.params ?? {})}>
