@@ -415,6 +415,12 @@ export const en: Record<string, string> = {
   'topo.inv.vmLink': 'Open in VM view',
   'topo.inv.kind.management': 'Proxmox internal',
   'topo.inv.kind.external': 'External',
+  'topo.inv.kind.management.tip':
+    'Internal Proxmox network: bridge without a physical NIC. Attached VMs communicate with each other but have no access to the physical network (LAN/Internet).',
+  'topo.inv.kind.external.tip':
+    'External network: bridge connected to a physical NIC (management, production, VLAN\u2026). VMs have access to the physical network (LAN/Internet).',
+  'topo.inv.impact.tip':
+    'If this network goes down — lost: VMs whose every interface is on this segment (no connectivity left) · degraded: VMs losing this interface but keeping at least one other.',
 
   // Storage inventory → VMs (hypervision, vCenter-like view)
   'storage.title': 'Storage — datastores',

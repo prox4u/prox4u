@@ -3502,6 +3502,24 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — inventaire réseau : infobulles Type et Impact (livré 2026-12-10)
+
+> Demande utilisateur : au survol du type de réseau (« Interne Proxmox » / « Externe ») et de
+> « X perdues · Y dégradées », donner une explication.
+
+- **3 clés i18n FR+EN** (`topo.inv.kind.management.tip`, `topo.inv.kind.external.tip`,
+  `topo.inv.impact.tip`) — textes validés par l'utilisateur ; sémantique alignée sur le code
+  shared (`internalNetworkSegments` : pont sans ports = interne ; `segmentImpact` : perdues =
+  toutes les interfaces sur le segment, dégradées = une interface perdue sur plusieurs).
+- **Câblage** (`network-inventory.tsx`) : attribut `title` natif (bulle navigateur, convention
+  du projet — aucun composant tooltip) sur le badge Type (l.236) et le badge Impact (l.260).
+- **Hors périmètre acté** : badges État (Nominal/Dégradé/…).
+- **Vérifié sur l'app** (Playwright, `/topology`) : attributs `title` lus sur les badges en
+  **FR puis EN** (bascule langue) — 2 tips Type + 1 tip Impact présents et corrects, 0 erreur
+  console. Tests shared 525 + server 557 ✓, builds shared/web ✓.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

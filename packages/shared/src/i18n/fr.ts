@@ -414,6 +414,12 @@ export const fr: Record<string, string> = {
   'topo.inv.vmLink': 'Ouvrir dans Vue VM',
   'topo.inv.kind.management': 'Interne Proxmox',
   'topo.inv.kind.external': 'Externe',
+  'topo.inv.kind.management.tip':
+    'Réseau interne à Proxmox : pont sans carte réseau physique. Les VMs rattachées communiquent entre elles mais n\u2019ont pas d\u2019accès au réseau physique (LAN/Internet).',
+  'topo.inv.kind.external.tip':
+    'Réseau externe : pont relié à une carte réseau physique (gestion, production, VLAN\u2026). Les VMs y ont accès au réseau physique (LAN/Internet).',
+  'topo.inv.impact.tip':
+    'Si ce réseau tombe — perdues : VMs dont toutes les interfaces sont sur ce segment (plus aucune connectivité) · dégradées : VMs qui perdent cette interface mais en conservent au moins une autre.',
 
   // Inventaire stockage → VMs (hypervision, vue type vCenter)
   'storage.title': 'Stockage — datastores',

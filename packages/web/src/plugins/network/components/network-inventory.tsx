@@ -233,7 +233,9 @@ function FragmentRow({ row, isAll, open, onToggle, impacted }: { row: NetworkRow
           </div>
         </TableCell>
         <TableCell>
-          <Badge tone={row.kind === 'management' ? 'primary' : 'default'}>{t(`topo.inv.kind.${row.kind}`)}</Badge>
+          <Badge tone={row.kind === 'management' ? 'primary' : 'default'} title={t(`topo.inv.kind.${row.kind}.tip`)}>
+            {t(`topo.inv.kind.${row.kind}`)}
+          </Badge>
         </TableCell>
         <TableCell className="font-mono text-[11px] text-muted-foreground">{row.subnets.join(' ') || '—'}</TableCell>
         {/* Nœuds = nœuds hébergeant réellement des VMs du segment (≠ nœuds du pont — ex. OVS) ;
@@ -255,7 +257,7 @@ function FragmentRow({ row, isAll, open, onToggle, impacted }: { row: NetworkRow
         </TableCell>
         <TableCell>
           {impacted > 0 ? (
-            <Badge tone={row.impactedCount > 0 ? 'crit' : 'warn'}>
+            <Badge tone={row.impactedCount > 0 ? 'crit' : 'warn'} title={t('topo.inv.impact.tip')}>
               {t('topo.inv.impact', { impacted: row.impactedCount, degraded: row.degradedCount })}
             </Badge>
           ) : (
