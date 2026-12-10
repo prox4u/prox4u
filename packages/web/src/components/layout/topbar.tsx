@@ -11,6 +11,7 @@ import { useCustomizablePage } from '../../core/widgets/customizable-page';
 import { useAuth } from '../../store/auth';
 import { Badge } from '../ui/badge';
 import { Button } from '../ui/button';
+import { GlobalSearch } from './global-search';
 
 type HealthLabel = 'nominal' | 'degraded' | 'critical';
 const LABEL_RANK: Record<HealthLabel, number> = { nominal: 0, degraded: 1, critical: 2 };
@@ -41,17 +42,22 @@ export function Topbar() {
 
   return (
     <header className="sticky top-0 z-20 border-b bg-card/95 backdrop-blur transition-colors">
-      <div className="flex h-14 items-center gap-3 px-4">
-        {worst && minScore !== null && (
-          <Badge tone={LABEL_TONE[worst]}>
-            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
-            {t(`health.${worst}`)} · {Math.round(minScore)}
-          </Badge>
-        )}
+      {/* Grille 3 colonnes : recherche globale centrée au MILIEU du header (pas du space restant) */}
+      <div className="grid h-14 grid-cols-[1fr_minmax(240px,560px)_1fr] items-center gap-3 px-4">
+        <div className="flex min-w-0 items-center gap-3">
+          {worst && minScore !== null && (
+            <Badge tone={LABEL_TONE[worst]}>
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" />
+              {t(`health.${worst}`)} · {Math.round(minScore)}
+            </Badge>
+          )}
+          {multi?.mock && <Badge tone="warn">{t('topbar.mock')}</Badge>}
+        </div>
 
-        {multi?.mock && <Badge tone="warn">{t('topbar.mock')}</Badge>}
+        {/* Recherche globale — centre (Ctrl+K) */}
+        <GlobalSearch />
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="flex min-w-0 items-center justify-end gap-2">
           <span className="mr-1 flex items-center gap-1.5 text-[11px] tracking-wide text-muted-foreground">
             <span
               className={`h-1.5 w-1.5 rounded-full ${wsConnected ? 'animate-pulse bg-ok' : 'bg-crit'}`}

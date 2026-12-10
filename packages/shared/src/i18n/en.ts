@@ -15,6 +15,17 @@ export const en: Record<string, string> = {
   'topbar.theme': 'Toggle theme',
   'topbar.resetLayout': 'Reset layout',
 
+  'search.placeholder': 'Search VMs, nodes, clusters, storage, network…',
+  'search.filter': 'Filter',
+  'search.filterHint': 'No filter = search everywhere',
+  'search.removeFilter': 'Remove this filter',
+  'search.noResults': 'No results',
+  'search.cat.vm': 'VMs / LXC',
+  'search.cat.node': 'Nodes',
+  'search.cat.cluster': 'Clusters',
+  'search.cat.storage': 'Storage',
+  'search.cat.network': 'Network',
+
   'cluster.quorumOk': 'Quorum {{online}}/{{total}}',
   'cluster.quorumLost': 'Quorum lost',
   'cluster.apiVia': 'API via {{host}} (endpoint node unreachable)',

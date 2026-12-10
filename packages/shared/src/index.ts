@@ -177,6 +177,15 @@ export type {
   NetworkFailure,
   ImpactResult,
 } from './network.js';
+export {
+  SEARCH_CATEGORIES,
+  SEARCH_MAX_PER_CATEGORY,
+  SEARCH_MAX_TOTAL,
+  normalizeSearch,
+  buildSearchIndex,
+  searchGlobal,
+} from './global-search.js';
+export type { SearchCategory, SearchItem } from './global-search.js';
 export { resources, DEFAULT_LANG } from './i18n/index.js';
 export type { Lang } from './i18n/index.js';
 export {

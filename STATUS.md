@@ -3437,6 +3437,37 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — recherche globale dans la topbar (centre, préfiltre multi-sélection — livré 2026-12-10)
+
+> Demande utilisateur : champ de recherche général au centre du header + liste déroulante de
+> préfiltre multi-sélection ; rien de coché = recherche sur tout.
+
+### Ce qui a été livré
+- **Shared** : nouveau module pur `global-search.ts` — `normalizeSearch` (NFD sans diacritiques),
+  `buildSearchIndex` (index depuis les snapshots WS : VMs, nœuds, clusters, stockages + ponts via
+  topologies passées en paramètre) et `searchGlobal` (sous-chaîne normalisée, tri pertinence
+  titre-préfixé > titre-contenant > contexte, caps 6/catégorie · 25 total). +13 tests unitaires.
+- **Web** : composant `components/layout/global-search.tsx` monté au centre de la topbar
+  (header passé en grille `1fr · minmax(240px,560px) · 1fr` → centrage mathématique vrai).
+  Dropdown groupé par catégorie (icônes + compteurs + badge statut + contexte), popover préfiltre
+  multi-sélection (5 catégories : VMs/LXC, Nœuds, Clusters, Stockages, Réseau) avec chips
+  retirablees et « Aucun filtre = recherche sur tout », **Ctrl+K / ⌘K**, ↑/↓/Entrée/Échap.
+  Ponts réseau : fetch paresseux `/api/network-topology` au premier focus (repli silencieux).
+- **Deep-links existants** : VM → `/vms?tree=<ep>/<nœud>&vm=` · nœud → `/e/<ep>/n/<n>` ·
+  cluster → `/e/<ep>` · stockage → `/storage?q=` · réseau → `/topology?q=`.
+- **i18n** : clés `search.*` FR+EN (placeholder, filtre, hint, noResults, 5 libellés catégories).
+
+### Vérification sur l'application (Playwright, `test-admin`, 192.168.1.180:8080)
+- Champ centré au milieu du header (mesuré) ✓ · « debian » → groupe VMs (2 endpoints) ✓ ·
+  « vmbr0 » → groupe Réseau (fetch topo paresseux) ✓ · « prox » + préfiltre Nœuds → 3 nœuds seuls ✓ ·
+  chips ajout/retrait ✓ · « 100 » → **collision vmid gérée** (debian13 #100 ProxSite1 vs ia-u24-01 #100 proxmox,
+  clic → détail `#100 · ClusterProxmox — 2 nœuds / ProxSite1` correct) ✓ · clic nœud → `/e/clusterproxmox/n/ProxSite1` ✓ ·
+  Ctrl+K ✓ · **0 erreur console** ✓.
+- Tests : shared 524 (511 + 13 nouveaux) ✓ · server 557 ✓ · typecheck shared/web 0 erreur
+  (11 erreurs préexistantes dans les tests serveur, vérifiées via stash, hors périmètre).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
