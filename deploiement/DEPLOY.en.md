@@ -327,6 +327,30 @@ chmod 600 clusters.json
 
   **Rules**: each check can be disabled (`"enabled": false`); thresholds only apply when the check is enabled. After modification → **applied on the next tick, no restart**. The full check catalog (why / how / thresholds) is in the `audit` skill.
 
+### 6.1 TLS verification of the Proxmox APIs (`caFile`) — recommended
+
+By default (`TLS_REJECT_UNAUTHORIZED=false`), Prox4u **accepts the self-signed certificates of the Proxmox APIs without verifying them**: an attacker positioned on the network between the two servers (MITM) could impersonate the PVE node and **steal the PVEAPIToken** (full cluster access). The app **warns at startup** about which endpoints are not verified.
+
+The remedy, per endpoint: **`caFile`** in `clusters.json` — the PEM of the authority that signed the PVE API certificate (the **cluster root CA**, shared by all nodes: `/etc/pve/pve-root-ca.pem` on any node). Setting a `caFile` → **TLS verification is enabled for that endpoint automatically**, without touching `.env`.
+
+```bash
+cd /opt/prox4u
+./deploiement/41-tls-pve-ca.sh --dry-run     # show the actions (whole fleet)
+./deploiement/41-tls-pve-ca.sh               # all endpoints
+./deploiement/41-tls-pve-ca.sh my-cluster    # selected endpoints (clusters.json ids)
+```
+
+For each endpoint, the script:
+1. **fetches the CA** over ssh (`ssh root@<node> cat /etc/pve/pve-root-ca.pem`) → `certs/pve-<id>.pem` (chmod 600);
+2. **verifies it** against the certificate actually presented by the API (`openssl s_client … -CAfile …`) — a wrong CA makes the endpoint **fail** (clusters.json not patched);
+3. **patches `clusters.json`** (`caFile` added, `clusters.json.bak-<timestamp>` backup beforehand).
+
+**Manual fallback** (ssh not set up): copy `/etc/pve/pve-root-ca.pem` from a PVE node (PVE web shell, `scp`…) to `certs/pve-<id>.pem`, then rerun the script (it detects the file, verifies and patches) — or `--pem <id>=<file>`.
+
+**On restart**, for each endpoint with `caFile`: the CA is read and validated; missing file or invalid PEM → **explicit startup error** (no silent TLS failure on the first poll).
+
+**Global switch (fleet-wide enforcement)**: once **all** endpoints have a `caFile`, set `TLS_REJECT_UNAUTHORIZED=true` in `.env` and restart. The server then **refuses to start** if any endpoint lacks a `caFile` (error listing the concerned ones) — verification cannot silently regress. No development required for this switch.
+
 ## 7. Start + verification
 
 ```bash

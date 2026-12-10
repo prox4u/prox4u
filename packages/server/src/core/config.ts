@@ -142,6 +142,14 @@ export interface EndpointConfig {
    * `sitesFromTopology`) ; absente → repli sur `sites.json` (rétro-compat).
    */
   topology?: EndpointTopology;
+  /**
+   * Chemin résolu du certificat CA (PEM) de l'AUTORITÉ qui a signé le
+   * certificat de l'API PVE de cet endpoint (clusters.json → `caFile`).
+   * Posé → la vérification TLS est **activée pour ce endpoint automatiquement**
+   * (option c, audit sécurité 2026-12-05 item 4) ; absent → posture globale
+   * (`TLS_REJECT_UNAUTHORIZED`). Chemin absolu ou relatif à la racine du repo.
+   */
+  caFile?: string;
 }
 
 export interface AppConfig {
@@ -228,6 +236,8 @@ const endpointSchema = z.object({
   tokenValue: z.string().min(1),
   /** topologie physique optionnelle (PRA dérivée — cf. `sitesFromTopology`) */
   topology: topologySchema.optional(),
+  /** CA (PEM) de l'autorité signataire du certificat PVE — posé → TLS vérifié pour cet endpoint */
+  caFile: z.string().min(1).optional(),
 });
 
 export const clustersSchema = z.object({
@@ -256,6 +266,7 @@ function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointCon
       url: e.url.replace(/\/$/, ''),
       tokenHeader: `${e.user}!${e.tokenId}=${e.tokenValue}`,
       topology: e.topology,
+      caFile: e.caFile ? resolvePath(e.caFile) : undefined,
     }));
     const ids = new Set(endpoints.map((e) => e.id));
     if (ids.size !== endpoints.length) throw new Error('clusters.json : identifiants d’endpoints en double');
@@ -279,6 +290,42 @@ function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointCon
 const overcommitScaleSchema = z
   .object({ okMax: z.number().positive(), warnMax: z.number().positive() })
   .refine((s) => s.warnMax >= s.okMax, { message: 'warnMax doit être ≥ okMax' });
+
+/**
+ * Posture TLS **effective** d'un endpoint (audit sécurité 2026-12-05, item 4,
+ * option c) :
+ * - `caFile` posé → vérification **activée pour ce endpoint automatiquement**
+ *   (le CA signé par l'autorité du cluster remplace la chaîne système) ;
+ * - absent → posture globale `TLS_REJECT_UNAUTHORIZED` (défaut `false` :
+ *   certificats auto-signés PVE acceptés — risque MITM documenté, warning au
+ *   démarrage).
+ */
+export function resolveEndpointTls(
+  ep: Pick<EndpointConfig, 'caFile'>,
+  tlsRejectUnauthorized: boolean,
+): { rejectUnauthorized: boolean; caFile?: string } {
+  if (ep.caFile) return { rejectUnauthorized: true, caFile: ep.caFile };
+  return { rejectUnauthorized: tlsRejectUnauthorized };
+}
+
+/**
+ * Verrou de la bascule globale (option b, SANS développement) :
+ * `TLS_REJECT_UNAUTHORIZED=true` impose la vérification **partout** — tout
+ * endpoint sans `caFile` fait **échouer le démarrage** avec la liste
+ * explicite des concernés (mieux qu'un échec TLS silencieux au premier poll :
+ * les certificats PVE auto-signés ne passent pas la chaîne système).
+ * Non bloquant quand le défaut global est `false` (comportement historique).
+ */
+export function checkTlsPosture(endpoints: Pick<EndpointConfig, 'id' | 'caFile'>[], tlsRejectUnauthorized: boolean): void {
+  if (!tlsRejectUnauthorized) return;
+  const missing = endpoints.filter((e) => !e.caFile).map((e) => e.id);
+  if (missing.length === 0) return;
+  throw new Error(
+    `TLS_REJECT_UNAUTHORIZED=true : caFile manquant pour ${missing.join(', ')} — ` +
+      `poser le CA du cluster dans clusters.json (clé « caFile », voir deploiement/41-tls-pve-ca.sh) ` +
+      `ou remettre TLS_REJECT_UNAUTHORIZED=false`,
+  );
+}
 
 const riskSchema = z
   .object({
@@ -581,5 +628,8 @@ export function loadConfig(): AppConfig {
   if (env.TLS_KEY && env.TLS_CERT) {
     cfg.tls = { key: resolvePath(env.TLS_KEY), cert: resolvePath(env.TLS_CERT) };
   }
+  // Verrou option (b) : TLS_REJECT_UNAUTHORIZED=true impose un caFile par endpoint
+  // (échec explicite au démarrage sinon — pas d'échec TLS silencieux au premier poll).
+  checkTlsPosture(cfg.endpoints, cfg.tlsRejectUnauthorized);
   return cfg;
 }

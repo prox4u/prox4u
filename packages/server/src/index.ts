@@ -6,7 +6,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { Agent } from 'undici';
 import { sitesFromTopology, type Site } from '@prox4u/shared';
-import { loadConfig } from './core/config.js';
+import { loadConfig, resolveEndpointTls } from './core/config.js';
 import { ensureInfluxDatabases, InfluxClient } from './core/influx.js';
 import { InfluxShardRouter, InfluxShardStore } from './core/influx-shards.js';
 import { InfluxConsolidator } from './core/influx-consolidator.js';
@@ -86,11 +86,28 @@ function buildEndpoints(): EndpointRuntime[] {
         `topologie ${ep.id} : mots-clés non remplis pour ${unfilled.map((n) => n.name).join(', ')} — remplacer SITE_A_CHANGER / BATIMENT_A_CHANGER / SALLE_A_CHANGER dans clusters.json`,
       );
     }
+    // Posture TLS effective de cet endpoint (option c, audit sécurité 2026-12-05
+    // item 4) : caFile posé → vérification ACTIVÉE avec le CA du cluster ; absent
+    // → posture globale (TLS_REJECT_UNAUTHORIZED). Le CA est lu et validé ici :
+    // fichier absent / PEM invalide → échec explicite au démarrage (pas d'échec
+    // TLS silencieux au premier poll).
+    const tls = resolveEndpointTls(ep, config.tlsRejectUnauthorized);
+    let caCert: string | undefined;
+    if (tls.caFile) {
+      try {
+        caCert = readFileSync(tls.caFile, 'utf8');
+      } catch (err) {
+        throw new Error(`endpoint ${ep.id} : caFile illisible (${tls.caFile}) : ${(err as Error).message}`);
+      }
+      if (!caCert.includes('-----BEGIN CERTIFICATE-----')) {
+        throw new Error(`endpoint ${ep.id} : caFile pas un PEM de certificat (${tls.caFile})`);
+      }
+    }
     return {
       id: ep.id,
       name: ep.name,
       url: ep.url,
-      source: new Prox4uClient(ep, config.tlsRejectUnauthorized),
+      source: new Prox4uClient(ep, tls.rejectUnauthorized, caCert),
       sites,
     };
   });
@@ -232,8 +249,17 @@ async function main(): Promise<void> {
   if (!config.tls) {
     logger.warn('HTTP clair : TLS applicatif non configuré (TLS_KEY/TLS_CERT absents) — mots de passe, cookies de session et tokens transitent sans chiffrement sur 0.0.0.0');
   }
-  if (!config.tlsRejectUnauthorized && !config.mock) {
-    logger.warn('TLS_REJECT_UNAUTHORIZED=false : les certificats des API Proxmox ne sont pas vérifiés (risque MITM sur les tokens PVEAPIToken)');
+  if (!config.mock) {
+    // Posture effective PAR endpoint (caFile → vérifié ; sinon posture globale).
+    const unverified = config.endpoints.filter(
+      (e) => !resolveEndpointTls(e, config.tlsRejectUnauthorized).rejectUnauthorized,
+    );
+    if (unverified.length > 0) {
+      logger.warn(
+        `TLS non vérifié pour ${unverified.map((e) => e.id).join(', ')} : certificats des API Proxmox acceptés sans contrôle ` +
+          `(risque MITM sur les tokens PVEAPIToken) — poser « caFile » dans clusters.json (deploiement/41-tls-pve-ca.sh) pour vérifier`,
+      );
+    }
   }
 
   const scheme = config.tls ? 'https' : 'http';

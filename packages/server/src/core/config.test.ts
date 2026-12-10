@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clustersSchema } from './config.js';
+import { checkTlsPosture, clustersSchema, resolveEndpointTls } from './config.js';
 
 const base = {
   id: 'VM-REC-46',
@@ -86,5 +86,62 @@ describe('clustersSchema (topology clusters.json)', () => {
         endpoints: [{ ...base, topology: { nodes: [{ site: 'S', batiment: 'B', salle: 'R' }] } }],
       }),
     ).toThrow();
+  });
+});
+
+// --- posture TLS (audit sécurité 2026-12-05, item 4, option c) --------------------
+
+describe('clustersSchema — caFile', () => {
+  it('endpoint sans caFile → caFile undefined (rétro-compat)', () => {
+    const r = clustersSchema.parse({ endpoints: [base] });
+    expect(r.endpoints[0].caFile).toBeUndefined();
+  });
+
+  it('endpoint avec caFile → conservé', () => {
+    const r = clustersSchema.parse({ endpoints: [{ ...base, caFile: 'certs/pve-vm-rec-46.pem' }] });
+    expect(r.endpoints[0].caFile).toBe('certs/pve-vm-rec-46.pem');
+  });
+
+  it('caFile vide → rejeté (min 1)', () => {
+    expect(() => clustersSchema.parse({ endpoints: [{ ...base, caFile: '' }] })).toThrow();
+  });
+});
+
+describe('resolveEndpointTls', () => {
+  it('caFile posé → vérification activée pour CE endpoint (même si le global est false)', () => {
+    expect(resolveEndpointTls({ caFile: '/abs/ca.pem' }, false)).toEqual({
+      rejectUnauthorized: true,
+      caFile: '/abs/ca.pem',
+    });
+  });
+
+  it('caFile absent → posture globale false (comportement historique)', () => {
+    expect(resolveEndpointTls({ caFile: undefined }, false)).toEqual({ rejectUnauthorized: false });
+  });
+
+  it('caFile absent → posture globale true (imposition option b)', () => {
+    expect(resolveEndpointTls({}, true)).toEqual({ rejectUnauthorized: true });
+  });
+});
+
+describe('checkTlsPosture (verrou de la bascule globale — option b sans dev)', () => {
+  it('global false → jamais bloquant (endpoint sans caFile toléré)', () => {
+    expect(() => checkTlsPosture([{ id: 'ep1' }, { id: 'ep2', caFile: '/x.pem' }], false)).not.toThrow();
+  });
+
+  it('global true + tous les endpoints ont un caFile → OK', () => {
+    expect(() => checkTlsPosture([{ id: 'ep1', caFile: '/a.pem' }, { id: 'ep2', caFile: '/b.pem' }], true)).not.toThrow();
+  });
+
+  it('global true + endpoint sans caFile → échec avec la liste explicite', () => {
+    expect(() => checkTlsPosture([{ id: 'ep1', caFile: '/a.pem' }, { id: 'ep-missing' }], true)).toThrow(
+      /TLS_REJECT_UNAUTHORIZED=true : caFile manquant pour ep-missing/,
+    );
+  });
+
+  it('global true + plusieurs manquants → tous listés', () => {
+    expect(() => checkTlsPosture([{ id: 'a' }, { id: 'b', caFile: '/b.pem' }, { id: 'c' }], true)).toThrow(
+      /caFile manquant pour a, c/,
+    );
   });
 });

@@ -177,10 +177,16 @@ export class Prox4uClient implements DataSource {
   /** Usage disque par filesystem (get-fsinfo) — cache 5 min, source unique poller + route. */
   private fsUsageCache = new Map<string, { at: number; value: AgentFsUsage[] }>();
 
-  constructor(private ep: EndpointConfig, tlsRejectUnauthorized: boolean) {
+  constructor(private ep: EndpointConfig, tlsRejectUnauthorized: boolean, caCert?: string) {
     // Timeout connect 5 s : un endpoint injoignable (nœud down) doit échouer vite
     // pour que le failover bascule sur l'autre nœud — sans ça, TCP attend ~2 min.
-    this.agent = new Agent({ connect: { rejectUnauthorized: tlsRejectUnauthorized, timeout: 5_000 } });
+    // `caCert` (clusters.json → caFile) : PEM de l'autorité qui a signé le
+    // certificat PVE — avec, `rejectUnauthorized: true` vérifie CONTRE CE CA
+    // (certificats auto-signés de cluster) au lieu de la chaîne système (option c,
+    // audit sécurité 2026-12-05 item 4).
+    this.agent = new Agent({
+      connect: { rejectUnauthorized: tlsRejectUnauthorized, ...(caCert ? { ca: caCert } : {}), timeout: 5_000 },
+    });
     // Failover cold-start : les URL de la topologie (clusters.json) sont connues
     // dès le boot — si le nœud primaire est HS au démarrage, l'app bascule sur
     // un nœud valide SANS avoir fait de poll réussi (découverte runtime impossible).
