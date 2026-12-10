@@ -186,9 +186,14 @@ async function main(): Promise<void> {
   for (const m of modules) await m.register(app, ctx, poller);
 
   // WebSocket : session d'authentification requise (cookie httpOnly) —
-  // les upgrades non authentifiés sont rejetés avant le handshake.
+  // les upgrades non authentifiés sont rejetés avant le handshake. Le hub reçoit
+  // l'userId (suivi par user → closeUserSessions à la désactivation/reset,
+  // audit sécurité 2026-12-05 item 3).
   hub.attach(app.server, {
-    verifyClient: (req) => Boolean(sessions.get(parseCookies(req.headers.cookie)[SESSION_COOKIE])),
+    verifyClient: (req) => {
+      const session = sessions.get(parseCookies(req.headers.cookie)[SESSION_COOKIE]);
+      return session?.userId ?? null;
+    },
   });
 
   // Échantillon de design (validation du style avant intégration)

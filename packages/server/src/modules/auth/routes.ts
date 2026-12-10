@@ -272,6 +272,15 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, secure
       const user = auth.store.updateUser(id, patch);
       // Champs effectivement transmis (jamais le mot de passe ici).
       const changed = Object.keys(patch).filter((k) => patch[k as keyof typeof patch] !== undefined);
+      // Désactivation : coupure IMMÉDIATE des accès en cours — sessions HTTP
+      // (sinon le guard ne les tuerait qu'à la prochaine requête) ET connexions
+      // WebSocket ouvertes (auth uniquement au handshake — audit sécurité
+      // 2026-12-05, item 3 : sans cela le user désactivé continuait de recevoir
+      // les snapshots jusqu'à sa propre déconnexion).
+      if (patch.active === false) {
+        auth.sessions.destroyAllForUser(id);
+        ctx.hub.closeUserSessions(id);
+      }
       audit(req, 'user.update', user.username, { changed });
       return authPayload(ctx, user);
     } catch (err) {
@@ -298,8 +307,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, secure
     }
     auth.store.setPasswordHash(id, await hashPassword(temporaryPassword));
     auth.store.setMustChangePassword(id, true); // changement forcé à la prochaine connexion
-    // Un reset admin invalide toutes les sessions de l'utilisateur cible.
+    // Un reset admin invalide toutes les sessions de l'utilisateur cible
+    // (HTTP + connexions WebSocket ouvertes — audit sécurité 2026-12-05 item 3).
     auth.sessions.destroyAllForUser(id);
+    ctx.hub.closeUserSessions(id);
     audit(req, 'user.reset-password', user.username, { provided: typeof body.newPassword === 'string' && body.newPassword.length > 0 });
     return { temporaryPassword };
   });

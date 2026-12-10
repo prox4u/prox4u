@@ -2,38 +2,94 @@ import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { MultiDashboardSnapshot } from '@prox4u/shared';
 
+/** Requête d'upgrade — le hub y stampe l'userId résolu par verifyClient. */
+interface TrackedRequest extends IncomingMessage {
+  prox4uUserId?: string;
+}
+
 /**
  * Hub WebSocket : pousse le snapshot multi-endpoints au rythme du poller (5 s).
  * Au connect, envoie immédiatement le dernier snapshot connu.
+ *
+ * Les connexions sont **suivies par utilisateur** (userId résolu au handshake
+ * par `verifyClient`) : `closeUserSessions(userId)` ferme leurs sockets —
+ * utilisé quand un admin désactive un user ou réinitialise son mot de passe
+ * (audit sécurité 2026-12-05, item 3 : l'authentification WS n'a lieu qu'au
+ * handshake, sans fermeture un user désactivé continuait de recevoir les
+ * snapshots jusqu'à sa propre déconnexion).
  */
 export class WsHub {
   private wss: WebSocketServer | null = null;
   /** Dernier snapshot connu — renvoyé IMMÉDIATEMENT à un client qui se connecte
    *  (sans attendre le tick poller suivant, 5 s) : reconnexion/rechargement rapide. */
   private lastSnapshot: MultiDashboardSnapshot | null = null;
+  /** userId → sockets ouverts de cet user (suivi pour closeUserSessions). */
+  private clientsByUser = new Map<string, Set<WebSocket>>();
 
   /**
    * `verifyClient` rejette les upgrades non autorisés AVANT le handshake
-   * (authentification : cookie de session httpOnly).
+   * (authentification : cookie de session httpOnly). Renvoie l'**userId** de la
+   * session (pour le suivi par user) ou `null` pour rejeter.
    */
-  attach(server: Server, opts?: { verifyClient?: (req: IncomingMessage) => boolean }): void {
+  attach(server: Server, opts?: { verifyClient?: (req: IncomingMessage) => string | null }): void {
     const verify = opts?.verifyClient;
     this.wss = new WebSocketServer({
       server,
       path: '/ws',
       // ws passe { origin, secure, req } — on extrait la requête brute pour le callback.
       verifyClient: verify
-        ? (info: { origin: string; secure: boolean; req: IncomingMessage }) => verify(info.req)
+        ? (info: { origin: string; secure: boolean; req: IncomingMessage }) => {
+            const userId = verify(info.req);
+            // Le handler `connection` reçoit la MÊME requête : on y stampe l'userId.
+            if (userId) (info.req as TrackedRequest).prox4uUserId = userId;
+            return Boolean(userId);
+          }
         : undefined,
     });
-    this.wss.on('connection', (ws) => {
+    this.wss.on('connection', (ws, request) => {
       ws.on('error', () => ws.close());
+      const userId = (request as TrackedRequest).prox4uUserId;
+      if (userId) this.track(userId, ws);
       // Snapshot immédiat au connect (le commentaire de classe le promettait déjà —
       // avant, le client attendait le tick 5 s suivant → reconnexion perçue lente).
       if (this.lastSnapshot) {
         ws.send(JSON.stringify({ type: 'snapshot', data: this.lastSnapshot }));
       }
     });
+  }
+
+  /** Enregistre une socket sous son userId + retrait automatique à la fermeture. */
+  private track(userId: string, ws: WebSocket): void {
+    let set = this.clientsByUser.get(userId);
+    if (!set) {
+      set = new Set();
+      this.clientsByUser.set(userId, set);
+    }
+    set.add(ws);
+    ws.on('close', () => {
+      const s = this.clientsByUser.get(userId);
+      if (!s) return;
+      s.delete(ws);
+      if (s.size === 0) this.clientsByUser.delete(userId);
+    });
+  }
+
+  /**
+   * Ferme toutes les connexions WS d'un user (désactivation / reset mot de passe
+   * par un admin). Renvoie le nombre de sockets fermées. Code de fermeture 4001
+   * (plage applicative 4000–4999) : le SPA doit se reconnecter/re-authentifier.
+   */
+  closeUserSessions(userId: string): number {
+    const set = this.clientsByUser.get(userId);
+    if (!set || set.size === 0) return 0;
+    const n = set.size;
+    this.clientsByUser.delete(userId);
+    for (const ws of set) {
+      if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+        ws.close(4001, 'session revoked');
+      }
+    }
+    return n;
   }
 
   broadcast(snapshot: MultiDashboardSnapshot): void {
@@ -62,5 +118,6 @@ export class WsHub {
     for (const client of this.wss?.clients ?? []) client.close();
     this.wss?.close();
     this.wss = null;
+    this.clientsByUser.clear();
   }
 }
