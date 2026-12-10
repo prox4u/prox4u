@@ -1,9 +1,10 @@
-import type { AuditAck } from '@prox4u/shared';
+import type { AuditAck, AuditWeightsResponse } from '@prox4u/shared';
 
 /**
- * Client API des « acknowledged » d'audit (préfixe /api/admin/audit-acks).
- * Cookies de session httpOnly envoyés automatiquement (same-origin).
- * Rôle admin exigé par le guard global (/api/admin/*).
+ * Client API des « acknowledged » d'audit (préfixe /api/admin/audit-acks) et
+ * des poids par check (préfixe /api/admin/audit-weights — onglet Administration
+ * « Poids d'audit »). Cookies de session httpOnly envoyés automatiquement
+ * (same-origin). Rôle admin exigé par le guard global (/api/admin/*).
  */
 
 export class AuditApiError extends Error {
@@ -50,3 +51,35 @@ export function unackAuditFinding(key: string): Promise<{ ok: boolean }> {
     body: JSON.stringify({ key }),
   });
 }
+
+/**
+ * Poids par check (onglet Administration « Poids d'audit ») : un poids ÉCRASE la
+ * pénalité de sévérité pour tous les constats du check (score recalculé par le
+ * poller au tick suivant, ≤ 5 s).
+ */
+export const auditWeightsApi = {
+  /** GET → poids personnalisés + pénalités de sévérité effectives (défauts). */
+  list(): Promise<AuditWeightsResponse> {
+    return request<AuditWeightsResponse>('/api/admin/audit-weights');
+  },
+
+  /** PUT → remplace le jeu de poids (clés = ids de checks, valeurs 0–100). */
+  save(weights: Record<string, number>): Promise<AuditWeightsResponse> {
+    return request<AuditWeightsResponse>('/api/admin/audit-weights', {
+      method: 'PUT',
+      body: JSON.stringify({ weights }),
+    });
+  },
+
+  /** DELETE → tout réinitialiser (retour aux pénalités de sévérité partout). */
+  resetAll(): Promise<AuditWeightsResponse> {
+    return request<AuditWeightsResponse>('/api/admin/audit-weights', { method: 'DELETE' });
+  },
+
+  /** DELETE :check → réinitialiser un check (404 si non défini). */
+  resetOne(check: string): Promise<AuditWeightsResponse> {
+    return request<AuditWeightsResponse>(`/api/admin/audit-weights/${encodeURIComponent(check)}`, {
+      method: 'DELETE',
+    });
+  },
+};

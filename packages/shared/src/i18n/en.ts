@@ -723,6 +723,7 @@ export const en: Record<string, string> = {
   'admin.tab.users': 'Users',
   'admin.tab.nsca': 'Centreon (NSCA)',
   'admin.tab.sensorThresholds': 'Sensor thresholds',
+  'admin.tab.auditWeights': 'Audit weights',
   'admin.tab.influxShards': 'InfluxDB shards',
   'admin.catalog.hint': 'Modules enabled here are visible to every user, in addition to those authorized per group. Each module version (_vN) is a separate, available entry; the newest one is the default on the shared URL (the others stay reachable via ?v=). Each version has its own "for everyone" toggle: enabling v1 has no effect on v2, and vice versa.',
   'admin.catalog.global': 'Enabled for everyone',
@@ -1058,6 +1059,22 @@ export const en: Record<string, string> = {
   'sensorThresholds.noneDefined': 'No custom threshold defined — the sensors table follows the firmware threshold.',
   'sensorThresholds.clamped': 'Threshold clamped to firmware (the custom one cannot exceed it).',
   'sensorThresholds.noData': 'No sensor detected yet.',
+
+  // --- Audit check weights (admin tab — audit module) ---
+  'auditWeights.title': 'Configuration score check weights',
+  'auditWeights.hint': 'A check weight is the number of points removed from the configuration score by each of its findings. Leave empty to keep the default severity penalty (critical −10 · warning −5 · information −1). A weight of 0 shows findings without penalizing the score.',
+  'auditWeights.check': 'Check',
+  'auditWeights.severity': 'Severity',
+  'auditWeights.default': 'Default',
+  'auditWeights.custom': 'Custom weight',
+  'auditWeights.reset': 'Reset this check',
+  'auditWeights.resetAll': 'Reset all',
+  'auditWeights.resetAll.confirm': 'Clear all custom weights (back to severity penalties everywhere)?',
+  'auditWeights.save': 'Save weights',
+  'auditWeights.saved': 'Weights saved — the score is recomputed at the next tick (≤ 5 s).',
+  'auditWeights.error': 'Error: {{msg}}',
+  'auditWeights.footnote': 'The weight applies to every finding of the check, regardless of its severity; the Default column shows the penalty of the check’s maximum severity. Check thresholds and activation remain adjustable in audit.json (server root).',
+  'auditWeights.noneDefined': 'No custom weight defined — the score follows the severity penalties.',
 
   // --- InfluxDB shards per endpoint (GitHub #18, Phase 0 dormant) ---
   'influxShards.title': 'InfluxDB shards per endpoint',

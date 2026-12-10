@@ -384,6 +384,12 @@ const auditSchema = z.object({
   penalties: z
     .object({ crit: z.number().min(0), warn: z.number().min(0), info: z.number().min(0) })
     .default(DEFAULT_AUDIT_CONFIG.penalties),
+  /**
+   * Poids par check (points retirés par constat, toutes sévérités confondues) —
+   * optionnel : absent → pénalité de sévérité. Le store admin
+   * (data/audit-weights.json, onglet « Poids d'audit ») PRIME clé par clé.
+   */
+  weights: z.record(z.string(), z.number().min(0).max(100)).optional(),
   labelNominal: z.number().min(0).max(100).default(DEFAULT_AUDIT_CONFIG.labelNominal),
   labelDegraded: z.number().min(0).max(100).default(DEFAULT_AUDIT_CONFIG.labelDegraded),
   checks: auditChecksSchema.default(DEFAULT_AUDIT_CONFIG.checks),

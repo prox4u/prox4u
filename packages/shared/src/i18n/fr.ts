@@ -722,6 +722,7 @@ export const fr: Record<string, string> = {
   'admin.tab.users': 'Utilisateurs',
   'admin.tab.nsca': 'Centreon (NSCA)',
   'admin.tab.sensorThresholds': 'Seuils capteurs',
+  'admin.tab.auditWeights': 'Poids d’audit',
   'admin.tab.influxShards': 'Shards InfluxDB',
   'admin.catalog.hint': 'Les modules activés ici sont visibles par tous les utilisateurs, en plus de ceux autorisés par groupe. Chaque version d’un module (_vN) est une entrée distincte et disponible ; la plus récente sert de version par défaut sur l’URL partagée (les autres restent accessibles via ?v=). Chaque version a son propre basculement « pour tout le monde » : activer v1 n’a aucun effet sur v2, et réciproque.',
   'admin.catalog.global': 'Activé pour tout le monde',
@@ -1057,6 +1058,22 @@ export const fr: Record<string, string> = {
   'sensorThresholds.noneDefined': 'Aucun seuil personnalisé défini — le tableau capteurs suit le seuil firmware.',
   'sensorThresholds.clamped': 'Seuil ramené au firmware (le seuil perso ne peut pas le dépasser).',
   'sensorThresholds.noData': 'Aucun capteur détecté pour l’instant.',
+
+  // --- Poids des checks d'audit (onglet admin — module audit) ---
+  'auditWeights.title': 'Poids des checks du score de configuration',
+  'auditWeights.hint': 'Le poids d’un check est le nombre de points retirés au score de configuration par chacun de ses constats. Laissez vide pour conserver la pénalité par défaut de la sévérité (critique −10 · avertissement −5 · information −1). Un poids à 0 affiche les constats sans pénaliser le score.',
+  'auditWeights.check': 'Check',
+  'auditWeights.severity': 'Sévérité',
+  'auditWeights.default': 'Défaut',
+  'auditWeights.custom': 'Poids perso',
+  'auditWeights.reset': 'Réinitialiser ce check',
+  'auditWeights.resetAll': 'Tout réinitialiser',
+  'auditWeights.resetAll.confirm': 'Effacer tous les poids personnalisés (retour aux pénalités de sévérité partout) ?',
+  'auditWeights.save': 'Enregistrer les poids',
+  'auditWeights.saved': 'Poids enregistrés — le score est recalculé au tick suivant (≤ 5 s).',
+  'auditWeights.error': 'Erreur : {{msg}}',
+  'auditWeights.footnote': 'Le poids s’applique à chaque constat du check, quelle que soit sa sévérité ; la colonne Défaut indique la pénalité de la sévérité maximale du check. Les seuils et l’activation des checks restent réglables dans audit.json (racine du serveur).',
+  'auditWeights.noneDefined': 'Aucun poids personnalisé défini — le score suit les pénalités par sévérité.',
 
   // --- Shards InfluxDB par endpoint (GitHub #18, Phase 0 dormant) ---
   'influxShards.title': 'Shards InfluxDB par endpoint',

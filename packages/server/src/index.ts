@@ -21,6 +21,7 @@ import { LocalProvider } from './modules/auth/providers.js';
 import { UserConfigStore } from './modules/userconfig/store.js';
 import { SensorThresholdStore } from './modules/nodesensors/thresholds.js';
 import { AuditAckStore } from './modules/audit/acks.js';
+import { AuditWeightsStore } from './modules/audit/weights.js';
 import { parseCookies, SessionStore, SESSION_COOKIE } from './modules/auth/session.js';
 import { AuthStore } from './modules/auth/store.js';
 import { modules } from './modules/index.js';
@@ -142,6 +143,11 @@ async function main(): Promise<void> {
   // retirés du score d'audit (runAudit) et rendus dans snapshot.audit.acknowledged.
   const auditAcks = new AuditAckStore(path.join(path.dirname(config.authFile), 'audit-acks.json'), logger);
   auditAcks.init();
+  // Poids d'audit par check (data/audit-weights.json) — onglet Administration
+  // « Poids d'audit » : une clé ÉCRASE la pénalité de sévérité pour tous les
+  // constats du check (runAudit, recalculé au tick suivant ≤ 5 s).
+  const auditWeights = new AuditWeightsStore(path.join(path.dirname(config.authFile), 'audit-weights.json'), logger);
+  auditWeights.init();
   // Sharding multi-InfluxDB par endpoint (GitHub #18, Phase 0 dormant) : store
   // data/influx-shards.json + routeur (repli global si aucun shard configuré).
   const influxShardStore = new InfluxShardStore(path.join(path.dirname(config.authFile), 'influx-shards.json'), logger);
@@ -163,6 +169,7 @@ async function main(): Promise<void> {
     hub,
     sensorThresholds,
     auditAcks,
+    auditWeights,
   };
   const poller = new Poller(ctx, hub);
   const consolidator = new InfluxConsolidator(ctx);

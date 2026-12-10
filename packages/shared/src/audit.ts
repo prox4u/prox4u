@@ -22,6 +22,10 @@ import { overcommitTone } from './overcommit.js';
  *   - vigilance : −5
  *   - info     : −1
  *
+ * Un **poids par check** (`config.weights`, saisi par un admin dans l'onglet
+ * « Poids d'audit » — data/audit-weights.json) ÉCRASE la pénalité de sévérité
+ * pour tous les constats du check concerné (0 = affiché sans pénaliser).
+ *
  * Libellés :  ≥ 80 Conforme · 50–79 À améliorer · < 50 À revoir
  *
  * Chaque constat porte une cible cliquable (VM / nœud / stockage / cluster) —
@@ -223,6 +227,18 @@ export interface AuditAllResponse {
   endpoints: AuditEndpointResult[];
 }
 
+/**
+ * Réponse GET/PUT /api/admin/audit-weights (onglet Administration « Poids
+ * d'audit ») : les poids personnalisés par check + les pénalités de sévérité
+ * effectives (audit.json ou défauts) qui servent de défaut check par check.
+ */
+export interface AuditWeightsResponse {
+  /** Poids personnalisés (data/audit-weights.json) — check → points retirés par constat. */
+  weights: Record<string, number>;
+  /** Pénalités par sévérité en vigueur — défaut des checks sans poids personnalisé. */
+  penalties: Record<AuditSeverity, number>;
+}
+
 /** Entrée structurée des checks — construite par le serveur (snapshot + réseau). */
 export interface AuditInput {
   endpointId: string;
@@ -281,6 +297,18 @@ export const AUDIT_PENALTIES: Record<AuditSeverity, number> = {
 export interface AuditConfig {
   /** Pénalités par sévérité (formule du score). */
   penalties: Record<AuditSeverity, number>;
+  /**
+   * Poids par check — points retirés au score par CHACUN de ses constats,
+   * toutes sévérités confondues. Une clé présente ÉCRASE la pénalité de
+   * sévérité (`penalties[f.severity]`) pour ce check ; absente → défaut.
+   * 0 = constats affichés sans pénaliser le score.
+   *
+   * Deux sources (fusionnées par le poller, le store PRIME) :
+   *  - `audit.json` → `weights` (réglage ops fichier, hot-reload) ;
+   *  - `data/audit-weights.json` (onglet Administration « Poids d'audit »,
+   *    saisi par un admin via l'API — c'est le réglage vivant).
+   */
+  weights?: Record<string, number>;
   /** Libellé du score : ≥ nominal → Conforme, ≥ degraded → À améliorer, sinon À revoir. */
   labelNominal: number;
   labelDegraded: number;
@@ -974,7 +1002,9 @@ export function runAudit(input: AuditInput): AuditScore {
   let penalty = 0;
   for (const f of findings) {
     counts[f.severity]++;
-    penalty += input.config.penalties[f.severity];
+    // Poids par check (audit.json + store admin — fusionnés par le poller) s'il
+    // est défini pour ce check, sinon pénalité de la sévérité du constat.
+    penalty += input.config.weights?.[f.check] ?? input.config.penalties[f.severity];
   }
   const score = Math.max(0, Math.min(100, 100 - penalty));
   const bySeverity = (a: AuditFinding, b: AuditFinding) =>

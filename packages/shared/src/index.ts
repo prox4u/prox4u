@@ -68,6 +68,7 @@ export type {
   AuditCheckMeta,
   AuditEndpointResult,
   AuditAllResponse,
+  AuditWeightsResponse,
 } from './audit.js';
 export { subnetOf, parseVmNets, buildTopology, segmentKey, impactAnalysis, ipInSubnet, internalNetworkSegments, matchAgentNetsByMac, primaryAgentIp } from './network.js';
 export type { NetworkKind } from './network.js';

@@ -68,6 +68,10 @@ Poller (tick 5 s) — pollEndpoint()
 
 - `score = 100 − Σ pénalités`, **borné [0, 100]**.
 - Pénalités par sévérité : **crit −10 · warn −5 · info −1** (`AUDIT_PENALTIES`).
+- **Poids par check** (`config.weights`, §13.4) : points retirés par **chaque constat** du
+  check (toutes sévérités confondues) — ÉCRASE la pénalité de sévérité pour ce check ;
+  `0` = constat affiché sans pénaliser. Saisis par un admin (onglet **Administration →
+  Poids d'audit**, store `data/audit-weights.json`) ou dans `audit.json` (le store prime).
 - Libellés : **≥80 Conforme** (`audit.label.compliant`) · **50–79 À améliorer**
   (`audit.label.toImprove`) · **<50 À revoir** (`audit.label.toReview`) — `auditLabelKey`.
 - Constats **triés par sévérité** (crit → warn → info). `checksPassed` = nb de checks sans
@@ -359,18 +363,20 @@ vers `audit.json` (ex. « défaut 7 j — modifiable dans `audit.json` »).
 
 ## 10. Fichiers
 
-- `packages/shared/src/audit.ts` (+ `audit.test.ts`, **90 tests**) — 19 checks + `CHECKS_META`
+- `packages/shared/src/audit.ts` (+ `audit.test.ts`, **97 tests**) — 19 checks + `CHECKS_META`
   (19) + `AuditConfig`/`DEFAULT_AUDIT_CONFIG` + **`auditAckKey` + `AuditAck`/`AuditAckFinding`
-  + `runAudit` split actifs/ackés (`AuditScore.acknowledged`, `AuditInput.acknowledged?`)** ·
+  + `runAudit` split actifs/ackés (`AuditScore.acknowledged`, `AuditInput.acknowledged?`)** +
+  **`config.weights?` (poids par check — `runAudit` : `weights?.[check] ?? penalties[severity]`)
+  + `AuditWeightsResponse`** ·
   `types.ts` (unprivileged/cpuHost/**autostart**/
   **oldestSnapshotAgeDays** + `PveReplicationStatus` + `HealthConfig` + `audit` dans
   `DashboardSnapshot`) · `network.ts` (**`NodeBond`**) · `index.ts` (exports fonctions + types
   dont `CHECKS_META`, `NodeBond`, `AuditSmartDisk`/`AuditFailedUnit`/`AuditRebootPending`/
   `AuditSecurityUpdates`/**`AuditCert`/`AuditNtpDrift`**/**`checkCertificateExpiry`/
   `checkTimeSynchronisation`**/**`auditAckKey`**/**`AuditAck`/`AuditAckFinding`**,
-  `AuditEndpointResult`/`AuditAllResponse`) · `auth.ts`
+  `AuditEndpointResult`/`AuditAllResponse`/**`AuditWeightsResponse`**) · `auth.ts`
   (`DEFAULT_MODULES` +audit) · `i18n/{fr,en}.ts` (constats P2+P3+P5 + `audit.check.<id>.*` +
-  **`audit.ack.*`**)
+  **`audit.ack.*`** + **`admin.tab.auditWeights` + `auditWeights.*`**)
 - `packages/server/src/core/prox4u-client.ts` (`fetchVmConfig` +autostart + jointure, `getNetwork`
   +bonds, **`getReplicationStatus`**, **`probeNtpDrift(nodeIp)`** (P5)) ·
   **`core/endpoint-probe.ts`** (P5 — `probeTlsCert` + `probeNtpDrift` pures, +
@@ -383,13 +389,21 @@ vers `audit.json` (ex. « défaut 7 j — modifiable dans `audit.json` »).
   `refreshSnapshotData` + caches `networkCache`/`replicationCache`/`zfsArcCache`/`smartDiskCache`/
   `failedUnitCache`/`rebootCache`/`updatesCache`/**`certCache`/`ntpCache`**/`st.snapshotAge` +
   `runAudit` dans `pollEndpoint` + `audit` dans le snapshot + **`ctx.auditAcks?.list()` → `runAudit` (acknowledged)** +
-**`AppContext.auditAcks?`**) · `core/config.ts`
-  (**`reloadTunableConfigs`** — hot-reload audit.json/health.json + schéma zod des 2 checks P5) ·
-  `modules/audit/{index.ts,routes.ts}` (**routes + GET/POST/DELETE `/api/admin/audit-acks`**, index
-passe `ctx.auditAcks` aux routes) · **`modules/audit/acks.ts`** (+ `acks.test.ts` **9 tests** —
+ **`AppContext.auditAcks?`** + **fusion `config.weights` (audit.json + `ctx.auditWeights?.getWeights()`)** ·
+ **`AppContext.auditWeights?`**) · `core/config.ts`
+  (**`reloadTunableConfigs`** — hot-reload audit.json/health.json + schéma zod des 2 checks P5 +
+  **`weights` optionnel du schéma audit**) ·
+  `modules/audit/{index.ts,routes.ts}` (**routes + GET/POST/DELETE `/api/admin/audit-acks`** +
+  **GET/PUT/DELETE `/api/admin/audit-weights` (+ `/:check`)** — signature `deps: AuditRoutesDeps`
+  `{ acks?, weights?, auditConfig: () => AuditConfig }` (getter : config hot-reloadée), index
+passe `ctx.auditAcks` + `ctx.auditWeights` aux routes) · **`modules/audit/acks.ts`** (+ `acks.test.ts` **9 tests** —
 `AuditAckStore` : init/persist atomique chmod 600/ack idempotent/unack/clear/fail-fast corrompu) ·
+**`modules/audit/weights.ts`** (+ `weights.test.ts` **17 tests** — `AuditWeightsStore` +
+validation pure `parseAuditWeightsPayload` : clés ∈ `CHECKS_META`, valeurs [0, 100], chaînes
+numériques converties) ·
 `modules/auth/guard.ts` (**`authUser` +`username`** — pour `ackedBy`) · `index.ts` (création
-`AuditAckStore` `data/audit-acks.json` + `ctx.auditAcks`) · `modules/index.ts` (enregistrement) ·
+`AuditAckStore` `data/audit-acks.json` + **`AuditWeightsStore` `data/audit-weights.json`** +
+`ctx.auditAcks`/`ctx.auditWeights`) · `modules/index.ts` (enregistrement) ·
   `modules/auth/store.test.ts` (assertions liste modules +audit)
 - **`deploiement/60-telegraf-nodes.sh`** (Phase 3) : 2 scripts exec ajoutés —
   `prox4u-telegraf-reboot.sh` (→ table `reboot_pending`) + `prox4u-telegraf-updates.sh`
@@ -397,10 +411,15 @@ passe `ctx.auditAcks` aux routes) · **`modules/audit/acks.ts`** (+ `acks.test.t
   **Redéploiement sur les nœuds requis** pour activer `pending_reboot`/`security_updates`.
 - `packages/web/src/plugins/audit/{index.ts,pages/audit.tsx}` (**`CheckCatalog`** +
   **acknowledged** : bouton Ack / section repliable / badge score / UI optimiste — §7.2) ·
-  **`plugins/audit/lib/audit-api.ts`** (`ackAuditFinding`/`unackAuditFinding`) ·
+  **`plugins/audit/lib/audit-api.ts`** (`ackAuditFinding`/`unackAuditFinding` +
+  **`auditWeightsApi`** : list/save/resetAll/resetOne) ·
+  **`components/admin/audit-weights.tsx`** (onglet Administration « Poids d'audit » — tableau
+  19 checks `CHECKS_META` + badge sévérité + colonne Défaut + input poids + reset ligne/tout,
+  §13.4) · **`pages/admin/index.tsx`** (onglet `auditWeights`, icône `Scale`) ·
   `core/config/features.ts` (USE_PLUGIN_AUDIT) · `core/plugin/plugins.ts` ·
   `plugins/hypervision_v4/pages/{overview.tsx,endpoint.tsx}` ·
-  `plugins/hypervision_v4/components/audit-gauge.tsx`
+  `plugins/hypervision_v4/components/audit-gauge.tsx` ·
+  `plugins/docs/content/{audit,en/audit}.md` (§6 poids + tableau config + FAQ)
 - **racine (config hot-reload, §13)** : `audit.json` + `audit.example.json` + `health.json` +
   `health.example.json` (commités, inclus dans le tarball de déploiement)
 - `data/auth.json` (module audit catalogue + userModules test-admin)
@@ -490,6 +509,7 @@ sans config).
 ```jsonc
 {
   "penalties": { "crit": 10, "warn": 5, "info": 1 },   // pénalités par sévérité
+  // "weights": { "guests.qemu_without_agent": 25 },   // optionnel — poids par check (§13.4)
   "labelNominal": 80,   // ≥ 80 → « Conforme »
   "labelDegraded": 50,  // 50–79 → « À améliorer », < 50 → « À revoir »
   "checks": {
@@ -549,3 +569,46 @@ sans config).
   racine qui est trouvée ; en mode systemd (`WorkingDirectory=/opt/prox4u`) c'est `<cwd>`.
 - **Aucun restart** : le changement s'applique au **tick suivant** (≤ 5 s). Vérifiable en prod :
   `grep "modifié : configuration rechargée" logs/server.log`.
+
+### 13.4 Poids par check — onglet Administration « Poids d'audit » (livré 2026-12-10)
+
+Le **poids** d'un check = points retirés au score par **chaque constat** de ce check, toutes
+sévérités confondues (ÉCRASE `penalties[severity]` pour ce check ; `0` = visible, non
+pénalisant). Deux sources fusionnées par le poller à chaque tick, **le store prime clé par clé** :
+
+1. **`audit.json` → `weights`** (optionnel, zod `z.record(string, number 0–100)`) — réglage ops
+   fichier (hot-reload §13.3).
+2. **Store `data/audit-weights.json`** (`AuditWeightsStore`, pattern `AuditAckStore`/
+   `SensorThresholdStore` : chmod 600, écriture atomique tmp→rename, fail-fast si corrompu,
+   format `{ "weights": { "<checkId>": nombre } }`) — réglage **admin vivant** via l'UI.
+
+- **Routes** `modules/audit/routes.ts` (guard admin) :
+  - `GET /api/admin/audit-weights` → `AuditWeightsResponse` = `{ weights (store), penalties
+    (effectifs — getter `auditConfig()`, PAS valeur figée : audit.json est hot-reloadé) }` ;
+  - `PUT /api/admin/audit-weights` `{ weights }` → remplace le jeu — validation **pure**
+    `parseAuditWeightsPayload` (weights.ts, testée) : clés ∈ `CHECKS_META`, valeurs finies
+    [0, 100] (chaînes numériques acceptées puis converties) → 400 `bad-weights` /
+    `unknown-check` / `bad-value` ;
+  - `DELETE /api/admin/audit-weights` → tout réinitialiser ; `DELETE …/:check` → un check
+    (404 `not-set` si non défini).
+- **Signature des routes** : `registerAuditRoutes(app, poller, deps: AuditRoutesDeps)` où
+  `deps = { acks?, weights?, auditConfig: () => AuditConfig }` — l'ancien 3ᵉ param positionnel
+  (`acks?`) est remplacé par l'objet (un seul appelant : `modules/audit/index.ts`).
+- **Poller** : `ctx.auditWeights?.getWeights()` fusionné avec `ctx.config.audit.weights` au
+  moment de l'appel `runAudit` (champ `config.weights`) — `AppContext.auditWeights?` optionnel
+  (absent des mocks → pénalités de sévérité, comportement classique).
+- **`runAudit`** (shared) : `penalty += config.weights?.[f.check] ?? config.penalties[f.severity]`
+  — rétro-compat (clé absente = défaut). Clés inconnues ignorées.
+- **Web** : onglet **Administration → « Poids d'audit »** (`components/admin/audit-weights.tsx`,
+  icône `Scale`) — tableau des 19 checks (`CHECKS_META` : titre + id mono + badge sévérité +
+  colonne **Défaut** = `penalties[meta.severity]` + input poids perso (placeholder = défaut,
+  vide = défaut) + reset par ligne), boutons **Enregistrer** (PUT) / **Tout réinitialiser**
+  (DELETE + confirm), message `saved`, état `noneDefined`. Client API
+  `auditWeightsApi` (`plugins/audit/lib/audit-api.ts`). i18n `admin.tab.auditWeights` +
+  `auditWeights.*` (fr/en).
+- **Éphémère vs persistant** : les poids survivent aux restarts (fichier data/) ; le score
+  est recalculé au tick suivant (≤ 5 s) — page `/audit`, colonne overview et jauge endpoint
+  suivent via le snapshot WS sans rechargement.
+- **Non-admin** : 403 `admin-required` sur `/api/admin/audit-weights*` (guard) ; la page
+  Administration est déjà réservée aux admins.
+- **Docs utilisateur** : `plugins/docs/content/{audit,en/audit}.md` §6 + tableau config + FAQ.

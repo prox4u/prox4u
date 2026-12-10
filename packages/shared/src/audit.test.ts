@@ -736,6 +736,67 @@ describe('runAudit', () => {
   });
 });
 
+// --- runAudit + poids par check (onglet Administration « Poids d'audit ») ---------
+
+describe('runAudit poids par check', () => {
+  const withWeights = (weights: Record<string, number>, over: Partial<AuditInput> = {}): AuditInput => ({
+    ...input(over),
+    config: { ...DEFAULT_AUDIT_CONFIG, weights },
+  });
+
+  it('un poids ÉCRASE la pénalité de sévérité pour ce check', () => {
+    // 1 constat crit (défaut −10) → poids 3 → score 97
+    const r = runAudit(withWeights({ 'guests.qemu_without_agent': 3 }, { vms: [vm({ agentActive: false })] }));
+    expect(r.score).toBe(97);
+    expect(r.findings).toHaveLength(1);
+  });
+
+  it('poids 0 : le constat reste affiché mais ne pénalise pas le score', () => {
+    const r = runAudit(withWeights({ 'guests.qemu_without_agent': 0 }, { vms: [vm({ agentActive: false })] }));
+    expect(r.score).toBe(100);
+    expect(r.findings).toHaveLength(1);
+  });
+
+  it("le poids s'applique à CHAQUE constat du check", () => {
+    const r = runAudit(
+      withWeights({ 'guests.qemu_without_agent': 4 }, { vms: [vm({ vmid: 1, agentActive: false }), vm({ vmid: 2, agentActive: false })] }),
+    );
+    expect(r.findings).toHaveLength(2);
+    expect(r.score).toBe(100 - 8);
+  });
+
+  it("le poids s'applique quelle que soit la sévérité des constats (check mixte warn/crit)", () => {
+    // disk_service_life : 85 % → warn (défaut −5), 95 % → crit (défaut −10) ; poids 7 → −14
+    const r = runAudit(
+      withWeights({ 'disks.disk_service_life': 7 }, {
+        smartDisks: [
+          disk({ device: 'nvme0n1', percentageUsed: 85 }),
+          disk({ device: 'nvme1n1', percentageUsed: 95 }),
+        ],
+      }),
+    );
+    expect(r.counts).toMatchObject({ warn: 1, crit: 1 });
+    expect(r.score).toBe(100 - 14);
+  });
+
+  it('poids décimal accepté', () => {
+    const r = runAudit(withWeights({ 'guests.qemu_without_agent': 2.5 }, { vms: [vm({ agentActive: false })] }));
+    expect(r.score).toBe(97.5);
+  });
+
+  it('clé inconnue dans weights → ignorée (les autres poids et pénalités restent effectifs)', () => {
+    const r = runAudit(
+      withWeights({ 'check.inexistant': 50, 'guests.qemu_without_agent': 3 }, { vms: [vm({ agentActive: false })] }),
+    );
+    expect(r.score).toBe(97);
+  });
+
+  it('sans weights → pénalités de sévérité (rétro-compat)', () => {
+    const r = runAudit(input({ vms: [vm({ agentActive: false })] }));
+    expect(r.score).toBe(100 - AUDIT_PENALTIES.crit);
+  });
+});
+
 // --- auditAckKey (clé stable) ----------------------------------------------------
 
 describe('auditAckKey', () => {

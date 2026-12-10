@@ -52,6 +52,19 @@ A finding can be an **intentional deviation** you accept (e.g. an NFS bridge wit
 - The ack is **persistent** (`data/audit-acks.json` file): it survives restarts. It stays in place until manually removed; if the finding disappears and reappears, it is re-acknowledged automatically.
 - **Non-admins** see the Acknowledged section **read-only** (no Ack / Restore buttons).
 
+### 6. Adjust the check weights (admin)
+
+A check's **weight** = the number of points removed from the score by **each of its findings** (all severities combined). Useful to make a check more or less important according to your context (e.g. "VMs without agent count double", "pending security updates do not penalize the score").
+
+1. Open **Administration → Audit weights** (admins only).
+2. The table lists the **19 checks**: title, severity, **default weight** (its severity penalty: critical −10 · warning −5 · information −1) and a **custom weight** field (0 to 100).
+3. Enter a weight (or leave it **empty** = default), then click **« Save weights »**. The score is recomputed on the next tick (≤ 5 s) — the Audit page, the overview column and the "Configuration score" gauge follow without a reload.
+4. To go back to the default on a check: its row's **reset** icon; to restore everything: **« Reset all »**.
+
+- A weight of **0** shows the findings **without penalizing** the score (the check is still controlled and visible).
+- The weight applies to **every finding** of the check, regardless of its severity (a "warning/critical" check penalizes the same on each flagged finding).
+- Weights are **persistent** (`data/audit-weights.json` file) and **global** (same score for everyone) — like the acknowledged findings.
+
 ---
 
 ## What happens in the background
@@ -67,7 +80,7 @@ The **poller** computes the audit **on every tick (5 s)** on already-polled data
 | Replication jobs, bridges and bonds | 5 min | Proxmox API |
 | ZFS ARC, SMART disks, systemd units, pending reboot, security updates | 5 min | InfluxDB database, fed by the nodes' **Telegraf agent** |
 
-- **Deterministic score**: `100 − Σ penalties`, bounded [0, 100] — penalty **critical −10**, **warning −5**, **info −1**.
+- **Deterministic score**: `100 − Σ penalties`, bounded [0, 100] — penalty **critical −10**, **warning −5**, **info −1**. Each check can be given a **custom weight** (Administration → Audit weights, §6) that replaces the severity penalty for all of its findings.
 - **No false positives**: if a data point is missing (Telegraf agent not deployed, no snapshot, no bond…), the corresponding check stays **silent** instead of alerting wrongly.
 - The system checks (disks, systemd units, reboot, updates) **require the Telegraf agent** deployed on the nodes (`deploiement/60-telegraf-nodes.sh`).
 
@@ -79,6 +92,7 @@ The **poller** computes the audit **on every tick (5 s)** on already-polled data
 |---|---|---|
 | Check enabled / disabled (per check) | `audit.json` → `checks.<id>.enabled` | enabled |
 | Penalties by severity | `audit.json` → `penalties` | crit −10 · warn −5 · info −1 |
+| Per-check weight (points removed per finding) | **Administration → Audit weights** (`data/audit-weights.json`) | severity penalty |
 | Score labels | `audit.json` → `labelNominal` / `labelDegraded` | ≥ 80 Compliant · 50–79 To improve · < 50 To review |
 | Max snapshot age (`stuck_snapshots`) | `audit.json` → `maxAgeDays` | 7 d |
 | Max replication staleness (`replication_state`) | `audit.json` → `maxStalenessHours` | 24 h |
@@ -122,6 +136,9 @@ Either everything is compliant, or the **data is missing** (Telegraf agent not d
 
 **A check bothers me, how do I disable it?**
 In `audit.json`, set `"enabled": false` on the check in question: it is excluded from the score and from the number of checks run, without a restart.
+
+**How do I make a check more (or less) important in the score?**
+Administration → **Audit weights**: enter, for that check, the number of points removed by each of its findings (0 to 100; empty = default severity penalty, 0 = visible but not penalizing). The score is recomputed on the next tick. See §6.
 
 **What is the difference with the health score?**
 The **health score** measures **resource health** (CPU, RAM, disk, nodes online, quorum). The **audit** measures **configuration quality** (best practices). The two are complementary: a cluster can have a perfect health score but an audit to review (e.g. privileged containers, VMs without agent).

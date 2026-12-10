@@ -52,6 +52,7 @@ import type { AuthContext } from '../modules/auth/runtime.js';
 import type { UserConfigStore } from '../modules/userconfig/store.js';
 import type { SensorThresholdStore } from '../modules/nodesensors/thresholds.js';
 import type { AuditAckStore } from '../modules/audit/acks.js';
+import type { AuditWeightsStore } from '../modules/audit/weights.js';
 
 /** Endpoint surveillé : config + source de données + topologie (sites). */
 export interface EndpointRuntime {
@@ -108,6 +109,13 @@ export interface AppContext {
    * Optionnel : absent des mocks de tests (→ aucun ack, comportement classique).
    */
   auditAcks?: AuditAckStore;
+  /**
+   * Poids d'audit par check (data/audit-weights.json — onglet Administration
+   * « Poids d'audit ») : une clé présente ÉCRASE la pénalité de sévérité pour
+   * tous les constats du check (runAudit). Optionnel : absent des mocks de tests
+   * (→ pénalités de sévérité, comportement classique).
+   */
+  auditWeights?: AuditWeightsStore;
 }
 
 const DAY_MS = 86_400_000;
@@ -1077,7 +1085,17 @@ export class Poller {
         certificates,
         ntpDrift,
         overcommit: this.ctx.config.overcommit,
-        config: this.ctx.config.audit,
+        // Poids par check : audit.json (réglage ops fichier) + store admin
+        // (data/audit-weights.json — onglet Administration « Poids d'audit »,
+        // qui PRIME). Fusionnés ici, consommés par runAudit ; absent → pénalité
+        // de sévérité (comportement classique).
+        config: {
+          ...this.ctx.config.audit,
+          weights: {
+            ...this.ctx.config.audit.weights,
+            ...this.ctx.auditWeights?.getWeights(),
+          },
+        },
         // « Acknowledged » (écarts connus/acceptés, data/audit-acks.json) :
         // les constats ackés sont retirés du score et rendus dans
         // `snapshot.audit.acknowledged` (section dédiée de la page Audit).
