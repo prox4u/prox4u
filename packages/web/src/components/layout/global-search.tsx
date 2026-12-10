@@ -268,7 +268,7 @@ export function GlobalSearch() {
               const Icon = CAT_ICON[g.cat];
               return (
                 <div key={g.cat} role="group" aria-label={t(`search.cat.${g.cat}`)}>
-                  <div className="sticky top-0 flex items-center gap-1.5 border-b bg-muted/60 px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur">
+                  <div className="sticky top-0 flex items-center gap-1.5 border-b bg-muted/60 py-1 pl-7 pr-3 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground backdrop-blur">
                     <Icon className="h-3 w-3" />
                     {t(`search.cat.${g.cat}`)}
                     <span className="ml-auto rounded bg-muted px-1 font-mono">{g.items.length}</span>
