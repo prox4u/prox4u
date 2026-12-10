@@ -20,15 +20,19 @@ interface RowProps {
   manifest: Plugin['manifest'] | undefined;
   /** true = la famille a plusieurs versions → badge vN sur la ligne. */
   multi: boolean;
+  /** true = ligne d'un accordéon famille → indentée de 40 px sous l'en-tête. */
+  indented?: boolean;
   busy: boolean;
   onToggle: (m: ModuleDef) => void;
 }
 
 /** Ligne d'une version : nom + badge vN, description + semver, id, toggle « pour tout le monde ». */
-function VersionRow({ mod, manifest, multi, busy, onToggle }: RowProps) {
+function VersionRow({ mod, manifest, multi, indented = false, busy, onToggle }: RowProps) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+    // pl-10 (40 px) : décalage des versions dépliées vers la droite pour la
+    // lisibilité (enfants de la famille — indentées sous l'en-tête de l'accordéon).
+    <div className={`flex flex-wrap items-center gap-3 py-3 pr-4 ${indented ? 'pl-10' : 'px-4'}`}>
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-2 text-sm font-medium">
           {mod.name}
@@ -180,6 +184,7 @@ export function ModuleCatalog({ modules, plugins, onDone }: Props) {
                       mod={m}
                       manifest={manifestById.get(m.id)}
                       multi
+                      indented
                       busy={busyId !== null}
                       onToggle={(mod) => void toggle(mod)}
                     />

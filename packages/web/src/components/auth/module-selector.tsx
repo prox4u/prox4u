@@ -10,13 +10,17 @@ interface RowProps {
   checked: boolean;
   /** true = la famille a plusieurs versions → badge vN sur la ligne. */
   multi: boolean;
+  /** true = ligne d'un accordéon famille → indentée de 40 px sous l'en-tête. */
+  indented?: boolean;
   onToggle: (id: string) => void;
 }
 
 /** Ligne d'une version : case à cocher + nom + badge vN + description. */
-function VersionRow({ mod, checked, multi, onToggle }: RowProps) {
+function VersionRow({ mod, checked, multi, indented = false, onToggle }: RowProps) {
   return (
-    <label className="flex cursor-pointer items-start gap-3 px-4 py-3 transition-colors hover:bg-secondary/50">
+    // pl-10 (40 px) : décalage des versions dépliées vers la droite pour la
+    // lisibilité (enfants de la famille — indentées sous l'en-tête de l'accordéon).
+    <label className={`flex cursor-pointer items-start gap-3 py-3 pr-4 transition-colors hover:bg-secondary/50 ${indented ? 'pl-10' : 'px-4'}`}>
       <input
         type="checkbox"
         className="mt-0.5 h-4 w-4 accent-(--color-primary)"
@@ -137,6 +141,7 @@ export function ModuleSelector() {
                         mod={m}
                         checked={user.selectedModuleIds.includes(m.id)}
                         multi
+                        indented
                         onToggle={(id) => void toggleModule(id)}
                       />
                     ))}

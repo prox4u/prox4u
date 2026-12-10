@@ -3622,6 +3622,22 @@ prod : la colonne « Nœuds » de `vmbr0` n'affichait que le nœud de quorum à 
 
 ---
 
+## ✅ Fait — décalage 40 px des versions dépliées dans les accordéons (livré 2026-12-10)
+
+> Demande utilisateur : « pour être plus lisible décalage de 40 px vers la droite pour
+> tous les éléments en liste déroulante » — les lignes de versions indentées sous
+> l'en-tête de leur famille.
+
+- **Web** : prop `indented` sur les `VersionRow` des deux composants (catalogue admin
+  `module-catalog.tsx` + profil `module-selector.tsx`) — lignes des corps d'accordéon :
+  `pl-10` (40 px) au lieu de `px-4` ; en-têtes de famille et cartes mono-version
+  inchangés (16 px).
+- **Vérifié** : build web ✓ ; app réelle (Playwright) : `padding-left` mesuré = **40 px**
+  sur les lignes dépliées (catalogue + profil) vs 16 px en-têtes/mono-version,
+  0 erreur console.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
