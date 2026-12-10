@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Container, MonitorSmartphone } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { VmDetailResponse } from '@prox4u/shared';
-import { matchAgentNetsByMac } from '@prox4u/shared';
+import { matchAgentNetsByMac, pveConsoleUrl } from '@prox4u/shared';
 import { fetchVmDetail } from '../../../core/api/apiClient';
 import { VmMonitor } from './vm-monitor';
 import { Badge } from '../../../components/ui/badge';
@@ -84,10 +84,12 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('summary');
 
-  // Console web : lien vers la console de la VM dans l'UI PVE (nouvel onglet).
+  // Console web : lien profond vers la console HTML5 de la VM dans l'UI PVE
+  // (nouvel onglet) — format `/?console=kvm|lxc&vmid=…&node=…` utilisé par l'UI
+  // PVE elle-même (cf. packages/shared/src/pve-console.ts). L'ancien hash
+  // `#next;` n'existe pas dans l'UI classique PVE 9 → ouvrait le dashboard.
   // Absent en mode démo (endpoint sans URL) → bouton désactivé.
-  const consoleUrl =
-    endpointUrl && data ? `${endpointUrl}/#next;nodes/${data.vm.node}/${data.vm.type}/${vmid}/console` : null;
+  const consoleUrl = data ? pveConsoleUrl(endpointUrl, data.vm.type, vmid, data.vm.node) : null;
 
   useEffect(() => {
     let alive = true;
@@ -159,7 +161,7 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
         <button
           onClick={() => consoleUrl && window.open(consoleUrl, '_blank', 'noopener,noreferrer')}
           disabled={!consoleUrl}
-          title={consoleUrl ? t('vm.console.web') : t('vm.console.unavailable')}
+          title={consoleUrl ? t('vm.console.tip') : t('vm.console.unavailable')}
           className="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition-colors hover:bg-accent disabled:pointer-events-none disabled:opacity-40"
         >
           <MonitorSmartphone className="h-3.5 w-3.5" />

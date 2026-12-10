@@ -80,6 +80,8 @@ export type { StorageVolumesResult, LunSizes } from './storage-volumes.js';
 export type { StorageRow, StorageRowAll, StorageVmRef, StorageKind, StorageInventoryFilter, StorageInventoryEndpoint, StorageInventoryResponse, StorageSortKey, StorageSortDir, StorageSort, DatastorePoint, DatastoreHistoryEntry, DatastoreHistoryResponse, DatastoreRange } from './storage-inventory.js';
 export { buildVmTree, DEFAULT_VM_FILTER, filterVmRows, sortVmRows } from './vm-view.js';
 export type { VmTreeNode, VmViewFilter, VmSortKey, VmSortDir } from './vm-view.js';
+export { pveConsoleUrl } from './pve-console.js';
+export type { PveConsoleVmType } from './pve-console.js';
 export { DEFAULT_INV_FILTER, filterInvRows, sortInvRows, invSummary, invTotalDiskMb, fmtSize, invToTxt, invToCsv, invToJson, invToFormat, osFamilyFromId, ostypeFamily, osPrettyFromOstype, osDisplay, archLabel } from './proxmox-inventory.js';
 export type { InvDisk, InvInterface, InvVm, ProxmoxInventoryEndpoint, ProxmoxInventoryResponse, InvFilter, InvSortKey, InvSortDir, InvSummary } from './proxmox-inventory.js';
 export {

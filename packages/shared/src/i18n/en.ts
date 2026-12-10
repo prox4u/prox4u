@@ -805,6 +805,7 @@ export const en: Record<string, string> = {
   'admin.backup.import.result': 'Import done: {{usersCreated}} user(s) created, {{usersUpdated}} updated, {{groupsCreated}} group(s) created, {{groupsUpdated}} updated, {{userConfigs}} graph layout(s) restored.',
   // --- VM view: console ---
   'vm.console.web': 'Web console (PVE UI)',
+  'vm.console.tip': 'VM HTML5 console (new tab) — requires a PVE UI session in this browser',
   'vm.console.unavailable': 'Console unavailable — endpoint without a PVE URL (demo mode)?',
 
   // --- Consolidated Proxmox inventory (proxmox-inventory plugin) ---

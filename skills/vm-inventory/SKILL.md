@@ -65,11 +65,14 @@ Page `/vms` : **inventaire des VMs et conteneurs LXC** du parc multi-endpoints, 
 - i18n : `vm.col.agent` / `vm.agent.active` / `vm.agent.down`.
 - Sémantique `agentActive` : voir skill `proxmox-inventory` §7 (`true` = QGA répond · `false` = VM en cours sans agent, critique · `null` = n/a ou inconnu).
 
-## 7. Console web (v2)
-- Bouton « Console web » dans l'en-tête du panneau détail : ouvre **la console de la VM dans l'UI PVE** (nouvel onglet, `window.open(..., 'noopener,noreferrer')`).
-- URL : `${endpointUrl}/#next;nodes/<node>/<type>/<vmid>/console` — `endpointUrl` = `EndpointSnapshot.url` (URL API PVE, exposée par le poller + WS), `<type>` = `qemu` | `lxc`, `<node>`/`<vmid>` depuis le détail live.
-- **Désactivé sans URL** (mode démo : mock sans `url`) — tooltip `vm.console.unavailable`. i18n : `vm.console.web` / `vm.console.unavailable`.
-- Décision utilisateur : lien vers l'UI PVE, **pas de noVNC intégré**.
+## 7. Console web (v2 — corrigée 2026-12-10)
+- Bouton « Console web » dans l'en-tête du panneau détail : ouvre **la console HTML5 de la VM** (nouvel onglet, `window.open(..., 'noopener,noreferrer')`).
+- URL : helper pur **`pveConsoleUrl()`** (`packages/shared/src/pve-console.ts`, testé) → `${endpointUrl}/?console=<kvm|lxc>&vmid=<id>&node=<node>&resize=scale&<novnc|xtermjs>=1` — QEMU → `console=kvm` + `novnc=1` (noVNC) ; LXC → `console=lxc` + `xtermjs=1` (shell xterm.js, comme l'onglet Console de l'UI PVE). `endpointUrl` = `EndpointSnapshot.url`, `<node>`/`<vmid>` depuis le détail live.
+- **Seul lien profond fiable** : c'est le format utilisé par l'UI PVE elle-même pour son iframe console (source : `PVE.noVncConsole` dans `pvemanagerlib.js`). L'ancien format `${endpointUrl}/#next;nodes/.../console` était **cassé** — le hash `#next;` n'existe pas dans l'UI classique PVE 9 (ExtJS : hash compressé par dictionnaire `#v1:=...`, console = panneau inline) → le bouton ouvrait le dashboard PVE. Format vérifié en réel sur PVE 9.1.1 + 9.2.2 (2026-12-10) : les deux variantes retournent la page « Proxmox Console ».
+- **Session UI PVE requise dans le navigateur** (cookie PVEAuthCookie) : sans elle la page se charge mais la connexion échoue en `Error 401: No ticket` (comportement standard PVE) — documenté dans le tooltip `vm.console.tip`.
+- **Désactivé sans URL** (mode démo : mock sans `url`) — tooltip `vm.console.unavailable`. i18n : `vm.console.web` / `vm.console.tip` / `vm.console.unavailable`.
+- Décision utilisateur : lien vers l'UI PVE, **pas de noVNC intégré** (console embarquée = privilège `VM.Console` + proxy WebSocket — hors périmètre).
+- Corrigé dans les **3 versions** ayant le bouton (v2/v3/v4 — même code copié).
 
 ## 8. Onglet Monitor (v2) — historiques par VM
 - `components/vm-monitor.tsx` : graphiques historiques depuis InfluxDB, timeframes 1 h / 24 h / 7 j / 30 j, auto-refresh 60 s, export CSV du timeframe affiché (général + par graphe).
