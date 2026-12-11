@@ -1,6 +1,6 @@
 ---
 name: vm-inventory
-description: Base de connaissance du plugin Inventaire VM de Prox4u — page /vms : arborescence vCenter (Datacenter → cluster → nœud), tableau multi-endpoints filtrable/triable (VMs + LXC, live 5 s), panneau détail VM à onglets (Résumé / Monitor / Configuration / Réseau / Snapshots) via GET /api/vm-config, ET détail NŒUD plein écran (Résumé / Monitor / VMs — le Monitor nœud croise l'historique PVE /api/metrics?node= et les métriques agent hôte Telegraf : système, CPU par cœur, I/O disques par device, réseau par interface — et le Monitor VM ajoute I/O par disque de la VM + réseau par carte). Lecture seule (pas d'actions power). Quatre versions : v1 (id vm-view), v2 (vm-view_v2, + bouton « Console web » vers l'UI PVE, + détail nœud), v3 (vm-view_v3, + monitors VM/nœud en grilles personnalisables par user — drag/resize/bibliothèque, persistance /api/user-config par VM et par nœud) et v4 (vm-view_v4, + 6 widgets Monitor nœud : températures chips/disques SMART, santé SMART, ZFS ARC, charge moyenne, swap + **onglet Résumé du détail VM en grille personnalisable** (10 widgets : 7 panneaux vSphere + 3 capacity planning par élément au niveau cluster, drag/resize/bibliothèque, persistance /api/user-config par VM, réemploi cross-plugin de CapacityChartBody hypervision_v4) + **onglet Résumé du détail NŒUD en grille personnalisable** (7 widgets : 4 KPIs live + 3 capacity planning par élément au **niveau nœud** — disk = rootfs du nœud, drag/resize/bibliothèque, persistance /api/user-config par nœud, réemploi cross-plugin de CapacityChartBody hypervision_v4, nouvel endpoint serveur GET /api/node-capacity?endpoint=&node=)). Use when working on the vm-view plugin family (packages/web/src/plugins/vm-view/, vm-view_v2/, vm-view_v3/ ou vm-view_v4/), the /vms page, its components (vm-tree, vm-table, vm-detail, vm-monitor, node-detail, node-monitor), the node Monitor tab (system / per-core CPU / per-device disk I/O / temps / ZFS ARC / load / swap sections), the node Résumé grid (nodeSummary) or the /api/vm-config and /api/node-capacity endpoints.
+description: Base de connaissance du plugin Inventaire VM de Prox4u — page /vms : arborescence vCenter (Datacenter → cluster → nœud), tableau multi-endpoints filtrable/triable (VMs + LXC, live 5 s), panneau détail VM à onglets (Résumé / Monitor / Configuration / Réseau / Snapshots) via GET /api/vm-config, ET détail NŒUD plein écran (Résumé / Monitor / VMs — le Monitor nœud croise l'historique PVE /api/metrics?node= et les métriques agent hôte Telegraf : système, CPU par cœur, I/O disques par device, réseau par interface — et le Monitor VM ajoute I/O par disque de la VM + réseau par carte). Lecture seule (pas d'actions power). Quatre versions : v1 (id vm-view), v2 (vm-view_v2, + bouton « Console web » vers l'UI PVE, + détail nœud), v3 (vm-view_v3, + monitors VM/nœud en grilles personnalisables par user — drag/resize/bibliothèque, persistance /api/user-config par VM et par nœud) et v4 (vm-view_v4, + 6 widgets Monitor nœud : températures chips/disques SMART, santé SMART, ZFS ARC, charge moyenne, swap + **onglet Résumé du détail VM en grille personnalisable** (11 widgets : 7 panneaux vSphere + PSI par VM « Pression (PSI) » — some/full CPU/mémoire/I/O, GitHub #44 — + 3 capacity planning par élément au niveau cluster, drag/resize/bibliothèque, persistance /api/user-config par VM, réemploi cross-plugin de CapacityChartBody hypervision_v4) + **onglet Résumé du détail NŒUD en grille personnalisable** (7 widgets : 4 KPIs live + 3 capacity planning par élément au **niveau nœud** — disk = rootfs du nœud, drag/resize/bibliothèque, persistance /api/user-config par nœud, réemploi cross-plugin de CapacityChartBody hypervision_v4, nouvel endpoint serveur GET /api/node-capacity?endpoint=&node=)). Use when working on the vm-view plugin family (packages/web/src/plugins/vm-view/, vm-view_v2/, vm-view_v3/ ou vm-view_v4/), the /vms page, its components (vm-tree, vm-table, vm-detail, vm-monitor, node-detail, node-monitor), the node Monitor tab (system / per-core CPU / per-device disk I/O / temps / ZFS ARC / load / swap sections), the node Résumé grid (nodeSummary) or the /api/vm-config and /api/node-capacity endpoints.
 ---
 
 # Inventaire VM — Base de connaissance
@@ -185,7 +185,7 @@ CSV dans le slot `extra`) — port des graphiques manquants du dashboard ProxMen
 ## 12. `vm-view_v4` — Onglet Résumé du détail VM en grille personnalisable
 
 Toute la **vue Résumé** du détail VM (`components/vm-detail.tsx`) est devenue une grille
-`WidgetGridLayout` (socle `core/widgets` — skill `general` §12) : **10 widgets**
+`WidgetGridLayout` (socle `core/widgets` — skill `general` §12) : **11 widgets**
 drag/resize/retirer (→ bibliothèque)/réinsérer, **Réinitialiser** avec confirmation,
 persistance par compte via `/api/user-config` — **scope `vmSummary « <endpointId>/<vmid> »`**
 (le vmid est stable au renommage — le nom n'entre jamais dans la clé).
@@ -196,6 +196,12 @@ persistance par compte via `/api/user-config` — **scope `vmSummary « <endpoin
     `vm-os` (OS invité) / `vm-details` (Détails VM) / `vm-hardware` (Matériel) / `vm-interfaces`
     (Interfaces réseau) / `vm-usage` (Utilisation — barres, pas de `Row`) / `vm-related`
     (Objets liés) / `vm-info` (Détails VM).
+  - `vm-pressure` (**Pression (PSI)**, GitHub #44 / piste E6) : colonnes *Stalled (some)* /
+    *Blocked (full)* par ressource (CPU / Mémoire / I/O disque) — source `VmSummary.pressure`
+    (champs `pressure*` du status PVE `/nodes/{n}/{qemu|lxc}/{vmid}/status/current`, QEMU+LXC,
+    réchauffés en background par le poller TTL 60 s — skill `general`/poller) ; coloration
+    `psiSeverity` (shared/psi.ts : warn some ≥ 10 ou full ≥ 1 · crit some ≥ 25 ou full ≥ 10) ;
+    messages `vm.psi.stopped` / `vm.psi.unavailable` si null.
   - 3 graphiques capacity planning par élément : `capacity-cpu` / `capacity-ram` / `capacity-disk`
     — `CapacityChartBody` (réemploi cross-plugin `hypervision_v4`, §11) avec `metric` ; capacité
     **au niveau cluster** de l'endpoint (hook `useClusterCapacity`, cache module 5 min).
@@ -203,7 +209,7 @@ persistance par compte via `/api/user-config` — **scope `vmSummary « <endpoin
   (w4 h4) — déclaré explicitement (`defaultLayout`), **pas** `defaultStackLayout`.
 - **Piège `mergePageConfig`** : pour un **nouvel** user (stored=null) → `defaultLayout` +
   bibliothèque **vide** → tout widget du catalogue **doit** être dans le `defaultLayout`
-  (sinon invisible pour les nouveaux users). Ici les 10 widgets sont dans le default.
+  (sinon invisible pour les nouveaux users). Ici les 11 widgets sont dans le default.
 - **i18n** : aucun libellé nouveau — les titres réutilisent `vm.sum.*` + `capacity.titleCpu/Ram/Disk`
   ; la toolbar/bibliothèque réutilisent `widgets.*` (skill `general` §12).
 - **Validation livrée** : Playwright — 10 widgets rendus, bibliothèque Affichés 10/Bibliothèque 0,
