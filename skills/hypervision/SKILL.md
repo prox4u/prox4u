@@ -323,6 +323,8 @@ frontend** (zéro nouvelle API, zéro changement serveur) :
     widgets `res-*` passent `endpointId={resEp?.id}` + `kpis={resKpis}` à
     `ResourceChartBody` : les **courbes** (`/api/metrics?endpoint=<id>` déjà supportée), la
     **valeur courante** (slot `extra`) et la **ligne d'allocation** suivent le cluster choisi ;
+  l'échelle de temps est aussi dans cet en-tête (`RangeSelectorInline` — état remonté par métrique,
+  prop `timeframe` contrôlée sur `ResourceChartBody`, #37) ;
   - `ResourceChartBody.kpis` devient **optionnel** (`KpiSummary | null | undefined`) :
     cluster sans snapshot (endpoint en erreur) → pas de valeur courante / pas de ligne
     d'allocation, couleur neutre (jamais de valeur inventée).
