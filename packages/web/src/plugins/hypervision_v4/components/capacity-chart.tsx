@@ -137,6 +137,10 @@ export function CapacityChartBody({ capacity, metric }: { capacity: CapacityResp
                     <span className="font-semibold">{t(`capacity.${m}`)}</span>
                     {fc.insufficientData ? (
                       <Badge tone="default">—</Badge>
+                    ) : !fc.reliable ? (
+                      // Garde-fou (#43) : tendance pas crédible (R² < 0.5 ou
+                      // pente < 1 %/j relative) → pas d'ETA, pas de projection.
+                      <Badge tone="default">{t('capacity.unreliable')}</Badge>
                     ) : fc.daysTo90 !== null ? (
                       <Badge tone={fc.daysTo90 < 30 ? 'crit' : fc.daysTo90 < 90 ? 'warn' : 'ok'}>
                         {t('capacity.daysTo90', { days: fc.daysTo90 })}
@@ -148,7 +152,9 @@ export function CapacityChartBody({ capacity, metric }: { capacity: CapacityResp
                   <span className="text-muted-foreground">
                     {fc.insufficientData
                       ? 'historique insuffisant (< 7 j)'
-                      : `pente ${fc.slopePerDay >= 0 ? '+' : ''}${fc.slopePerDay.toFixed(2)} %/j`}
+                      : !fc.reliable
+                        ? t('capacity.unreliableHint')
+                        : `pente ${fc.slopePerDay >= 0 ? '+' : ''}${fc.slopePerDay.toFixed(2)} %/j`}
                   </span>
                 </div>
               );

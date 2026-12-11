@@ -238,6 +238,8 @@ export const fr: Record<string, string> = {
   'capacity.daysTo90': 'à 90 % dans ~{{days}} j',
   'capacity.daysTo80': 'à 80 % dans ~{{days}} j',
   'capacity.stable': 'tendance stable',
+  'capacity.unreliable': 'projection non fiable',
+  'capacity.unreliableHint': 'tendance trop bruitée ou trop faible pour projeter (R² < 0,5 ou pente < 1 %/j)',
   'capacity.projection': 'Projection',
 
   'top.title': 'Top 5 consommateurs',

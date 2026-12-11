@@ -532,13 +532,20 @@ export interface CapacityForecast {
   metric: CapacityMetric;
   /** true si moins de 7 jours d'historique valide (pas de projection fiable) */
   insufficientData: boolean;
+  /**
+   * Tendance assez crédible pour afficher ETA + projection (GitHub #43) :
+   * R² ≥ 0.5 ET pente ≥ 1 %/jour relative à la valeur courante. false →
+   * daysTo80/90 null + projection vide (pas d'ETA inventé sur données
+   * bruitées/plates).
+   */
+  reliable: boolean;
   /** moyennes journalières, % de la capacité (30 j) */
   history: { time: number; value: number }[];
   /** % par jour (régression linéaire) */
   slopePerDay: number;
   daysTo80: number | null;
   daysTo90: number | null;
-  /** projection 30 j, % (vide si insufficientData) */
+  /** projection 30 j, % (vide si insufficientData ou !reliable) */
   projection: { time: number; value: number }[];
 }
 

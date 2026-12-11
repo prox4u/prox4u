@@ -5,7 +5,7 @@ export type { InfluxSizingInput, InfluxSizingResult } from './influx-sizing.js';
 export { deriveQuorumState, deriveQdeviceState, qdeviceStateFromCorosync } from './quorum.js';
 export { extractNodeHaStates, extractHaProbe, isNodeInMaintenance, resolveNodeHa, HA_PROBE_UNAVAILABLE } from './node-ha.js';
 export { computePra, sitesFromTopology } from './pra.js';
-export { linearRegression, buildForecast } from './capacity.js';
+export { linearRegression, buildForecast, forecastReliable, FORECAST_MIN_R2, FORECAST_MIN_SLOPE_RATIO } from './capacity.js';
 export type { RegressionResult } from './capacity.js';
 export {
   THIN_STORAGE_TYPES,
