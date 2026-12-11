@@ -875,6 +875,38 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     expect(framesSent()).toHaveLength(0);
   });
 
+  it('task_failed_window (nœud) : échecs sur la fenêtre figée 24 h — un échec à 2 h déclenche (hors fenêtre 1 h de task_failed)', async () => {
+    createEventRule('task_failed_window', nodeTarget, 0);
+    const nowSec = Date.now() / 1000;
+    tasks = [
+      { upid: 'a', node: 'pve1', type: 'vzdump', id: '', status: 'apt failed', starttime: nowSec - 7200, endtime: nowSec - 7100 }, // il y a ~2 h → DANS 24 h
+      { upid: 'b', node: 'pve2', type: 'vzdump', id: '', status: 'FAILED', starttime: nowSec - 60, endtime: nowSec - 30 }, // autre nœud → ignoré
+      { upid: 'c', node: 'pve1', type: 'vzdump', id: '', status: 'FAILED', starttime: nowSec - 25 * 3600, endtime: nowSec - 25 * 3600 + 60 }, // il y a 25 h → hors fenêtre 24 h
+    ];
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t1\t'); // warn, valeur 1
+    tasks = []; // sortie de la fenêtre 24 h
+    await tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t'); // récupération
+  });
+
+  it('task_failed_window (cluster) : toutes les tâches du endpoint comptent (tous nœuds)', async () => {
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    createEventRule('task_failed_window', clusterTarget, 1); // seuil 1 → 2 échecs déclenchent
+    const nowSec = Date.now() / 1000;
+    tasks = [
+      { upid: 'a', node: 'pve1', type: 'vzdump', id: '', status: 'fail a', starttime: nowSec - 60, endtime: nowSec - 30 },
+      { upid: 'b', node: 'pve2', type: 'vzdump', id: '', status: 'fail b', starttime: nowSec - 60, endtime: nowSec - 30 },
+      { upid: 'c', node: 'pve1', type: 'vzdump', id: '', status: 'OK', starttime: nowSec - 60, endtime: nowSec - 30 },
+    ];
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    // Code retour 1 (warn) + valeur 2 dans le message (« = 2 (seuil 1) »).
+    expect(framesSent()[0]).toContain('task_failed_window = 2');
+  });
+
   it('replication_stale : job en erreur → sentinelle → alarme ; jobs sains récents → pas d\'alarme ; plus de job → récupération', async () => {
     const rule = createEventRule('replication_stale', nodeTarget, 24);
     replications = [{ vmid: 1, node: 'pve1', name: 'vm-1', lastResult: 'ok', lastEndAgeHours: 2 }];

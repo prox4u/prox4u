@@ -263,6 +263,41 @@ export async function putWhatIfCriticalityAdmin(body: Record<string, unknown>): 
   return { ok: data.ok ?? true };
 }
 
+// --- Task center PVE (C2, GitHub #53) -----------------------------------------
+
+/** Tâche PVE enrichie (jointure VM depuis le snapshot). */
+export interface TaskRow {
+  upid: string;
+  endpointId: string;
+  node: string;
+  type: string;
+  /** champ PVE `id` : vmid (CHAÎNE) pour les tâches guest, '' sinon. */
+  id: string;
+  vmid: number | null;
+  vmName: string | null;
+  /** 'OK' si succès ; sinon message d'erreur brut PVE 9.1. */
+  status: string;
+  starttime: number;
+  endtime: number | null;
+}
+
+export interface TasksResponse {
+  endpoints: string[];
+  window: string;
+  windowMs: number;
+  summary: { total: number; running: number; failed24h: number; migrations: number };
+  tasks: TaskRow[];
+  fetchedAt: number;
+}
+
+export function fetchTasks(endpoint?: string, window?: string): Promise<TasksResponse> {
+  const qs = new URLSearchParams();
+  if (endpoint) qs.set('endpoint', endpoint);
+  if (window) qs.set('window', window);
+  const suffix = qs.toString() !== '' ? `?${qs.toString()}` : '';
+  return getJson<TasksResponse>(`/api/tasks${suffix}`);
+}
+
 /** Résumé dérive de configuration par endpoint (piste D1, GitHub #50) — plugin drift. */
 export interface ConfigDriftSummary {
   endpoints: Array<{ endpointId: string; hasBaseline: boolean; baselineAt: number | null; lastSnapshotAt: number | null; diffCount: number }>;

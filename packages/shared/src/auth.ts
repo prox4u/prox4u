@@ -284,6 +284,12 @@ export const DEFAULT_MODULES: ModuleDef[] = [
     globallyEnabled: true,
   },
   {
+    id: 'task-center',
+    name: 'Task center',
+    description: 'Tâches PVE récentes / en cours / échouées + migrations, fenêtre réglable 1 h–30 j',
+    globallyEnabled: true,
+  },
+  {
     id: 'node-sensors',
     name: 'Capteurs nœuds',
     description: 'Métriques locales Telegraf : SMART disques, températures, ZFS ARC, unités systemd',

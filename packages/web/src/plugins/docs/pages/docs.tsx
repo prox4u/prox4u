@@ -11,6 +11,7 @@ import {
   FileDiff,
   HardDrive,
   LayoutDashboard,
+  ListChecks,
   MonitorSmartphone,
   Network,
   ShieldAlert,
@@ -55,6 +56,8 @@ import costsFr from '../content/costs.md?raw';
 import costsEn from '../content/en/costs.md?raw';
 import whatifFr from '../content/whatif.md?raw';
 import whatifEn from '../content/en/whatif.md?raw';
+import taskCenterFr from '../content/task-center.md?raw';
+import taskCenterEn from '../content/en/task-center.md?raw';
 
 /** Contenu d'une notice : FR (référence) + EN (optionnelle, repli FR si null). */
 type DocContent = { fr: string; en: string | null };
@@ -86,6 +89,7 @@ const DOC_MODULES: Array<{
   { id: 'drift', labelKey: 'nav.drift', icon: FileDiff, content: { fr: driftFr, en: driftEn } },
   { id: 'costs', labelKey: 'nav.costs', icon: Coins, content: { fr: costsFr, en: costsEn } },
   { id: 'whatif', labelKey: 'nav.whatif', icon: ShieldAlert, content: { fr: whatifFr, en: whatifEn } },
+  { id: 'task-center', labelKey: 'nav.taskCenter', icon: ListChecks, content: { fr: taskCenterFr, en: taskCenterEn } },
 ];
 
 /**

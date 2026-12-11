@@ -32,6 +32,8 @@ export const FEATURES = {
   USE_PLUGIN_COSTS: env.VITE_USE_PLUGIN_COSTS !== 'false',
   // Simulateur What-if / SPOF (E5, GitHub #52) : défaut ON, opt-out.
   USE_PLUGIN_WHATIF: env.VITE_USE_PLUGIN_WHATIF !== 'false',
+  // Task center PVE (C2, GitHub #53) : défaut ON, opt-out.
+  USE_PLUGIN_TASK_CENTER: env.VITE_USE_PLUGIN_TASK_CENTER !== 'false',
   // Métriques locales Telegraf (SMART, capteurs, ZFS, unités systemd) : défaut ON, disjoncteur opt-out.
   USE_PLUGIN_NODE_SENSORS: env.VITE_USE_PLUGIN_NODE_SENSORS !== 'false',
   // Audit / best-practices (2ᵉ score de configuration, P3) : défaut ON, disjoncteur opt-out.

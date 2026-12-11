@@ -128,6 +128,10 @@ export const NODE_METRICS: MetricId[] = [
   'systemd_unit_failed',
   'zfs_pool_state',
   'task_failed',
+  // Événementielle (piste C2, GitHub #53) : tâches du nœud en échec sur la
+  // fenêtre figée 24 h (vue cluster via CLUSTER_METRICS — complément de
+  // task_failed 1 h).
+  'task_failed_window',
   'replication_stale',
   'clock_drift',
   // Événementielle (piste B1, GitHub #48) : guests du nœud SANS fichier de
@@ -138,4 +142,4 @@ export const NODE_METRICS: MetricId[] = [
   'config_drift',
 ];
 
-export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift'];
+export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'task_failed_window'];

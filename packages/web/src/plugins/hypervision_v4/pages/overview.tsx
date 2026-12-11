@@ -17,7 +17,8 @@ import type {
 import { addWidget, computeOvercommit, mergePageConfig, removeWidget, usageSeverity } from '@prox4u/shared';
 import { useMulti, useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { useDashboard } from '../../../core/data/dashboard';
-import { fetchNodeSensors, fetchNodeSystem } from '../../../core/api/apiClient';
+import { fetchNodeSensors, fetchNodeSystem, fetchTasks, type TasksResponse } from '../../../core/api/apiClient';
+import { RecentTasksBody, LastMigrationsBody } from '../components/tasks-card';
 import { ResourceChartBody, resourceCurrent } from '../components/resource-chart';
 import { NodeMatrixBody } from '../components/node-matrix-card';
 import { SystemNodesBody } from '../components/system-nodes-card';
@@ -112,8 +113,11 @@ function overviewDefaultLayout(eps: EndpointSnapshot[]): WidgetItem[] {
     // (pattern pra-global) ; visible par défaut, redimensionnable par l'user.
     { widgetId: 'influxdb', x: 0, y: INFLUX_ROW_Y, w: 12, h: INFLUX_ROW_H },
     ...epItems,
-    { widgetId: 'alerts', x: 0, y: bottomY, w: 5, h: 3 },
-    { widgetId: 'table', x: 5, y: bottomY, w: 7, h: 3 },
+    // Tâches PVE (C2, GitHub #53) — rangée au-dessus d'alertes/table.
+    { widgetId: 'recent-tasks', x: 0, y: bottomY, w: 6, h: 3 },
+    { widgetId: 'last-migrations', x: 6, y: bottomY, w: 6, h: 3 },
+    { widgetId: 'alerts', x: 0, y: bottomY + 3, w: 5, h: 3 },
+    { widgetId: 'table', x: 5, y: bottomY + 3, w: 7, h: 3 },
   ];
 }
 
@@ -438,11 +442,42 @@ function useNodeSensors(): { data: NodeSensorsResponse | null; loading: boolean 
   return { data, loading };
 }
 
+/**
+ * Tâches PVE (C2, GitHub #53) — live, tick 60 s (cache serveur 60 s, fenêtre
+ * figée 24 h) : alimente les widgets « Recent tasks » / « Last migrations ».
+ * Le détail complet vit sur la page /tasks (plugin task-center).
+ */
+function useTasks(): { data: TasksResponse | null; loading: boolean } {
+  const [data, setData] = useState<TasksResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetchTasks(undefined, '24h')
+        .then((r) => {
+          if (!cancelled) setData(r);
+        })
+        .catch((err) => console.warn('chargement tasks en échec', err))
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+    };
+    load();
+    const id = setInterval(load, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, []);
+  return { data, loading };
+}
+
 export function OverviewPage() {
   const { t } = useTranslation();
   const multi = useMulti();
   const { rows: sysRows, loading: sysLoading } = useNodeSystem();
   const { data: sensorsData, loading: sensorsLoading } = useNodeSensors();
+  const { data: tasksData, loading: tasksLoading } = useTasks();
   const config = useOvercommitConfig();
 
   // Personnalisation par utilisateur : config stockée (null = jamais personnalisé)
@@ -604,11 +639,14 @@ export function OverviewPage() {
       });
     }
     defs.push(
+      // Tâches PVE (C2, GitHub #53) — vignettes du task center (fenêtre 24 h).
+      { id: 'recent-tasks', title: t('overview.recentTasks'), default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <RecentTasksBody data={tasksData} loading={tasksLoading} /> },
+      { id: 'last-migrations', title: t('overview.lastMigrations'), default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <LastMigrationsBody data={tasksData} loading={tasksLoading} /> },
       { id: 'alerts', title: t('overview.alerts'), default: { w: 5, h: 3 }, minW: 4, minH: 2, render: () => <OverviewAlertsBody eps={eps} /> },
       { id: 'table', title: t('overview.endpoints'), default: { w: 7, h: 3 }, minW: 6, minH: 2, render: () => <EndpointsTableBody eps={eps} /> },
     );
     return defs;
-  }, [eps, kpis, resEndpointId, resTfs, sysRows, sysLoading, sensorsData, sensorsLoading, t, config, multi]);
+  }, [eps, kpis, resEndpointId, resTfs, sysRows, sysLoading, sensorsData, sensorsLoading, tasksData, tasksLoading, t, config, multi]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = useMemo(() => overviewDefaultLayout(epIdsKey ? eps : []), [epIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps

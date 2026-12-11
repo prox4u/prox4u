@@ -149,6 +149,7 @@ export {
   isEventMetric,
   REPLICATION_STALE_SENTINEL_HOURS,
   filterFailedTasks,
+  failedTaskCount,
   replicationStaleValue,
   clockDriftValue,
 } from './centreon-nsca.js';

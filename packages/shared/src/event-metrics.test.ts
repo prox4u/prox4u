@@ -3,6 +3,7 @@ import {
   EVENT_METRICS,
   REPLICATION_STALE_SENTINEL_HOURS,
   clockDriftValue,
+  failedTaskCount,
   filterFailedTasks,
   isEventMetric,
   replicationStaleValue,
@@ -31,8 +32,8 @@ const nodeTarget = { kind: 'node' as const, endpointId: 'e1', node: 'pve1', labe
 const clusterTarget = { kind: 'cluster' as const, endpointId: 'e1', label: 'cluster' };
 
 describe('isEventMetric / EVENT_METRICS', () => {
-  it('les 6 métriques événementielles (A3 #47 + B1 #48 + D1 #50) sont événementielles', () => {
-    expect(EVENT_METRICS).toEqual(['task_failed', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift']);
+  it('les 7 métriques événementielles (A3 #47 + B1 #48 + D1 #50 + C2 #53) sont événementielles', () => {
+    expect(EVENT_METRICS).toEqual(['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift']);
     for (const m of EVENT_METRICS) expect(isEventMetric(m)).toBe(true);
     expect(isEventMetric('cpu_pct')).toBe(false);
     expect(isEventMetric('sensor_temp_c')).toBe(false);
@@ -82,6 +83,38 @@ describe('filterFailedTasks (task_failed)', () => {
 function rep(over: Partial<AuditReplication> = {}): AuditReplication {
   return { vmid: 101, node: 'pve1', name: 'vm-101', lastResult: 'ok', lastEndAgeHours: 2, ...over };
 }
+
+describe('failedTaskCount (task_failed_window — C2 #53)', () => {
+  const DAY_MS = 24 * HOUR_MS;
+  it('compte les échecs dans la fenêtre 24 h (vue cluster)', () => {
+    const tasks = [
+      task({ status: 'OK' }), // succès
+      task({ status: 'command failed: exit code 100', endtime: NOW_MS / 1000 - 60 }), // échec dans la fenêtre
+      task({ status: 'apt failed', endtime: NOW_MS / 1000 - 2 * 60 }), // échec dans la fenêtre
+      task({ status: 'vzdump failed', endtime: NOW_MS / 1000 - 25 * 3600 }), // hors fenêtre 24 h
+      task({ endtime: null }), // en cours
+    ];
+    expect(failedTaskCount(tasks, NOW_MS, DAY_MS)).toBe(2);
+  });
+  it('filtre par nœud quand fourni', () => {
+    const tasks = [
+      task({ node: 'pve1', status: 'fail a', endtime: NOW_MS / 1000 - 60 }),
+      task({ node: 'pve2', status: 'fail b', endtime: NOW_MS / 1000 - 60 }),
+    ];
+    expect(failedTaskCount(tasks, NOW_MS, DAY_MS, 'pve1')).toBe(1);
+    expect(failedTaskCount(tasks, NOW_MS, DAY_MS, 'pve2')).toBe(1);
+    expect(failedTaskCount(tasks, NOW_MS, DAY_MS, 'pve3')).toBe(0);
+  });
+  it('aucun échec → 0 ; liste vide → 0', () => {
+    expect(failedTaskCount([task({ status: 'OK' })], NOW_MS, DAY_MS)).toBe(0);
+    expect(failedTaskCount([], NOW_MS, DAY_MS)).toBe(0);
+  });
+  it('instant de référence = endtime (pas starttime)', () => {
+    // Démarre il y a 25 h mais finit il y a 1 h → DANS la fenêtre 24 h.
+    const tasks = [task({ status: 'fail', starttime: NOW_MS / 1000 - 25 * 3600, endtime: NOW_MS / 1000 - 3600 })];
+    expect(failedTaskCount(tasks, NOW_MS, DAY_MS)).toBe(1);
+  });
+});
 
 describe('replicationStaleValue (replication_stale)', () => {
   it('aucun job sur le nœud → 0', () => {

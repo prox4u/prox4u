@@ -86,6 +86,7 @@ export type MetricId =
   | 'systemd_unit_failed'
   | 'zfs_pool_state'
   | 'task_failed'
+  | 'task_failed_window'
   | 'replication_stale'
   | 'clock_drift'
   | 'backup_age'
@@ -113,6 +114,7 @@ export const METRIC_IDS: MetricId[] = [
   'systemd_unit_failed',
   'zfs_pool_state',
   'task_failed',
+  'task_failed_window',
   'replication_stale',
   'clock_drift',
   'backup_age',
@@ -421,6 +423,7 @@ const METRIC_SHORT: Record<MetricId, string> = {
   systemd_unit_failed: 'SYSTEMD-UNIT',
   zfs_pool_state: 'ZFS-POOL',
   task_failed: 'TASK-FAILED',
+  task_failed_window: 'TASK-FAILED-WINDOW',
   replication_stale: 'REPL-STALE',
   clock_drift: 'CLOCK-DRIFT',
   backup_age: 'BACKUP-AGE',
@@ -560,7 +563,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift'];
 
 export function isEventMetric(metric: MetricId): boolean {
   return (EVENT_METRICS as MetricId[]).includes(metric);
@@ -597,6 +600,29 @@ export function filterFailedTasks(tasks: PveTaskInfo[], target: AlarmTarget, now
     if (target.kind === 'vm') {
       if (String(t.id) !== String(target.vmid ?? '')) continue; // `id` = vmid (chaîne)
     } else if (t.node !== target.node) continue;
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * `task_failed_window` (C2, GitHub #53) — NOMBRE de tâches PVE en échec dans
+ * la fenêtre [now − windowMs, now] (fenêtre figée 24 h côté appelant), vue
+ * **cluster** (complément de `task_failed` 1 h par vm/nœud) :
+ * - mêmes critères d'échec que `filterFailedTasks` (endtime renseigné +
+ *   `status ≠ 'OK'`, instant de référence = `endtime`) ;
+ * - `node` fourni → seules les tâches EXÉCUTÉES sur ce nœud comptent ;
+ *   `node` omis → toutes les tâches du endpoint (cible cluster).
+ *
+ * Retourne 0 si aucune tâche en échec (règle typique : op « > » seuil 0).
+ */
+export function failedTaskCount(tasks: PveTaskInfo[], nowMs: number, windowMs: number, node?: string): number {
+  const sinceSec = (nowMs - windowMs) / 1000;
+  let count = 0;
+  for (const t of tasks) {
+    if (t.endtime == null || t.status === 'OK') continue; // en cours ou succès
+    if (!(t.endtime >= sinceSec)) continue; // hors fenêtre
+    if (node != null && t.node !== node) continue;
     count += 1;
   }
   return count;

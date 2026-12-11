@@ -7,6 +7,7 @@ import {
   clockDriftValue,
   evaluateAlarmHysteresis,
   filterFailedTasks,
+  failedTaskCount,
   isEventMetric,
   isSensorMetric,
   nscaReturnCode,
@@ -93,6 +94,13 @@ const SAMPLE_HORIZON_MS = 4 * 3_600_000; // garde 4 h d'échantillons max
  * complet côté poller (cache 60 s), filtrage ici (`filterFailedTasks`).
  */
 const TASK_LOOKBACK_MS = 3_600_000;
+
+/**
+ * Fenêtre figée de la métrique `task_failed_window` (piste C2, GitHub #53) :
+ * tâches PVE échouées (endtime + status ≠ 'OK') sur les dernières 24 h —
+ * vue CLUSTER (complément de `task_failed` 1 h par vm/nœud).
+ */
+const TASK_WINDOW_LOOKBACK_MS = 24 * 3_600_000;
 
 /**
  * Throttle du réessai des suppressions en attente (GitHub #20) : on ne retente
@@ -403,6 +411,12 @@ export class AlarmEngine {
         case 'task_failed': {
           const tasks = await this.poller.getEndpointTasks(rule.target.endpointId);
           return filterFailedTasks(tasks, rule.target, now, TASK_LOOKBACK_MS);
+        }
+        case 'task_failed_window': {
+          // C2 (GitHub #53) : vue cluster 24 h — cible nœud = tâches du nœud,
+          // cible cluster = toutes les tâches du endpoint.
+          const tasks = await this.poller.getEndpointTasks(rule.target.endpointId);
+          return failedTaskCount(tasks, now, TASK_WINDOW_LOOKBACK_MS, rule.target.kind === 'node' ? rule.target.node : undefined);
         }
         case 'replication_stale': {
           if (rule.target.kind !== 'node') return null;

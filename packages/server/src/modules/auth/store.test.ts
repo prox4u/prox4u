@@ -38,7 +38,7 @@ describe('AuthStore', () => {
     const { verifyPassword } = await import('./password.js');
     expect(await verifyPassword(admin!.passwordHash!, 'proX4u')).toBe(true);
     // catalogue des familles de plugins, activé globalement par défaut
-    expect(store.listModules().map((m) => m.id)).toEqual(['hypervision', 'network', 'storage', 'vm-view', 'proxmox-inventory', 'centreon-nsca', 'backups', 'timeline', 'drift', 'costs', 'whatif', 'node-sensors', 'audit', 'influxdb', 'docs']);
+    expect(store.listModules().map((m) => m.id)).toEqual(['hypervision', 'network', 'storage', 'vm-view', 'proxmox-inventory', 'centreon-nsca', 'backups', 'timeline', 'drift', 'costs', 'whatif', 'task-center', 'node-sensors', 'audit', 'influxdb', 'docs']);
     expect(store.listModules().every((m) => m.globallyEnabled)).toBe(true);
   });
 
@@ -69,7 +69,7 @@ describe('AuthStore', () => {
     const store = new AuthStore(file, logger);
     await store.init(hashPassword);
     // les ids inconnus sont retirés, le catalogue Prox4u est restauré
-    expect(store.listModules().map((m) => m.id)).toEqual(['hypervision', 'network', 'storage', 'vm-view', 'proxmox-inventory', 'centreon-nsca', 'backups', 'timeline', 'drift', 'costs', 'whatif', 'node-sensors', 'audit', 'influxdb', 'docs']);
+    expect(store.listModules().map((m) => m.id)).toEqual(['hypervision', 'network', 'storage', 'vm-view', 'proxmox-inventory', 'centreon-nsca', 'backups', 'timeline', 'drift', 'costs', 'whatif', 'task-center', 'node-sensors', 'audit', 'influxdb', 'docs']);
     // les références aux modules retirés sont nettoyées
     expect(store.data.groupModules.some((gm) => gm.moduleId === 'supervision')).toBe(false);
     expect(store.data.userModules.some((um) => um.moduleId === 'dashboard')).toBe(false);
@@ -266,6 +266,7 @@ describe('AuthStore', () => {
       'node-sensors',
       'proxmox-inventory',
       'storage',
+      'task-center',
       'timeline',
       'vm-view',
       'vm-view_v2',
@@ -305,6 +306,7 @@ describe('AuthStore', () => {
       'drift',
       'costs',
       'whatif',
+      'task-center',
       'node-sensors',
       'audit',
       'influxdb',

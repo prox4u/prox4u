@@ -7,6 +7,7 @@ import { registerTimelineModule } from './timeline/index.js';
 import { registerConfigDriftModule } from './configdrift/index.js';
 import { registerCostsModule } from './costs/index.js';
 import { registerWhatIfModule } from './whatif/index.js';
+import { registerTaskCenterModule } from './taskcenter/index.js';
 import { registerDashboard } from './dashboard/routes.js';
 import { registerProxInventory } from './proxinventory/routes.js';
 import { registerSupervision } from './supervision/routes.js';
@@ -40,6 +41,8 @@ import { registerNotifyModule } from './notify/index.js';
  * - whatif : GET /api/whatif + /api/whatif/spof + /api/whatif/elements +
  *   GET/PUT /api/admin/whatif-criticality (simulateur de panne / SPOF —
  *   E5 GitHub #52, outcomes typés par VM + affirmations)
+ * - taskcenter : GET /api/tasks (task center PVE — tâches récentes/échouées/
+ *   migrations, C2 GitHub #53, source cache poller 60 s d'A3)
  * - audit : GET /api/audit (audit best-practices — 2ᵉ score de configuration,
  *   checks purs shared/audit.ts, cache 5 min)
  * - userconfig : GET/PUT/DELETE /api/user-config (personnalisation d'interface
@@ -72,6 +75,7 @@ export const modules: Module[] = [
   { name: 'configdrift', register: registerConfigDriftModule },
   { name: 'costs', register: registerCostsModule },
   { name: 'whatif', register: registerWhatIfModule },
+  { name: 'taskcenter', register: registerTaskCenterModule },
   { name: 'nodesensors', register: registerNodeSensorsModule },
   { name: 'audit', register: registerAuditModule },
   { name: 'userconfig', register: registerUserConfig },
