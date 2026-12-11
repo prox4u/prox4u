@@ -83,6 +83,16 @@ export interface VmCost {
   activeHours: number;
   /** Verdict right-sizing (E3) — `unknown` si données insuffisantes. */
   verdict: RightSizingVerdict;
+  /**
+   * CPU moyen % sur la fenêtre (G6 #59 — dispersion right-sizing). null si
+   * pas d'échantillons (low data).
+   */
+  avgCpuPct: number | null;
+  /**
+   * RAM moyenne % du provisioning sur la fenêtre (G6 #59). null si pas
+   * d'échantillons ou provisioning inconnu.
+   */
+  avgMemPct: number | null;
 }
 
 export type RightSizingKind =
@@ -172,6 +182,9 @@ export function computeVmCost(
     lowData,
     activeHours: round2(activeHours),
     verdict: rightSize(stats, spec),
+    // G6 #59 — dispersion right-sizing (CPU moyen % vs RAM moyenne %).
+    avgCpuPct: stats.avgCpu,
+    avgMemPct: stats.avgMemBytes != null && spec.maxmemBytes > 0 ? Math.round((stats.avgMemBytes / spec.maxmemBytes) * 1000) / 10 : null,
   };
 }
 

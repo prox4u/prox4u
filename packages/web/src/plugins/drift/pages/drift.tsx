@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { DriftCategory, DriftDiff } from '@prox4u/shared';
+import type { EChartsOption } from 'echarts';
+import { driftCategoryChartData, type DriftCategory, type DriftDiff } from '@prox4u/shared';
 import { fetchConfigDriftDetail, fetchConfigDriftSummary, postConfigDriftBaseline, type ConfigDriftDetail } from '../../../core/api/apiClient';
 import { useMulti } from '../../../core/data/use-endpoint';
 import { useAuth } from '../../../store/auth';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
 import { VersionBadge } from '../../../components/ui/version-badge';
-import { FileDiff, RefreshCw, ShieldCheck } from 'lucide-react';
+import { ReportChart } from '../../../components/report/report-chart';
+import { PrintHeader } from '../../../components/report/print-header';
+import { FileDiff, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
 
 const OP_CLASS: Record<DriftDiff['op'], string> = {
   added: 'text-ok border-ok/40 bg-ok/10',
@@ -89,8 +92,28 @@ export function DriftPage() {
     return (detail?.categories ?? []).filter((c) => (counts[c] ?? 0) > 0);
   }, [detail]);
 
+  // --- Graphique du rapport (G6 #59) — diffs par catégorie ---------------------
+  const driftChartOption = useMemo<EChartsOption | null>(() => {
+    if (!detail || !detail.hasBaseline || detail.diffs.length === 0) return null;
+    const d = driftCategoryChartData(detail.diffs);
+    return {
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      grid: { left: 8, right: 16, top: 24, bottom: 8, containLabel: true },
+      xAxis: { type: 'category', data: d.labels.map((l) => t(`drift.cat.${l}`)), axisLabel: { fontSize: 10 } },
+      yAxis: { type: 'value', minInterval: 1, axisLabel: { fontSize: 10 } },
+      series: [{ type: 'bar', data: d.counts, itemStyle: { color: '#3b82f6' }, barMaxWidth: 40 }],
+    };
+  }, [detail, t]);
+
+  const endpointName = endpoints.find((e) => e.id === target)?.name ?? target;
+
   return (
     <div className="space-y-4">
+      {/* En-tête de rapport IMPRIMABLE (PDF navigateur — G6 #59) */}
+      <PrintHeader
+        title={t('drift.title')}
+        meta={`${endpointName} — ${t('drift.baselineAt')} : ${fmtDateTime(detail?.baselineAt ?? null)} · ${t('drift.lastSnapshot')} : ${fmtDateTime(detail?.lastSnapshotAt ?? null)}`}
+      />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
@@ -100,7 +123,11 @@ export function DriftPage() {
           </h1>
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('drift.hint')}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="no-print flex items-center gap-2">
+          <Button variant="outline" size="md" onClick={() => window.print()} disabled={loading || !target}>
+            <Printer className="h-3.5 w-3.5" />
+            {t('report.pdf')}
+          </Button>
           {isAdmin && (
             <Button variant="outline" size="md" onClick={() => void setBaseline()} disabled={loading || !target}>
               <ShieldCheck className="h-3.5 w-3.5" />
@@ -120,7 +147,7 @@ export function DriftPage() {
         </div>
       )}
 
-      <Card>
+      <Card className="no-print">
         <CardContent className="grid grid-cols-1 gap-3 pt-4 sm:grid-cols-3">
           <div>
             <span className="text-xs text-muted-foreground">{t('drift.endpoint')}</span>
@@ -156,7 +183,7 @@ export function DriftPage() {
 
       {detail && detail.hasBaseline && (
         <>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="no-print flex flex-wrap items-center gap-2">
             <span className="text-xs text-muted-foreground">{t('drift.count', { n: detail.diffs.length })}</span>
             {catsWithCounts.map((c) => (
               <button
@@ -168,6 +195,9 @@ export function DriftPage() {
               </button>
             ))}
           </div>
+
+          {/* Graphique du rapport (G6 #59) — diffs par catégorie, imprimé dans le PDF */}
+          {driftChartOption && <ReportChart title={t('drift.chart.categories')} option={driftChartOption} height={220} />}
 
           {diffs.length === 0 ? (
             <div className="rounded-xl border p-4 text-xs text-muted-foreground">{t('drift.empty')}</div>

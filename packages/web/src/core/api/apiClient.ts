@@ -16,6 +16,7 @@ import type {
   SensorHistoryResponse,
   SmartHistoryResponse,
   SmartTempsResponse,
+  VmCost,
   VmDiskioResponse,
   VmFsResponse,
   VmNetResponse,
@@ -150,19 +151,8 @@ export interface CostsResponse {
   endpointId: string;
   range: string;
   windowMs: number;
-  vms: Array<{
-    vmid: string;
-    name: string;
-    node: string;
-    cpuEur: number;
-    ramEur: number;
-    storageEur: number;
-    totalEur: number;
-    monthEur: number | null;
-    lowData: boolean;
-    activeHours: number;
-    verdict: { kind: string; suggestion: string | null };
-  }>;
+  /** G6 #59 — shape shared `VmCost` (incl. avgCpuPct/avgMemPct pour la dispersion). */
+  vms: VmCost[];
   nodes: Array<{ endpointId: string; node: string; avgWatts: number; kwh: number; co2Kg: number; eur: number; allocatedWatts: number }>;
   totals: { eur: number; monthEur: number | null; kwh: number; co2Kg: number; lowDataCount: number };
   topSpenders: Array<{ vmid: string; name: string; node: string; totalEur: number }>;

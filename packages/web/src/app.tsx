@@ -160,13 +160,13 @@ function AppShell() {
   useSnapshotStream();
 
   return (
-    <div className="flex h-screen overflow-hidden">
+    <div className="flex h-screen overflow-hidden print:h-auto print:overflow-visible">
       <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="flex min-w-0 flex-1 flex-col print:h-auto print:overflow-visible">
         <Topbar />
         {/* Bannières in-app (annonces admin — piste G8) : entre la topbar et le contenu. */}
         <AnnouncementsBanner />
-        <main className="flex-1 overflow-y-auto">
+        <main className="flex-1 overflow-y-auto print:overflow-visible">
           <div className="mx-auto max-w-[1400px] px-4 py-6">
             <Outlet />
           </div>

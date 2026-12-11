@@ -53,6 +53,15 @@ describe('computeVmCost (E1)', () => {
     expect(c.totalEur).toBe(7.74);
     expect(c.lowData).toBe(false);
     expect(c.activeHours).toBe(720);
+    // G6 #59 — dispersion right-sizing : CPU moyen % + RAM moyenne % du provisioning
+    expect(c.avgCpuPct).toBe(10);
+    expect(c.avgMemPct).toBe(50); // 4 Go / 8 Go
+  });
+
+  it('G6 #59 : avgCpuPct/avgMemPct null sans échantillons', () => {
+    const c = computeVmCost(stats({ avgCpu: null, avgMemBytes: null }), SPEC, 30 * 86_400_000, R);
+    expect(c.avgCpuPct).toBeNull();
+    expect(c.avgMemPct).toBeNull();
   });
 
   it('heures actives pondérées : VM qui a tourné la moitié de la fenêtre', () => {

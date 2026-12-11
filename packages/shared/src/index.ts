@@ -193,6 +193,18 @@ export type {
   StatusPayload,
 } from './status-page.js';
 export {
+  topSpendersChartData,
+  energyChartData,
+  rightSizeScatterData,
+  driftCategoryChartData,
+} from './report-charts.js';
+export type {
+  TopSpendersChartData,
+  EnergyChartData,
+  RightSizePoint,
+  DriftCategoryChartData,
+} from './report-charts.js';
+export {
   DRIFT_CATEGORIES,
   DRIFT_MAX_DIFFS,
   DRIFT_MAX_AGE_MS,

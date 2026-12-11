@@ -191,3 +191,45 @@
   background: transparent;
   color: hsl(var(--muted-foreground) / 0.5);
 }
+
+/* ---------- Impression PDF (piste G6, GitHub #59) ----------
+ * Feuille @media print générique : les rapports analytiques (/costs, /drift…)
+ * s'impriment via window.print() avec l'en-tête <PrintHeader>. Le thème sombre
+ * est contrebalancé (variables ré-alignées sur le thème clair) pour un rendu
+ * N&B/imprimable ; .no-print masque le chrome applicatif (sidebar/topbar déjà
+ * en print:hidden Tailwind, boutons/sélecteurs de page en .no-print). */
+@media print {
+  :root,
+  .dark {
+    --background: 0 0% 100%;
+    --foreground: 224 25% 12%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 25% 12%;
+    --primary: 234 89% 60%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 224 24% 94%;
+    --secondary-foreground: 224 25% 12%;
+    --muted: 224 24% 94%;
+    --muted-foreground: 220 12% 42%;
+    --accent: 224 24% 96%;
+    --accent-foreground: 224 25% 12%;
+    --destructive: 0 72% 51%;
+    --border: 224 20% 88%;
+    --ring: 234 89% 60%;
+  }
+
+  html,
+  body {
+    background: #fff !important;
+  }
+
+  /* Les couleurs de séries/graphiques et badges doivent survivre à l'impression. */
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}

@@ -1,13 +1,33 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import type { EChartsOption } from 'echarts';
+import { energyChartData, rightSizeScatterData, topSpendersChartData } from '@prox4u/shared';
 import { fetchCosts, type CostsResponse } from '../../../core/api/apiClient';
 import { useMulti } from '../../../core/data/use-endpoint';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
 import { VersionBadge } from '../../../components/ui/version-badge';
-import { AlertTriangle, Coins, Download, RefreshCw, Zap } from 'lucide-react';
+import { ReportChart } from '../../../components/report/report-chart';
+import { PrintHeader } from '../../../components/report/print-header';
+import { AlertTriangle, Coins, Download, Printer, RefreshCw, Zap } from 'lucide-react';
 
 const RANGES = ['7d', '30d', '90d'] as const;
+
+/** Palette figée (les deux thèmes) — séries € / verdicts right-sizing. */
+const C_CPU = '#3b82f6';
+const C_RAM = '#8b5cf6';
+const C_STORAGE = '#64748b';
+const C_ALLOC = '#3b82f6';
+const C_UNALLOC = '#cbd5e1';
+const VERDICT_COLOR: Record<string, string> = {
+  ok: '#10b981',
+  idle: '#f59e0b',
+  oversized_cpu: '#f59e0b',
+  oversized_mem: '#f59e0b',
+  undersized_cpu: '#ef4444',
+  undersized_mem: '#ef4444',
+  unknown: '#6b7280',
+};
 
 const VERDICT_CLASS: Record<string, string> = {
   ok: 'text-ok border-ok/40 bg-ok/10',
@@ -66,8 +86,72 @@ export function CostsPage() {
     window.open(`/api/costs/export?endpoint=${encodeURIComponent(target)}&range=${encodeURIComponent(range)}`, '_blank');
   }, [target, range]);
 
+  // --- Graphiques du rapport (G6 #59) — mappings purs shared -------------------
+  const topOption = useMemo<EChartsOption | null>(() => {
+    if (!data || data.vms.length === 0) return null;
+    const d = topSpendersChartData(data.vms, 10);
+    const rev = <T,>(a: T[]) => [...a].reverse(); // barres horizontales : le plus coûteux en haut
+    return {
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      legend: { bottom: 0, textStyle: { fontSize: 10 } },
+      grid: { left: 8, right: 24, top: 8, bottom: 28, containLabel: true },
+      xAxis: { type: 'value', axisLabel: { fontSize: 10 } },
+      yAxis: { type: 'category', data: rev(d.labels), axisLabel: { fontSize: 10 } },
+      series: [
+        { name: t('costs.chart.cpu'), type: 'bar', stack: 'eur', data: rev(d.cpu), itemStyle: { color: C_CPU } },
+        { name: t('costs.chart.ram'), type: 'bar', stack: 'eur', data: rev(d.ram), itemStyle: { color: C_RAM } },
+        { name: t('costs.col.storage'), type: 'bar', stack: 'eur', data: rev(d.storage), itemStyle: { color: C_STORAGE } },
+      ],
+    };
+  }, [data, t]);
+
+  const rightSizeOption = useMemo<EChartsOption | null>(() => {
+    if (!data) return null;
+    const pts = rightSizeScatterData(data.vms);
+    if (pts.length === 0) return null;
+    return {
+      tooltip: {
+        trigger: 'item',
+        formatter: (p: unknown) => {
+          const d = p as { data?: { name?: string; value?: number[] } };
+          return `${d.data?.name ?? ''}<br/>CPU : ${d.data?.value?.[0] ?? 0} % · RAM : ${d.data?.value?.[1] ?? 0} %`;
+        },
+      },
+      grid: { left: 8, right: 16, top: 24, bottom: 8, containLabel: true },
+      xAxis: { type: 'value', name: 'CPU %', max: 100, axisLabel: { fontSize: 10 } },
+      yAxis: { type: 'value', name: 'RAM %', max: 100, axisLabel: { fontSize: 10 } },
+      series: [
+        {
+          type: 'scatter',
+          symbolSize: 10,
+          data: pts.map((p) => ({ name: p.name, value: [p.x, p.y], itemStyle: { color: VERDICT_COLOR[p.verdict] ?? VERDICT_COLOR.unknown } })),
+        },
+      ],
+    };
+  }, [data]);
+
+  const energyOption = useMemo<EChartsOption | null>(() => {
+    if (!data || data.nodes.length === 0) return null;
+    const d = energyChartData(data.nodes);
+    return {
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      legend: { bottom: 0, textStyle: { fontSize: 10 } },
+      grid: { left: 8, right: 16, top: 24, bottom: 28, containLabel: true },
+      xAxis: { type: 'category', data: d.labels, axisLabel: { fontSize: 10 } },
+      yAxis: { type: 'value', name: 'W', axisLabel: { fontSize: 10 } },
+      series: [
+        { name: t('costs.chart.allocated'), type: 'bar', stack: 'w', data: d.allocated, itemStyle: { color: C_ALLOC } },
+        { name: t('costs.chart.unallocated'), type: 'bar', stack: 'w', data: d.unallocated, itemStyle: { color: C_UNALLOC } },
+      ],
+    };
+  }, [data, t]);
+
+  const endpointName = endpoints.find((e) => e.id === target)?.name ?? target;
+
   return (
     <div className="space-y-4">
+      {/* En-tête de rapport IMPRIMABLE (PDF navigateur — G6 #59) */}
+      <PrintHeader title={t('costs.title')} meta={`${endpointName} — ${t(`costs.range.${range}`)}`} />
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
@@ -77,7 +161,11 @@ export function CostsPage() {
           </h1>
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('costs.hint')}</p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="no-print flex items-center gap-2">
+          <Button variant="outline" size="md" onClick={() => window.print()} disabled={loading || !target}>
+            <Printer className="h-3.5 w-3.5" />
+            {t('report.pdf')}
+          </Button>
           <Button variant="outline" size="md" onClick={exportCsv} disabled={loading || !target}>
             <Download className="h-3.5 w-3.5" />
             {t('costs.export')}
@@ -89,7 +177,7 @@ export function CostsPage() {
         </div>
       </div>
 
-      <Card>
+      <Card className="no-print">
         <CardContent className="grid grid-cols-1 gap-3 pt-4 sm:grid-cols-2">
           <div>
             <span className="text-xs text-muted-foreground">{t('costs.endpoint')}</span>
@@ -144,6 +232,15 @@ export function CostsPage() {
               {t('costs.lowData', { n: data.totals.lowDataCount })}
             </div>
           )}
+
+          {/* Graphiques du rapport (G6 #59) — imprimés dans le PDF navigateur */}
+          {(topOption || rightSizeOption) && (
+            <div className="grid gap-3 lg:grid-cols-2">
+              {topOption && <ReportChart title={t('costs.chart.top')} option={topOption} height={300} />}
+              {rightSizeOption && <ReportChart title={t('costs.chart.rightsize')} option={rightSizeOption} height={300} />}
+            </div>
+          )}
+          {energyOption && <ReportChart title={t('costs.chart.energy')} option={energyOption} height={240} />}
 
           <div className="overflow-x-auto rounded-xl border bg-card">
             <table className="w-full text-left text-xs">

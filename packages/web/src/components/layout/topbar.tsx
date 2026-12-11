@@ -41,7 +41,7 @@ export function Topbar() {
   const minScore = withSnap.length ? Math.min(...withSnap.map((e) => e.snapshot!.health.score)) : null;
 
   return (
-    <header className="sticky top-0 z-20 border-b bg-card/95 backdrop-blur transition-colors">
+    <header className="sticky top-0 z-20 border-b bg-card/95 backdrop-blur transition-colors print:hidden">
       {/* Grille 3 colonnes : recherche globale centrée au MILIEU du header (pas du space restant) */}
       <div className="grid h-14 grid-cols-[1fr_minmax(240px,560px)_1fr] items-center gap-3 px-4">
         <div className="flex min-w-0 items-center gap-3">

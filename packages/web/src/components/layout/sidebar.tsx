@@ -7,7 +7,7 @@ export function Sidebar() {
   const wsConnected = useDashboard((s) => s.wsConnected);
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r bg-card transition-colors">
+    <aside className="flex w-60 shrink-0 flex-col border-r bg-card transition-colors print:hidden">
       <div className="flex h-14 items-center gap-2.5 border-b px-4">
         {/* Emblème Prox4u sur fond blanc : les parties noires du bouclier
             restent visibles en thème sombre comme en thème clair. */}
