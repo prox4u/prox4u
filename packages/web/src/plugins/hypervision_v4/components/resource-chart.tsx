@@ -148,22 +148,39 @@ export function ResourceChartBody({ metric, endpointId, kpis, timeframe }: {
               [{ yAxis: config.usage.critPct, itemStyle: { color: '#ef4444', opacity: 0.08 } }, { yAxis: 100 }],
             ],
           },
-          // ligne d'allocation (pointillés indigo) — bornée à l'axe si > 100 %
-          markLine:
-            allocPct !== null
-              ? {
-                  silent: true,
-                  symbol: 'none',
-                  lineStyle: { type: 'dashed', color: ALLOC_COLOR, width: 1.5 },
-                  label: {
-                    formatter: `${t('res.alloc')} ${Math.round(allocPct)} %`,
-                    color: ALLOC_COLOR,
-                    fontSize: 10,
-                    position: 'insideEndTop',
-                  },
-                  data: [{ yAxis: Math.min(allocPct, 99) }],
-                }
-              : undefined,
+          // lignes de référence (G2) : allocation (pointillés indigo, bornée à
+          // l'axe si > 100 %) + seuils d'usage overcommit.json warn/crit (pointillés
+          // ambre/rouge étiquetés) — même palette que les bandes markArea.
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            data: [
+              ...(allocPct !== null
+                ? [
+                    {
+                      yAxis: Math.min(allocPct, 99),
+                      lineStyle: { type: 'dashed' as const, color: ALLOC_COLOR, width: 1.5 },
+                      label: {
+                        formatter: `${t('res.alloc')} ${Math.round(allocPct)} %`,
+                        color: ALLOC_COLOR,
+                        fontSize: 10,
+                        position: 'insideEndTop' as const,
+                      },
+                    },
+                  ]
+                : []),
+              {
+                yAxis: config.usage.warnPct,
+                lineStyle: { type: 'dashed' as const, color: '#f59e0b', width: 1 },
+                label: { formatter: `warn ${config.usage.warnPct} %`, color: '#f59e0b', fontSize: 9, position: 'insideEndTop' as const },
+              },
+              {
+                yAxis: config.usage.critPct,
+                lineStyle: { type: 'dashed' as const, color: '#ef4444', width: 1 },
+                label: { formatter: `crit ${config.usage.critPct} %`, color: '#ef4444', fontSize: 9, position: 'insideEndTop' as const },
+              },
+            ],
+          },
         },
       ],
     };

@@ -1175,7 +1175,7 @@ export function NodeMonitor({ endpointId, node }: Props) {
     if (!cpuD || cpuD.points.length === 0) return null;
     return pctOption(ct, cpuTf, cpuD.points.map((p) => p.time), [
       { name: t('metrics.cpu'), data: cpuD.points.map((p) => p.cpuPct), color: ct.cpu },
-    ], bands, { fullTimeHeader: true });
+    ], bands, { fullTimeHeader: true, thresholdLines: true });
   }, [cpuD, cpuTf, ct, t, config]);
 
   /** RAM : % de la mémoire du nœud (0–100) + bandes de seuils. */
@@ -1185,7 +1185,7 @@ export function NodeMonitor({ endpointId, node }: Props) {
     if (!ramD || ramD.points.length === 0) return null;
     return pctOption(ct, ramTf, ramD.points.map((p) => p.time), [
       { name: t('metrics.ram'), data: ramD.points.map((p) => p.ramPct), color: ct.ram },
-    ], bands, { fullTimeHeader: true });
+    ], bands, { fullTimeHeader: true, thresholdLines: true });
   }, [ramD, ramTf, ct, t, config]);
 
   /** Disque système (rootfs) : % d'occupation. */
@@ -1195,7 +1195,7 @@ export function NodeMonitor({ endpointId, node }: Props) {
     if (!rootfsD || rootfsD.points.length === 0) return null;
     return pctOption(ct, rootfsTf, rootfsD.points.map((p) => p.time), [
       { name: t('node.kpi.rootfs'), data: rootfsD.points.map((p) => p.storagePct), color: ct.disk },
-    ], undefined, { fullTimeHeader: true });
+    ], bands, { fullTimeHeader: true, thresholdLines: true });
   }, [rootfsD, rootfsTf, ct, t]);
 
   /** Réseau : RX + TX (bits/s, unité PVE — même convention que le dashboard). */

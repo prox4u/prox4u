@@ -88,7 +88,7 @@ export function pctOption(
   times: number[],
   series: MonitorSeries[],
   bands?: PctBands,
-  opts?: { fullTimeHeader?: boolean },
+  opts?: { fullTimeHeader?: boolean; thresholdLines?: boolean },
 ): EChartsOption {
   const valueFmt = (v: unknown) => (typeof v === 'number' ? `${v.toFixed(1)} %` : String(v));
   return {
@@ -147,6 +147,7 @@ export function pctOption(
         },
       },
       // bandes de seuils d'usage (overcommit.json) — fond très discret
+      // + (opt-in `thresholdLines`, G2) lignes pointillées warn/crit étiquetées
       ...(i === 0 && bands
         ? {
             markArea: {
@@ -157,6 +158,26 @@ export function pctOption(
                 [{ yAxis: bands.critPct, itemStyle: { color: '#ef4444', opacity: 0.08 } }, { yAxis: 100 }],
               ],
             },
+            ...(opts?.thresholdLines
+              ? {
+                  markLine: {
+                    silent: true,
+                    symbol: 'none',
+                    data: [
+                      {
+                        yAxis: bands.warnPct,
+                        lineStyle: { type: 'dashed' as const, color: '#f59e0b', width: 1 },
+                        label: { formatter: `warn ${bands.warnPct} %`, color: '#f59e0b', fontSize: 9, position: 'insideEndTop' as const },
+                      },
+                      {
+                        yAxis: bands.critPct,
+                        lineStyle: { type: 'dashed' as const, color: '#ef4444', width: 1 },
+                        label: { formatter: `crit ${bands.critPct} %`, color: '#ef4444', fontSize: 9, position: 'insideEndTop' as const },
+                      },
+                    ],
+                  },
+                }
+              : {}),
           }
         : {}),
     })),

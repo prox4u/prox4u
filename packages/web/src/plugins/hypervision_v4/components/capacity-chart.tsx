@@ -68,13 +68,30 @@ export function CapacityChartBody({ capacity, metric }: { capacity: CapacityResp
       ];
     });
 
-    // bandes de seuils d'usage (overcommit.json) sur la première série
+    // bandes de seuils d'usage (overcommit.json) + lignes warn/crit étiquetées (G2)
+    // sur la première série — même palette ambre/rouge que les bandes.
     const { warnPct, critPct } = config.usage;
     series[0].markArea = {
       silent: true,
       data: [
         [{ yAxis: warnPct, itemStyle: { color: 'rgba(245,158,11,0.07)' } }, { yAxis: critPct }],
         [{ yAxis: critPct, itemStyle: { color: 'rgba(239,68,68,0.09)' } }, { yAxis: 100 }],
+      ],
+    };
+    series[0].markLine = {
+      silent: true,
+      symbol: 'none',
+      data: [
+        {
+          yAxis: warnPct,
+          lineStyle: { type: 'dashed', color: '#f59e0b', width: 1 },
+          label: { formatter: `warn ${warnPct} %`, color: '#f59e0b', fontSize: 9, position: 'insideEndTop' },
+        },
+        {
+          yAxis: critPct,
+          lineStyle: { type: 'dashed', color: '#ef4444', width: 1 },
+          label: { formatter: `crit ${critPct} %`, color: '#ef4444', fontSize: 9, position: 'insideEndTop' },
+        },
       ],
     };
 

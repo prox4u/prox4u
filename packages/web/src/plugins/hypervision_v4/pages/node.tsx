@@ -177,19 +177,19 @@ export function NodePage() {
   const cpuD = metrics.byTf[cpuTf] ?? null;
   const cpuOption = useMemo<EChartsOption | null>(() => {
     if (!cpuD || cpuD.points.length === 0) return null;
-    return pctOption(ct, cpuTf, cpuD.points.map((p) => p.time), [{ name: t('metrics.cpu'), data: cpuD.points.map((p) => p.cpuPct), color: ct.cpu }], bands, { fullTimeHeader: true });
+    return pctOption(ct, cpuTf, cpuD.points.map((p) => p.time), [{ name: t('metrics.cpu'), data: cpuD.points.map((p) => p.cpuPct), color: ct.cpu }], bands, { fullTimeHeader: true, thresholdLines: true });
   }, [cpuD, cpuTf, ct, t, config]);
   const ramTf = tfOf('ram');
   const ramD = metrics.byTf[ramTf] ?? null;
   const ramOption = useMemo<EChartsOption | null>(() => {
     if (!ramD || ramD.points.length === 0) return null;
-    return pctOption(ct, ramTf, ramD.points.map((p) => p.time), [{ name: t('metrics.ram'), data: ramD.points.map((p) => p.ramPct), color: ct.ram }], bands, { fullTimeHeader: true });
+    return pctOption(ct, ramTf, ramD.points.map((p) => p.time), [{ name: t('metrics.ram'), data: ramD.points.map((p) => p.ramPct), color: ct.ram }], bands, { fullTimeHeader: true, thresholdLines: true });
   }, [ramD, ramTf, ct, t, config]);
   const rootfsTf = tfOf('rootfs');
   const rootfsD = metrics.byTf[rootfsTf] ?? null;
   const diskOption = useMemo<EChartsOption | null>(() => {
     if (!rootfsD || rootfsD.points.length === 0) return null;
-    return pctOption(ct, rootfsTf, rootfsD.points.map((p) => p.time), [{ name: t('node.kpi.rootfs'), data: rootfsD.points.map((p) => p.storagePct), color: ct.disk }], undefined, { fullTimeHeader: true });
+    return pctOption(ct, rootfsTf, rootfsD.points.map((p) => p.time), [{ name: t('node.kpi.rootfs'), data: rootfsD.points.map((p) => p.storagePct), color: ct.disk }], bands, { fullTimeHeader: true, thresholdLines: true });
   }, [rootfsD, rootfsTf, ct, t]);
   const netTf = tfOf('net');
   const netD = metrics.byTf[netTf] ?? null;

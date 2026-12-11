@@ -571,7 +571,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
       cpuD.data.points.map((p) => p.time),
       [{ name: t('vm.mon.cpu'), data: cpuD.data.points.map((p) => p.cpuPct), color: ct.cpu, areaAlpha: '55' }],
       { warnPct: config.usage.warnPct, critPct: config.usage.critPct },
-      { fullTimeHeader: true },
+      { fullTimeHeader: true, thresholdLines: true },
     );
   }, [cpuD, cpuTf, ct, t, config]);
 
