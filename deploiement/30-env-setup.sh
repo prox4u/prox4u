@@ -103,6 +103,17 @@ else
   ok "EXPLORER_SESSION_KEY déjà configurée"
 fi
 
+# AUDIT_HMAC_KEY : signature HMAC du journal d'audit admin (issue #15) — générée
+# si vide, JAMAIS écrasée ensuite (changer la clé invalide la vérification des
+# entrées déjà signées — data/admin-audit.anchor.json comprend l'ancien état).
+AUDIT_KEY="$(env_get AUDIT_HMAC_KEY)"
+if [[ -z "$AUDIT_KEY" || "$AUDIT_KEY" == "CHANGE_ME" ]]; then
+  set_env AUDIT_HMAC_KEY "$(openssl rand -hex 32)"
+  ok "AUDIT_HMAC_KEY générée (journal d'audit admin signé — HMAC par ligne + ancre)"
+else
+  ok "AUDIT_HMAC_KEY déjà configurée"
+fi
+
 echo
 echo "Étapes suivantes, dans l'ordre (depuis le kit) :"
 echo "  TLS_SAN_EXTRA=\"IP:<ip-du-serveur-app>\" ./40-tls-init.sh $INSTALL_DIR"

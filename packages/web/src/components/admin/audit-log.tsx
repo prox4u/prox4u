@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ChevronLeft, ChevronRight, Download, ScrollText } from 'lucide-react';
-import { ADMIN_AUDIT_ACTIONS, type AdminAuditEntry } from '@prox4u/shared';
+import { ChevronLeft, ChevronRight, Download, ScrollText, ShieldCheck } from 'lucide-react';
+import { ADMIN_AUDIT_ACTIONS, type AdminAuditEntry, type AdminAuditVerifyReport } from '@prox4u/shared';
 import { adminApi } from '../../lib/auth-api';
 import { Button } from '../ui/button';
 import { Input, Select } from '../ui/input';
@@ -12,7 +12,8 @@ const PAGE_SIZE = 50;
  * Journal d'audit des actions d'administration (complément issue #2).
  * Lecture seule : liste paginée (de la plus récente à la plus ancienne) des
  * actions admin tracées (users, groupes, catalogue, reset mdp, import/export),
- * avec filtres action/acteur et export CSV de la vue filtrée.
+ * avec filtres action/acteur, export CSV de la vue filtrée et vérification
+ * d'intégrité cryptographique (issue #15 — HMAC par ligne + chaînage + ancre).
  */
 export function AuditLog() {
   const { t, i18n } = useTranslation();
@@ -23,6 +24,9 @@ export function AuditLog() {
   const [actor, setActor] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const [verifyReport, setVerifyReport] = useState<AdminAuditVerifyReport | null>(null);
+  const [verifyError, setVerifyError] = useState(false);
 
   const load = useCallback(
     async (nextOffset: number) => {
@@ -74,6 +78,19 @@ export function AuditLog() {
     }
   }
 
+  async function runVerify() {
+    setVerifying(true);
+    setVerifyError(false);
+    try {
+      setVerifyReport(await adminApi.verifyAudit());
+    } catch {
+      setVerifyReport(null);
+      setVerifyError(true);
+    } finally {
+      setVerifying(false);
+    }
+  }
+
   function fmtDate(iso: string): string {
     try {
       return new Date(iso).toLocaleString(i18n.language === 'en' ? 'en-GB' : 'fr-FR', { dateStyle: 'short', timeStyle: 'medium' });
@@ -106,11 +123,23 @@ export function AuditLog() {
         <Button variant="outline" size="sm" onClick={() => void load(0)}>
           {t('admin.audit.filter.apply')}
         </Button>
-        <Button variant="outline" size="sm" onClick={() => void exportCsv()} className="ml-auto">
+        <Button variant="outline" size="sm" onClick={() => void runVerify()} disabled={verifying} className="ml-auto" title={t('admin.audit.verify.hint')}>
+          <ShieldCheck className="h-3.5 w-3.5" />
+          {verifying ? t('admin.audit.verify.running') : t('admin.audit.verify')}
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => void exportCsv()}>
           <Download className="h-3.5 w-3.5" />
           {t('admin.audit.export')}
         </Button>
       </div>
+
+      {verifyError && (
+        <p role="alert" className="rounded-lg border border-crit/30 bg-crit/10 px-3 py-2 text-xs text-crit">
+          {t('admin.audit.verify.error')}
+        </p>
+      )}
+
+      {verifyReport && <VerifyPanel report={verifyReport} />}
 
       {error && (
         <p role="alert" className="rounded-lg border border-crit/30 bg-crit/10 px-3 py-2 text-xs text-crit">
@@ -178,6 +207,82 @@ export function AuditLog() {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * Panneau de résultat de la vérification d'intégrité (issue #15) : statut
+ * global (ok / avertissement / critique), compteurs (entrées, signatures
+ * valides, non signées, corrompues), état de l'ancre signée et liste des
+ * lignes altérées (signature ou chaîne rompue).
+ */
+function VerifyPanel({ report }: { report: AdminAuditVerifyReport }) {
+  const { t } = useTranslation();
+
+  // Clé non configurée → le journal n'est pas signé, rien à vérifier.
+  if (!report.keyAvailable) {
+    return (
+      <p role="status" className="rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+        {t('admin.audit.verify.keyMissing')}
+      </p>
+    );
+  }
+
+  const crit =
+    report.tampered.length > 0 || report.truncated || report.anchor === 'tampered' || report.anchor === 'mismatch';
+  const warn = !crit && report.anchor === 'missing';
+  const tone = crit
+    ? 'border-crit/30 bg-crit/10 text-crit'
+    : warn
+      ? 'border-warn/40 bg-warn/10 text-warn'
+      : 'border-ok/30 bg-ok/10 text-ok';
+
+  const headline = crit
+    ? t('admin.audit.verify.critTitle')
+    : report.signed === 0
+      ? t('admin.audit.verify.noSigned')
+      : warn
+        ? t('admin.audit.verify.anchorMissingTitle')
+        : t('admin.audit.verify.okTitle');
+
+  return (
+    <div className={`flex flex-col gap-2 rounded-lg border px-3 py-2 text-xs ${tone}`}>
+      <p role="status" className="font-medium">
+        {headline}
+      </p>
+      <div className="flex flex-wrap gap-x-4 gap-y-1">
+        <span>
+          {t('admin.audit.verify.total')} : <strong>{report.total}</strong>
+        </span>
+        <span>
+          {t('admin.audit.verify.valid')} : <strong>{report.valid}</strong>
+        </span>
+        <span>
+          {t('admin.audit.verify.legacy')} : <strong>{report.legacy}</strong>
+        </span>
+        {report.corrupt > 0 && (
+          <span>
+            {t('admin.audit.verify.corrupt')} : <strong>{report.corrupt}</strong>
+          </span>
+        )}
+        <span>
+          {t('admin.audit.verify.anchor')} : <strong>{t(`admin.audit.verify.anchor.${report.anchor}`)}</strong>
+        </span>
+      </div>
+      {report.tampered.length > 0 && (
+        <ul className="list-inside list-disc">
+          {report.tampered.map((l, i) => (
+            <li key={`${l.line}-${l.reason}-${i}`}>
+              {t('admin.audit.verify.line', { line: l.line })}
+              {l.seq !== undefined ? ` (${t('admin.audit.verify.seq', { seq: l.seq })})` : ''} —{' '}
+              {t(`admin.audit.verify.reason.${l.reason}`)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {report.truncated && <p className="font-medium">{t('admin.audit.verify.truncated')}</p>}
+      {!crit && report.signed > 0 && report.legacy > 0 && <p>{t('admin.audit.verify.legacyNote')}</p>}
     </div>
   );
 }

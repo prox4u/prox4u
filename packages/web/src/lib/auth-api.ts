@@ -1,4 +1,4 @@
-import type { AdminAuditPage, BackupBundle, Group, ModuleDef, PublicUser, Role } from '@prox4u/shared';
+import type { AdminAuditPage, AdminAuditVerifyReport, BackupBundle, Group, ModuleDef, PublicUser, Role } from '@prox4u/shared';
 
 /**
  * Client API d'authentification et d'administration.
@@ -131,6 +131,9 @@ export const adminApi = {
     const qs = params.toString();
     return request<AdminAuditPage>(`/api/admin/audit${qs ? `?${qs}` : ''}`);
   },
+
+  /** Vérification d'intégrité du journal d'audit (HMAC par ligne + chaîne + ancre — issue #15). */
+  verifyAudit: () => request<AdminAuditVerifyReport>('/api/admin/audit/verify'),
 
   /** Export du bundle de sauvegarde (users + groupes + graphiques). */
   exportBackup: () => request<BackupBundle>('/api/admin/export'),

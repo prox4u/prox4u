@@ -84,6 +84,11 @@ const envSchema = z.object({
   ALARM_ACTION_GROUPS: z.string().default('Administrateurs,Exploitations'),
   // Durée de vie des sessions d'authentification (heures, max 30 jours)
   AUTH_SESSION_TTL_HOURS: z.coerce.number().positive().max(720).default(12),
+  // Clé HMAC de signature du journal d'audit admin (issue #15) — OPTIONNELLE :
+  // vide/absente → journal non signé (entrées « legacy », comportement inchangé,
+  // warning au boot). Générer : openssl rand -hex 32. Ne pas changer après coup
+  // (les entrées déjà signées deviendraient non vérifiables).
+  AUDIT_HMAC_KEY: z.string().default(''),
   // --- Centreon (module « Alarmes & Centreon ») : secrets via .env ---
   // Si renseignés, ils PRÉVAUTENT sur les valeurs saisies dans l'UI admin
   // (stockées dans data/centreon-nsca.json) : on ne « envoie » plus le token /
@@ -186,6 +191,11 @@ export interface AppConfig {
   authFile: string;
   /** journal d'audit des actions admin (data/admin-audit.jsonl, append-only, chmod 600) */
   auditFile: string;
+  /**
+   * clé HMAC de signature du journal d'audit admin (env AUDIT_HMAC_KEY, issue #15)
+   * — vide = journal non signé (legacy), les entrées futures ne porteront pas `sig`.
+   */
+  auditHmacKey: string;
   /** durée de vie des sessions (ms) */
   sessionTtlMs: number;
   /**
@@ -612,6 +622,7 @@ export function loadConfig(): AppConfig {
     },
     authFile: resolvePath('data/auth.json'),
     auditFile: resolvePath('data/admin-audit.jsonl'),
+    auditHmacKey: env.AUDIT_HMAC_KEY,
     sessionTtlMs: env.AUTH_SESSION_TTL_HOURS * 3_600_000,
     influxActionGroups: env.INFLUX_ACTION_GROUPS.split(',')
       .map((s) => s.trim())

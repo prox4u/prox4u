@@ -146,8 +146,15 @@ async function main(): Promise<void> {
   const authStore = new AuthStore(config.authFile, logger);
   await authStore.init(hashPassword);
   const sessions = new SessionStore(config.sessionTtlMs);
-  const audit = new AdminAuditStore(config.auditFile, logger);
+  const audit = new AdminAuditStore(config.auditFile, logger, undefined, config.auditHmacKey);
   audit.init();
+  // Journal d'audit admin : clé HMAC absente → entrées non signées (« legacy »),
+  // vérification d'intégrité indisponible (issue #15). Clé faible → warning.
+  if (config.auditHmacKey.length === 0) {
+    logger.warn('AUDIT_HMAC_KEY absente — journal d’audit admin non signé (vérification d’intégrité indisponible ; définir la clé dans .env puis redémarrer)');
+  } else if (config.auditHmacKey.length < 16) {
+    logger.warn('AUDIT_HMAC_KEY trop courte (< 16 caractères) — générer avec : openssl rand -hex 32');
+  }
   // Personnalisation d'interface par user (data/user-configs/) — montée dans le
   // contexte pour être partagée par le module userconfig ET l'import/export admin.
   const userConfig = new UserConfigStore(path.join(path.dirname(config.authFile), 'user-configs'), logger);

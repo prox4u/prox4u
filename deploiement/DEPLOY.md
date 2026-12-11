@@ -172,8 +172,9 @@ Les scripts sont **numérotés dans l'ordre d'exécution** — les lancer un par
 ```bash
 cd /tmp/deploiement
 
-# .env : créé depuis le template, INFLUX_UID/GID (uid/gid de l'user proxmox)
-# et EXPLORER_SESSION_KEY sont remplis automatiquement :
+# .env : créé depuis le template, INFLUX_UID/GID (uid/gid de l'user proxmox),
+# EXPLORER_SESSION_KEY et AUDIT_HMAC_KEY (signature du journal d'audit admin,
+# issue #15 — jamais écrasée si déjà présente) sont remplis automatiquement :
 ./30-env-setup.sh /opt/prox4u proxmox
 
 # certificats auto-signés (app + InfluxDB) — ajouter le SAN si accès distant :
@@ -708,11 +709,11 @@ fallback table `token` ≤ 20.x), auto-vérifié contre la nouvelle API (`/api/l
 | `data/influxdb/admin-token.json` | `50-influxdb-init.sh` |
 | `data/auth.json` | l'app — 1er démarrage (compte `admin`/`proX4u`, changement forcé) |
 | `data/centreon-nsca.json` | `70-centreon-setup.sh` ou l'UI admin |
-| `data/{audit-acks,sensor-thresholds,user-configs,nsca,…}` | l'app (auto-créés) |
+| `data/{admin-audit.jsonl,admin-audit.anchor.json,audit-acks,sensor-thresholds,user-configs,nsca,…}` | l'app (auto-créés) |
 | `packages/*/dist` | `25-build.sh` |
 | `/etc/telegraf/*` (nœuds PVE) | `60-telegraf-nodes.sh` (scripts exec embarqués) |
 
-**Secrets** (jamais dans git) : `.env` (tokens PVE/InfluxDB/Centreon), `clusters.json`
+**Secrets** (jamais dans git) : `.env` (tokens PVE/InfluxDB/Centreon, `AUDIT_HMAC_KEY`), `clusters.json`
 (tokens PVE), `data/tls/*` (clés privées), `data/influxdb/admin-token.json`,
 `data/centreon-nsca.json`.
 

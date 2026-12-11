@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ADMIN_AUDIT_ACTIONS, pageAuditEntries, type AdminAuditEntry } from './admin-audit.js';
+import { ADMIN_AUDIT_ACTIONS, AUDIT_GENESIS, canonicalAuditLine, pageAuditEntries, type AdminAuditEntry } from './admin-audit.js';
 
 function entry(i: number, action: string, actor: string, target?: string): AdminAuditEntry {
   return {
@@ -76,5 +76,54 @@ describe('pageAuditEntries', () => {
     const page = pageAuditEntries([], { limit: 10 });
     expect(page.entries).toEqual([]);
     expect(page.total).toBe(0);
+  });
+});
+
+describe('canonicalAuditLine', () => {
+  const signed: AdminAuditEntry = {
+    t: '2026-12-11T10:00:00.000Z',
+    actor: { id: 'u_1', username: 'admin' },
+    action: 'user.create',
+    target: 'alice',
+    details: { role: 'user' },
+    seq: 3,
+    prev: 'ab'.repeat(32),
+    sig: 'cd'.repeat(32),
+  };
+
+  it('ordre de clés fixe ; prev et sig EXCLUES (prev chainé séparément, sig ne se signe pas)', () => {
+    const canonical = canonicalAuditLine(signed);
+    expect(canonical).toBe(
+      JSON.stringify({
+        t: '2026-12-11T10:00:00.000Z',
+        actor: { id: 'u_1', username: 'admin' },
+        action: 'user.create',
+        target: 'alice',
+        details: { role: 'user' },
+        seq: 3,
+      }),
+    );
+    expect(canonical).not.toContain('cd'.repeat(32));
+    expect(canonical).not.toContain('ab'.repeat(32));
+  });
+
+  it('stable à travers un round-trip JSON (parse → stringify ne change pas le canonique)', () => {
+    const roundTripped = JSON.parse(JSON.stringify(signed)) as AdminAuditEntry;
+    expect(canonicalAuditLine(roundTripped)).toBe(canonicalAuditLine(signed));
+  });
+
+  it('omet les champs absents (target, details, seq)', () => {
+    const bare: AdminAuditEntry = { t: 'T', actor: { id: 'u1', username: 'a' }, action: 'catalog.sync' };
+    expect(canonicalAuditLine(bare)).toBe('{"t":"T","actor":{"id":"u1","username":"a"},"action":"catalog.sync"}');
+  });
+
+  it('déterministe : deux appels → même chaîne', () => {
+    expect(canonicalAuditLine(signed)).toBe(canonicalAuditLine({ ...signed }));
+  });
+});
+
+describe('AUDIT_GENESIS', () => {
+  it('marqueur de tête de chaîne stable', () => {
+    expect(AUDIT_GENESIS).toBe('GENESIS');
   });
 });

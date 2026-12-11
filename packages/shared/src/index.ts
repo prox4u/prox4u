@@ -110,8 +110,8 @@ export type {
 } from './auth.js';
 export { PLUGIN_ID_RE, parsePluginVersion, defaultPluginVersion, groupPluginFamilies } from './module-versions.js';
 export type { PluginVersionRef } from './module-versions.js';
-export { ADMIN_AUDIT_ACTIONS, pageAuditEntries } from './admin-audit.js';
-export type { AdminAuditActor, AdminAuditAction, AdminAuditEntry, AdminAuditPage, AdminAuditPageOptions } from './admin-audit.js';
+export { ADMIN_AUDIT_ACTIONS, AUDIT_GENESIS, canonicalAuditLine, pageAuditEntries } from './admin-audit.js';
+export type { AdminAuditActor, AdminAuditAction, AdminAuditAnchorStatus, AdminAuditEntry, AdminAuditPage, AdminAuditPageOptions, AdminAuditTamperReason, AdminAuditTamperedLine, AdminAuditVerifyReport } from './admin-audit.js';
 export { mergeBackupBundle, parseBackupBundle } from './admin-backup.js';
 export type { BackupBundle, BackupMergeOptions, BackupMergeResult, BackupMergeStats } from './admin-backup.js';
 export {

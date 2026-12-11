@@ -474,6 +474,14 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, secure
     });
   });
 
+  /**
+   * Vérification d'intégrité du journal d'audit admin (issue #15) : re-parcoursit
+   * le fichier, recompute le HMAC des lignes signées, vérifie le chaînage et
+   * l'ancre — détecte modification, suppression et troncature. Lecture seule,
+   * rôle admin (guard via le préfixe /api/admin/).
+   */
+  app.get('/api/admin/audit/verify', async () => auth.audit.verify());
+
   // ---------- Sauvegarde : export / import (users + groupes + graphiques) ----------
 
   /**
