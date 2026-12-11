@@ -10,11 +10,22 @@ import { useTheme } from '../store/theme';
  * Drag-to-zoom (issue #36, piste G1 « reprise PegaProx ») : tout graphique avec
  * un axe x se voit injecter un `dataZoom` — `inside` (molette = zoom, glisser =
  * pan) **+** `slider` (barre visible en bas = vue d'ensemble « toute la période +
- * fenêtre »), synchronisés par ECharts. La fenêtre de zoom de l'utilisateur est
- * PRÉSERVÉE à travers les mises à jour live : le hook fait `setOption(option, true)`
- * (notMerge) qui réinitialiserait sinon le zoom à chaque rafraîchissement — on
- * relit donc `start`/`end` courants avant de les ré-injecter. Les jauges (pas
- * d'`xAxis`) et les options portant déjà un `dataZoom` sont laissées telles quelles.
+ * fenêtre »), synchronisés par ECharts. Les jauges (pas d'`xAxis`) et les options
+ * portant déjà un `dataZoom` sont laissées telles quelles.
+ *
+ * Mise à jour SANS clignotement : les snapshots live (WS ~5 s) reconstruisent
+ * l'`option` à chaque tick. Un `setOption(option, true)` (notMerge) détruirait
+ * puis recréerait TOUT — séries, axes ET le slider dataZoom — à chaque refresh →
+ * clignotement. On procède donc ainsi :
+ *   - **fusion** (`setOption(option, false)`) quand la « structure » (types et
+ *     nombre de séries, types d'axes) est inchangée : ECharts met à jour en place,
+ *     le slider est PRÉSERVÉ (pas de recreation → pas de clignotement) et la
+ *     fenêtre de zoom de l'utilisateur survit ;
+ *   - **notMerge** (reconstruction complète) uniquement au premier rendu et quand
+ *     la structure change (ex. nombre de séries) — la fusion laisserait sinon des
+ *     séries fantômes (vérifié : ECharts 6 ne retire pas une série en fusion).
+ * La fenêtre de zoom est de toute façon ré-injectée (`withTimeZoom` relit
+ * `start`/`end` courants) pour traverser les notMerge.
  */
 
 /** Hauteur + décalage bas du slider injecté (px). */
@@ -25,10 +36,10 @@ const ZOOM_RESERVE = ZOOM_SLIDER_HEIGHT + ZOOM_SLIDER_BOTTOM + 18;
 
 /**
  * Injecte le `dataZoom` (inside + slider) dans une option de graphique possédant
- * un axe x, en préservant la fenêtre de zoom courante (start/end en %) pour que
- * les mises à jour live (`setOption(option, true)` = notMerge) ne le réinitialisent
- * pas. Renvoie l'option inchangée si pas d'`xAxis` (jauges, camemberts…) ou si un
- * `dataZoom` est déjà présent (géré par l'appelant).
+ * un axe x, en préservant la fenêtre de zoom courante (start/end en %) pour qu'un
+ * `notMerge` (changement de structure) ne la réinitialise pas — en fusion, ECharts
+ * la conserve de toute façon. Renvoie l'option inchangée si pas d'`xAxis` (jauges,
+ * camemberts…) ou si un `dataZoom` est déjà présent (géré par l'appelant).
  */
 function withTimeZoom(
   option: echarts.EChartsOption,
@@ -82,9 +93,35 @@ function withTimeZoom(
   return { ...option, grid, dataZoom };
 }
 
+/**
+ * Signature « structure » d'une option : types et nombre de séries + types d'axes.
+ * Deux options de même signature ne diffèrent que par leurs VALEURS (données,
+ * couleurs, positions de markLine/markArea) → mise à jour en fusion, sans
+ * reconstruction (le slider dataZoom est préservé → pas de clignotement). Une
+ * signature différente (ex. nombre de séries modifié) exige un notMerge : la
+ * fusion ne saurait retirer une série (série fantôme, vérifié sur ECharts 6).
+ */
+function structureSignature(option: echarts.EChartsOption): string {
+  const typeOf = (v: unknown): string => {
+    if (v && typeof v === 'object' && 'type' in v) {
+      const t = (v as { type?: unknown }).type;
+      if (typeof t === 'string') return t;
+    }
+    return '?';
+  };
+  const series = Array.isArray(option.series) ? option.series : option.series ? [option.series] : [];
+  const seriesSig = series.map(typeOf).join(',');
+  const axisSig = (a: unknown): string => {
+    if (!a) return 'none';
+    return (Array.isArray(a) ? a : [a]).map(typeOf).join(',');
+  };
+  return `${seriesSig}|x:${axisSig(option.xAxis)}|y:${axisSig(option.yAxis)}`;
+}
+
 export function useEChart(option: echarts.EChartsOption | null): React.RefObject<HTMLDivElement> {
   const ref = useRef<HTMLDivElement>(null);
   const chartRef = useRef<echarts.ECharts | null>(null);
+  const sigRef = useRef<string | null>(null);
   const dark = useTheme((s) => s.theme === 'dark');
 
   useEffect(() => {
@@ -95,8 +132,17 @@ export function useEChart(option: echarts.EChartsOption | null): React.RefObject
     if (!chartRef.current || chartRef.current.getDom() !== ref.current) {
       chartRef.current?.dispose();
       chartRef.current = echarts.init(ref.current);
+      sigRef.current = null; // instance neuve → premier setOption en notMerge
     }
-    chartRef.current.setOption(withTimeZoom(option, chartRef.current, dark), true);
+    const chart = chartRef.current;
+    const next = withTimeZoom(option, chart, dark);
+    const sig = structureSignature(next);
+    // notMerge uniquement au premier rendu / changement de structure ; fusion
+    // sinon → le slider dataZoom est préservé (pas de clignotement sur les
+    // rafraîchissements live) et la fenêtre de zoom survit.
+    const notMerge = sigRef.current !== sig;
+    chart.setOption(next, notMerge);
+    sigRef.current = sig;
   }, [option, dark]);
 
   useEffect(() => {
