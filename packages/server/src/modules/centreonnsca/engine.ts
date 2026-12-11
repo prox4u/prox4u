@@ -424,6 +424,16 @@ export class AlarmEngine {
           if (!data) return null;
           return backupCoverageValue(data.states, rule.target.kind === 'node' ? (rule.target.node ?? '') : null);
         }
+        case 'config_drift': {
+          // Dérive de configuration (piste D1, GitHub #50) : nb d'écarts vs
+          // baseline du dernier snapshot. Cible nœud = diffs de config VM
+          // attribués au nœud (les diffs hors VM ne comptent qu'au cluster).
+          const drift = this.poller.getEndpointDrift(
+            rule.target.endpointId,
+            rule.target.kind === 'node' ? rule.target.node : undefined,
+          );
+          return drift.diffs.length;
+        }
         default:
           return null;
       }

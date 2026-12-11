@@ -175,6 +175,18 @@ export {
   timelineNearby,
 } from './timeline.js';
 export type { TimelineKind, TimelineEvent, TimelineStoredEvent, TimelineFilter, TimelineResponse } from './timeline.js';
+export {
+  DRIFT_CATEGORIES,
+  DRIFT_MAX_DIFFS,
+  DRIFT_MAX_AGE_MS,
+  DRIFT_SNAPSHOT_INTERVAL_MS,
+  driftNormalize,
+  driftNormalizeSnapshot,
+  driftDiffSnapshots,
+  driftCountByCategory,
+  driftEmptyState,
+} from './config-drift.js';
+export type { DriftCategory, DriftDiff, DriftSnapshot, DriftState } from './config-drift.js';
 export type {
   AlarmSeverity,
   AlarmOperator,

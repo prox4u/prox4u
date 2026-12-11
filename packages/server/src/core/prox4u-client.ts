@@ -259,6 +259,20 @@ export class Prox4uClient implements DataSource {
     return json.data;
   }
 
+  /**
+   * Lecture JSON générique (piste D1, GitHub #50 — dérive de configuration) :
+   * chemin relatif à `/api2/json`. `null` sur ÉCHEC quelconque (HTTP ou
+   * connexion) — posture conservatrice : une catégorie indisponible ne doit
+   * pas fabriquer de dérive (le snapshot l'omet).
+   */
+  async getPveJson(path: string): Promise<unknown | null> {
+    try {
+      return await this.get<unknown>(path, 15_000);
+    } catch {
+      return null;
+    }
+  }
+
   async getNodes(): Promise<PveClusterStatus> {
     // /cluster/status : le nom du nœud est dans `name` (pas `node`) ;
     // sur un cluster, la 1re entrée est le cluster lui-même (type=cluster) → on ne garde que les vrais nœuds.

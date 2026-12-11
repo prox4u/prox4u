@@ -4,6 +4,8 @@ import {
   computeHealthScore,
   computePra,
   deriveQdeviceState,
+  DRIFT_SNAPSHOT_INTERVAL_MS,
+  driftEmptyState,
   HA_PROBE_UNAVAILABLE,
   qdeviceStateFromCorosync,
   resolveNodeHa,
@@ -25,6 +27,7 @@ import {
   type AuditZfsArc,
   type BackupGuestState,
   type DashboardSnapshot,
+  type DriftState,
   type EndpointSnapshot,
   type InfluxStatus,
   type KpiSummary,
@@ -49,6 +52,8 @@ import {
 import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
 import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
+import type { ConfigDriftStore } from './config-drift-store.js';
+import { collectDriftSnapshot, driftDiffWithNodeAttribution, type DriftGuest } from '../modules/configdrift/collect.js';
 import { probeTlsCert } from './endpoint-probe.js';
 import { AGENT_CONCURRENCY, mapLimit } from './prox4u-client.js';
 import { buildLine, querySchemaTolerant, type InfluxClient } from './influx.js';
@@ -153,6 +158,12 @@ export interface AppContext {
    * (mocks de tests → aucun archivage, comportement classique).
    */
   timeline?: TimelineEventStore;
+  /**
+   * Store de la dérive de configuration (data/config-drift/<endpoint>.json —
+   * piste D1, GitHub #50) : snapshots 6 h vs baseline admin, relu par
+   * GET /api/config-drift + métrique `config_drift`. Optionnel (mocks).
+   */
+  configDrift?: ConfigDriftStore;
 }
 
 const DAY_MS = 86_400_000;
@@ -772,6 +783,91 @@ export class Poller {
   }
 
   /**
+   * Dérive de configuration (piste D1, GitHub #50) — snapshot toutes les
+   * `DRIFT_SNAPSHOT_INTERVAL_MS` (6 h) par endpoint, comparé à la baseline :
+   * - premier snapshot → **baseline auto** (décision utilisateur 2026-12-11,
+   *   pas de diff au démarrage) ;
+   * - snapshots suivants → diffs `{path, op, before, after}` (sécrets déjà
+   *   hachés par la collecte) ;
+   * - snapshot vide (endpoint down / rien ne répond) → PAS d'écrasement ;
+   * - purge par âge des diffs à chaque snapshot (30 j).
+   * Fire-and-forget depuis le tick (le poller n'attend pas la collecte).
+   */
+  private async driftTick(st: EndpointState, now: number): Promise<void> {
+    const store = this.ctx.configDrift;
+    if (!store) return;
+    const rt = st.rt;
+    try {
+      const state = store.load(rt.id);
+      if (state.lastSnapshotAt != null && now - state.lastSnapshotAt < DRIFT_SNAPSHOT_INTERVAL_MS) return;
+      const guests: DriftGuest[] = st.lastVms.map((v) => ({ vmid: v.vmid, node: v.node, type: v.type }));
+      const snap = await collectDriftSnapshot({ source: rt.source, guests }, now);
+      if (snap == null) return; // endpoint down / rien ne répond → pas d'écrasement
+      store.purgeAged(rt.id, now);
+      const next: DriftState = {
+        baselineAt: state.baselineAt,
+        baseline: state.baseline,
+        lastSnapshotAt: snap.collectedAt,
+        lastSnapshot: snap,
+        diffs: state.diffs,
+      };
+      if (state.baseline == null || state.baselineAt == null) {
+        next.baseline = snap;
+        next.baselineAt = snap.collectedAt;
+        next.diffs = [];
+        this.ctx.logger.info(`config-drift ${rt.id} : baseline auto-posée (${Object.keys(snap.categories).join(', ')})`);
+      } else {
+        next.diffs = driftDiffWithNodeAttribution(state.baseline, snap, guests);
+        if (next.diffs.length > 0) {
+          this.ctx.logger.info(`config-drift ${rt.id} : ${next.diffs.length} écart(s) vs baseline`);
+        }
+      }
+      store.save(rt.id, next);
+    } catch (err) {
+      this.ctx.logger.warn(`config-drift ${rt.id} : snapshot impossible — ${(err as Error).message}`);
+    }
+  }
+
+  /**
+   * État de dérive d'un endpoint (route GET /api/config-drift + métrique
+   * `config_drift` du moteur). `node` filtre les diffs de config VM sur le
+   * nœud (les diffs hors VM — sans attribution — sont exclus du décompte
+   * nœud, comptés uniquement au niveau cluster).
+   */
+  getEndpointDrift(endpointId: string, node?: string): DriftState {
+    const st = this.ctx.configDrift?.load(endpointId) ?? driftEmptyState();
+    if (node != null && node !== '') st.diffs = st.diffs.filter((d) => d.node === node);
+    return st;
+  }
+
+  /**
+   * Réinitialise la baseline de dérive d'un endpoint (route
+   * POST /api/admin/config-drift/baseline — piste D1, GitHub #50) : collecte
+   * un snapshot FRAÎSCH et le pose en baseline (diffs purgés). Endpoint down /
+   * rien ne répond → `ok: false` (la baseline existante n'est PAS écrasée).
+   */
+  async resetDriftBaseline(endpointId: string): Promise<{ ok: boolean; message: string }> {
+    const store = this.ctx.configDrift;
+    if (!store) return { ok: false, message: 'store config-drift indisponible' };
+    const st = this.states.get(endpointId);
+    if (!st) return { ok: false, message: `endpoint « ${endpointId} » inconnu` };
+    const now = Date.now();
+    const guests: DriftGuest[] = st.lastVms.map((v) => ({ vmid: v.vmid, node: v.node, type: v.type }));
+    const snap = await collectDriftSnapshot({ source: st.rt.source, guests }, now);
+    if (snap == null) return { ok: false, message: 'endpoint injoignable ou aucune réponse — baseline non modifiée' };
+    store.purgeAged(endpointId, now);
+    store.save(endpointId, {
+      baselineAt: snap.collectedAt,
+      baseline: snap,
+      lastSnapshotAt: snap.collectedAt,
+      lastSnapshot: snap,
+      diffs: [],
+    });
+    this.ctx.logger.info(`config-drift ${endpointId} : baseline réinitialisée (${Object.keys(snap.categories).join(', ')})`);
+    return { ok: true, message: `baseline posée (${Object.keys(snap.categories).join(', ')})` };
+  }
+
+  /**
    * ZFS ARC max par nœud pour l'audit (check `zfs_arc_max`) — cache 5 min. Lit la
    * table Telegraf `zfs` (arcstats_c_max, quasi statique) sur une fenêtre de 1 h ;
    * la RAM vient du poll courant (nodeHealth). Pas de données (agent non déployé)
@@ -1356,6 +1452,10 @@ export class Poller {
       st.lastNodes = nodes;
       st.lastVms = vms;
       st.lastStorages = storagesForMetrics.map((s) => ({ storage: s.storage }));
+      // Dérive de configuration (piste D1, GitHub #50) — snapshot toutes les
+      // 6 h vs baseline, en fire-and-forget : le tick n'attend PAS la dizaine
+      // de lectures PVE de la collecte (premier tick = baseline auto).
+      void this.driftTick(st, Date.now());
       // Failover : si l'API a été servie par un autre nœud que l'URL configurée,
       // on l'expose (transparence) — le nœud endpoint est down, l'app bascule.
       const apiVia = rt.source.activeUrl && rt.source.activeUrl !== rt.url ? rt.source.activeUrl : undefined;

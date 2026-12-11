@@ -89,7 +89,8 @@ export type MetricId =
   | 'replication_stale'
   | 'clock_drift'
   | 'backup_age'
-  | 'backup_coverage';
+  | 'backup_coverage'
+  | 'config_drift';
 
 export const METRIC_IDS: MetricId[] = [
   'cpu_pct',
@@ -116,6 +117,7 @@ export const METRIC_IDS: MetricId[] = [
   'clock_drift',
   'backup_age',
   'backup_coverage',
+  'config_drift',
 ];
 
 /** Poller Centreon cible (liste configurable — page de config du module). */
@@ -423,6 +425,7 @@ const METRIC_SHORT: Record<MetricId, string> = {
   clock_drift: 'CLOCK-DRIFT',
   backup_age: 'BACKUP-AGE',
   backup_coverage: 'BACKUP-COVERAGE',
+  config_drift: 'CONFIG-DRIFT',
 };
 
 // ---------------------------------------------------------------------------
@@ -557,7 +560,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift'];
 
 export function isEventMetric(metric: MetricId): boolean {
   return (EVENT_METRICS as MetricId[]).includes(metric);

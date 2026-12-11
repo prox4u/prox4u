@@ -266,6 +266,12 @@ export const DEFAULT_MODULES: ModuleDef[] = [
     globallyEnabled: true,
   },
   {
+    id: 'drift',
+    name: 'Dérive de configuration',
+    description: 'Dérive de configuration : snapshots 6 h vs baseline admin, écarts {path, op, before, after}',
+    globallyEnabled: true,
+  },
+  {
     id: 'node-sensors',
     name: 'Capteurs nœuds',
     description: 'Métriques locales Telegraf : SMART disques, températures, ZFS ARC, unités systemd',

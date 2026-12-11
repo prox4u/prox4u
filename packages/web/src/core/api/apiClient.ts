@@ -1,6 +1,8 @@
 import type {
   BackupsResponse,
   DatastoreHistoryResponse,
+  DriftCategory,
+  DriftDiff,
   TimelineResponse,
   MetricsTimeframe,
   NodeDiskioResponse,
@@ -131,6 +133,45 @@ export function fetchProxmoxInventory(): Promise<ProxmoxInventoryResponse> {
 /** Backups PVE natifs (jobs vzdump + état par guest + résumé) — tous les endpoints, cache poller 15 min — plugin backups. */
 export function fetchBackups(): Promise<BackupsResponse> {
   return getJson<BackupsResponse>('/api/backups');
+}
+
+/** Résumé dérive de configuration par endpoint (piste D1, GitHub #50) — plugin drift. */
+export interface ConfigDriftSummary {
+  endpoints: Array<{ endpointId: string; hasBaseline: boolean; baselineAt: number | null; lastSnapshotAt: number | null; diffCount: number }>;
+  categories: DriftCategory[];
+  fetchedAt: number;
+}
+
+/** État complet dérive d'un endpoint (diffs bornés + counts par catégorie). */
+export interface ConfigDriftDetail {
+  endpointId: string;
+  hasBaseline: boolean;
+  baselineAt: number | null;
+  lastSnapshotAt: number | null;
+  diffs: DriftDiff[];
+  counts: Partial<Record<DriftCategory, number>>;
+  categories: DriftCategory[];
+  fetchedAt: number;
+}
+
+export function fetchConfigDriftSummary(): Promise<ConfigDriftSummary> {
+  return getJson<ConfigDriftSummary>('/api/config-drift');
+}
+
+export function fetchConfigDriftDetail(endpoint: string): Promise<ConfigDriftDetail> {
+  return getJson<ConfigDriftDetail>(`/api/config-drift?endpoint=${encodeURIComponent(endpoint)}`);
+}
+
+/** Pose la baseline fraîche d'un endpoint (admin uniquement — audit HMAC). */
+export async function postConfigDriftBaseline(endpoint: string): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch('/api/admin/config-drift/baseline', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
+  if (!res.ok) throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
+  return { ok: body.ok ?? true, message: body.message ?? '' };
 }
 
 /** Timeline unifiée (tâches PVE + alarmes + nœuds + audit admin) — plugin timeline. */

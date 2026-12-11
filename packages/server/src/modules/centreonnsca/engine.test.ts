@@ -1124,3 +1124,96 @@ describe('AlarmEngine — archivage timeline (C1 #49)', () => {
     expect(timelineAppend).not.toHaveBeenCalled();
   });
 });
+
+/**
+ * Dérive de configuration (piste D1, GitHub #50) : la métrique
+ * `config_drift` vaut le nb d'écarts vs baseline retourné par
+ * `poller.getEndpointDrift` — fire-once/clear-once par la machine à états.
+ */
+describe('AlarmEngine — métrique config_drift (D1 #50)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let driftDiffs: Array<{ path: string; op: 'changed'; before: string; after: string; category: 'dc'; node?: string }>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-engine-drift-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    driftDiffs = [];
+    vi.mocked(sendNsca).mockClear();
+    const poller = {
+      getMulti: () =>
+        ({
+          endpoints: [
+            { id: 'e1', snapshot: { vms: [], nodes: [{ node: 'pve1', online: true }], cluster: { quorumState: null, qdevice: 'unknown' }, audit: { findings: [] } } },
+          ],
+        }) as unknown as MultiDashboardSnapshot,
+      getEndpointDrift: () => ({
+        baselineAt: Date.now() - 3600_000,
+        baseline: { categories: {}, collectedAt: Date.now() - 3600_000 },
+        lastSnapshotAt: Date.now(),
+        lastSnapshot: { categories: {}, collectedAt: Date.now() },
+        diffs: driftDiffs,
+      }),
+    } as unknown as Poller;
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000, undefined, undefined, undefined, undefined);
+    store.createRule({
+      name: 'drift e1',
+      target: { kind: 'cluster', endpointId: 'e1', label: 'cluster' },
+      metric: 'config_drift',
+      operator: '>',
+      threshold: 0,
+      confirmSeconds: 0,
+      severity: 'warn',
+      pollerId: 'linux',
+      centreonHost: 'e1',
+      centreonService: 'Prox4u-Alarm-CONFIG-DRIFT',
+      messageTemplate: '{{metric}} = {{value}} (seuil {{threshold}})',
+      active: true,
+      recoveryThreshold: null,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  async function tick() {
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+  }
+
+  it('2 écarts vs baseline (seuil 0) → alarme ; retour à 0 → récupération', async () => {
+    driftDiffs = [
+      { path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc' },
+      { path: 'vm.101.cores', op: 'changed', before: '4', after: '8', category: 'dc' },
+    ];
+    await tick();
+    expect(framesSent()).toHaveLength(1); // fire (2 > 0)
+    driftDiffs = [];
+    await tick();
+    expect(framesSent()).toHaveLength(2); // recovery (0 ≤ 0)
+  });
+
+  it('0 écart → heartbeat seulement, pas de fire', async () => {
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+  });
+});

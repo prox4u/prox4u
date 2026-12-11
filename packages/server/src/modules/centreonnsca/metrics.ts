@@ -133,6 +133,9 @@ export const NODE_METRICS: MetricId[] = [
   // Événementielle (piste B1, GitHub #48) : guests du nœud SANS fichier de
   // backup (templates exclus — op « > » seuil 0 typique).
   'backup_coverage',
+  // Événementielle (piste D1, GitHub #50) : écarts de config VM du nœud vs
+  // baseline (op « > » seuil 0 typique).
+  'config_drift',
 ];
 
-export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage'];
+export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift'];

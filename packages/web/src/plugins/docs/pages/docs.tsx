@@ -4,6 +4,7 @@ import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
   Activity,
   BookOpen,
+  FileDiff,
   Boxes,
   Database,
   DatabaseBackup,
@@ -46,6 +47,8 @@ import backupsFr from '../content/backups.md?raw';
 import backupsEn from '../content/en/backups.md?raw';
 import timelineFr from '../content/timeline.md?raw';
 import timelineEn from '../content/en/timeline.md?raw';
+import driftFr from '../content/drift.md?raw';
+import driftEn from '../content/en/drift.md?raw';
 
 /** Contenu d'une notice : FR (référence) + EN (optionnelle, repli FR si null). */
 type DocContent = { fr: string; en: string | null };
@@ -74,6 +77,7 @@ const DOC_MODULES: Array<{
   { id: 'influxdb', labelKey: 'nav.influxdb', icon: Database, content: { fr: influxdbFr, en: influxdbEn } },
   { id: 'backups', labelKey: 'nav.backups', icon: DatabaseBackup, content: { fr: backupsFr, en: backupsEn } },
   { id: 'timeline', labelKey: 'nav.timeline', icon: Activity, content: { fr: timelineFr, en: timelineEn } },
+  { id: 'drift', labelKey: 'nav.drift', icon: FileDiff, content: { fr: driftFr, en: driftEn } },
 ];
 
 /**

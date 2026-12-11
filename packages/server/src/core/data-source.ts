@@ -155,6 +155,15 @@ export interface DataSource {
   getStorageDefs(): Promise<StorageDefInfo[]>;
 
   /**
+   * Lecture JSON générique (piste D1, GitHub #50 — dérive de configuration) :
+   * chemin relatif à `/api2/json` (ex. `/cluster/options`, `/access/acl`,
+   * `/cluster/ha/resources`). `null` si le chemin ÉCHOUE — posture
+   * conservatrice : une catégorie indisponible ne doit pas fabriquer de
+   * dérive (le snapshot la tout simplement omet, cf. collectDriftSnapshot).
+   */
+  getPveJson(path: string): Promise<unknown | null>;
+
+  /**
    * Fichiers de backup d'un datastore (GET /nodes/{n}/storage/{s}/content
    * `?content=backup`). `null` si la liste ÉCHOUE → le poller est conservatif
    * (pas d'échantillon backup plutôt qu'un faux « VM sans backup »).

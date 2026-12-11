@@ -342,6 +342,11 @@ export class MockSource implements DataSource {
     return [{ storage: 'local', content: ['iso', 'vztmpl', 'backup'] }];
   }
 
+  /** Aucune lecture générique dans le mock (dérive de configuration sans snapshot → pas de drift). */
+  async getPveJson(): Promise<unknown | null> {
+    return null;
+  }
+
   /**
    * Fichiers de backup de démo : ~80 % des VM du nœud (vmid % 5 ≠ 0), âge
    * 1–20 h — la page /backups en mode démo montre des VM couvertes ET des

@@ -1,0 +1,112 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import Fastify, { type FastifyInstance } from 'fastify';
+import { driftEmptyState, type DriftState } from '@prox4u/shared';
+import type { AppContext, Poller } from '../../core/poller.js';
+import { registerConfigDrift } from './routes.js';
+
+const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+const NOW = Date.now();
+
+function stateWithDiffs(): DriftState {
+  return {
+    baselineAt: NOW - 3600_000,
+    baseline: { categories: { dc: { keyboard: 'fr' } }, collectedAt: NOW - 3600_000 },
+    lastSnapshotAt: NOW,
+    lastSnapshot: { categories: { dc: { keyboard: 'en' } }, collectedAt: NOW },
+    diffs: [
+      { path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc' },
+      { path: 'vm.101.cores', op: 'changed', before: '4', after: '8', category: 'vm', node: 'pve1' },
+    ],
+  };
+}
+
+function mockPoller(resetOk: boolean): Poller {
+  return {
+    getEndpointDrift: (id: string) => (id === 'e1' ? stateWithDiffs() : driftEmptyState()),
+    resetDriftBaseline: vi.fn(async () => (resetOk ? { ok: true, message: 'baseline posée (dc, vm)' } : { ok: false, message: 'endpoint injoignable' })),
+  } as unknown as Poller;
+}
+
+function makeCtx(auditAppend: ReturnType<typeof vi.fn>): AppContext {
+  return {
+    config: {} as AppContext['config'],
+    endpoints: [{ id: 'e1', name: 'E1' }, { id: 'e2', name: 'E2' }],
+    logger,
+    auth: {
+      store: {} as AppContext['auth']['store'],
+      sessions: {} as AppContext['auth']['sessions'],
+      provider: {} as AppContext['auth']['provider'],
+      audit: { append: auditAppend } as unknown as AppContext['auth']['audit'],
+    },
+    hub: {} as AppContext['hub'],
+  } as unknown as AppContext;
+}
+
+async function buildApp(role: 'admin' | 'user' | undefined, resetOk = true) {
+  const auditAppend = vi.fn();
+  const app = Fastify();
+  app.addHook('preHandler', (req, _reply, done) => {
+    if (role) (req as { authUser?: unknown }).authUser = { id: 'u1', username: role, role, groupIds: [] };
+    done();
+  });
+  registerConfigDrift(app, makeCtx(auditAppend), mockPoller(resetOk));
+  await app.ready();
+  return { app, auditAppend };
+}
+
+describe('GET /api/config-drift', () => {
+  it('sans paramètre → résumé par endpoint (hasBaseline, diffCount)', async () => {
+    const { app } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { endpoints: Array<{ endpointId: string; hasBaseline: boolean; diffCount: number }>; categories: string[] };
+    expect(body.endpoints).toHaveLength(2);
+    expect(body.endpoints[0]).toMatchObject({ endpointId: 'e1', hasBaseline: true, diffCount: 2 });
+    expect(body.endpoints[1]).toMatchObject({ endpointId: 'e2', hasBaseline: false, diffCount: 0 });
+    expect(body.categories).toHaveLength(8);
+    await app.close();
+  });
+
+  it('?endpoint=e1 → état complet + diffs + counts par catégorie', async () => {
+    const { app } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift?endpoint=e1' });
+    const body = res.json() as { diffs: Array<{ path: string }>; counts: Record<string, number> };
+    expect(body.diffs).toHaveLength(2);
+    expect(body.counts).toEqual({ dc: 1, vm: 1 });
+    await app.close();
+  });
+});
+
+describe('POST /api/admin/config-drift/baseline', () => {
+  it('non admin → 403', async () => {
+    const { app, auditAppend } = await buildApp('user');
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/baseline', payload: { endpoint: 'e1' } });
+    expect(res.statusCode).toBe(403);
+    expect(auditAppend).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('sans endpoint → 400', async () => {
+    const { app } = await buildApp('admin');
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/baseline', payload: {} });
+    expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('admin + endpoint → ok + audit HMAC « config-drift.baseline »', async () => {
+    const { app, auditAppend } = await buildApp('admin');
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/baseline', payload: { endpoint: 'e1' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true });
+    expect(auditAppend).toHaveBeenCalledWith({ id: 'u1', username: 'admin' }, 'config-drift.baseline', 'e1');
+    await app.close();
+  });
+
+  it('endpoint injoignable (reset ko) → 422, pas d’audit', async () => {
+    const { app, auditAppend } = await buildApp('admin', false);
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/baseline', payload: { endpoint: 'e1' } });
+    expect(res.statusCode).toBe(422);
+    expect(auditAppend).not.toHaveBeenCalled();
+    await app.close();
+  });
+});
