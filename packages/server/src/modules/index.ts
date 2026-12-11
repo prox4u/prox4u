@@ -10,6 +10,7 @@ import { registerNodeSensorsModule } from './nodesensors/index.js';
 import { registerAuditModule } from './audit/index.js';
 import { registerUserConfig } from './userconfig/index.js';
 import { registerInfluxDbModule } from './influxdb/index.js';
+import { registerOvercommitModule } from './overcommit/index.js';
 
 /**
  * Manifeste des modules : chaque module enregistre ses routes REST.
@@ -27,6 +28,9 @@ import { registerInfluxDbModule } from './influxdb/index.js';
  *   par utilisateur — data/user-configs/<userId>.json, session obligatoire)
  * - influxdb : GET /api/influxdb (auto-monitoring InfluxDB 3 Core — état,
  *   compteurs d'écriture, stats lecture, headroom fichiers — P4)
+ * - overcommit : GET/PUT /api/admin/overcommit (onglet Administration
+ *   « Seuils d'usage » — overcommit.json, validation zod + audit + rechargement
+ *   immédiat poussé en WS)
  * `register` peut être asynchrone (initialisation de dépendances).
  */
 export interface Module {
@@ -45,4 +49,5 @@ export const modules: Module[] = [
   { name: 'audit', register: registerAuditModule },
   { name: 'userconfig', register: registerUserConfig },
   { name: 'influxdb', register: registerInfluxDbModule },
+  { name: 'overcommit', register: (app, ctx) => registerOvercommitModule(app, ctx) },
 ];

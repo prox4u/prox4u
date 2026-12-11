@@ -456,6 +456,30 @@ function overcommitCandidates(): string[] {
   return [path.resolve(process.cwd(), 'overcommit.json'), path.resolve(here, '../../../../overcommit.json')];
 }
 
+/** Chemin d'ÉCRITURE d'overcommit.json (premier candidat = priorité de chargement). */
+export function overcommitWritePath(): string {
+  return overcommitCandidates()[0];
+}
+
+/**
+ * Valide un payload « overcommit » (PUT /api/admin/overcommit — onglet
+ * Administration « Seuils d'usage ») avec le MÊME schéma que le chargement
+ * fichier : jamais de valeur invalide en mémoire (critPct ≥ warnPct, bornes…).
+ */
+export function parseOvercommitPayload(body: unknown): { ok: true; config: OvercommitConfig } | { ok: false; message: string } {
+  try {
+    return { ok: true, config: overcommitSchema.parse(body) };
+  } catch (err) {
+    // ZodError → message lisible « chemin : erreur » (le JSON brut zod n'est
+    // pas fait pour l'affichage utilisateur).
+    const message =
+      err instanceof z.ZodError
+        ? err.issues.map((i) => `${i.path.join('.') || '(racine)'} : ${i.message}`).join(' · ')
+        : (err as Error).message;
+    return { ok: false, message };
+  }
+}
+
 function configCandidates(name: string): string[] {
   return [path.resolve(process.cwd(), name), path.resolve(here, '../../../../', name)];
 }
