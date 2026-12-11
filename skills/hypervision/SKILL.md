@@ -366,6 +366,14 @@ la règle `_vN`).
   - **présente** → **UNE seule métrique** : 1 série historique + 1 projection en pointillés,
     1 couleur (`COLORS[metric]`), **pas de légende** (`grid.top` réduit 32→12), **1 seul
     badge** (« à 90 % dans ~N j » / « tendance stable ») + pente.
+  - **Garde-fous de projection (GitHub #43, 2026-12-11)** : le badge affiche aussi
+    **« projection non fiable »** (`capacity.unreliable` + hint `capacity.unreliableHint`)
+    quand `!fc.reliable` — `buildForecast` (shared) ne renvoie ETA + projection que si
+    R² ≥ 0.5 (`FORECAST_MIN_R2`) **et** pente ≥ 1 %/jour **relative** à la valeur courante
+    (`FORECAST_MIN_SLOPE_RATIO` × max(last,1)) ; sinon `reliable: false` + daysTo80/90 null
+    + projection vide (fonction pure `forecastReliable`, testable). Garde-fou **global**
+    (calcul poller/serveur) → legacy v1–v3 en bénéficient (badge « stable » au lieu d'un
+    faux ETA) sans changement de code ; `buildDatastoreForecast` (storage) couvert aussi.
 - **3 nouveaux widgets** au catalogue `endpoint.tsx` : `capacity-cpu` / `capacity-ram` /
   `capacity-disk` (w4 h3, minW 3, minH 2) — **pas dans `DEFAULT_LAYOUT`** (même pattern que
   `metrics-cpu`/`metrics-ram`/`metrics-net` §11.5) : nouvel user → **bibliothèque** ; user
