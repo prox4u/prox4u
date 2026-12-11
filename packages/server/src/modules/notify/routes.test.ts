@@ -129,3 +129,103 @@ describe('registerNotifyRoutes', () => {
     expect(test404.statusCode).toBe(404);
   });
 });
+// --- A2 (GitHub #57) : canal Email SMTP -----------------------------------------
+
+describe('routes notify — canal SMTP (A2 #57)', () => {
+  let dir: string;
+  let app: FastifyInstance;
+  let store: NotifyChannelStore;
+
+  const validSmtp = {
+    name: 'Mail ops',
+    type: 'smtp',
+    allowPrivate: true,
+    enabled: true,
+    smtp: {
+      host: 'smtp.interne.local',
+      port: 587,
+      security: 'starttls',
+      user: 'alerte',
+      pass: 's3cret',
+      from: 'prox4u@test.local',
+      to: ['ops@test.local', 'dev@test.local'],
+    },
+  };
+
+  beforeEach(async () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'notify-smtp-'));
+    store = new NotifyChannelStore(path.join(dir, 'notify-channels.json'), logger);
+    store.init();
+    const ctx = {
+      logger,
+      notifyStore: store,
+      notifier: { testChannel: async () => ({ ok: true, message: 'ok' }) },
+      nsca: { removeNotifyChannelRefs: () => {} },
+      auth: { store: { userById: () => ({ username: 'test-admin' }) }, audit: { append: () => {} } },
+    } as unknown as AppContext;
+    app = Fastify();
+    app.addHook('preHandler', (req, _reply, done) => {
+      (req as unknown as { authUser?: unknown }).authUser = { id: 'u1', username: 'test-admin', role: 'admin', groupIds: [] };
+      done();
+    });
+    registerNotifyRoutes(app, ctx);
+    await app.ready();
+  });
+  afterEach(async () => {
+    await app.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('POST smtp valide → 201, pass masquée à la relecture, url vide', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/admin/notify/channels', payload: validSmtp });
+    expect(res.statusCode).toBe(201);
+    const c = (res.json() as { channel: Record<string, unknown> }).channel;
+    expect(c.type).toBe('smtp');
+    expect(c.url).toBe('••••'); // maskWebhookUrl('') → masque
+    const smtp = c.smtp as { pass: string; host: string };
+    expect(smtp.pass).toBe('••••'); // jamais de clair
+    expect(smtp.host).toBe('smtp.interne.local');
+  });
+
+  it('POST smtp : destinataire invalide / to vide / port hors bornes → 400', async () => {
+    const bad1 = await app.inject({ method: 'POST', url: '/api/admin/notify/channels', payload: { ...validSmtp, smtp: { ...validSmtp.smtp, to: ['pas-un-email'] } } });
+    expect(bad1.statusCode).toBe(400);
+    const bad2 = await app.inject({ method: 'POST', url: '/api/admin/notify/channels', payload: { ...validSmtp, smtp: { ...validSmtp.smtp, to: [] } } });
+    expect(bad2.statusCode).toBe(400);
+    const bad3 = await app.inject({ method: 'POST', url: '/api/admin/notify/channels', payload: { ...validSmtp, smtp: { ...validSmtp.smtp, port: 99999 } } });
+    expect(bad3.statusCode).toBe(400);
+  });
+
+  it('POST webhook inchangé par A2 (url requise)', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/admin/notify/channels', payload: { name: 'Slack', type: 'slack', url: 'https://hooks.slack.com/x' } });
+    expect(res.statusCode).toBe(201);
+    const bad = await app.inject({ method: 'POST', url: '/api/admin/notify/channels', payload: { name: 'Slack', type: 'slack' } });
+    expect(bad.statusCode).toBe(400);
+  });
+
+  it('PUT pass masquée → mot de passe inchangé (pattern secrets NSCA)', async () => {
+    const post = await app.inject({ method: 'POST', url: '/api/admin/notify/channels', payload: validSmtp });
+    const id = (post.json() as { channel: { id: string } }).channel.id;
+    const put = await app.inject({ method: 'PUT', url: `/api/admin/notify/channels/${id}`, payload: { smtp: { pass: '••••', from: 'autre@test.local' } } });
+    expect(put.statusCode).toBe(200);
+    const c = store.get(id)!;
+    expect(c.smtp!.pass).toBe('s3cret'); // inchangé
+    expect(c.smtp!.from).toBe('autre@test.local'); // patch appliqué
+  });
+
+  it('PUT webhook → smtp sans réglages smtp → 400 (normalisation champs requis)', async () => {
+    const post = await app.inject({ method: 'POST', url: '/api/admin/notify/channels', payload: { name: 'Slack', type: 'slack', url: 'https://hooks.slack.com/x' } });
+    const id = (post.json() as { channel: { id: string } }).channel.id;
+    const put = await app.inject({ method: 'PUT', url: `/api/admin/notify/channels/${id}`, payload: { type: 'smtp' } });
+    expect(put.statusCode).toBe(400);
+    expect((put.json() as { message?: string }).message).toContain('host');
+  });
+
+  it('GET /api/notify/channels → pass masquée', async () => {
+    await app.inject({ method: 'POST', url: '/api/admin/notify/channels', payload: validSmtp });
+    const res = await app.inject({ method: 'GET', url: '/api/notify/channels' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { channels: Array<{ smtp?: { pass: string } }> };
+    expect(body.channels[0].smtp!.pass).toBe('••••');
+  });
+});

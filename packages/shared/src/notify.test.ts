@@ -5,8 +5,11 @@ import {
   buildGenericPayload,
   buildNtfyPublish,
   buildSlackPayload,
+  buildSmtpBody,
+  buildSmtpSubject,
   buildTeamsPayload,
   isPrivateIp,
+  maskSecret,
   maskWebhookUrl,
   notifyEventTitle,
   type NotifyEvent,
@@ -146,5 +149,45 @@ describe('isPrivateIp', () => {
     for (const ip of ['2606:4700::1111', '2001:4860:4860::8888', 'fe7f::1', '1234::1']) {
       expect(isPrivateIp(ip), ip).toBe(false);
     }
+  });
+});
+// --- A2 (GitHub #57) : canal Email SMTP ----------------------------------------
+
+describe('buildSmtpSubject / buildSmtpBody (A2 #57)', () => {
+  const ev: NotifyEvent = {
+    kind: 'alarm',
+    ruleId: 'rule_1',
+    ruleName: 'CPU nœud',
+    targetLabel: 'pve1',
+    metric: 'node_cpu_pct',
+    severity: 'crit',
+    value: 92,
+    threshold: 80,
+    message: 'node_cpu_pct = 92 (seuil 80)',
+    timestamp: Date.parse('2026-12-11T12:00:00Z'),
+  };
+
+  it('sujet alarme : [prox4u] CRITICAL — règle (cible), SANS emoji (l’encodage RFC 2047 des non-ASCII est serveur)', () => {
+    const s = buildSmtpSubject(ev);
+    expect(s).toBe('[prox4u] CRITICAL — CPU nœud (pve1)');
+    for (const meta of Object.values(SEVERITY_META)) expect(s).not.toContain(meta.emoji);
+  });
+
+  it('sujet récupération : [prox4u] RECUPERE — (raccourci sans accent)', () => {
+    expect(buildSmtpSubject({ ...ev, kind: 'recovery' })).toBe('[prox4u] RECUPERE — CPU nœud (pve1)');
+  });
+
+  it('corps : titre + message + détail metric/seuil + métadonnées', () => {
+    const body = buildSmtpBody(ev);
+    expect(body).toContain('🔴 CRITICAL — CPU nœud (pve1)'); // le CORPS garde l'emoji
+    expect(body).toContain('node_cpu_pct = 92 (seuil 80)');
+    expect(body).toContain('Règle : CPU nœud');
+    expect(body).toContain('2026-12-11T12:00:00.000Z');
+  });
+
+  it('maskSecret : présent → ••••, absent → undefined', () => {
+    expect(maskSecret('s3cret')).toBe('••••');
+    expect(maskSecret('')).toBe('••••');
+    expect(maskSecret(undefined)).toBeUndefined();
   });
 });

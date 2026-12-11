@@ -256,13 +256,17 @@ export {
   buildTeamsPayload,
   buildNtfyPublish,
   buildGenericPayload,
+  buildSmtpSubject,
+  buildSmtpBody,
   maskWebhookUrl,
+  maskSecret,
   isPrivateIp,
 } from './notify.js';
 export type {
   NotifyChannelType,
   NotifyChannelStats,
   NotifyChannel,
+  NotifySmtpSettings,
   NotifyEventKind,
   NotifyEvent,
 } from './notify.js';

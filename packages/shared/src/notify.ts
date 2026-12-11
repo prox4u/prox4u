@@ -6,7 +6,28 @@
 // payloads + les garde-fous testables (masquage d'URL, adresses privées SSRF).
 
 /** Types de canaux supportés. */
-export type NotifyChannelType = 'slack' | 'discord' | 'teams' | 'ntfy' | 'generic';
+export type NotifyChannelType = 'slack' | 'discord' | 'teams' | 'ntfy' | 'generic' | 'smtp';
+
+/**
+ * Réglages d'un canal Email SMTP (piste A2, GitHub #57). Le canal SMTP n'a pas
+ * d'`url` (les webhooks l'utilisent) — `pass` est un secret : JAMAIS renvoyé
+ * en clair par l'API (masqué à la relecture, « inchangé » si le masque est
+ * renvoyé — pattern secrets NSCA #42).
+ */
+export interface NotifySmtpSettings {
+  host: string;
+  port: number;
+  /** 'starttls' (587, recommandé) · 'tls' (465 implicite) · 'none' (relay interne). */
+  security: 'starttls' | 'tls' | 'none';
+  /** utilisateur AUTH (optionnel — relay sans auth). */
+  user?: string;
+  /** mot de passe AUTH (secret). */
+  pass?: string;
+  /** expéditeur (MAIL FROM + en-tête From). */
+  from: string;
+  /** destinataires (un RCPT TO chacun). */
+  to: string[];
+}
 
 /** Statistiques d'envoi d'un canal (persists dans le store, affichées en UI). */
 export interface NotifyChannelStats {
@@ -27,9 +48,12 @@ export interface NotifyChannel {
   id: string;
   name: string;
   type: NotifyChannelType;
+  /** URL webhook (vide pour 'smtp'). Peut contenir un secret → masquée à la relecture. */
   url: string;
   /** opt-in SSRF : autoriser les adresses privées/réservées (usage interne assumé). */
   allowPrivate: boolean;
+  /** réglages SMTP — présent uniquement pour type 'smtp' (A2 #57). */
+  smtp?: NotifySmtpSettings;
   enabled: boolean;
   stats: NotifyChannelStats;
   createdAt: string;
@@ -145,6 +169,41 @@ export function buildGenericPayload(ev: NotifyEvent): Record<string, unknown> {
     message: ev.message,
     timestamp: new Date(ev.timestamp).toISOString(),
   };
+}
+
+/**
+ * Sujet du mail (A2 #57). Sans emoji : certains serveurs/clients corrompent
+ * l'UTF-8 dans l'en-tête Subject selon l'encodage négocié.
+ */
+export function buildSmtpSubject(ev: NotifyEvent): string {
+  if (ev.kind === 'recovery') return `[prox4u] RECUPERE — ${ev.ruleName} (${ev.targetLabel})`;
+  const label = SEVERITY_META[ev.severity].label;
+  return `[prox4u] ${label} — ${ev.ruleName} (${ev.targetLabel})`;
+}
+
+/**
+ * Corps texte du mail (A2 #57) — texte brut uniquement (pas de HTML : pas de
+ * surface d'injection, les clients rendent le texte lisible).
+ */
+export function buildSmtpBody(ev: NotifyEvent): string {
+  const lines = [
+    notifyEventTitle(ev),
+    '',
+    ev.message,
+    notifyEventDetail(ev),
+    '',
+    `Cible : ${ev.targetLabel}`,
+    `Règle : ${ev.ruleName}`,
+    `Horodatage : ${new Date(ev.timestamp).toISOString()}`,
+    '',
+    '-- Prox4u',
+  ];
+  return lines.join('\n');
+}
+
+/** Masque un secret (mot de passe SMTP) pour l'API/logs — jamais de clair. */
+export function maskSecret(secret: string | undefined): string | undefined {
+  return secret == null ? undefined : '••••';
 }
 
 // --- Garde-fous ------------------------------------------------------------------

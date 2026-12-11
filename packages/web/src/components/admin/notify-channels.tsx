@@ -5,17 +5,30 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Badge } from '../ui/badge';
 
-/** Canal sanitisé tel que renvoyé par GET /api/notify/channels (URL masquée). */
+/** Canal sanitisé tel que renvoyé par GET /api/notify/channels (URL + mot de passe masqués). */
 interface ChannelView {
   id: string;
   name: string;
-  type: 'slack' | 'discord' | 'teams' | 'ntfy' | 'generic';
+  type: 'slack' | 'discord' | 'teams' | 'ntfy' | 'generic' | 'smtp';
   url: string;
   allowPrivate: boolean;
+  /** réglages SMTP (type 'smtp' — A2 #57) — pass masquée « •••• ». */
+  smtp?: { host: string; port: number; security: 'starttls' | 'tls' | 'none'; user: string; pass: string; from: string; to: string[] };
   enabled: boolean;
   stats: { sentCount: number; failCount: number; lastSendAt: number | null; lastError: string | null };
   createdAt: string;
   updatedAt: string;
+}
+
+/** Brouillon du formulaire — smtp.to est saisi en texte (une adresse par ligne). */
+interface SmtpDraft {
+  host: string;
+  port: number;
+  security: 'starttls' | 'tls' | 'none';
+  user: string;
+  pass: string;
+  from: string;
+  toText: string;
 }
 
 interface Draft {
@@ -24,11 +37,16 @@ interface Draft {
   url: string;
   allowPrivate: boolean;
   enabled: boolean;
+  smtp: SmtpDraft;
 }
 
-const EMPTY: Draft = { name: '', type: 'slack', url: '', allowPrivate: false, enabled: true };
+const EMPTY_SMTP: SmtpDraft = { host: '', port: 587, security: 'starttls', user: '', pass: '', from: '', toText: '' };
 
-const TYPES: ChannelView['type'][] = ['slack', 'discord', 'teams', 'ntfy', 'generic'];
+const EMPTY: Draft = { name: '', type: 'slack', url: '', allowPrivate: false, enabled: true, smtp: EMPTY_SMTP };
+
+const TYPES: ChannelView['type'][] = ['slack', 'discord', 'teams', 'ntfy', 'generic', 'smtp'];
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -92,7 +110,16 @@ export function NotifyChannels() {
 
   function startEdit(c: ChannelView) {
     setEditingId(c.id);
-    setDraft({ name: c.name, type: c.type, url: c.url, allowPrivate: c.allowPrivate, enabled: c.enabled });
+    setDraft({
+      name: c.name,
+      type: c.type,
+      url: c.url,
+      allowPrivate: c.allowPrivate,
+      enabled: c.enabled,
+      smtp: c.smtp
+        ? { ...c.smtp, toText: c.smtp.to.join('\n') }
+        : EMPTY_SMTP,
+    });
     setSaved(false);
     setError(null);
     setTestMsg(null);
@@ -109,17 +136,42 @@ export function NotifyChannels() {
       setError(t('notify.admin.error.name'));
       return;
     }
-    if (!/^https?:\/\//i.test(draft.url.trim())) {
+    const to = draft.smtp.toText.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (draft.type === 'smtp') {
+      if (!draft.smtp.host.trim()) {
+        setError(t('notify.admin.error.smtpHost'));
+        return;
+      }
+      if (!EMAIL_RE.test(draft.smtp.from.trim())) {
+        setError(t('notify.admin.error.smtpFrom'));
+        return;
+      }
+      if (to.length === 0 || to.some((a) => !EMAIL_RE.test(a))) {
+        setError(t('notify.admin.error.smtpTo'));
+        return;
+      }
+    } else if (!/^https?:\/\//i.test(draft.url.trim())) {
       setError(t('notify.admin.error.url'));
       return;
     }
     setBusy(true);
     setError(null);
     try {
+      // Payload : smtp = réglages structurés (to = tableau) ; webhooks = url.
+      const payload =
+        draft.type === 'smtp'
+          ? {
+              name: draft.name,
+              type: 'smtp',
+              allowPrivate: draft.allowPrivate,
+              enabled: draft.enabled,
+              smtp: { ...draft.smtp, from: draft.smtp.from.trim(), to },
+            }
+          : { ...draft, smtp: undefined };
       if (editingId) {
-        await request(`/api/admin/notify/channels/${encodeURIComponent(editingId)}`, { method: 'PUT', body: JSON.stringify(draft) });
+        await request(`/api/admin/notify/channels/${encodeURIComponent(editingId)}`, { method: 'PUT', body: JSON.stringify(payload) });
       } else {
-        await request('/api/admin/notify/channels', { method: 'POST', body: JSON.stringify(draft) });
+        await request('/api/admin/notify/channels', { method: 'POST', body: JSON.stringify(payload) });
       }
       cancelEdit();
       setSaved(true);
@@ -219,7 +271,11 @@ export function NotifyChannels() {
                       </Badge>
                     )}
                   </div>
-                  <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">{c.url}</p>
+                  <p className="mt-1 truncate font-mono text-[11px] text-muted-foreground">
+                    {c.type === 'smtp' && c.smtp
+                      ? `${c.smtp.host}:${c.smtp.port} (${c.smtp.security}) → ${c.smtp.from} → ${c.smtp.to.length} ${t('notify.admin.recipients')}`
+                      : c.url}
+                  </p>
                   <p className="mt-1 text-[11px] text-muted-foreground">
                     {t('notify.admin.stats', { ok: c.stats.sentCount, ko: c.stats.failCount })}
                     {c.stats.lastError && <span className="text-crit"> — {c.stats.lastError}</span>}
@@ -276,11 +332,68 @@ export function NotifyChannels() {
             </label>
           </div>
 
-          <label className="block space-y-1">
-            <span className="text-xs font-medium">{t('notify.admin.url')}</span>
-            <Input value={draft.url} onChange={(e) => set('url', e.target.value)} placeholder="https://hooks.slack.com/services/…" />
-            <span className="text-[11px] text-muted-foreground">{t('notify.admin.url.hint')}</span>
-          </label>
+          {draft.type === 'smtp' ? (
+            <div className="grid grid-cols-2 gap-3">
+              <label className="block space-y-1">
+                <span className="text-xs font-medium">{t('notify.admin.smtp.host')}</span>
+                <Input value={draft.smtp.host} onChange={(e) => set('smtp', { ...draft.smtp, host: e.target.value })} placeholder="smtp.interne.local" maxLength={255} />
+              </label>
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium">{t('notify.admin.smtp.port')}</span>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={65535}
+                    value={draft.smtp.port}
+                    onChange={(e) => set('smtp', { ...draft.smtp, port: Number(e.target.value) || 0 })}
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-xs font-medium">{t('notify.admin.smtp.security')}</span>
+                  <select
+                    value={draft.smtp.security}
+                    onChange={(e) => set('smtp', { ...draft.smtp, security: e.target.value as SmtpDraft['security'] })}
+                    className="w-full rounded-md border bg-background px-2 py-1.5 text-xs"
+                  >
+                    <option value="starttls">STARTTLS (587)</option>
+                    <option value="tls">TLS implicite (465)</option>
+                    <option value="none">{t('notify.admin.smtp.security.none')}</option>
+                  </select>
+                </label>
+              </div>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium">{t('notify.admin.smtp.user')}</span>
+                <Input value={draft.smtp.user} onChange={(e) => set('smtp', { ...draft.smtp, user: e.target.value })} maxLength={255} />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium">{t('notify.admin.smtp.pass')}</span>
+                <Input type="password" value={draft.smtp.pass} onChange={(e) => set('smtp', { ...draft.smtp, pass: e.target.value })} autoComplete="new-password" maxLength={1024} />
+                <span className="text-[11px] text-muted-foreground">{t('notify.admin.smtp.pass.hint')}</span>
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium">{t('notify.admin.smtp.from')}</span>
+                <Input value={draft.smtp.from} onChange={(e) => set('smtp', { ...draft.smtp, from: e.target.value })} placeholder="prox4u@exemple.fr" maxLength={254} />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-xs font-medium">{t('notify.admin.smtp.to')}</span>
+                <textarea
+                  value={draft.smtp.toText}
+                  onChange={(e) => set('smtp', { ...draft.smtp, toText: e.target.value })}
+                  rows={3}
+                  className="w-full rounded-md border bg-background px-2 py-1.5 text-xs"
+                  placeholder={'ops@exemple.fr\nadmin@exemple.fr'}
+                />
+                <span className="text-[11px] text-muted-foreground">{t('notify.admin.smtp.to.hint')}</span>
+              </label>
+            </div>
+          ) : (
+            <label className="block space-y-1">
+              <span className="text-xs font-medium">{t('notify.admin.url')}</span>
+              <Input value={draft.url} onChange={(e) => set('url', e.target.value)} placeholder="https://hooks.slack.com/services/…" />
+              <span className="text-[11px] text-muted-foreground">{t('notify.admin.url.hint')}</span>
+            </label>
+          )}
 
           <div className="flex flex-wrap items-center gap-4">
             <label className="flex items-center gap-1.5 text-xs">

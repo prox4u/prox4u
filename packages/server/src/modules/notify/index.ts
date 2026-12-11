@@ -1,13 +1,14 @@
 import type { FastifyInstance } from 'fastify';
-import type { AlarmRule, NotifyEvent } from '@prox4u/shared';
+import type { AlarmRule, NotifyChannel, NotifyEvent } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
 import { deliver } from './send.js';
+import { deliverSmtp } from './send-smtp.js';
 import { registerNotifyRoutes } from './routes.js';
 import type { NotifyChannelStore } from './store.js';
 
 /**
- * Module « Notifications » (piste A1, GitHub #46) — canaux webhook pour le
- * fan-out des alarmes :
+ * Module « Notifications » (piste A1, GitHub #46 + A2 Email SMTP #57) — canaux
+ * pour le fan-out des alarmes :
  *  - `Notifier` : fan-out par règle (`fanoutForRule`) + bouton Tester
  *    (`testChannel`) — branché sur l'AlarmEngine (centreonnsca) ;
  *  - routes : GET /api/notify/channels (sanitisée) + CRUD /api/admin/notify/*
@@ -16,6 +17,11 @@ import type { NotifyChannelStore } from './store.js';
  * Le store (data/notify-channels.json) et le Notifier sont créés dans
  * index.ts serveur (câblage ctx) — ce fichier n'enregistre que les routes.
  */
+
+/** Livraison selon le type de canal (webhook HTTP vs SMTP — A2 #57). */
+async function deliverChannel(c: NotifyChannel, ev: NotifyEvent, maxRetries = 3) {
+  return c.type === 'smtp' ? deliverSmtp(c, ev, maxRetries) : deliver(c, ev, maxRetries);
+}
 
 /**
  * Fan-out des transitions d'alarme vers les canaux d'une règle.
@@ -40,7 +46,7 @@ export class Notifier {
       if (channels.length === 0) return;
       await Promise.allSettled(
         channels.map(async (c) => {
-          const res = await deliver(c, ev);
+          const res = await deliverChannel(c, ev);
           this.store.recordResult(c.id, res.ok, res.ok ? null : res.message);
           if (!res.ok) this.logger.warn(`notify : canal « ${c.name} » en échec : ${res.message}`);
         }),
@@ -66,7 +72,7 @@ export class Notifier {
       message: 'Notification de test depuis Prox4u — si vous lisez ce message, le canal fonctionne.',
       timestamp: Date.now(),
     };
-    const res = await deliver(c, ev, 1);
+    const res = await deliverChannel(c, ev, 1);
     this.store.recordResult(c.id, res.ok, res.ok ? null : res.message);
     return { ok: res.ok, message: res.message };
   }

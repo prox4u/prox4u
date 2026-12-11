@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import type { NotifyChannel, NotifyChannelType } from '@prox4u/shared';
+import type { NotifyChannel, NotifyChannelType, NotifySmtpSettings } from '@prox4u/shared';
 
 /**
  * Store des canaux de notification webhook (piste A1, GitHub #46) : un seul
@@ -26,9 +26,11 @@ export interface NotifyChannelInput {
   url: string;
   allowPrivate: boolean;
   enabled: boolean;
+  /** réglages SMTP (type 'smtp' uniquement — A2 #57). */
+  smtp?: NotifySmtpSettings;
 }
 
-const TYPES: NotifyChannelType[] = ['slack', 'discord', 'teams', 'ntfy', 'generic'];
+const TYPES: NotifyChannelType[] = ['slack', 'discord', 'teams', 'ntfy', 'generic', 'smtp'];
 
 export class NotifyChannelStore {
   private file: NotifyFile | null = null;
@@ -106,6 +108,7 @@ export class NotifyChannelStore {
       type: input.type,
       url: input.url,
       allowPrivate: input.allowPrivate,
+      ...(input.smtp ? { smtp: input.smtp } : {}),
       enabled: input.enabled,
       stats: { sentCount: 0, failCount: 0, lastSendAt: null, lastError: null },
       createdAt: now,

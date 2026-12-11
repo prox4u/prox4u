@@ -94,6 +94,9 @@ function buildRequest(channel: NotifyChannel, ev: NotifyEvent): { body: string; 
       return { body: JSON.stringify(buildNtfyPublish(ev)), contentType: 'application/json', headers: {} };
     case 'generic':
       return { body: JSON.stringify(buildGenericPayload(ev)), contentType: 'application/json', headers: {} };
+    // 'smtp' ne passe jamais par ici (deliverSmtp — A2 #57) ; échec défensif.
+    case 'smtp':
+      throw new Error('canal smtp : livraison par deliverSmtp');
   }
 }
 
