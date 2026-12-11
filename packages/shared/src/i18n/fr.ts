@@ -175,6 +175,13 @@ export const fr: Record<string, string> = {
   'overview.nodesMatrix.none': 'Aucun nœud connu (snapshots en attente ?).',
 
   'endpoint.noData': 'Aucune donnée pour ce serveur Proxmox',
+  'endpoint.apiLatency': 'Latence API PVE',
+  'endpoint.apiLatency.subtitle': 'Temps de réponse de l’API Proxmox mesuré par le poller (zéro appel supplémentaire)',
+  'endpoint.apiLatency.hint': 'Latence endpoint = mur du poll principal ; latence nœud = /nodes/{n}/status. Fenêtre glissante, agrégats par bucket.',
+  'endpoint.apiLatency.poll': 'Endpoint (poll)',
+  'endpoint.apiLatency.kpiEndpoint': 'Endpoint (actuel)',
+  'endpoint.apiLatency.kpiNodeMax': 'Nœud le plus lent',
+  'endpoint.apiLatency.empty': 'Pas encore de mesure (InfluxDB indisponible ou premier tick pas encore écrit)',
   'endpoint.stale': 'Serveur Proxmox injoignable — dernières données connues ({{error}})',
   'endpoint.hint': 'Vue détaillée du serveur Proxmox : graphes de ressources, état des nœuds, VMs, stockage et risque de surallocation.',
 
@@ -1017,6 +1024,7 @@ export const fr: Record<string, string> = {
   'alarm.metric.backup_age': 'Backup — âge du dernier (h)',
   'alarm.metric.backup_coverage': 'VMs sans backup (nb)',
   'alarm.metric.config_drift': 'Écarts de configuration vs baseline (nb)',
+  'alarm.metric.api_latency_ms': 'Latence API PVE (ms)',
   'alarm.form.device': 'Disque SMART',
   'alarm.form.device.hint': 'Disque surveillé (agent Telegraf — table smart_device).',
   'alarm.form.chip': 'Puce (chip)',

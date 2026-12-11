@@ -307,7 +307,9 @@ export class AlarmEngine {
       if (node) value = nodeMetricValue(rule.metric, node);
     } else {
       // cluster (quorum) : échantillon depuis le snapshot cluster de l'endpoint.
-      value = clusterMetricValue(rule.metric, snap.cluster);
+      // `api_latency_ms` (G5, GitHub #55) : latence du poll endpoint (mur du
+      // Promise.all des appels API) — passée en 3e argument.
+      value = clusterMetricValue(rule.metric, snap.cluster, ep.apiLatencyMs);
     }
 
     const buf = this.buffers.get(rule.id) ?? [];

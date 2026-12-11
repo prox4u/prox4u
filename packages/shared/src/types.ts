@@ -290,6 +290,12 @@ export interface EndpointSnapshot {
    * nœud du cluster). Absente sinon.
    */
   apiVia?: string;
+  /**
+   * Latence du poll PVE principal (ms, mur du Promise.all des appels API du
+   * tick) — piste G5, GitHub #55. `null` si le poll a échoué ou en mock.
+   * Complète `apiVia` (qui a servi) par « combien de temps il a mis ».
+   */
+  apiLatencyMs?: number | null;
   /** dernier snapshot réussi (null si jamais réussi) */
   snapshot: DashboardSnapshot | null;
 }
@@ -688,6 +694,11 @@ export interface NodeHealth {
    * (maintenance) et le badge « HA » des listes de nœuds.
    */
   ha?: NodeHaState | null;
+  /**
+   * Latence de l'appel `/nodes/{n}/status` du poll courant (ms) — piste G5,
+   * GitHub #55. `null` si nœud hors ligne, jamais mesuré (mock) ou en échec.
+   */
+  apiLatencyMs?: number | null;
 }
 
 /**

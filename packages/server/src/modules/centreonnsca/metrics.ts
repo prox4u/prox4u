@@ -66,6 +66,10 @@ export function nodeMetricValue(metric: MetricId, n: NodeHealth): number | null 
       return n.online ? 1 : 0;
     case 'uptime_sec':
       return n.uptimeSec;
+    // Latence API PVE du nœud (G5, GitHub #55) — ms du /nodes/{n}/status du
+    // poll courant ; null si hors ligne / sans mesure (pas d'échantillon).
+    case 'api_latency_ms':
+      return n.apiLatencyMs ?? null;
     default:
       return null;
   }
@@ -80,6 +84,8 @@ export function nodeMetricValue(metric: MetricId, n: NodeHealth): number | null 
 export function clusterMetricValue(
   metric: MetricId,
   c: { quorumState: QuorumState | null; qdevice?: QdeviceState },
+  /** Latence du poll endpoint (ms) — cible `api_latency_ms` au niveau cluster (G5, GitHub #55). */
+  apiLatencyMs?: number | null,
 ): number | null {
   switch (metric) {
     case 'cluster_quorum':
@@ -87,6 +93,9 @@ export function clusterMetricValue(
     case 'cluster_qdevice':
       if (c.qdevice == null || c.qdevice === 'unknown') return null;
       return c.qdevice === 'down' ? 0 : 1;
+    // Latence API de l'endpoint (G5, GitHub #55) — null = pas d'échantillon.
+    case 'api_latency_ms':
+      return apiLatencyMs ?? null;
     default:
       return null;
   }
@@ -127,6 +136,9 @@ export const NODE_METRICS: MetricId[] = [
   'sensor_temp_c',
   'systemd_unit_failed',
   'zfs_pool_state',
+  // Latence API PVE (piste G5, GitHub #55) : ms du /nodes/{n}/status du poll
+  // courant (échantillonnée — machine à états standard hystérésis/ack).
+  'api_latency_ms',
   'task_failed',
   // Événementielle (piste C2, GitHub #53) : tâches du nœud en échec sur la
   // fenêtre figée 24 h (vue cluster via CLUSTER_METRICS — complément de
@@ -142,4 +154,4 @@ export const NODE_METRICS: MetricId[] = [
   'config_drift',
 ];
 
-export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'task_failed_window'];
+export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'task_failed_window', 'api_latency_ms'];

@@ -1249,3 +1249,135 @@ describe('AlarmEngine — métrique config_drift (D1 #50)', () => {
     expect(framesSent()).toHaveLength(0);
   });
 });
+
+// --- piste G5 (GitHub #55) : métrique api_latency_ms (échantillonnée) ----------------------
+
+describe('AlarmEngine — api_latency_ms (G5 #55)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let multi: MultiDashboardSnapshot | null;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-engine-g5-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    multi = {
+      endpoints: [
+        {
+          id: 'e1',
+          apiLatencyMs: 900,
+          snapshot: {
+            vms: [],
+            nodes: [
+              { node: 'pve1', online: true, apiLatencyMs: 750 },
+              { node: 'pve2', online: false, apiLatencyMs: null },
+            ],
+            cluster: { quorumState: null, qdevice: 'unknown' },
+          },
+        },
+      ],
+    } as unknown as MultiDashboardSnapshot;
+    const poller = { getMulti: () => multi } as unknown as Poller;
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createLatencyRule(target: AlarmTarget, threshold: number) {
+    return store.createRule({
+      name: `Latence ${target.kind}`,
+      target,
+      metric: 'api_latency_ms',
+      operator: '>',
+      threshold,
+      confirmSeconds: 0,
+      severity: 'warn',
+      pollerId: 'linux',
+      centreonHost: 'pve1',
+      centreonService: 'Prox4u-Alarm-API-LATENCY',
+      messageTemplate: '{{metric}} = {{value}} ms (seuil {{threshold}} ms)',
+      active: true,
+      recoveryThreshold: null,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+    });
+  }
+
+  async function tick() {
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+  }
+
+  const nodeTarget: AlarmTarget = { kind: 'node', endpointId: 'e1', node: 'pve1', label: 'pve1' };
+  const offlineNodeTarget: AlarmTarget = { kind: 'node', endpointId: 'e1', node: 'pve2', label: 'pve2' };
+  const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+
+  it('cible nœud : apiLatencyMs 750 > 500 → alarme (échantillon, valeur dans la trame)', async () => {
+    createLatencyRule(nodeTarget, 500);
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t1\t'); // warn
+    expect(framesSent()[0]).toContain('= 750');
+  });
+
+  it('cible nœud hors ligne (apiLatencyMs null) → pas d\'échantillon, aucune transition', async () => {
+    createLatencyRule(offlineNodeTarget, 500);
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+  });
+
+  it('cible cluster : latence endpoint (ep.apiLatencyMs) échantillonnée', async () => {
+    createLatencyRule(clusterTarget, 500);
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('= 900');
+  });
+
+  it('métrique ÉCHANTILLONNÉE : re-déclenchement NON à chaque tick (contraire à task_failed)', async () => {
+    createLatencyRule(nodeTarget, 500);
+    await tick();
+    await tick(); // toujours > seuil → fire-once, pas de 2ᵉ trame
+    expect(framesSent()).toHaveLength(1);
+    // sous le seuil → récupération
+    multi = {
+      endpoints: [
+        {
+          id: 'e1',
+          apiLatencyMs: 100,
+          snapshot: {
+            vms: [],
+            nodes: [{ node: 'pve1', online: true, apiLatencyMs: 100 }],
+            cluster: { quorumState: null, qdevice: 'unknown' },
+          },
+        },
+      ],
+    } as unknown as MultiDashboardSnapshot;
+    await tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t'); // code OK
+  });
+
+  it('endpoint indisponible (snapshot null) → pas d\'échantillon', async () => {
+    createLatencyRule(nodeTarget, 500);
+    multi = null;
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+  });
+});

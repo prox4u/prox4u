@@ -1170,13 +1170,21 @@ export class Poller {
   private async pollEndpoint(st: EndpointState): Promise<EndpointSnapshot> {
     const { rt } = st;
     try {
+      // Latence du poll PVE principal (piste G5, GitHub #55) — mur du Promise.all
+      // des appels API du tick (= latence endpoint la plus défavorable : le plus
+      // lent des appels). Complète apiVia (qui a servi) par « combien de temps ».
+      const pollT0 = Date.now();
       const [cluster, vms, storages, haProbe] = await Promise.all([
         rt.source.getNodes(),
         rt.source.getResources(),
         rt.source.getStorage(),
         rt.source.getHaStates?.() ?? Promise.resolve(HA_PROBE_UNAVAILABLE),
       ]);
+      const apiLatencyMs = Date.now() - pollT0;
       const nodes = cluster.nodes;
+      // Latences par nœud du poll courant (G5, GitHub #55) — vide si la source
+      // ne les mesure pas (mock).
+      const nodeLatencies = rt.source.getNodeLatencies?.() ?? new Map<string, number>();
 
       // Réchauffage BACKGROUND des données agent (fsinfo/osinfo/interfaces) — source unique
       // partagée avec la route proxmox-inventory. `void` (hors du tick) + single-flight : le
@@ -1236,6 +1244,9 @@ export class Poller {
           // État HA (CRM + LRM) — null si HA indisponible ; état `off` si le HA
           // manager répond mais qu'aucun nœud n'est membre (badge « HA désactivé »).
           ha: resolveNodeHa(n.node, haProbe),
+          // Latence /nodes/{n}/status du poll courant (G5, GitHub #55) — null si
+          // nœud hors ligne, en échec ou source sans mesure (mock).
+          apiLatencyMs: n.online ? nodeLatencies.get(n.node) ?? null : null,
         } satisfies NodeHealth;
       });
 
@@ -1473,8 +1484,8 @@ export class Poller {
       // on l'expose (transparence) — le nœud endpoint est down, l'app bascule.
       const apiVia = rt.source.activeUrl && rt.source.activeUrl !== rt.url ? rt.source.activeUrl : undefined;
       // Séries par datastore = toutes les vues à capacité (VG compris) — pas la liste dédoublonnée.
-      await this.writeInflux(rt.id, rt.source, nodes, nodeHealth, vms, kpis, storagesForMetrics);
-      return { id: rt.id, name: rt.name, url: rt.url, ok: true, apiVia, snapshot: snap };
+      await this.writeInflux(rt.id, rt.source, nodes, nodeHealth, vms, kpis, storagesForMetrics, apiLatencyMs);
+      return { id: rt.id, name: rt.name, url: rt.url, ok: true, apiVia, apiLatencyMs, snapshot: snap };
     } catch (err) {
       st.lastError = (err as Error).message;
       this.ctx.logger.error(`poller endpoint ${rt.id} en échec : ${st.lastError}`);
@@ -1678,12 +1689,23 @@ export class Poller {
     vms: PveVmResource[],
     kpis: KpiSummary,
     storages: { storage: string; usedBytes: number; totalBytes: number }[],
+    /** Latence du poll principal (ms) — ligne `pve_api_latency` kind=endpoint (G5, GitHub #55). */
+    apiLatencyMs?: number | null,
   ): Promise<void> {
     // Sharding (GitHub #18) : les métriques API PVE de l'endpoint sont écrites
     // dans le shard de cet endpoint (repli sur le global si aucun shard configuré).
     const influx = shardFor(this.ctx, clusterId);
     if (!influx.enabled || this.ctx.config.mock) return;
     const ts = Math.floor(Date.now() / 1000);
+    // Latence API PVE (piste G5, GitHub #55) — 1 ligne/nœud (kind=node) + 1 ligne
+    // endpoint (kind=endpoint) par tick. Nœuds hors ligne / sans mesure → omit.
+    if (apiLatencyMs != null) {
+      influx.enqueue(buildLine('pve_api_latency', { cluster: clusterId, kind: 'endpoint' }, { latency_ms: apiLatencyMs }, ts));
+    }
+    for (const h of nodeHealth) {
+      if (h.apiLatencyMs == null) continue;
+      influx.enqueue(buildLine('pve_api_latency', { cluster: clusterId, node: h.node, kind: 'node' }, { latency_ms: h.apiLatencyMs }, ts));
+    }
     // Stockage VM au niveau endpoint (used/total, toutes capacités confondues) :
     // série de référence pour les graphiques « Disque » — pondérée par capacité
     // à la lecture (contrairement à disk_pct = rootfs, qui reste pour la santé nœud).

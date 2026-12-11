@@ -31,6 +31,7 @@ import type {
   WhatIfCriticalityConfig,
 } from '@prox4u/shared';
 import type {
+  ApiLatencyResponse,
   CapacityResponse,
   InfluxDbResponse,
   InfluxSizingResponse,
@@ -296,6 +297,18 @@ export function fetchTasks(endpoint?: string, window?: string): Promise<TasksRes
   if (window) qs.set('window', window);
   const suffix = qs.toString() !== '' ? `?${qs.toString()}` : '';
   return getJson<TasksResponse>(`/api/tasks${suffix}`);
+}
+
+/**
+ * Latences API PVE mesurées par le poller (G5, GitHub #55) — table Influx
+ * pve_api_latency, 1 ligne/tick. range : '1h' | '24h' | '7d' | '30d' (défaut 24h).
+ */
+export function fetchApiLatency(endpoint?: string, range?: string): Promise<ApiLatencyResponse> {
+  const qs = new URLSearchParams();
+  if (endpoint) qs.set('endpoint', endpoint);
+  if (range) qs.set('range', range);
+  const suffix = qs.toString() !== '' ? `?${qs.toString()}` : '';
+  return getJson<ApiLatencyResponse>(`/api/api-latency${suffix}`);
 }
 
 /** Résumé dérive de configuration par endpoint (piste D1, GitHub #50) — plugin drift. */

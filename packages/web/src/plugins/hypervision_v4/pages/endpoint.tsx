@@ -27,6 +27,7 @@ import { AlertsListBody } from '../components/alerts-list';
 import { TopConsumersBody } from '../components/top-consumers';
 import { NodesTableBody } from '../components/nodes-table';
 import { OvercommitCardBody } from '../components/overcommit-card';
+import { ApiLatencyBody } from '../components/api-latency-chart';
 
 /** Teintes des badges de sévérité (PRA) — mêmes valeurs que pra-panel. */
 const SEV_TONE = { ok: 'ok', warn: 'warn', crit: 'crit', na: 'default' } as const;
@@ -57,6 +58,9 @@ const ENDPOINT_DEFAULT_LAYOUT: WidgetItem[] = [
   // surallocation. Ajouté ICI (pas dans DEFAULT_LAYOUT store/layout) pour ne pas
   // créer de slot vide sur les pages legacy v1/v2/v3 qui l'utilisent en fallback.
   { widgetId: 'audit', x: 0, y: 19, w: 4, h: 3 },
+  // Latence API PVE (G5, GitHub #55) — graphe ms par nœud + ligne endpoint.
+  // Ajouté ICI (comme audit) pour ne pas créer de slot vide sur les pages legacy.
+  { widgetId: 'api-latency', x: 4, y: 19, w: 8, h: 3 },
 ];
 
 /**
@@ -224,6 +228,15 @@ export function EndpointPage() {
         extra: () =>
           risk?.insufficientData ? <span className="text-[11px] text-muted-foreground">{t('overcommit.insufficientData')}</span> : null,
         render: () => <OvercommitCardBody kpis={kpis} endpointId={ep.id} />,
+      },
+      {
+        id: 'api-latency',
+        title: t('endpoint.apiLatency'),
+        subtitle: t('endpoint.apiLatency.subtitle'),
+        default: { w: 8, h: 3 },
+        minW: 4,
+        minH: 2,
+        render: () => <ApiLatencyBody endpointId={ep.id} />,
       },
     );
     return defs;

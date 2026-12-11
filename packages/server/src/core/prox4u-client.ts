@@ -181,6 +181,8 @@ export class Prox4uClient implements DataSource {
   private osInfoCache = new Map<string, { at: number; value: VmOsInfo | null }>();
   /** Usage disque par filesystem (get-fsinfo) — cache 5 min, source unique poller + route. */
   private fsUsageCache = new Map<string, { at: number; value: AgentFsUsage[] }>();
+  /** Latences (ms) des `/nodes/{n}/status` du dernier getNodes() — piste G5, GitHub #55. */
+  private nodeLatencies = new Map<string, number>();
 
   constructor(private ep: EndpointConfig, tlsRejectUnauthorized: boolean, caCert?: string) {
     // Timeout connect 5 s : un endpoint injoignable (nœud down) doit échouer vite
@@ -201,6 +203,11 @@ export class Prox4uClient implements DataSource {
   /** URL qui a servi le dernier appel réussi (primaire, ou nœud de failover). */
   get activeUrl(): string {
     return this.lastServed ?? this.urls[0];
+  }
+
+  /** Latences (ms) des `/nodes/{n}/status` du dernier getNodes() — G5, GitHub #55. */
+  getNodeLatencies(): ReadonlyMap<string, number> {
+    return this.nodeLatencies;
   }
 
   /**
@@ -293,6 +300,9 @@ export class Prox4uClient implements DataSource {
       }>
     >('/cluster/status');
     const clusterEntry = raw.find((c) => c.type !== 'node');
+    // Latences par nœud (piste G5, GitHub #55) — mesurées sur /nodes/{n}/status,
+    // remises à zéro à chaque appel (dernier poll uniquement).
+    this.nodeLatencies.clear();
     const nodes = (await Promise.all(
       raw.filter((c) => c.type === 'node').map(async (c) => {
         const nodeName = c.name ?? c.node;
@@ -300,7 +310,9 @@ export class Prox4uClient implements DataSource {
         const online = c.online === 1 || c.online === true;
         if (!online) return offlineNode(nodeName, c.ip);
         try {
+          const t0 = Date.now();
           const s = await this.get<Record<string, unknown>>(`/nodes/${nodeName}/status`);
+          this.nodeLatencies.set(nodeName, Date.now() - t0);
           const mem = (s.memory ?? {}) as { total?: number; used?: number };
           const swap = (s.swap ?? {}) as { total?: number; used?: number };
           const cpuinfo = (s.cpuinfo ?? {}) as { cpus?: number };

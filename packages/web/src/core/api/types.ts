@@ -97,3 +97,29 @@ export interface InfluxSizingResponse {
     warnings: string[];
   };
 }
+
+/**
+ * Réponse GET /api/api-latency (piste G5, GitHub #55) — latences PVE mesurées
+ * par le poller (table Influx pve_api_latency). Types dupliqués côté web (comme
+ * TasksResponse) pour éviter une dépendance shared du seul front.
+ */
+export interface ApiLatencyPoint {
+  /** unix seconds */
+  time: number;
+  /** millisecondes */
+  ms: number;
+}
+
+/** Une série = un nœud (`node` nommé) OU le poll endpoint (`node: null`). */
+export interface ApiLatencySeries {
+  endpointId: string;
+  node: string | null;
+  points: ApiLatencyPoint[];
+}
+
+export interface ApiLatencyResponse {
+  range: string;
+  windowMs: number;
+  series: ApiLatencySeries[];
+  fetchedAt: number;
+}

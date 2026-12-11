@@ -68,6 +68,13 @@ export interface DataSource {
   /** statut du cluster (quorum inclus) + nœuds (online, cpu, mem, uptime, rootfs…) */
   getNodes(): Promise<PveClusterStatus>;
 
+  /**
+   * Latences (ms) des appels `/nodes/{n}/status` du DERNIER `getNodes()` par
+   * nœud — piste G5, GitHub #55. Optionnel : les sources sans mesure (mock)
+   * l'omettent → le poller écrit `null` (pas de ligne Influx, pas d'échantillon).
+   */
+  getNodeLatencies?(): ReadonlyMap<string, number>;
+
   /** toutes les VMs/CTs du cluster (avec cpuAlloc joint depuis la config) */
   getResources(): Promise<PveVmResource[]>;
 

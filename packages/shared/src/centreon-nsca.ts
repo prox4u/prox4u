@@ -85,6 +85,7 @@ export type MetricId =
   | 'sensor_temp_c'
   | 'systemd_unit_failed'
   | 'zfs_pool_state'
+  | 'api_latency_ms'
   | 'task_failed'
   | 'task_failed_window'
   | 'replication_stale'
@@ -113,6 +114,7 @@ export const METRIC_IDS: MetricId[] = [
   'sensor_temp_c',
   'systemd_unit_failed',
   'zfs_pool_state',
+  'api_latency_ms',
   'task_failed',
   'task_failed_window',
   'replication_stale',
@@ -422,6 +424,7 @@ const METRIC_SHORT: Record<MetricId, string> = {
   sensor_temp_c: 'SENSOR-TEMP',
   systemd_unit_failed: 'SYSTEMD-UNIT',
   zfs_pool_state: 'ZFS-POOL',
+  api_latency_ms: 'API-LATENCY',
   task_failed: 'TASK-FAILED',
   task_failed_window: 'TASK-FAILED-WINDOW',
   replication_stale: 'REPL-STALE',

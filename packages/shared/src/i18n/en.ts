@@ -176,6 +176,13 @@ export const en: Record<string, string> = {
   'overview.nodesMatrix.none': 'No known node (snapshots pending?).',
 
   'endpoint.noData': 'No data for this Proxmox server',
+  'endpoint.apiLatency': 'PVE API latency',
+  'endpoint.apiLatency.subtitle': 'Proxmox API response times measured by the poller (zero extra calls)',
+  'endpoint.apiLatency.hint': 'Endpoint latency = main poll wall time; node latency = /nodes/{n}/status. Sliding window, bucketed aggregates.',
+  'endpoint.apiLatency.poll': 'Endpoint (poll)',
+  'endpoint.apiLatency.kpiEndpoint': 'Endpoint (current)',
+  'endpoint.apiLatency.kpiNodeMax': 'Slowest node',
+  'endpoint.apiLatency.empty': 'No measurement yet (InfluxDB unavailable or first tick not written)',
   'endpoint.stale': 'Proxmox server unreachable — last known data ({{error}})',
   'endpoint.hint': 'Detailed Proxmox server view: resource charts, node status, VMs, storage, and overcommit risk.',
 
@@ -1018,6 +1025,7 @@ export const en: Record<string, string> = {
   'alarm.metric.backup_age': 'Backup — last age (h)',
   'alarm.metric.backup_coverage': 'VMs without backup (count)',
   'alarm.metric.config_drift': 'Configuration drift vs baseline (count)',
+  'alarm.metric.api_latency_ms': 'PVE API latency (ms)',
   'alarm.form.device': 'SMART disk',
   'alarm.form.device.hint': 'Monitored disk (Telegraf agent — smart_device table).',
   'alarm.form.chip': 'Chip',
