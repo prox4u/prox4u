@@ -24,6 +24,7 @@ import {
   type SensorThresholds,
 } from '@prox4u/shared';
 import type { Poller } from '../../core/poller.js';
+import type { TimelineEventStore } from '../../core/timeline-store.js';
 import type { NotifyEvent } from '@prox4u/shared';
 import type { Notifier } from '../notify/index.js';
 import { clusterMetricValue, nodeMetricValue, vmMetricValue } from './metrics.js';
@@ -127,6 +128,12 @@ export class AlarmEngine {
      * absent → NSCA uniquement, comportement classique.
      */
     private notifier?: Notifier,
+    /**
+     * Store timeline (piste C1, GitHub #49) — chaque transition d'état RÉELLE
+     * (sendAndRecord : alarme ou récupération ; JAMAIS heartbeat) y est
+     * archivée pour la timeline unifiée. Optionnel (mocks) : absent → rien.
+     */
+    private timeline?: TimelineEventStore,
   ) {}
 
   start(): void {
@@ -327,7 +334,7 @@ export class AlarmEngine {
         threshold,
       });
       const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(rule.severity), output);
-      const send = await this.sendAndRecord(rule, cfg, frame, output, now);
+      const send = await this.sendAndRecord(rule, cfg, frame, output, now, undefined, { value: latest, threshold });
       state = rule.severity;
       this.logger.info(`alarm : ALARME « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
       // Fan-out webhook (piste A1) — fire-and-forget, ne bloque pas le tick.
@@ -346,7 +353,7 @@ export class AlarmEngine {
       const send = await this.sendAndRecord(rule, cfg, frame, output, now, {
         acknowledgedAt: null,
         acknowledgedBy: null,
-      });
+      }, { value: latest, threshold });
       state = 'ok';
       lastOkSendAt = now; // la trame de récupération EST une trame OK
       this.logger.info(`alarm : RÉCUP « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
@@ -467,7 +474,16 @@ export class AlarmEngine {
    * consigné (lastSendState=error + message) sans bloquer l'engine.
    * `extra` : patch supplémentaire (ex. auto-résolution : clear de l'ack).
    */
-  private async sendAndRecord(rule: AlarmRule, cfg: CentreonConfig, frame: string, output: string, now: number, extra?: Partial<AlarmRule>): Promise<NscaSendResult> {
+  private async sendAndRecord(
+    rule: AlarmRule,
+    cfg: CentreonConfig,
+    frame: string,
+    output: string,
+    now: number,
+    extra?: Partial<AlarmRule>,
+    /** Échantillon effectif (timeline C1 #49) — seuil EFFECTIF (capteurs : perso ≤ firmware). */
+    sample?: { value: number | null; threshold: number },
+  ): Promise<NscaSendResult> {
     // L'état est basculé AVANT l'envoi : la transition est consommée même si
     // send_nsca échoue (pas de ré-envoi en boucle).
     const nextState: AlarmRule['currentState'] = rule.currentState === 'ok' ? rule.severity : 'ok';
@@ -490,6 +506,26 @@ export class AlarmEngine {
       lastSendState: send.ok ? 'ok' : 'error',
       lastSendMessage: send.message,
       ...extra,
+    });
+    // Timeline unifiée (piste C1, GitHub #49) — transition RÉELLE archivée
+    // (sendAndRecord n'est appelé qu'aux transitions alarme/récupération,
+    // jamais heartbeat). L'état est basculé AVANT l'envoi → la transition est
+    // archivée même si send_nsca échoue (cohérent avec le store).
+    this.timeline?.append({
+      t: now,
+      kind: 'alarm',
+      ruleId: rule.id,
+      ruleName: rule.name,
+      metric: rule.metric,
+      targetKind: rule.target.kind,
+      endpointId: rule.target.endpointId,
+      ...(rule.target.vmid !== undefined ? { vmid: rule.target.vmid } : {}),
+      ...(rule.target.node ? { node: rule.target.node } : {}),
+      label: rule.target.label,
+      from: rule.currentState,
+      to: nextState,
+      value: sample?.value ?? null,
+      threshold: sample?.threshold ?? rule.threshold,
     });
     return send;
   }

@@ -1,6 +1,7 @@
 import type {
   BackupsResponse,
   DatastoreHistoryResponse,
+  TimelineResponse,
   MetricsTimeframe,
   NodeDiskioResponse,
   NodeHardwareResponse,
@@ -130,6 +131,20 @@ export function fetchProxmoxInventory(): Promise<ProxmoxInventoryResponse> {
 /** Backups PVE natifs (jobs vzdump + état par guest + résumé) — tous les endpoints, cache poller 15 min — plugin backups. */
 export function fetchBackups(): Promise<BackupsResponse> {
   return getJson<BackupsResponse>('/api/backups');
+}
+
+/** Timeline unifiée (tâches PVE + alarmes + nœuds + audit admin) — plugin timeline. */
+export function fetchTimeline(params: { endpoint?: string; node?: string; vmid?: string; kinds?: string; from?: number; to?: number; limit?: number; offset?: number }): Promise<TimelineResponse> {
+  const qs = new URLSearchParams();
+  if (params.endpoint) qs.set('endpoint', params.endpoint);
+  if (params.node) qs.set('node', params.node);
+  if (params.vmid) qs.set('vmid', params.vmid);
+  if (params.kinds) qs.set('kinds', params.kinds);
+  if (params.from != null) qs.set('from', String(params.from));
+  if (params.to != null) qs.set('to', String(params.to));
+  if (params.limit != null) qs.set('limit', String(params.limit));
+  if (params.offset != null) qs.set('offset', String(params.offset));
+  return getJson<TimelineResponse>(`/api/timeline?${qs.toString()}`);
 }
 
 /** Métriques locales Telegraf (SMART, capteurs, ZFS, unités systemd) — plugin node-sensors. */

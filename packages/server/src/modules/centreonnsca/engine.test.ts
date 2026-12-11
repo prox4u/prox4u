@@ -1004,3 +1004,123 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     expect(framesSent()).toHaveLength(1); // 3 > 2
   });
 });
+
+/**
+ * Timeline unifiée (piste C1, GitHub #49) : chaque transition d'état RÉELLE
+ * (alarme / récupération) est archivée dans le TimelineEventStore ; les
+ * HEARTBEATS OK ne sont PAS des transitions → rien archivé.
+ */
+describe('AlarmEngine — archivage timeline (C1 #49)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let timelineEvents: Array<Record<string, unknown>>;
+  let timelineAppend: ReturnType<typeof vi.fn>;
+  let tasks: Array<Record<string, unknown>>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-engine-timeline-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 300, hostCheckSeconds: 0 });
+    tasks = [];
+    timelineEvents = [];
+    timelineAppend = vi.fn((e: Record<string, unknown>) => timelineEvents.push(e));
+    const poller = {
+      getMulti: () =>
+        ({
+          endpoints: [
+            { id: 'e1', snapshot: { vms: [], nodes: [{ node: 'pve1', online: true }], cluster: { quorumState: null, qdevice: 'unknown' }, audit: { findings: [] } } },
+          ],
+        }) as unknown as MultiDashboardSnapshot,
+      getEndpointTasks: async () => tasks,
+    } as unknown as Poller;
+    // 9ᵉ argument : TimelineEventStore (mock {append}) — sensorData/sensorThresholds/notifier absents.
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000, undefined, undefined, undefined, { append: timelineAppend } as never);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  async function tick() {
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+  }
+
+  it('alarme puis récupération → 2 événements timeline (from/to + valeur effective)', async () => {
+    store.createRule({
+      name: 'CPU pve1',
+      target: { kind: 'node', endpointId: 'e1', node: 'pve1', label: 'pve1' },
+      metric: 'task_failed',
+      operator: '>',
+      threshold: 0,
+      confirmSeconds: 0,
+      severity: 'warn',
+      pollerId: 'linux',
+      centreonHost: 'pve1',
+      centreonService: 'Prox4u-Alarm-task_failed',
+      messageTemplate: '{{vm}} {{metric}} = {{value}} (seuil {{threshold}})',
+      active: true,
+      recoveryThreshold: null,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+    });
+    const nowSec = Date.now() / 1000;
+    tasks = [{ upid: 'a', node: 'pve1', type: 'vzdump', id: '', status: 'FAILED', starttime: nowSec - 60, endtime: nowSec - 30 }];
+    await tick();
+    expect(timelineEvents).toHaveLength(1);
+    expect(timelineEvents[0]).toMatchObject({ kind: 'alarm', ruleName: 'CPU pve1', metric: 'task_failed', from: 'ok', to: 'warn', value: 1, threshold: 0, endpointId: 'e1', node: 'pve1' });
+    tasks = [];
+    await tick();
+    expect(timelineEvents).toHaveLength(2);
+    expect(timelineEvents[1]).toMatchObject({ from: 'warn', to: 'ok', value: 0 });
+  });
+
+  it('heartbeat OK (règle saine) → AUCUN événement timeline', async () => {
+    store.createRule({
+      name: 'CPU pve1',
+      target: { kind: 'node', endpointId: 'e1', node: 'pve1', label: 'pve1' },
+      metric: 'task_failed',
+      operator: '>',
+      threshold: 0,
+      confirmSeconds: 0,
+      severity: 'warn',
+      pollerId: 'linux',
+      centreonHost: 'pve1',
+      centreonService: 'Prox4u-Alarm-task_failed',
+      messageTemplate: '{{vm}} {{metric}} = {{value}} (seuil {{threshold}})',
+      active: true,
+      recoveryThreshold: null,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+    });
+    await tick(); // état ok + heartbeat 300 s → trame OK envoyée
+    expect(timelineAppend).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(300_000);
+    await engine.tick(); // 2ᵉ heartbeat
+    expect(timelineAppend).not.toHaveBeenCalled();
+  });
+});

@@ -48,6 +48,7 @@ import {
 } from '@prox4u/shared';
 import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
 import type { DataSource } from './data-source.js';
+import type { TimelineEventStore } from './timeline-store.js';
 import { probeTlsCert } from './endpoint-probe.js';
 import { AGENT_CONCURRENCY, mapLimit } from './prox4u-client.js';
 import { buildLine, querySchemaTolerant, type InfluxClient } from './influx.js';
@@ -145,6 +146,13 @@ export interface AppContext {
    * registerAlarmNsca au démarrage. Optionnel (mocks).
    */
   nsca?: NscaStore;
+  /**
+   * Store timeline (data/timeline-events.jsonl — piste C1, GitHub #49) :
+   * flips up/down des nœuds archivés par le poller ; transitions d'alarmes
+   * archivées par l'AlarmEngine ; relu par GET /api/timeline. Optionnel
+   * (mocks de tests → aucun archivage, comportement classique).
+   */
+  timeline?: TimelineEventStore;
 }
 
 const DAY_MS = 86_400_000;
@@ -324,6 +332,12 @@ export class Poller {
    * « VM sans backup »).
    */
   private backupsCache = new Map<string, { at: number; data: EndpointBackups | null }>();
+  /**
+   * Dernier état `online` connu par nœud (`${endpointId}/${node}`) — détection
+   * des FLIPS up/down pour la timeline (piste C1, GitHub #49). Clé absente =
+   * premier tick observé (pas de flip fictif au démarrage).
+   */
+  private nodeOnlineSeen = new Map<string, boolean>();
   /**
    * ZFS ARC max par nœud pour l'audit (check `zfs_arc_max`) — cache 5 min par
    * endpoint (table Telegraf `zfs`, quasi statique). `[]` (pas de données) mis en cache.
@@ -737,6 +751,24 @@ export class Poller {
     }
     const tasks = await this.getEndpointTasks(st.rt.id);
     return { jobs, states: backupGuestStates(st.lastVms, files, tasks, jobs), storagesScanned: scanned, fetchedAt: Date.now() };
+  }
+
+  /**
+   * Archive les FLIPS up/down des nœuds dans le store timeline (piste C1,
+   * GitHub #49) — appelé après chaque poll RÉUSSI. Premier tick observé par
+   * nœud (clé absente) → état initialisé SANS événement (pas de flip fictif au
+   * démarrage). Endpoint down → aucun appel (pas d'observation).
+   */
+  private recordNodeFlips(endpointId: string, nodes: PveNodeStatus[], now: number): void {
+    const store = this.ctx.timeline;
+    for (const n of nodes) {
+      const key = `${endpointId}/${n.node}`;
+      const seen = this.nodeOnlineSeen.get(key);
+      this.nodeOnlineSeen.set(key, n.online);
+      if (seen === undefined || seen === n.online) continue; // premier tick ou pas de flip
+      store?.append({ t: now, kind: 'node', endpointId, node: n.node, online: n.online });
+      this.ctx.logger.info(`timeline : nœud « ${n.node} » (${endpointId}) ${n.online ? 'EN LIGNE' : 'HORS LIGNE'}`);
+    }
   }
 
   /**
@@ -1315,6 +1347,10 @@ export class Poller {
       };
       st.snapshot = snap;
       st.lastError = null;
+      // Timeline unifiée (piste C1, GitHub #49) — flips up/down des nœuds
+      // archivés (premier tick observé : PAS de flip fictif ; endpoint down =
+      // pas d'observation = pas d'événement — posture conservatrice).
+      this.recordNodeFlips(rt.id, nodes, Date.now());
       // Données brutes du poll réussi — servent au PRA global cross-endpoints
       // (tick) : un endpoint down conserve son dernier état connu.
       st.lastNodes = nodes;

@@ -11,6 +11,7 @@ import { vmViewPluginV4 } from '../../plugins/vm-view_v4';
 import { proxmoxInventoryPlugin } from '../../plugins/proxmox-inventory';
 import { centreonNscaPlugin } from '../../plugins/centreon-nsca';
 import { backupsPlugin } from '../../plugins/backups';
+import { timelinePlugin } from '../../plugins/timeline';
 import { nodeSensorsPlugin } from '../../plugins/node-sensors';
 import { auditPlugin } from '../../plugins/audit';
 import { influxdbPlugin } from '../../plugins/influxdb';
@@ -43,6 +44,8 @@ export const PLUGINS: Plugin[] = [
   ...(FEATURES.USE_PLUGIN_CENTREON_NSCA ? [centreonNscaPlugin] : []),
   // Famille backups : backups PVE natifs vzdump (jobs, VMs sans backup, âge vs RPO).
   ...(FEATURES.USE_PLUGIN_BACKUPS ? [backupsPlugin] : []),
+  // Famille timeline : flight recorder unifié (tâches PVE + alarmes + nœuds + audit admin).
+  ...(FEATURES.USE_PLUGIN_TIMELINE ? [timelinePlugin] : []),
   // Famille node-sensors : métriques locales Telegraf (SMART, capteurs, ZFS, unités).
   ...(FEATURES.USE_PLUGIN_NODE_SENSORS ? [nodeSensorsPlugin] : []),
   // Famille audit : 2ᵉ score de configuration (best-practices, P3) — checks purs,

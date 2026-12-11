@@ -42,6 +42,7 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
     () => sensorCache.get(),
     () => ctx.sensorThresholds?.getThresholds() ?? {},
     ctx.notifier,
+    ctx.timeline,
   );
   engine.start();
   registerAlarmRoutes(app, store, dataDir, poller, ctx.auth, () => sensorCache.get(), ctx.config.alarmActionGroups);

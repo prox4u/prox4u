@@ -260,6 +260,12 @@ export const DEFAULT_MODULES: ModuleDef[] = [
     globallyEnabled: true,
   },
   {
+    id: 'timeline',
+    name: 'Timeline',
+    description: 'Flight recorder unifié : tâches PVE, alarmes, up/down nœuds, actions admin',
+    globallyEnabled: true,
+  },
+  {
     id: 'node-sensors',
     name: 'Capteurs nœuds',
     description: 'Métriques locales Telegraf : SMART disques, températures, ZFS ARC, unités systemd',

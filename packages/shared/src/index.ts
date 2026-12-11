@@ -161,6 +161,20 @@ export {
   backupCoverageValue,
 } from './backups.js';
 export type { BackupGuestState, BackupSummary, BackupsEndpointData, BackupsResponse } from './backups.js';
+export {
+  TIMELINE_DEFAULT_RANGE_MS,
+  TIMELINE_MAX_RANGE_MS,
+  TIMELINE_CORRELATION_WINDOW_MS,
+  TIMELINE_CORRELATION_MAX,
+  TIMELINE_DEFAULT_LIMIT,
+  TIMELINE_MAX_LIMIT,
+  timelineTaskEvent,
+  timelineAdminEvent,
+  timelineFilterEvents,
+  timelineSortDesc,
+  timelineNearby,
+} from './timeline.js';
+export type { TimelineKind, TimelineEvent, TimelineStoredEvent, TimelineFilter, TimelineResponse } from './timeline.js';
 export type {
   AlarmSeverity,
   AlarmOperator,

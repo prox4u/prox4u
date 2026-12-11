@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import {
+  Activity,
   BookOpen,
   Boxes,
   Database,
@@ -43,6 +44,8 @@ import influxdbFr from '../content/influxdb.md?raw';
 import influxdbEn from '../content/en/influxdb.md?raw';
 import backupsFr from '../content/backups.md?raw';
 import backupsEn from '../content/en/backups.md?raw';
+import timelineFr from '../content/timeline.md?raw';
+import timelineEn from '../content/en/timeline.md?raw';
 
 /** Contenu d'une notice : FR (référence) + EN (optionnelle, repli FR si null). */
 type DocContent = { fr: string; en: string | null };
@@ -70,6 +73,7 @@ const DOC_MODULES: Array<{
   { id: 'audit', labelKey: 'nav.audit', icon: ShieldCheck, content: { fr: auditFr, en: auditEn } },
   { id: 'influxdb', labelKey: 'nav.influxdb', icon: Database, content: { fr: influxdbFr, en: influxdbEn } },
   { id: 'backups', labelKey: 'nav.backups', icon: DatabaseBackup, content: { fr: backupsFr, en: backupsEn } },
+  { id: 'timeline', labelKey: 'nav.timeline', icon: Activity, content: { fr: timelineFr, en: timelineEn } },
 ];
 
 /**
