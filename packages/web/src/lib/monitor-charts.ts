@@ -23,6 +23,49 @@ export interface PctBands {
   critPct: number;
 }
 
+/**
+ * Date + heure COMPLÈTE (jj/mm/aaaa hh:mm:ss) — en-tête des tooltips d'axe.
+ * Les axes de catégorie portent des secondes unix brutes : sans ce format,
+ * l'en-tête du tooltip affiche le timestamp brut (signalé par l'utilisateur).
+ */
+export function fullTimeLabel(t: number): string {
+  return new Date(t * 1000).toLocaleString('fr-FR', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
+}
+
+/**
+ * Formatter de tooltip `trigger: 'axis'` : en-tête = date/heure complète
+ * (jamais le timestamp unix brut de l'axe de catégorie) + valeurs formatées.
+ * Remplace `valueFormatter` dans les versions courantes (opt-in `fullTimeHeader`
+ * dans pctOption/rateOption — les versions legacy gardent leur comportement).
+ */
+export function axisTooltipFormatter(valueFormatter?: (v: unknown) => string): (params: unknown) => string {
+  return (params: unknown): string => {
+    const arr = Array.isArray(params)
+      ? (params as Array<{ axisValue?: unknown; seriesName?: string; value?: unknown; marker?: string }>)
+      : [];
+    if (arr.length === 0) return '';
+    const t = Number(arr[0].axisValue);
+    const head = Number.isFinite(t) && t > 0 ? fullTimeLabel(t) : String(arr[0].axisValue ?? '');
+    const lines = arr.map((p) => {
+      const v = valueFormatter
+        ? valueFormatter(p.value)
+        : typeof p.value === 'number'
+          ? String(p.value)
+          : String(p.value ?? '—');
+      return `${p.marker ?? ''}${p.seriesName ? `${p.seriesName} : ` : ''}${v}`;
+    });
+    return `${head}<br/>${lines.join('<br/>')}`;
+  };
+}
+
 /** Libellé d'axe X selon le timeframe (heure:minute en 1 h / 24 h, jour/mois sinon). */
 export function timeLabel(t: number, tf: MetricsTimeframe): string {
   const d = new Date(t * 1000);
@@ -45,7 +88,9 @@ export function pctOption(
   times: number[],
   series: MonitorSeries[],
   bands?: PctBands,
+  opts?: { fullTimeHeader?: boolean },
 ): EChartsOption {
+  const valueFmt = (v: unknown) => (typeof v === 'number' ? `${v.toFixed(1)} %` : String(v));
   return {
     animation: false,
     grid: { top: series.length > 1 ? 32 : 24, right: 16, bottom: 20, left: 36 },
@@ -55,7 +100,7 @@ export function pctOption(
       borderColor: ct.tooltipBorder,
       textStyle: { color: ct.tooltipText, fontSize: 11 },
       axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-      valueFormatter: (v) => (typeof v === 'number' ? `${v.toFixed(1)} %` : String(v)),
+      ...(opts?.fullTimeHeader ? { formatter: axisTooltipFormatter(valueFmt) } : { valueFormatter: valueFmt }),
     },
     legend:
       series.length > 1
@@ -124,7 +169,9 @@ export function rateOption(
   tf: MetricsTimeframe,
   times: number[],
   series: MonitorSeries[],
+  opts?: { fullTimeHeader?: boolean },
 ): EChartsOption {
+  const valueFmt = (v: unknown) => (typeof v === 'number' ? formatBps(v) : String(v));
   return {
     animation: false,
     grid: { top: 32, right: 16, bottom: 20, left: 56 },
@@ -134,7 +181,7 @@ export function rateOption(
       borderColor: ct.tooltipBorder,
       textStyle: { color: ct.tooltipText, fontSize: 11 },
       axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-      valueFormatter: (v) => (typeof v === 'number' ? formatBps(v) : String(v)),
+      ...(opts?.fullTimeHeader ? { formatter: axisTooltipFormatter(valueFmt) } : { valueFormatter: valueFmt }),
     },
     legend: {
       top: 0,

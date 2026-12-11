@@ -8,7 +8,7 @@ import { Skeleton } from '../../../components/ui/skeleton';
 import { useEChart } from '../../../hooks/use-echart';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
-import { downloadCsvFile } from '../../../lib/monitor-charts';
+import { downloadCsvFile, fullTimeLabel } from '../../../lib/monitor-charts';
 import { ExportCsvButton } from '../../../core/widgets/export-csv-button';
 import { fetchMetrics } from '../../../core/api/apiClient';
 import type { MetricsResponse } from '../../../core/api/types';
@@ -36,13 +36,9 @@ function timeLabel(t: number, tf: MetricsTimeframe): string {
   return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
 }
 
-/** En-tête du tooltip — date/heure lisible (et non le timestamp unix brut). */
-function tooltipTimeLabel(t: number, tf: MetricsTimeframe): string {
-  const d = new Date(t * 1000);
-  if (tf === '5m' || tf === 'hour' || tf === 'day') {
-    return d.toLocaleString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-  }
-  return d.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+/** En-tête du tooltip — date/heure COMPLÈTE (et non le timestamp unix brut). */
+function tooltipTimeLabel(t: number): string {
+  return fullTimeLabel(t);
 }
 
 /** Export CSV d'un graphe métriques unitaire (on exporte ce qu'on voit). */
@@ -233,7 +229,7 @@ export function MetricsPanelBody({
         formatter: (params: unknown) => {
           const arr = params as Array<{ axisValue: string | number; seriesName: string; value: number | null; marker: string }>;
           if (!Array.isArray(arr) || arr.length === 0) return '';
-          const head = tooltipTimeLabel(Number(arr[0].axisValue), tf);
+          const head = tooltipTimeLabel(Number(arr[0].axisValue));
           const lines = arr.map((p) => {
             const isNetSeries = p.seriesName === rxName || p.seriesName === txName;
             const v =

@@ -20,7 +20,7 @@ import { useEChart } from '../../../hooks/use-echart';
 import { useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
-import { pctOption, rateOption, timeLabel, downloadCsvFile } from '../../../lib/monitor-charts';
+import { pctOption, rateOption, timeLabel, downloadCsvFile, fullTimeLabel, axisTooltipFormatter } from '../../../lib/monitor-charts';
 import { fetchVmDiskio, fetchVmMetrics, fetchVmFs, fetchVmNet } from '../../../core/api/apiClient';
 import { formatBps, formatBytes } from '../../../lib/utils';
 import { useUserConfig } from '../../../store/user-config';
@@ -235,7 +235,7 @@ function FsUsageBody({ series, tf, loading, hasData }: { series: VmFsSeries; tf:
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
         axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-        valueFormatter: (v) => (typeof v === 'number' ? formatBytes(v) : String(v)),
+        formatter: axisTooltipFormatter((v) => (typeof v === 'number' ? formatBytes(v) : String(v))),
       },
       legend: {
         top: 0,
@@ -327,7 +327,7 @@ function PerDeviceBody({ series, tf, loading }: { series: VmDiskioSeries; tf: Me
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
         axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-        valueFormatter: (v) => (typeof v === 'number' ? formatBps(v) : String(v)),
+        formatter: axisTooltipFormatter((v) => (typeof v === 'number' ? formatBps(v) : String(v))),
       },
       legend: {
         top: 0,
@@ -398,7 +398,7 @@ function PerDeviceBody({ series, tf, loading }: { series: VmDiskioSeries; tf: Me
         formatter: (params: unknown) => {
           const arr = params as Array<{ axisValue: string | number; seriesName: string; value: number | null; marker: string }>;
           if (!Array.isArray(arr) || arr.length === 0) return '';
-          const head = timeLabel(Number(arr[0].axisValue), tf);
+          const head = fullTimeLabel(Number(arr[0].axisValue));
           const lines = arr.map((p) => {
             const v = typeof p.value === 'number' ? p.value.toFixed(1) : '—';
             const unit = p.seriesName === t('vm.mon.busy') ? ' %' : '';
@@ -508,7 +508,7 @@ function PerIfaceBody({ series, tf, loading }: { series: VmNetSeries; tf: Metric
     return rateOption(ct, tf, times, [
       { name: t('network.rx'), data: series.points.map((p) => p.inBps), color: ct.netIn },
       { name: t('network.tx'), data: series.points.map((p) => p.outBps), color: ct.netOut },
-    ]);
+    ], { fullTimeHeader: true });
   }, [series, times, tf, ct, t]);
 
   const ref = useEChart(option);
@@ -571,6 +571,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
       cpuD.data.points.map((p) => p.time),
       [{ name: t('vm.mon.cpu'), data: cpuD.data.points.map((p) => p.cpuPct), color: ct.cpu, areaAlpha: '55' }],
       { warnPct: config.usage.warnPct, critPct: config.usage.critPct },
+      { fullTimeHeader: true },
     );
   }, [cpuD, cpuTf, ct, t, config]);
 
@@ -588,7 +589,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
         axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-        valueFormatter: (v) => (typeof v === 'number' ? formatBytes(v) : String(v)),
+        formatter: axisTooltipFormatter((v) => (typeof v === 'number' ? formatBytes(v) : String(v))),
       },
       xAxis: {
         type: 'category',
@@ -651,7 +652,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
     return rateOption(ct, diskTf, diskD.data.points.map((p) => p.time), [
       { name: t('vm.mon.disk.read'), data: diskD.data.points.map((p) => p.diskReadBps), color: ct.diskRead },
       { name: t('vm.mon.disk.write'), data: diskD.data.points.map((p) => p.diskWriteBps), color: ct.diskWrite },
-    ]);
+    ], { fullTimeHeader: true });
   }, [diskD, diskTf, ct, t]);
 
   /** Réseau : RX + TX (bits/s, unité PVE — même convention que le dashboard). */
@@ -662,7 +663,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
     return rateOption(ct, netTf, netD.data.points.map((p) => p.time), [
       { name: t('network.rx'), data: netD.data.points.map((p) => p.netInBps), color: ct.netIn },
       { name: t('network.tx'), data: netD.data.points.map((p) => p.netOutBps), color: ct.netOut },
-    ]);
+    ], { fullTimeHeader: true });
   }, [netD, netTf, ct, t]);
 
   // Catalogue de widgets — ORDRE VISUEL v2 : cpu, mem, disk, [diskio-*], [fs-*],

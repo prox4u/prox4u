@@ -132,7 +132,7 @@ function NodeNetIfaceCard({
     return rateOption(ct, timeframe, times, [
       { name: t('network.rx'), data: times.map((x) => pts.get(x)?.inBps ?? null), color: ct.netIn },
       { name: t('network.tx'), data: times.map((x) => pts.get(x)?.outBps ?? null), color: ct.netOut },
-    ]);
+    ], { fullTimeHeader: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [times, pts, timeframe, ct, t]);
 

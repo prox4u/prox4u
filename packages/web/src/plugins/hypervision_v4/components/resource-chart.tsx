@@ -9,6 +9,7 @@ import { useEChart } from '../../../hooks/use-echart';
 import { useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
+import { axisTooltipFormatter } from '../../../lib/monitor-charts';
 import { fetchMetrics } from '../../../core/api/apiClient';
 import { RangeSelector } from '../../../core/widgets/range-selector';
 import type { MetricsResponse } from '../../../core/api/types';
@@ -102,7 +103,7 @@ export function ResourceChartBody({ metric, endpointId, kpis, timeframe }: {
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
         axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-        valueFormatter: (v) => (typeof v === 'number' ? `${v.toFixed(1)} %` : String(v)),
+        formatter: axisTooltipFormatter((v) => (typeof v === 'number' ? `${v.toFixed(1)} %` : String(v))),
       },
       xAxis: {
         type: 'category',

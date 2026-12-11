@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui
 import { useEChart } from '../../../hooks/use-echart';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
+import { axisTooltipFormatter } from '../../../lib/monitor-charts';
 import type { SparkPoint } from '../../../core/data/dashboard';
 
 function formatBps(v: number): string {
@@ -32,7 +33,7 @@ export function NetworkCardBody({ network, spark }: { network: ClusterNetwork; s
         backgroundColor: ct.tooltipBg,
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
-        valueFormatter: (v) => (typeof v === 'number' ? formatBps(v) : String(v)),
+        formatter: axisTooltipFormatter((v) => (typeof v === 'number' ? formatBps(v) : String(v))),
       },
       xAxis: { type: 'category', boundaryGap: false, data: spark.map((p) => p.time), show: false },
       yAxis: { type: 'value', show: false },

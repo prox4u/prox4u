@@ -10,7 +10,7 @@ import { Skeleton } from '../../../components/ui/skeleton';
 import { useEChart } from '../../../hooks/use-echart';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
-import { timeLabel, downloadCsvFile } from '../../../lib/monitor-charts';
+import { timeLabel, downloadCsvFile, fullTimeLabel, axisTooltipFormatter } from '../../../lib/monitor-charts';
 
 /** Palette par device (clefs chartTheme) — lecture = trait plein, écriture = pointillé. */
 const PALETTE = ['diskRead', 'diskWrite', 'cpu', 'ram', 'netIn', 'disk'] as const;
@@ -118,7 +118,7 @@ export function NodeDiskioCard({ node, timeframe }: { node: string; timeframe: M
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
         axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-        valueFormatter: (v: unknown) => (typeof v === 'number' ? formatBps(v) : String(v)),
+        formatter: axisTooltipFormatter((v: unknown) => (typeof v === 'number' ? formatBps(v) : String(v))),
       },
       legend: {
         top: 0,
@@ -187,7 +187,7 @@ export function NodeDiskioCard({ node, timeframe }: { node: string; timeframe: M
         formatter: (params: unknown) => {
           const arr = params as Array<{ axisValue: string | number; seriesName: string; value: number | null; marker: string }>;
           if (!Array.isArray(arr) || arr.length === 0) return '';
-          const head = timeLabel(Number(arr[0].axisValue), timeframe);
+          const head = fullTimeLabel(Number(arr[0].axisValue));
           const lines = arr.map((p) => {
             const v = typeof p.value === 'number' ? p.value.toFixed(1) : '—';
             const unit = p.seriesName.includes(t('vm.mon.busy')) ? ' %' : '';

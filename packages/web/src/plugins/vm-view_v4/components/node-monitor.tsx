@@ -25,7 +25,7 @@ import { useEChart } from '../../../hooks/use-echart';
 import { useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { useTheme } from '../../../store/theme';
 import { chartTheme, type ChartTheme } from '../../../lib/chart-theme';
-import { pctOption, rateOption, downloadCsvFile, timeLabel } from '../../../lib/monitor-charts';
+import { pctOption, rateOption, downloadCsvFile, timeLabel, fullTimeLabel, axisTooltipFormatter } from '../../../lib/monitor-charts';
 import {
   fetchMetrics,
   fetchNodeDiskio,
@@ -374,7 +374,7 @@ function multiLineOption(
       axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
       ...(opts.tooltipFormatter
         ? { formatter: opts.tooltipFormatter }
-        : { valueFormatter: (v: unknown) => (typeof v === 'number' ? v.toFixed(1) : String(v)) }),
+        : { formatter: axisTooltipFormatter((v: unknown) => (typeof v === 'number' ? v.toFixed(1) : String(v))) }),
     },
     legend:
       series.length > 1
@@ -456,12 +456,12 @@ function multiPalette(ct: ChartTheme): string[] {
   return [ct.temp, ct.cpu, ct.ram, ct.disk, ct.netIn, ct.netOut];
 }
 
-/** Tooltip de température : valeur en °C par série + libellé de temps. */
-function fmtTempTooltip(tf: MetricsTimeframe) {
+/** Tooltip de température : valeur en °C par série + date/heure complète. */
+function fmtTempTooltip() {
   return (params: unknown) => {
     const arr = params as Array<{ axisValue: string | number; seriesName: string; value: number | null; marker: string }>;
     if (!Array.isArray(arr) || arr.length === 0) return '';
-    const head = timeLabel(Number(arr[0].axisValue), tf);
+    const head = fullTimeLabel(Number(arr[0].axisValue));
     const lines = arr.map((p) => `${p.marker} ${p.seriesName} : ${typeof p.value === 'number' ? `${p.value.toFixed(1)} °C` : '—'}`);
     return `${head}<br/>${lines.join('<br/>')}`;
   };
@@ -499,7 +499,7 @@ export function HostTempsBody({ data, loading, timeframe }: { data: NodeTempsRes
         data: times.map((x) => byChip.get(ser.chip)?.get(x) ?? null),
         color: palette[i % palette.length],
       })),
-      { leftFormat: (v) => `${v} °C`, tooltipFormatter: fmtTempTooltip(timeframe) },
+      { leftFormat: (v) => `${v} °C`, tooltipFormatter: fmtTempTooltip() },
     );
   }, [times, data, byChip, ct, timeframe]);
 
@@ -551,7 +551,7 @@ export function SmartTempsBody({ data, loading, timeframe }: { data: SmartTempsR
         data: times.map((x) => byDev.get(ser.device)?.get(x) ?? null),
         color: palette[i % palette.length],
       })),
-      { leftFormat: (v) => `${v} °C`, markLine: { y: 80, label: t('nodeSensors.history.smartThreshold') }, tooltipFormatter: fmtTempTooltip(timeframe) },
+      { leftFormat: (v) => `${v} °C`, markLine: { y: 80, label: t('nodeSensors.history.smartThreshold') }, tooltipFormatter: fmtTempTooltip() },
     );
   }, [times, data, byDev, ct, timeframe, t]);
 
@@ -906,7 +906,7 @@ export function NodeDiskioBody({
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
         axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-        valueFormatter: (v: unknown) => (typeof v === 'number' ? formatBps(v) : String(v)),
+        formatter: axisTooltipFormatter((v: unknown) => (typeof v === 'number' ? formatBps(v) : String(v))),
       },
       legend: {
         top: 0,
@@ -975,7 +975,7 @@ export function NodeDiskioBody({
         formatter: (params: unknown) => {
           const arr = params as Array<{ axisValue: string | number; seriesName: string; value: number | null; marker: string }>;
           if (!Array.isArray(arr) || arr.length === 0) return '';
-          const head = timeLabel(Number(arr[0].axisValue), timeframe);
+          const head = fullTimeLabel(Number(arr[0].axisValue));
           const lines = arr.map((p) => {
             const v = typeof p.value === 'number' ? p.value.toFixed(1) : '—';
             const unit = p.seriesName.includes(t('vm.mon.busy')) ? ' %' : '';
@@ -1072,7 +1072,7 @@ export function NodeNetIfaceBody({
     return rateOption(ct, timeframe, times, [
       { name: t('network.rx'), data: times.map((x) => pts.get(x)?.inBps ?? null), color: ct.netIn },
       { name: t('network.tx'), data: times.map((x) => pts.get(x)?.outBps ?? null), color: ct.netOut },
-    ]);
+    ], { fullTimeHeader: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [times, pts, ct, t, timeframe]);
 
@@ -1175,7 +1175,7 @@ export function NodeMonitor({ endpointId, node }: Props) {
     if (!cpuD || cpuD.points.length === 0) return null;
     return pctOption(ct, cpuTf, cpuD.points.map((p) => p.time), [
       { name: t('metrics.cpu'), data: cpuD.points.map((p) => p.cpuPct), color: ct.cpu },
-    ], bands);
+    ], bands, { fullTimeHeader: true });
   }, [cpuD, cpuTf, ct, t, config]);
 
   /** RAM : % de la mémoire du nœud (0–100) + bandes de seuils. */
@@ -1185,7 +1185,7 @@ export function NodeMonitor({ endpointId, node }: Props) {
     if (!ramD || ramD.points.length === 0) return null;
     return pctOption(ct, ramTf, ramD.points.map((p) => p.time), [
       { name: t('metrics.ram'), data: ramD.points.map((p) => p.ramPct), color: ct.ram },
-    ], bands);
+    ], bands, { fullTimeHeader: true });
   }, [ramD, ramTf, ct, t, config]);
 
   /** Disque système (rootfs) : % d'occupation. */
@@ -1195,7 +1195,7 @@ export function NodeMonitor({ endpointId, node }: Props) {
     if (!rootfsD || rootfsD.points.length === 0) return null;
     return pctOption(ct, rootfsTf, rootfsD.points.map((p) => p.time), [
       { name: t('node.kpi.rootfs'), data: rootfsD.points.map((p) => p.storagePct), color: ct.disk },
-    ]);
+    ], undefined, { fullTimeHeader: true });
   }, [rootfsD, rootfsTf, ct, t]);
 
   /** Réseau : RX + TX (bits/s, unité PVE — même convention que le dashboard). */
@@ -1206,7 +1206,7 @@ export function NodeMonitor({ endpointId, node }: Props) {
     return rateOption(ct, netTf, netD.points.map((p) => p.time), [
       { name: t('network.rx'), data: netD.points.map((p) => p.netInBps), color: ct.netIn },
       { name: t('network.tx'), data: netD.points.map((p) => p.netOutBps), color: ct.netOut },
-    ]);
+    ], { fullTimeHeader: true });
   }, [netD, netTf, ct, t]);
 
   // Widgets Telegraf : données à L'ÉCHELE DU WIDGET.

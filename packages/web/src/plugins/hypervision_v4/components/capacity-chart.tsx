@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui
 import { Badge } from '../../../components/ui/badge';
 import { useEChart } from '../../../hooks/use-echart';
 import { useOvercommitConfig } from '../../../core/data/use-endpoint';
+import { axisTooltipFormatter } from '../../../lib/monitor-charts';
 import type { CapacityResponse } from '../../../core/api/types';
 
 const COLORS: Record<CapacityMetric, string> = { cpu: '#3b82f6', ram: '#8b5cf6', disk: '#0ea5e9' };
@@ -79,7 +80,7 @@ export function CapacityChartBody({ capacity, metric }: { capacity: CapacityResp
 
     return {
       grid: { left: 40, right: 16, top: combined ? 32 : 12, bottom: 28 },
-      tooltip: { trigger: 'axis', valueFormatter: (v) => `${Number(v).toFixed(1)} %` },
+      tooltip: { trigger: 'axis', formatter: axisTooltipFormatter((v) => `${Number(v).toFixed(1)} %`) },
       legend: combined
         ? {
             top: 0,
@@ -88,9 +89,11 @@ export function CapacityChartBody({ capacity, metric }: { capacity: CapacityResp
           }
         : undefined,
       xAxis: {
+        // Données brutes (secondes unix) — l'axe garde son libellé jour/mois,
+        // mais le tooltip affiche la date/heure complète (pas le timestamp brut).
         type: 'category',
-        data: times.map(dayLabel),
-        axisLabel: { fontSize: 10 },
+        data: times,
+        axisLabel: { fontSize: 10, formatter: (v: string) => dayLabel(Number(v)) },
       },
       yAxis: {
         type: 'value',
