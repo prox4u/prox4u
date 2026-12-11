@@ -1,7 +1,7 @@
 {
   "usage": {
-    "warnPct": 70,
-    "critPct": 90
+    "warnPct": 85,
+    "critPct": 95
   },
   "hostRamProvisionPct": 10,
   "cpu": {
