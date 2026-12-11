@@ -29,7 +29,7 @@ import { useTheme } from '../store/theme';
  */
 
 /** Hauteur + décalage bas du slider injecté (px). */
-const ZOOM_SLIDER_HEIGHT = 16;
+const ZOOM_SLIDER_HEIGHT = 26;
 const ZOOM_SLIDER_BOTTOM = 4;
 /** Place à réserver en bas de la grille pour le slider + les labels de l'axe x (px). */
 const ZOOM_RESERVE = ZOOM_SLIDER_HEIGHT + ZOOM_SLIDER_BOTTOM + 18;
