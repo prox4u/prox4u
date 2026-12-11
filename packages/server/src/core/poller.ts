@@ -53,6 +53,7 @@ import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './
 import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
 import type { ConfigDriftStore } from './config-drift-store.js';
+import type { ChargebackConfigStore } from './chargeback-config.js';
 import { collectDriftSnapshot, driftDiffWithNodeAttribution, type DriftGuest } from '../modules/configdrift/collect.js';
 import { probeTlsCert } from './endpoint-probe.js';
 import { AGENT_CONCURRENCY, mapLimit } from './prox4u-client.js';
@@ -164,6 +165,11 @@ export interface AppContext {
    * GET /api/config-drift + métrique `config_drift`. Optionnel (mocks).
    */
   configDrift?: ConfigDriftStore;
+  /**
+   * Config des taux chargeback/énergie (data/chargeback.json — lot 3,
+   * GitHub #51) : hot-reload mtime, module `costs`. Optionnel (mocks).
+   */
+  chargebackConfig?: ChargebackConfigStore;
 }
 
 const DAY_MS = 86_400_000;

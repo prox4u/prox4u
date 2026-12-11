@@ -28,6 +28,8 @@ export const FEATURES = {
   USE_PLUGIN_TIMELINE: env.VITE_USE_PLUGIN_TIMELINE !== 'false',
   // Dérive de configuration (snapshots 6 h vs baseline admin) : défaut ON, opt-out.
   USE_PLUGIN_DRIFT: env.VITE_USE_PLUGIN_DRIFT !== 'false',
+  // Analytics coûts/énergie/right-sizing (lot 3, GitHub #51) : défaut ON, opt-out.
+  USE_PLUGIN_COSTS: env.VITE_USE_PLUGIN_COSTS !== 'false',
   // Métriques locales Telegraf (SMART, capteurs, ZFS, unités systemd) : défaut ON, disjoncteur opt-out.
   USE_PLUGIN_NODE_SENSORS: env.VITE_USE_PLUGIN_NODE_SENSORS !== 'false',
   // Audit / best-practices (2ᵉ score de configuration, P3) : défaut ON, disjoncteur opt-out.

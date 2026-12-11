@@ -23,6 +23,7 @@ import { SensorThresholdStore } from './modules/nodesensors/thresholds.js';
 import { AuditAckStore } from './modules/audit/acks.js';
 import { TimelineEventStore } from './core/timeline-store.js';
 import { ConfigDriftStore } from './core/config-drift-store.js';
+import { ChargebackConfigStore } from './core/chargeback-config.js';
 import { AuditWeightsStore } from './modules/audit/weights.js';
 import { AnnouncementStore } from './modules/announcements/store.js';
 import { NotifyChannelStore } from './modules/notify/store.js';
@@ -181,6 +182,9 @@ async function main(): Promise<void> {
   // + la métrique `config_drift` du moteur d'alarmes.
   const configDrift = new ConfigDriftStore(path.join(path.dirname(config.authFile), 'config-drift'), logger);
   configDrift.init();
+  // Analytics coûts/énergie (lot 3, GitHub #51) — taux dans data/chargeback.json
+  // (hot-reload mtime, défauts intégrés si absent), relu par le module `costs`.
+  const chargebackConfig = new ChargebackConfigStore(path.join(path.dirname(config.authFile), 'chargeback.json'), logger);
   // Poids d'audit par check (data/audit-weights.json) — onglet Administration
   // « Poids d'audit » : une clé ÉCRASE la pénalité de sévérité pour tous les
   // constats du check (runAudit, recalculé au tick suivant ≤ 5 s).
@@ -223,6 +227,7 @@ async function main(): Promise<void> {
     notifier,
     timeline,
     configDrift,
+    chargebackConfig,
   };
   const poller = new Poller(ctx, hub);
   const consolidator = new InfluxConsolidator(ctx);

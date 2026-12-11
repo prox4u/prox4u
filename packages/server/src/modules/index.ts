@@ -5,6 +5,7 @@ import { registerAlarmNsca } from './centreonnsca/index.js';
 import { registerBackupsModule } from './backups/index.js';
 import { registerTimelineModule } from './timeline/index.js';
 import { registerConfigDriftModule } from './configdrift/index.js';
+import { registerCostsModule } from './costs/index.js';
 import { registerDashboard } from './dashboard/routes.js';
 import { registerProxInventory } from './proxinventory/routes.js';
 import { registerSupervision } from './supervision/routes.js';
@@ -33,6 +34,8 @@ import { registerNotifyModule } from './notify/index.js';
  *   transitions d'alarmes + flips nœuds + audit admin, piste C1 GitHub #49)
  * - configdrift : GET /api/config-drift + POST /api/admin/config-drift/baseline
  *   (dérive de configuration — snapshots 6 h vs baseline admin, piste D1 GitHub #50)
+ * - costs : GET /api/costs + /api/costs/export + GET/PUT /api/admin/chargeback
+ *   (analytics coûts/énergie/right-sizing — lot 3 GitHub #51)
  * - audit : GET /api/audit (audit best-practices — 2ᵉ score de configuration,
  *   checks purs shared/audit.ts, cache 5 min)
  * - userconfig : GET/PUT/DELETE /api/user-config (personnalisation d'interface
@@ -63,6 +66,7 @@ export const modules: Module[] = [
   { name: 'backups', register: registerBackupsModule },
   { name: 'timeline', register: registerTimelineModule },
   { name: 'configdrift', register: registerConfigDriftModule },
+  { name: 'costs', register: registerCostsModule },
   { name: 'nodesensors', register: registerNodeSensorsModule },
   { name: 'audit', register: registerAuditModule },
   { name: 'userconfig', register: registerUserConfig },

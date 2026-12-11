@@ -187,6 +187,20 @@ export {
   driftEmptyState,
 } from './config-drift.js';
 export type { DriftCategory, DriftDiff, DriftSnapshot, DriftState } from './config-drift.js';
+export {
+  DEFAULT_CHARGEBACK_RATES,
+  COST_RANGES_MS,
+  LOW_DATA_MIN_SAMPLES,
+  RIGHTSIZE_MIN_SAMPLES,
+  costRangeMs,
+  computeVmCost,
+  rightSize,
+  nodeAvgWatts,
+  computeNodeEnergy,
+  csvCell,
+  buildCsv,
+} from './chargeback.js';
+export type { ChargebackRates, VmWindowStats, VmCost, NodeEnergy, RightSizingVerdict, RightSizingKind, CostRange } from './chargeback.js';
 export type {
   AlarmSeverity,
   AlarmOperator,

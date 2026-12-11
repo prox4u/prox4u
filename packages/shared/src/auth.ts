@@ -272,6 +272,12 @@ export const DEFAULT_MODULES: ModuleDef[] = [
     globallyEnabled: true,
   },
   {
+    id: 'costs',
+    name: 'Coûts & énergie',
+    description: 'Analytics lecture seule : chargeback € par VM (modèle linéaire), énergie kWh/CO₂, verdicts right-sizing',
+    globallyEnabled: true,
+  },
+  {
     id: 'node-sensors',
     name: 'Capteurs nœuds',
     description: 'Métriques locales Telegraf : SMART disques, températures, ZFS ARC, unités systemd',

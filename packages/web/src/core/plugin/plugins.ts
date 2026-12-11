@@ -13,6 +13,7 @@ import { centreonNscaPlugin } from '../../plugins/centreon-nsca';
 import { backupsPlugin } from '../../plugins/backups';
 import { timelinePlugin } from '../../plugins/timeline';
 import { driftPlugin } from '../../plugins/drift';
+import { costsPlugin } from '../../plugins/costs';
 import { nodeSensorsPlugin } from '../../plugins/node-sensors';
 import { auditPlugin } from '../../plugins/audit';
 import { influxdbPlugin } from '../../plugins/influxdb';
@@ -49,6 +50,8 @@ export const PLUGINS: Plugin[] = [
   ...(FEATURES.USE_PLUGIN_TIMELINE ? [timelinePlugin] : []),
   // Famille drift : dérive de configuration (snapshots 6 h vs baseline admin).
   ...(FEATURES.USE_PLUGIN_DRIFT ? [driftPlugin] : []),
+  // Famille costs : analytics coûts/énergie/right-sizing (lot 3, GitHub #51).
+  ...(FEATURES.USE_PLUGIN_COSTS ? [costsPlugin] : []),
   // Famille node-sensors : métriques locales Telegraf (SMART, capteurs, ZFS, unités).
   ...(FEATURES.USE_PLUGIN_NODE_SENSORS ? [nodeSensorsPlugin] : []),
   // Famille audit : 2ᵉ score de configuration (best-practices, P3) — checks purs,

@@ -73,6 +73,7 @@ export const ADMIN_AUDIT_ACTIONS = [
   'backup.export',
   'influxdb.action',
   'config-drift.baseline',
+  'chargeback.update',
 ] as const;
 
 export type AdminAuditAction = (typeof ADMIN_AUDIT_ACTIONS)[number];

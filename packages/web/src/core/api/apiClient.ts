@@ -135,6 +135,56 @@ export function fetchBackups(): Promise<BackupsResponse> {
   return getJson<BackupsResponse>('/api/backups');
 }
 
+/** Coûts fenêtrés d'un endpoint (lot 3 GitHub #51 — E1+E2+E3) — plugin costs. */
+export interface CostsResponse {
+  endpointId: string;
+  range: string;
+  windowMs: number;
+  vms: Array<{
+    vmid: string;
+    name: string;
+    node: string;
+    cpuEur: number;
+    ramEur: number;
+    storageEur: number;
+    totalEur: number;
+    monthEur: number | null;
+    lowData: boolean;
+    activeHours: number;
+    verdict: { kind: string; suggestion: string | null };
+  }>;
+  nodes: Array<{ endpointId: string; node: string; avgWatts: number; kwh: number; co2Kg: number; eur: number; allocatedWatts: number }>;
+  totals: { eur: number; monthEur: number | null; kwh: number; co2Kg: number; lowDataCount: number };
+  topSpenders: Array<{ vmid: string; name: string; node: string; totalEur: number }>;
+  fetchedAt: number;
+}
+
+export function fetchCosts(endpoint: string, range: string): Promise<CostsResponse> {
+  return getJson<CostsResponse>(`/api/costs?endpoint=${encodeURIComponent(endpoint)}&range=${encodeURIComponent(range)}`);
+}
+
+/** Shape éditable de chargeback.json (onglet admin). */
+export interface ChargebackAdminResponse {
+  file: { default?: Record<string, number>; endpoints?: Record<string, Record<string, number>>; nodes?: Record<string, Record<string, number>> };
+  defaults: Record<string, number>;
+  rateKeys: string[];
+}
+
+export function fetchChargebackAdmin(): Promise<ChargebackAdminResponse> {
+  return getJson<ChargebackAdminResponse>('/api/admin/chargeback');
+}
+
+export async function putChargebackAdmin(body: Record<string, unknown>): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/admin/chargeback', {
+    method: 'PUT',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
+  if (!res.ok) throw new Error(data.message ?? data.error ?? `HTTP ${res.status}`);
+  return { ok: data.ok ?? true };
+}
+
 /** Résumé dérive de configuration par endpoint (piste D1, GitHub #50) — plugin drift. */
 export interface ConfigDriftSummary {
   endpoints: Array<{ endpointId: string; hasBaseline: boolean; baselineAt: number | null; lastSnapshotAt: number | null; diffCount: number }>;

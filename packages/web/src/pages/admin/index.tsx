@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, Boxes, Database, Gauge, Megaphone, Scale, ScrollText, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
+import { Archive, Boxes, Coins, Database, Gauge, Megaphone, Scale, ScrollText, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
 import { parsePluginVersion } from '@prox4u/shared';
 import { adminApi, type AdminState } from '../../lib/auth-api';
 import { registry } from '../../core/plugin/registry';
@@ -12,12 +12,13 @@ import { GroupManager } from '../../components/admin/group-manager';
 import { NscaConfig } from '../../components/admin/nsca-config';
 import { SensorThresholds } from '../../components/admin/sensor-thresholds';
 import { OvercommitConfig } from '../../components/admin/overcommit-config';
+import { ChargebackConfig } from '../../components/admin/chargeback-config';
 import { Announcements } from '../../components/admin/announcements';
 import { NotifyChannels } from '../../components/admin/notify-channels';
 import { InfluxShards } from '../../components/admin/influx-shards';
 import { UserManager } from '../../components/admin/user-manager';
 
-type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'announcements' | 'notify' | 'auditWeights' | 'influxShards' | 'audit' | 'backup';
+type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'costs' | 'announcements' | 'notify' | 'auditWeights' | 'influxShards' | 'audit' | 'backup';
 
 /**
  * Page d'administration (rôle admin uniquement — protégée par ProtectedRoute).
@@ -56,6 +57,7 @@ export function AdminPage() {
             { id: 'nsca', label: t('admin.tab.nsca'), icon: Siren },
             { id: 'sensorThresholds', label: t('admin.tab.sensorThresholds'), icon: Thermometer },
             { id: 'overcommit', label: t('admin.tab.overcommit'), icon: Gauge },
+            { id: 'costs', label: t('admin.tab.costs'), icon: Coins },
             { id: 'announcements', label: t('admin.tab.announcements'), icon: Megaphone },
             { id: 'notify', label: t('admin.tab.notify'), icon: Webhook },
             { id: 'auditWeights', label: t('admin.tab.auditWeights'), icon: Scale },
@@ -99,6 +101,9 @@ export function AdminPage() {
       ) : tab === 'overcommit' ? (
         // Seuils d'usage (overcommit.json) — autonome (chargement propre), comme AuditWeights.
         <OvercommitConfig />
+      ) : tab === 'costs' ? (
+        // Taux chargeback/énergie (chargeback.json — lot 3 GitHub #51) — autonome.
+        <ChargebackConfig />
       ) : tab === 'announcements' ? (
         // Annonces in-app (bannières) — groupes depuis AdminState (ciblage).
         <Announcements groups={state.groups} />
