@@ -33,6 +33,8 @@ import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
 /** Auto-refresh pendant que l'onglet est ouvert (données pushées toutes les 5 s côté serveur). */
 const REFRESH_MS = 60_000;
+/** Ligne N-1 (G3, GitHub #54) : gris pointillés (période précédente). */
+const PREV_COLOR = '#94a3b8';
 
 interface Props {
   endpointId: string;
@@ -93,12 +95,16 @@ function useVmMonitorData(endpointId: string, vmid: number, tfsKey: string) {
 
   useEffect(() => {
     let cancelled = false;
-    const list = tfsKey.split(',').filter(Boolean) as MetricsTimeframe[];
+    // Clés « tf » ou « tf:prev » (comparaison N-1, G3 GitHub #54 — compare=prev).
+    const list = tfsKey.split(',').filter(Boolean);
     // vm-diskio et vm-net isolés (.catch → null) : leur échec ne doit pas casser le reste.
     Promise.all(
-      list.map(async (tf) => {
+      list.map(async (key) => {
+        const [tfStr, cmpFlag] = key.split(':');
+        const tf = tfStr as MetricsTimeframe;
+        const compare = cmpFlag === 'prev';
         const [d, fs, dio, net] = await Promise.all([
-          fetchVmMetrics(endpointId, vmid, tf).catch((err) => {
+          fetchVmMetrics(endpointId, vmid, tf, compare).catch((err) => {
             console.warn('chargement métriques VM en échec', err);
             return null;
           }),
@@ -112,7 +118,7 @@ function useVmMonitorData(endpointId: string, vmid: number, tfsKey: string) {
             return null;
           }),
         ]);
-        return [tf, { data: d, fsData: fs, diskioData: dio, netData: net, loading: false, hasData: !!d && d.points.length > 0 }] as const;
+        return [key, { data: d, fsData: fs, diskioData: dio, netData: net, loading: false, hasData: !!d && d.points.length > 0 }] as const;
       }),
     ).then((entries) => {
       if (!cancelled) setByTf((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
@@ -534,6 +540,36 @@ function PerIfaceBody({ series, tf, loading }: { series: VmNetSeries; tf: Metric
   );
 }
 
+/**
+ * Toggle « N-1 » (G3, GitHub #54) — comparaison période précédente en
+ * pointillés pour un graphe du Monitor VM (CPU/RAM). état PAR graphique
+ * (cmpMap[id]), non persisté au lot 1.
+ */
+function CompareToggle({
+  id,
+  cmpMap,
+  onToggle,
+  t,
+}: {
+  id: string;
+  cmpMap: Record<string, boolean>;
+  onToggle: (fn: (m: Record<string, boolean>) => Record<string, boolean>) => void;
+  t: (key: string) => string;
+}) {
+  const on = cmpMap[id] ?? false;
+  return (
+    <button
+      onClick={() => onToggle((m) => ({ ...m, [id]: !m[id] }))}
+      title={t('metrics.compareHint')}
+      className={`whitespace-nowrap rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+        on ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:bg-secondary/50'
+      }`}
+    >
+      N-1
+    </button>
+  );
+}
+
 export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes }: Props) {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
@@ -544,9 +580,18 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
   const [tfMap, setTfMap] = useState<Record<string, MetricsTimeframe>>({});
   const tfOf = (id: string): MetricsTimeframe => tfMap[id] ?? 'day';
   const setTfOf = (id: string, r: MetricsTimeframe) => setTfMap((m) => ({ ...m, [id]: r }));
-  const tfsKey = useMemo(() => [...new Set([...Object.values(tfMap), 'day'])].join(','), [tfMap]);
+  // Comparaison N-1 (G3, GitHub #54) — toggle PAR graphique (CPU/RAM), non persisté.
+  const [cmpMap, setCmpMap] = useState<Record<string, boolean>>({});
+  const keyOf = (id: string): string => `${tfOf(id)}${cmpMap[id] ? ':prev' : ''}`;
+  const tfsKey = useMemo(
+    () =>
+      // Clés des widgets AVEC entrée tfMap (échelle custom) OU toggle N-1 actif
+      // (cmpMap) — sinon un toggle seul ne changerait pas tfsKey (pas de re-fetch).
+      [...new Set([...Object.keys(tfMap).map(keyOf), ...Object.keys(cmpMap).map(keyOf), 'day'])].join(','),
+    [tfMap, cmpMap],
+  );
   const byTf = useVmMonitorData(endpointId, vmid, tfsKey);
-  const get = (id: string): VmTfData => byTf[tfOf(id)] ?? EMPTY_TF;
+  const get = (id: string): VmTfData => byTf[keyOf(id)] ?? EMPTY_TF;
   const cat = byTf.day ?? EMPTY_TF;
   const { data, fsData, diskioData, netData } = cat;
 
@@ -565,11 +610,25 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
   const cpuD = get('cpu');
   const cpuOption = useMemo<EChartsOption | null>(() => {
     if (!cpuD.hasData || !cpuD.data) return null;
+    // N-1 (G3, GitHub #54) : période précédente en pointillés gris (si demandée).
+    const prev = cpuD.data.prevPoints;
     return pctOption(
       ct,
       cpuTf,
       cpuD.data.points.map((p) => p.time),
-      [{ name: t('vm.mon.cpu'), data: cpuD.data.points.map((p) => p.cpuPct), color: ct.cpu, areaAlpha: '55' }],
+      [
+        { name: t('vm.mon.cpu'), data: cpuD.data.points.map((p) => p.cpuPct), color: ct.cpu, areaAlpha: '55' },
+        ...(prev && prev.length > 0
+          ? [
+              {
+                name: t('metrics.comparePrev'),
+                data: prev.map((p) => (p ? p.cpuPct : null)),
+                color: PREV_COLOR,
+                dashed: true,
+              },
+            ]
+          : []),
+      ],
       { warnPct: config.usage.warnPct, critPct: config.usage.critPct },
       { fullTimeHeader: true, thresholdLines: true },
     );
@@ -640,6 +699,21 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
                 }
               : undefined,
         },
+        // N-1 (G3, GitHub #54) : période précédente en pointillés gris (si demandée).
+        ...(memD.data.prevPoints && memD.data.prevPoints.length > 0
+          ? [
+              {
+                name: t('metrics.comparePrev'),
+                type: 'line' as const,
+                smooth: true,
+                symbol: 'none' as const,
+                data: memD.data.prevPoints.map((p) => (p ? p.memBytes : null)),
+                lineStyle: { width: 1.5, type: 'dashed' as const, color: PREV_COLOR },
+                itemStyle: { color: PREV_COLOR },
+                connectNulls: false,
+              },
+            ]
+          : []),
       ],
     };
   }, [memD, memTf, ct, t, maxmemBytes]);
@@ -680,6 +754,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         minH: 3,
         extra: () => (
           <>
+            <CompareToggle id="cpu" cmpMap={cmpMap} onToggle={setCmpMap} t={t} />
             <RangeSelectorInline value={cpuTf} onChange={(r) => setTfOf('cpu', r)} />
             {cpuD.data && cpuD.hasData && (
               <span
@@ -707,6 +782,7 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         minH: 3,
         extra: () => (
           <>
+            <CompareToggle id="mem" cmpMap={cmpMap} onToggle={setCmpMap} t={t} />
             <RangeSelectorInline value={memTf} onChange={(r) => setTfOf('mem', r)} />
             <ExportCsvButton disabled={!memD.hasData} onClick={() => exportStaticCsv(memD.data, vmName, memTf, 'mem', ALL_COLS.slice(1, 2))} />
           </>

@@ -47,6 +47,8 @@ export const en: Record<string, string> = {
   'metrics.tf.year': '1y',
   'metrics.tf.all': 'all',
   'metrics.source.influx': 'InfluxDB',
+  'metrics.comparePrev': 'N-1',
+  'metrics.compareHint': 'Compare with the previous period (dashed) — identical sliding window shifted by one period',
   'metrics.source.rrd': 'Proxmox RRD',
   'metrics.titleNode': 'Node metrics',
 

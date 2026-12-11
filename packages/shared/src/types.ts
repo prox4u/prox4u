@@ -937,6 +937,14 @@ export interface VmMetricsResponse {
   points: VmMetricsPoint[];
   /** 'influx' = données réelles · 'insufficientData' = pas de série (InfluxDB indisponible, VM arrêtée ou trop récente) */
   source: 'influx' | 'insufficientData';
+  /**
+   * Comparaison N-1 (G3, GitHub #54) — série de la période PRÉCÉDENTE alignée
+   * sur `points` (même longueur) ; chaque case = point équivalent de la période
+   * précédente ou `null` si le bucket manque. `undefined` = comparaison non
+   * demandée (`compare=prev` absent) ou indisponible (repli RRD, pas de série
+   * précédente).
+   */
+  prevPoints?: Array<VmMetricsPoint | null> | null;
 }
 
 /** Usage disque d'un filesystem de VM (agent invité get-fsinfo, fs rattaché à un disque VM). */
@@ -1062,6 +1070,14 @@ export interface MetricsResponse {
   timeframe: MetricsTimeframe;
   points: MetricsPoint[];
   source: MetricSource;
+  /**
+   * Comparaison N-1 (G3, GitHub #54) — série de la période PRÉCÉDENTE alignée
+   * sur `points` (même longueur) ; `null` par case = bucket sans donnée côté
+   * précédente. `undefined` = comparaison non demandée (`compare=prev` absent)
+   * ou indisponible (repli RRD — les RRD PVE ne se découpent pas en buckets
+   * décalés).
+   */
+  prevPoints?: Array<MetricsPoint | null> | null;
 }
 
 // --- Snapshot complet (push WS + GET /api/dashboard) ------------------------------------

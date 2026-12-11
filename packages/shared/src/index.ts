@@ -1,4 +1,5 @@
 export * from './types.js';
+export { doubleWindow, timeframeWindowSec, alignPrevSeries } from './metrics-compare.js';
 export { computeHealthScore } from './health.js';
 export { computeInfluxSizing, SIZING_CONSTANTS } from './influx-sizing.js';
 export type { InfluxSizingInput, InfluxSizingResult } from './influx-sizing.js';

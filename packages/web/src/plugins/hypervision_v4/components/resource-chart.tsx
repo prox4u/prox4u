@@ -20,6 +20,8 @@ export type ResourceMetric = 'cpu' | 'ram' | 'storage';
 const SEV_COLOR: Record<Severity, string> = { ok: '#10b981', warn: '#f59e0b', crit: '#ef4444' };
 /** Ligne d'allocation : indigo pointillés (distingue l'alloué de l'usage réel). */
 const ALLOC_COLOR = '#6366f1';
+/** Ligne N-1 (G3, GitHub #54) : gris pointillés (période précédente). */
+const PREV_COLOR = '#94a3b8';
 
 function timeLabel(t: number, tf: MetricsTimeframe): string {
   const d = new Date(t * 1000);
@@ -62,12 +64,14 @@ export function ResourceChartBody({ metric, endpointId, kpis, timeframe }: {
   const config = useOvercommitConfig();
   const [data, setData] = useState<MetricsResponse | null>(null);
   const [internalTf, setInternalTf] = useState<MetricsTimeframe>('week');
+  // Comparaison N-1 (G3, GitHub #54) — toggle par widget (non persisté au lot 1).
+  const [compareOn, setCompareOn] = useState(false);
   const controlled = timeframe !== undefined;
   const tf = controlled ? timeframe : internalTf;
 
   useEffect(() => {
     let cancelled = false;
-    fetchMetrics(tf, endpointId ?? 'all')
+    fetchMetrics(tf, endpointId ?? 'all', undefined, compareOn)
       .then((d) => {
         if (!cancelled) setData(d);
       })
@@ -75,7 +79,7 @@ export function ResourceChartBody({ metric, endpointId, kpis, timeframe }: {
     return () => {
       cancelled = true;
     };
-  }, [endpointId, tf]);
+  }, [endpointId, tf, compareOn]);
 
   const ct = chartTheme(theme);
   const current = kpis ? resourceCurrent(metric, kpis) : null;
@@ -94,6 +98,11 @@ export function ResourceChartBody({ metric, endpointId, kpis, timeframe }: {
     const times = data.points.map((p) => p.time);
     const values = data.points.map((p) => (metric === 'cpu' ? p.cpuPct : metric === 'ram' ? p.ramPct : p.storagePct));
     const color = SEV_COLOR[sev];
+    // Comparaison N-1 (G3, GitHub #54) — série précédente alignée (pointillés
+    // gris, sans aire) ; null par bucket conservé (trou = pas de point).
+    const prevValues =
+      data.prevPoints?.map((p) => (p ? (metric === 'cpu' ? p.cpuPct : metric === 'ram' ? p.ramPct : p.storagePct) : null)) ??
+      null;
     return {
       animation: false,
       grid: { top: 24, right: 16, bottom: 20, left: 36 },
@@ -182,6 +191,21 @@ export function ResourceChartBody({ metric, endpointId, kpis, timeframe }: {
             ],
           },
         },
+        // N-1 (G3, GitHub #54) : période précédente en pointillés gris.
+        ...(prevValues
+          ? [
+              {
+                name: t('metrics.comparePrev'),
+                type: 'line' as const,
+                smooth: true,
+                symbol: 'none' as const,
+                data: prevValues,
+                lineStyle: { width: 1.5, type: 'dashed' as const, color: PREV_COLOR },
+                itemStyle: { color: PREV_COLOR },
+                connectNulls: false,
+              },
+            ]
+          : []),
       ],
     };
   }, [data, metric, sev, allocPct, ct, t, config, tf]);
@@ -192,6 +216,17 @@ export function ResourceChartBody({ metric, endpointId, kpis, timeframe }: {
   return (
     <div className="relative flex h-full flex-col">
       {!controlled && <RangeSelector value={internalTf} onChange={setInternalTf} />}
+      {/* Toggle N-1 (G3, GitHub #54) — haut-GAUCHA : le coin haut-droit est
+          pris par le RangeSelector overlay en mode non piloté. */}
+      <button
+        onClick={() => setCompareOn((v) => !v)}
+        title={t('metrics.compareHint')}
+        className={`absolute left-1 top-1 z-10 rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+          compareOn ? 'bg-secondary text-foreground' : 'text-muted-foreground hover:bg-secondary/50'
+        }`}
+      >
+        N-1
+      </button>
       {!hasData ? (
         <Skeleton className="min-h-[140px] w-full flex-1" />
       ) : (

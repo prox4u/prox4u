@@ -46,6 +46,8 @@ export const fr: Record<string, string> = {
   'metrics.tf.year': '1 an',
   'metrics.tf.all': 'tous',
   'metrics.source.influx': 'InfluxDB',
+  'metrics.comparePrev': 'N-1',
+  'metrics.compareHint': 'Comparer avec la période précédente (pointillés) — fenêtre glissante identique décalée d’une période',
   'metrics.source.rrd': 'RRD Proxmox',
   'metrics.titleNode': 'Métriques du nœud',
 

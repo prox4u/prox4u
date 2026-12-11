@@ -11,6 +11,7 @@ import type {
 } from '@prox4u/shared';
 import { influxTsToUnix } from '../../core/influx.js';
 import { fanOutQuery } from '../../core/influx-shards.js';
+import { alignPrevSeries, doubleWindow, timeframeWindowSec } from '@prox4u/shared';
 import type { AppContext, EndpointRuntime, Poller } from '../../core/poller.js';
 import { registerVmDiskioRoute } from './vm-diskio.js';
 import { registerVmNetRoute } from './vm-net.js';
@@ -91,7 +92,7 @@ export function registerVmInventory(app: FastifyInstance, ctx: AppContext, polle
   const metricsCache = new Map<string, { at: number; value: VmMetricsResponse }>();
 
   app.get('/api/vm-metrics', async (req, reply) => {
-    const q = req.query as { endpoint?: string; vmid?: string; timeframe?: string };
+    const q = req.query as { endpoint?: string; vmid?: string; timeframe?: string; compare?: string };
     const ep = resolveEndpoint(ctx, q.endpoint, reply);
     if (!ep) return;
 
@@ -105,8 +106,10 @@ export function registerVmInventory(app: FastifyInstance, ctx: AppContext, polle
       return;
     }
     const tf = q.timeframe as MetricsTimeframe;
+    // Comparaison N-1 (G3, GitHub #54) — `compare=prev` : série précédente alignée.
+    const compare = q.compare === 'prev';
 
-    const key = `${ep.id}/${vmid}/${tf}`;
+    const key = `${ep.id}/${vmid}/${tf}${compare ? ':prev' : ''}`;
     const cached = metricsCache.get(key);
     if (cached && Date.now() - cached.at < METRICS_CACHE_TTL_MS) {
       reply.send(cached.value);
@@ -125,26 +128,49 @@ export function registerVmInventory(app: FastifyInstance, ctx: AppContext, polle
         // InfluxDB 3 Core lève « No field named » sur un champ absent du scan → on
         // replie sur une requête sans ces deux champs (diskBytes/diskAllocBytes → null).
         const diskSelect = `, AVG(disk_bytes) AS disk_bytes, AVG(disk_alloc_bytes) AS disk_alloc_bytes`;
-        const sql = (disk: string) =>
+        const sql = (disk: string, timeClause: string) =>
           `SELECT date_bin(INTERVAL '${bucket}', time) AS t,
                   AVG(cpu_pct) AS cpu_pct, AVG(mem_bytes) AS mem_bytes,
                   AVG(disk_read_bps) AS disk_read_bps, AVG(disk_write_bps) AS disk_write_bps,
                   AVG(net_in_bps) AS net_in_bps, AVG(net_out_bps) AS net_out_bps${disk}
-           FROM vm_metrics WHERE time >= now() - INTERVAL '${window}' AND ${clusterFilter(ctx, ep.id)} AND vmid = '${vmid}'
+           FROM vm_metrics WHERE ${timeClause} AND ${clusterFilter(ctx, ep.id)} AND vmid = '${vmid}'
            GROUP BY t ORDER BY t`;
-        let rows: VmMetricsRow[];
-        try {
-          rows = await fanOutQuery<VmMetricsRow>(ctx, db, sql(diskSelect));
-        } catch (err) {
-          const msg = (err as Error).message ?? '';
-          if (/No field named (disk_bytes|disk_alloc_bytes)/.test(msg)) {
-            rows = await fanOutQuery<VmMetricsRow>(ctx, db, sql(''));
-          } else {
+        // « No field named disk_* » (champ ajouté en cours de vie) → repli sans.
+        const fetchRows = async (timeClause: string): Promise<VmMetricsRow[]> => {
+          try {
+            return await fanOutQuery<VmMetricsRow>(ctx, db, sql(diskSelect, timeClause));
+          } catch (err) {
+            const msg = (err as Error).message ?? '';
+            if (/No field named (disk_bytes|disk_alloc_bytes)/.test(msg)) {
+              return fanOutQuery<VmMetricsRow>(ctx, db, sql('', timeClause));
+            }
             throw err;
           }
-        }
+        };
+        const timeClause = `time >= now() - INTERVAL '${window}'`;
+        // G3 (GitHub #54) : fenêtre précédente [now−2w, now−w) — format inconnu → null.
+        const prevClause = (() => {
+          const dbl = doubleWindow(window);
+          return dbl ? `time >= now() - INTERVAL '${dbl}' AND time < now() - INTERVAL '${window}'` : null;
+        })();
+        const [rows, prevRows] = await Promise.all([
+          fetchRows(timeClause),
+          compare && prevClause ? fetchRows(prevClause).catch(() => null) : Promise.resolve(null),
+        ]);
         const points = vmMetricsRowsToPoints(rows);
-        body = { timeframe: tf, vmid, points, source: points.length > 0 ? 'influx' : 'insufficientData' };
+        // G3 : alignement par timestamp (grille date_bin commune) — jamais de
+        // tableau de nulls inutile au wire (prevPoints absent sans série).
+        const aligned =
+          prevRows && prevRows.length > 0 && points.length > 0
+            ? alignPrevSeries(vmMetricsRowsToPoints(prevRows), points, timeframeWindowSec(tf))
+            : null;
+        body = {
+          timeframe: tf,
+          vmid,
+          points,
+          source: points.length > 0 ? 'influx' : 'insufficientData',
+          ...(aligned ? { prevPoints: aligned } : {}),
+        };
       } catch (err) {
         ctx.logger.warn(`vm-metrics(${key}) : InfluxDB indisponible (${(err as Error).message})`);
         body = { timeframe: tf, vmid, points: [], source: 'insufficientData' };

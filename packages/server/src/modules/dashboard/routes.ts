@@ -1,8 +1,11 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import {
+  alignPrevSeries,
   buildForecast,
   computeOvercommit,
+  doubleWindow,
   riskSeverity,
+  timeframeWindowSec,
   usageSeverity,
   type CapacityForecast,
   type MetricSource,
@@ -435,9 +438,21 @@ async function metricsFromInflux(
   epId: string,
   timeframe: MetricsTimeframe,
   node?: string,
+  /** Période PRÉCÉDENTE (G3, GitHub #54 — compare=prev) : fenêtre [now−2w, now−w). */
+  prevWindow = false,
 ): Promise<MetricsPoint[]> {
   const { bucket, window, db } = TF_SQL[timeframe];
-  const where = `WHERE time >= now() - INTERVAL '${window}' AND ${clusterFilterOrAll(ctx, epId)}${node ? ` AND node = '${sqlQuote(node)}'` : ''}`;
+  const scoped = `${clusterFilterOrAll(ctx, epId)}${node ? ` AND node = '${sqlQuote(node)}'` : ''}`;
+  let timeClause: string;
+  if (prevWindow) {
+    const dbl = doubleWindow(window);
+    // Format inconnu (jamais en pratique — TF_SQL est borné) → pas de comparaison.
+    if (!dbl) return [];
+    timeClause = `time >= now() - INTERVAL '${dbl}' AND time < now() - INTERVAL '${window}'`;
+  } else {
+    timeClause = `time >= now() - INTERVAL '${window}'`;
+  }
+  const where = `WHERE ${timeClause} AND ${scoped}`;
   // Le trafic réseau est lu depuis la mesure dédiée node_net (PVE ≥ 9 : les champs net de
   // node_metrics sont à zéro sur tout l'historique) — jointure par (bucket, nœud) avant
   // agrégation. node_net absente (installation fraîche) → réseau à zéro, pas de repli RRD.
@@ -474,7 +489,7 @@ async function metricsFromInflux(
       const srows = await fanOutQuery<StorageAggRow>(ctx, db,
         `SELECT date_bin(INTERVAL '${bucket}', time) AS t, "cluster",
                 AVG(used_bytes) AS used, AVG(total_bytes) AS total
-         FROM storage_metrics WHERE time >= now() - INTERVAL '${window}' AND ${clusterFilterOrAll(ctx, epId)}
+         FROM storage_metrics WHERE ${timeClause} AND ${clusterFilterOrAll(ctx, epId)}
          GROUP BY t, "cluster" ORDER BY t`,
       );
       points = mergeStorageSeries(points, srows);
@@ -495,11 +510,23 @@ async function computeMetrics(
   epId: string,
   timeframe: MetricsTimeframe,
   node?: string,
+  /** Comparaison N-1 (G3, GitHub #54) — `compare=prev` : série précédente alignée. */
+  compare = false,
 ): Promise<MetricsResponse> {
   if (influxReady(ctx)) {
     try {
-      const points = await metricsFromInflux(ctx, epId, timeframe, node);
-      if (points.length > 0) return { timeframe, points, source: 'influx' };
+      const [points, prevPoints] = await Promise.all([
+        metricsFromInflux(ctx, epId, timeframe, node),
+        compare ? metricsFromInflux(ctx, epId, timeframe, node, true) : Promise.resolve(null),
+      ]);
+      if (points.length > 0) {
+        // G3 : alignement par timestamp (grille date_bin commune) — null par
+        // case = bucket sans donnée côté précédente. Sans série précédente →
+        // prevPoints absent (jamais de tableau de nulls inutile au wire).
+        const aligned =
+          prevPoints && prevPoints.length > 0 ? alignPrevSeries(prevPoints, points, timeframeWindowSec(timeframe)) : null;
+        return { timeframe, points, source: 'influx', ...(aligned ? { prevPoints: aligned } : {}) };
+      }
     } catch (err) {
       ctx.logger.warn(`metrics(${epId},${timeframe}${node ? `,${node}` : ''}) : InfluxDB indisponible → repli RRD (${(err as Error).message})`);
     }
@@ -758,7 +785,7 @@ export function registerDashboard(app: FastifyInstance, ctx: AppContext, poller:
   });
 
   app.get('/api/metrics', async (req, reply) => {
-    const q = req.query as { timeframe?: string; endpoint?: string; node?: string };
+    const q = req.query as { timeframe?: string; endpoint?: string; node?: string; compare?: string };
     if (!q.timeframe || !METRICS_TIMEFRAMES.includes(q.timeframe as MetricsTimeframe)) {
       return reply.code(400).send({ error: `timeframe must be one of ${METRICS_TIMEFRAMES.join(', ')}` });
     }
@@ -768,11 +795,13 @@ export function registerDashboard(app: FastifyInstance, ctx: AppContext, poller:
     if (!wantAll && !ep) return;
     const tf = q.timeframe as MetricsTimeframe;
     const node = typeof q.node === 'string' && q.node.length > 0 ? q.node : undefined;
+    // Comparaison N-1 (G3, GitHub #54) — `compare=prev` : série précédente alignée.
+    const compare = q.compare === 'prev';
     const epId = wantAll ? 'all' : ep!.id;
-    const key = `${epId}:${tf}:${node ?? ''}`;
+    const key = `${epId}:${tf}:${node ?? ''}${compare ? ':prev' : ''}`;
     const cached = metricsCache.get(key);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
-    const value = await computeMetrics(ctx, epId, tf, node);
+    const value = await computeMetrics(ctx, epId, tf, node, compare);
     metricsCache.set(key, { at: Date.now(), value });
     return value;
   });

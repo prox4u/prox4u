@@ -69,8 +69,8 @@ export function fetchTrends(endpoint?: string): Promise<TrendsResponse> {
   return getJson<TrendsResponse>(withEndpoint('/api/trends', endpoint));
 }
 
-export function fetchMetrics(timeframe: MetricsTimeframe, endpoint?: string, node?: string): Promise<MetricsResponse> {
-  const path = `/api/metrics?timeframe=${timeframe}${node ? `&node=${encodeURIComponent(node)}` : ''}`;
+export function fetchMetrics(timeframe: MetricsTimeframe, endpoint?: string, node?: string, compare = false): Promise<MetricsResponse> {
+  const path = `/api/metrics?timeframe=${timeframe}${node ? `&node=${encodeURIComponent(node)}` : ''}${compare ? '&compare=prev' : ''}`;
   return getJson<MetricsResponse>(withEndpoint(path, endpoint));
 }
 
@@ -120,9 +120,9 @@ export function fetchVmDetail(endpoint: string, vmid: number): Promise<VmDetailR
 }
 
 /** Métriques historiques d'une VM (InfluxDB vm_metrics) — onglet Monitor. */
-export function fetchVmMetrics(endpoint: string, vmid: number, timeframe: MetricsTimeframe): Promise<VmMetricsResponse> {
+export function fetchVmMetrics(endpoint: string, vmid: number, timeframe: MetricsTimeframe, compare = false): Promise<VmMetricsResponse> {
   return getJson<VmMetricsResponse>(
-    `/api/vm-metrics?endpoint=${encodeURIComponent(endpoint)}&vmid=${vmid}&timeframe=${timeframe}`,
+    `/api/vm-metrics?endpoint=${encodeURIComponent(endpoint)}&vmid=${vmid}&timeframe=${timeframe}${compare ? '&compare=prev' : ''}`,
   );
 }
 

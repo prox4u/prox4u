@@ -15,6 +15,8 @@ export interface MonitorSeries {
   color: string;
   /** Alpha hexadécimal du dégradé de remplissage — défaut '44'. */
   areaAlpha?: string;
+  /** Ligne pointillée fine (G3, GitHub #54 — séries N-1) — pas d'aire. */
+  dashed?: boolean;
 }
 
 /** Bandes de seuils d'usage (overcommit.json) pour les graphes en %. */
@@ -134,18 +136,21 @@ export function pctOption(
       smooth: true,
       symbol: 'none',
       data: s.data,
-      lineStyle: { width: 2, color: s.color },
+      // G3 (GitHub #54) : séries pointillées fines sans aire (comparaison N-1).
+      lineStyle: s.dashed ? { width: 1.5, type: 'dashed' as const, color: s.color } : { width: 2, color: s.color },
       itemStyle: { color: s.color },
-      areaStyle: {
-        color: {
-          type: 'linear',
-          x: 0, y: 0, x2: 0, y2: 1,
-          colorStops: [
-            { offset: 0, color: `${s.color}${s.areaAlpha ?? '44'}` },
-            { offset: 1, color: `${s.color}00` },
-          ],
-        },
-      },
+      areaStyle: s.dashed
+        ? undefined
+        : {
+            color: {
+              type: 'linear',
+              x: 0, y: 0, x2: 0, y2: 1,
+              colorStops: [
+                { offset: 0, color: `${s.color}${s.areaAlpha ?? '44'}` },
+                { offset: 1, color: `${s.color}00` },
+              ],
+            },
+          },
       // bandes de seuils d'usage (overcommit.json) — fond très discret
       // + (opt-in `thresholdLines`, G2) lignes pointillées warn/crit étiquetées
       ...(i === 0 && bands
