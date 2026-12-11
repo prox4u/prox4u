@@ -11,6 +11,7 @@ import { registerAuditModule } from './audit/index.js';
 import { registerUserConfig } from './userconfig/index.js';
 import { registerInfluxDbModule } from './influxdb/index.js';
 import { registerOvercommitModule } from './overcommit/index.js';
+import { registerAnnouncementsModule } from './announcements/index.js';
 
 /**
  * Manifeste des modules : chaque module enregistre ses routes REST.
@@ -31,6 +32,8 @@ import { registerOvercommitModule } from './overcommit/index.js';
  * - overcommit : GET/PUT /api/admin/overcommit (onglet Administration
  *   « Seuils d'usage » — overcommit.json, validation zod + audit + rechargement
  *   immédiat poussé en WS)
+ * - announcements : GET/POST /api/announcements (user) + CRUD
+ *   /api/admin/announcements (bannières in-app, piste G8)
  * `register` peut être asynchrone (initialisation de dépendances).
  */
 export interface Module {
@@ -50,4 +53,5 @@ export const modules: Module[] = [
   { name: 'userconfig', register: registerUserConfig },
   { name: 'influxdb', register: registerInfluxDbModule },
   { name: 'overcommit', register: (app, ctx) => registerOvercommitModule(app, ctx) },
+  { name: 'announcements', register: (app, ctx) => registerAnnouncementsModule(app, ctx) },
 ];

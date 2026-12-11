@@ -549,6 +549,46 @@ export interface CapacityForecast {
   projection: { time: number; value: number }[];
 }
 
+// --- Annonces in-app (bannières — piste G8) ------------------------------------------
+
+/** Ciblage d'une annonce : tout le monde, des rôles, ou des groupes. */
+export interface AnnouncementTarget {
+  mode: 'all' | 'roles' | 'groups';
+  /** mode 'roles' : rôles destinataires (admin / user) */
+  roles?: string[];
+  /** mode 'groups' : ids des groupes destinataires */
+  groupIds?: string[];
+}
+
+/**
+ * Annonce in-app (bannière) — écrite par un admin, affichée aux utilisateurs
+ * ciblés jusqu'à expiration / accusé de lecture. Persistance
+ * data/announcements.json (store serveur).
+ */
+export interface Announcement {
+  id: string;
+  /** texte FR (affiché si la langue courante est fr, sinon repli sur textEn) */
+  textFr: string;
+  /** texte EN (optionnel — repli sur textFr si absent) */
+  textEn?: string;
+  target: AnnouncementTarget;
+  /** création (ISO 8601) */
+  createdAt: string;
+  /** expiration (unix ms) — null = pas d'expiration */
+  expiresAt: number | null;
+  /** accusé de lecture requis (bouton « OK » → POST ack côté user) */
+  ackRequired: boolean;
+  /** diffusion activée (false = brouillon / masquée) */
+  active: boolean;
+  /** ids des utilisateurs ayant accusé réception */
+  acknowledgedBy: string[];
+}
+
+/** GET /api/announcements (user authentifié) — annonces actives pour LUI. */
+export interface AnnouncementsResponse {
+  announcements: Announcement[];
+}
+
 // --- Consommateurs ---------------------------------------------------------------
 
 export interface TopConsumer {

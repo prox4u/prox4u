@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, Boxes, Database, Gauge, Scale, ScrollText, Siren, Thermometer, Users, UserCog } from 'lucide-react';
+import { Archive, Boxes, Database, Gauge, Megaphone, Scale, ScrollText, Siren, Thermometer, Users, UserCog } from 'lucide-react';
 import { parsePluginVersion } from '@prox4u/shared';
 import { adminApi, type AdminState } from '../../lib/auth-api';
 import { registry } from '../../core/plugin/registry';
@@ -12,10 +12,11 @@ import { GroupManager } from '../../components/admin/group-manager';
 import { NscaConfig } from '../../components/admin/nsca-config';
 import { SensorThresholds } from '../../components/admin/sensor-thresholds';
 import { OvercommitConfig } from '../../components/admin/overcommit-config';
+import { Announcements } from '../../components/admin/announcements';
 import { InfluxShards } from '../../components/admin/influx-shards';
 import { UserManager } from '../../components/admin/user-manager';
 
-type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'auditWeights' | 'influxShards' | 'audit' | 'backup';
+type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'announcements' | 'auditWeights' | 'influxShards' | 'audit' | 'backup';
 
 /**
  * Page d'administration (rôle admin uniquement — protégée par ProtectedRoute).
@@ -54,6 +55,7 @@ export function AdminPage() {
             { id: 'nsca', label: t('admin.tab.nsca'), icon: Siren },
             { id: 'sensorThresholds', label: t('admin.tab.sensorThresholds'), icon: Thermometer },
             { id: 'overcommit', label: t('admin.tab.overcommit'), icon: Gauge },
+            { id: 'announcements', label: t('admin.tab.announcements'), icon: Megaphone },
             { id: 'auditWeights', label: t('admin.tab.auditWeights'), icon: Scale },
             { id: 'influxShards', label: t('admin.tab.influxShards'), icon: Database },
             { id: 'audit', label: t('admin.tab.audit'), icon: ScrollText },
@@ -95,6 +97,9 @@ export function AdminPage() {
       ) : tab === 'overcommit' ? (
         // Seuils d'usage (overcommit.json) — autonome (chargement propre), comme AuditWeights.
         <OvercommitConfig />
+      ) : tab === 'announcements' ? (
+        // Annonces in-app (bannières) — groupes depuis AdminState (ciblage).
+        <Announcements groups={state.groups} />
       ) : tab === 'auditWeights' ? (
         // Poids des checks du score de configuration — autonome (chargement propre).
         <AuditWeights />

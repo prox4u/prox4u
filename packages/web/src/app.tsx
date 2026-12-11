@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom
 import { parsePluginVersion } from '@prox4u/shared';
 import { Sidebar } from './components/layout/sidebar';
 import { Topbar } from './components/layout/topbar';
+import { AnnouncementsBanner } from './components/layout/announcements-banner';
 import { ModuleRoute, ProtectedRoute } from './components/auth/protected-route';
 import { useSnapshotStream } from './core/data/use-snapshot-stream';
 import { FEATURES } from './core/config/features';
@@ -159,6 +160,8 @@ function AppShell() {
       <Sidebar />
       <div className="flex min-w-0 flex-1 flex-col">
         <Topbar />
+        {/* Bannières in-app (annonces admin — piste G8) : entre la topbar et le contenu. */}
+        <AnnouncementsBanner />
         <main className="flex-1 overflow-y-auto">
           <div className="mx-auto max-w-[1400px] px-4 py-6">
             <Outlet />

@@ -54,6 +54,7 @@ import type { UserConfigStore } from '../modules/userconfig/store.js';
 import type { SensorThresholdStore } from '../modules/nodesensors/thresholds.js';
 import type { AuditAckStore } from '../modules/audit/acks.js';
 import type { AuditWeightsStore } from '../modules/audit/weights.js';
+import type { AnnouncementStore } from '../modules/announcements/store.js';
 
 /** Endpoint surveillé : config + source de données + topologie (sites). */
 export interface EndpointRuntime {
@@ -117,6 +118,12 @@ export interface AppContext {
    * (→ pénalités de sévérité, comportement classique).
    */
   auditWeights?: AuditWeightsStore;
+  /**
+   * Annonces in-app (data/announcements.json — bannières, piste G8) : créées
+   * par les admins, visibles par les utilisateurs ciblés. Optionnel : absent
+   * des mocks de tests (→ aucune annonce).
+   */
+  announcements?: AnnouncementStore;
 }
 
 const DAY_MS = 86_400_000;
