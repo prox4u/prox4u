@@ -17,6 +17,8 @@ import {
   type SensorThresholds,
 } from '@prox4u/shared';
 import type { Poller } from '../../core/poller.js';
+import type { NotifyEvent } from '@prox4u/shared';
+import type { Notifier } from '../notify/index.js';
 import { clusterMetricValue, nodeMetricValue, vmMetricValue } from './metrics.js';
 import { sendNsca, type NscaSendResult } from './nsca.js';
 import { tryDeleteOrphanHost } from './orphan.js';
@@ -96,6 +98,12 @@ export class AlarmEngine {
     private sensorData?: () => Promise<SensorAlarmData | null>,
     /** Seuils capteurs personnalisés (perso ≤ firmware). Optionnel (mocks). */
     private sensorThresholds?: () => SensorThresholds,
+    /**
+     * Fan-out webhook (piste A1, GitHub #46) — appelé aux seules transitions
+     * alarme/récupération (jamais heartbeat / check hôte). Optionnel (mocks) :
+     * absent → NSCA uniquement, comportement classique.
+     */
+    private notifier?: Notifier,
   ) {}
 
   start(): void {
@@ -293,6 +301,8 @@ export class AlarmEngine {
       const send = await this.sendAndRecord(rule, cfg, frame, output, now);
       state = rule.severity;
       this.logger.info(`alarm : ALARME « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+      // Fan-out webhook (piste A1) — fire-and-forget, ne bloque pas le tick.
+      this.fanout(rule, 'alarm', output, latest, threshold, now);
     } else if (recover && rule.currentState !== 'ok' && this.minFiringElapsed(rule, now)) {
       // --- RÉCUPÉRATION : firing → ok (toujours code 0) + AUTO-RÉSOLUTION
       // (l'alarme se ferme → l'ack est réinitialisé). La durée minimale de
@@ -311,6 +321,8 @@ export class AlarmEngine {
       state = 'ok';
       lastOkSendAt = now; // la trame de récupération EST une trame OK
       this.logger.info(`alarm : RÉCUP « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+      // Fan-out webhook (piste A1) — la récupération part aussi vers les canaux.
+      this.fanout(rule, 'recovery', output, latest, threshold, now);
     }
 
     // --- HEARTBEAT OK : règle saine (état ok) + intervalle écoulé → trame OK
@@ -323,6 +335,28 @@ export class AlarmEngine {
       const send = await this.sendOkHeartbeat(rule, cfg, frame, output, now);
       this.logger.info(`alarm : OK heartbeat « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
     }
+  }
+
+  /**
+   * Webhook fan-out (piste A1, GitHub #46) — construit le snapshot d'événement
+   * et délègue au Notifier (fire-and-forget : `void`, le Notifier n'envoie
+   * JAMAIS d'exception). Sévérité 'ok' (dérive défensive) → 'unknown'.
+   */
+  private fanout(rule: AlarmRule, kind: 'alarm' | 'recovery', message: string, value: number, threshold: number | null, now: number): void {
+    if (!this.notifier) return;
+    const ev: NotifyEvent = {
+      kind,
+      ruleId: rule.id,
+      ruleName: rule.name,
+      targetLabel: rule.target.label,
+      metric: rule.metric,
+      severity: rule.severity === 'ok' ? 'unknown' : rule.severity,
+      value,
+      threshold,
+      message,
+      timestamp: now,
+    };
+    void this.notifier.fanoutForRule(rule, ev);
   }
 
   /**

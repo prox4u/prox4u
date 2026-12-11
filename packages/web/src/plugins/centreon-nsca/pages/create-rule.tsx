@@ -79,6 +79,7 @@ export function CreateRulePage() {
       centreonService: values.centreonService.trim(),
       messageTemplate: values.messageTemplate,
       active: values.active,
+      notifyChannels: values.notifyChannels,
     };
     const res = await alarmsApi.create(payload);
     setResult(res);

@@ -27,6 +27,9 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
   // Secrets du .env (CENTREON_*) : prévalent sur data/centreon-nsca.json (UI).
   const store = new NscaStore(path.join(dataDir, 'centreon-nsca.json'), ctx.logger, ctx.config.centreon);
   store.init();
+  // Store NSCA exposé sur ctx — le module notify nettoie les références de
+  // canaux supprimés (DELETE /api/admin/notify/channels/:id, piste A1).
+  ctx.nsca = store;
   // Données capteurs (GitHub #4) : UNE lecture InfluxDB par minute, partagée
   // entre l'engine (tick 15 s) et les routes (cibles du formulaire).
   const sensorCache = new SensorDataCache(() => fetchSensorAlarmData(ctx));
@@ -38,6 +41,7 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
     15_000,
     () => sensorCache.get(),
     () => ctx.sensorThresholds?.getThresholds() ?? {},
+    ctx.notifier,
   );
   engine.start();
   registerAlarmRoutes(app, store, dataDir, poller, ctx.auth, () => sensorCache.get(), ctx.config.alarmActionGroups);

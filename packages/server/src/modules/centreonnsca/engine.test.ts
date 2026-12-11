@@ -643,3 +643,111 @@ describe('AlarmEngine — balayage orphelin (GitHub #21)', () => {
     expect(store.isManagedHost('vm-100')).toBe(true);
   });
 });
+
+/**
+ * Fan-out webhook (piste A1, GitHub #46) : le moteur appelle le Notifier aux
+ * SEULES transitions alarme/récupération — jamais au heartbeat OK.
+ */
+describe('AlarmEngine — fan-out webhook (A1)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let vm: VmSummary;
+  let notifier: { fanoutForRule: ReturnType<typeof vi.fn> };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-engine-notify-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    vm = { vmid: 100, name: 'vm-100', status: 'running', cpuPct: 10 } as unknown as VmSummary;
+    const multi = {
+      endpoints: [{ id: 'e1', snapshot: { vms: [vm], nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }],
+    } as unknown as MultiDashboardSnapshot;
+    const poller = { getMulti: () => multi } as unknown as Poller;
+    notifier = { fanoutForRule: vi.fn(async () => undefined) };
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000, undefined, undefined, notifier as unknown as import('../notify/index.js').Notifier);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createRule(over: Record<string, unknown> = {}) {
+    return store.createRule({
+      name: 'CPU test',
+      target: { kind: 'vm', endpointId: 'e1', vmid: 100, label: 'vm-100' },
+      metric: 'cpu_pct',
+      operator: '>',
+      threshold: 90,
+      confirmSeconds: 0,
+      severity: 'crit',
+      pollerId: 'linux',
+      centreonHost: 'vm-100',
+      centreonService: 'Prox4u-Alarm-CPU',
+      messageTemplate: '{{vm}} CPU {{value}}%',
+      active: true,
+      recoveryThreshold: 80,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+      notifyChannels: ['c1'],
+      ...over,
+    });
+  }
+
+  async function tickWithCpu(v: number) {
+    vm.cpuPct = v;
+    vi.advanceTimersByTime(15_000); // fenêtre [now−confirm, now] : sans advancement, les échantillons cohabitent
+    await engine.tick();
+  }
+
+  it('transition alarme → fanoutForRule(kind=alarm) avec le snapshot', async () => {
+    const rule = createRule();
+    await tickWithCpu(95);
+    expect(notifier.fanoutForRule).toHaveBeenCalledTimes(1);
+    const [r, ev] = notifier.fanoutForRule.mock.calls[0];
+    expect(r.id).toBe(rule.id);
+    expect(ev.kind).toBe('alarm');
+    expect(ev.severity).toBe('crit');
+    expect(ev.value).toBe(95);
+    expect(ev.threshold).toBe(90);
+    expect(ev.targetLabel).toBe('vm-100');
+    expect(ev.message).toContain('vm-100 CPU 95%');
+  });
+
+  it('transition récupération → fanoutForRule(kind=recovery)', async () => {
+    createRule();
+    await tickWithCpu(95);
+    await tickWithCpu(70); // ≤ seuil de récupération 80
+    expect(notifier.fanoutForRule).toHaveBeenCalledTimes(2);
+    expect(notifier.fanoutForRule.mock.calls[1][1].kind).toBe('recovery');
+  });
+
+  it('heartbeat OK → PAS de fan-out', async () => {
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 60, hostCheckSeconds: 0 });
+    createRule();
+    await tickWithCpu(10); // état ok → heartbeat
+    vi.advanceTimersByTime(120_000);
+    await engine.tick();
+    expect(notifier.fanoutForRule).not.toHaveBeenCalled();
+  });
+
+  it('règle sans notifyChannels → le moteur appelle quand même (le Notifier filtre)', async () => {
+    createRule({ notifyChannels: [] });
+    await tickWithCpu(95);
+    expect(notifier.fanoutForRule).toHaveBeenCalledTimes(1);
+  });
+});

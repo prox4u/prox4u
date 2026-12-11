@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, Boxes, Database, Gauge, Megaphone, Scale, ScrollText, Siren, Thermometer, Users, UserCog } from 'lucide-react';
+import { Archive, Boxes, Database, Gauge, Megaphone, Scale, ScrollText, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
 import { parsePluginVersion } from '@prox4u/shared';
 import { adminApi, type AdminState } from '../../lib/auth-api';
 import { registry } from '../../core/plugin/registry';
@@ -13,10 +13,11 @@ import { NscaConfig } from '../../components/admin/nsca-config';
 import { SensorThresholds } from '../../components/admin/sensor-thresholds';
 import { OvercommitConfig } from '../../components/admin/overcommit-config';
 import { Announcements } from '../../components/admin/announcements';
+import { NotifyChannels } from '../../components/admin/notify-channels';
 import { InfluxShards } from '../../components/admin/influx-shards';
 import { UserManager } from '../../components/admin/user-manager';
 
-type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'announcements' | 'auditWeights' | 'influxShards' | 'audit' | 'backup';
+type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'announcements' | 'notify' | 'auditWeights' | 'influxShards' | 'audit' | 'backup';
 
 /**
  * Page d'administration (rôle admin uniquement — protégée par ProtectedRoute).
@@ -56,6 +57,7 @@ export function AdminPage() {
             { id: 'sensorThresholds', label: t('admin.tab.sensorThresholds'), icon: Thermometer },
             { id: 'overcommit', label: t('admin.tab.overcommit'), icon: Gauge },
             { id: 'announcements', label: t('admin.tab.announcements'), icon: Megaphone },
+            { id: 'notify', label: t('admin.tab.notify'), icon: Webhook },
             { id: 'auditWeights', label: t('admin.tab.auditWeights'), icon: Scale },
             { id: 'influxShards', label: t('admin.tab.influxShards'), icon: Database },
             { id: 'audit', label: t('admin.tab.audit'), icon: ScrollText },
@@ -100,6 +102,9 @@ export function AdminPage() {
       ) : tab === 'announcements' ? (
         // Annonces in-app (bannières) — groupes depuis AdminState (ciblage).
         <Announcements groups={state.groups} />
+      ) : tab === 'notify' ? (
+        // Canaux webhook d'alarmes (piste A1) — autonome (chargement propre).
+        <NotifyChannels />
       ) : tab === 'auditWeights' ? (
         // Poids des checks du score de configuration — autonome (chargement propre).
         <AuditWeights />

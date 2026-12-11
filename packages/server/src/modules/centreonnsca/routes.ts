@@ -221,6 +221,10 @@ export function registerAlarmRoutes(
     else if (recThreshold !== null && recoveryThresholdError(op, body.threshold ?? 0, recThreshold)) missing.push('recoveryThreshold');
     const suppressSeconds = body.suppressSeconds ?? 0;
     if (typeof suppressSeconds !== 'number' || !Number.isFinite(suppressSeconds) || suppressSeconds < 0) missing.push('suppressSeconds');
+    // Canaux webhook (piste A1) : liste d'ids optionnelle (vide = NSCA uniquement).
+    if (body.notifyChannels !== undefined && (!Array.isArray(body.notifyChannels) || body.notifyChannels.some((x) => typeof x !== 'string'))) {
+      missing.push('notifyChannels');
+    }
     if (missing.length > 0) {
       return reply.code(400).send({ error: 'champs manquants ou invalides', fields: missing });
     }
@@ -274,6 +278,7 @@ export function registerAlarmRoutes(
       lastOkSendAt: null,
       lastOutput: '',
       currentState: 'ok',
+      notifyChannels: Array.isArray(body.notifyChannels) ? body.notifyChannels : [],
     });
 
     // Provisionnement (ne bloque pas la création : échec → statut erreur).
@@ -305,6 +310,10 @@ export function registerAlarmRoutes(
     }
     if (body.suppressSeconds !== undefined && (typeof body.suppressSeconds !== 'number' || !Number.isFinite(body.suppressSeconds) || body.suppressSeconds < 0)) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-suppress-seconds' });
+    }
+    // Canaux webhook (piste A1) : liste d'ids string, sinon 400.
+    if (body.notifyChannels !== undefined && (!Array.isArray(body.notifyChannels) || body.notifyChannels.some((x) => typeof x !== 'string'))) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-notify-channels' });
     }
     // Métriques capteurs (GitHub #4) : cohérence sur les valeurs EFFECTIVES
     // (body > règle existante) — kind=node + identifiant du capteur requis.

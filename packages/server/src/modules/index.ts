@@ -12,6 +12,7 @@ import { registerUserConfig } from './userconfig/index.js';
 import { registerInfluxDbModule } from './influxdb/index.js';
 import { registerOvercommitModule } from './overcommit/index.js';
 import { registerAnnouncementsModule } from './announcements/index.js';
+import { registerNotifyModule } from './notify/index.js';
 
 /**
  * Manifeste des modules : chaque module enregistre ses routes REST.
@@ -34,6 +35,8 @@ import { registerAnnouncementsModule } from './announcements/index.js';
  *   immédiat poussé en WS)
  * - announcements : GET/POST /api/announcements (user) + CRUD
  *   /api/admin/announcements (bannières in-app, piste G8)
+ * - notify : GET /api/notify/channels + CRUD /api/admin/notify/channels
+ *   (canaux webhook d'alarmes, piste A1 — fan-out branché sur l'AlarmEngine)
  * `register` peut être asynchrone (initialisation de dépendances).
  */
 export interface Module {
@@ -54,4 +57,5 @@ export const modules: Module[] = [
   { name: 'influxdb', register: registerInfluxDbModule },
   { name: 'overcommit', register: (app, ctx) => registerOvercommitModule(app, ctx) },
   { name: 'announcements', register: (app, ctx) => registerAnnouncementsModule(app, ctx) },
+  { name: 'notify', register: (app, ctx) => registerNotifyModule(app, ctx) },
 ];

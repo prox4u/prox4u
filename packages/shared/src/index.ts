@@ -168,6 +168,24 @@ export type {
   AlarmEvalResult,
   AlarmHysteresisResult,
 } from './centreon-nsca.js';
+export {
+  SEVERITY_META,
+  notifyEventTitle,
+  buildSlackPayload,
+  buildDiscordPayload,
+  buildTeamsPayload,
+  buildNtfyPublish,
+  buildGenericPayload,
+  maskWebhookUrl,
+  isPrivateIp,
+} from './notify.js';
+export type {
+  NotifyChannelType,
+  NotifyChannelStats,
+  NotifyChannel,
+  NotifyEventKind,
+  NotifyEvent,
+} from './notify.js';
 export type {
   NodeNic,
   NodeBridge,

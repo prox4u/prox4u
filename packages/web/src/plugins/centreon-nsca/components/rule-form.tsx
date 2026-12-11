@@ -44,6 +44,8 @@ export interface RuleFormValues {
   centreonService: string;
   messageTemplate: string;
   active: boolean;
+  /** Canaux webhook notifiés aux transitions (piste A1) — vide = NSCA uniquement. */
+  notifyChannels: string[];
 }
 
 interface Props {
@@ -100,6 +102,7 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           centreonService: initial.centreonService,
           messageTemplate: initial.messageTemplate,
           active: initial.active,
+          notifyChannels: initial.notifyChannels ?? [],
         }
       : {
           name: '',
@@ -124,12 +127,32 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           centreonService: '',
           messageTemplate: 'Alarme Prox4u — {{vm}} : {{metric}} = {{value}} (seuil {{threshold}})',
           active: true,
+          notifyChannels: [],
         },
   );
   const [hostTouched, setHostTouched] = useState(Boolean(initial));
   const [serviceTouched, setServiceTouched] = useState(Boolean(initial));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Canaux webhook disponibles (piste A1) — liste sanitisée (URL masquée).
+  const [channels, setChannels] = useState<Array<{ id: string; name: string; type: string; enabled: boolean }>>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const res = await fetch('/api/notify/channels', { headers: { Accept: 'application/json' } });
+        if (!res.ok) return;
+        const body = (await res.json()) as { channels?: Array<{ id: string; name: string; type: string; enabled: boolean }> };
+        if (!cancelled) setChannels(body.channels ?? []);
+      } catch {
+        /* réseau → multi-select masqué (le canal n'est pas critique) */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const endpointIds = useMemo(
     () => [...new Set([...vms.map((v) => v.endpointId), ...nodes.map((n) => n.endpointId), ...clusters.map((c) => c.endpointId)])],
@@ -432,6 +455,29 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           />
           <span className="font-normal text-muted-foreground">{t('alarm.form.message.hint')}</span>
         </label>
+        {channels.length > 0 && (
+          <div className="flex flex-col gap-1 text-xs font-medium sm:col-span-2">
+            {t('alarm.form.notifyChannels')}
+            <div className="flex flex-wrap gap-3">
+              {channels.filter((c) => c.enabled).map((c) => (
+                <label key={c.id} className="flex items-center gap-1.5 font-normal">
+                  <input
+                    type="checkbox"
+                    checked={values.notifyChannels.includes(c.id)}
+                    onChange={() =>
+                      set(
+                        'notifyChannels',
+                        values.notifyChannels.includes(c.id) ? values.notifyChannels.filter((x) => x !== c.id) : [...values.notifyChannels, c.id],
+                      )
+                    }
+                  />
+                  {c.name} <span className="text-muted-foreground">({c.type})</span>
+                </label>
+              ))}
+            </div>
+            <span className="font-normal text-muted-foreground">{t('alarm.form.notifyChannels.hint')}</span>
+          </div>
+        )}
       </div>
       <label className="flex items-center gap-2 text-xs font-medium">
         <input type="checkbox" checked={values.active} onChange={(e) => set('active', e.target.checked)} className="h-4 w-4 rounded border" />

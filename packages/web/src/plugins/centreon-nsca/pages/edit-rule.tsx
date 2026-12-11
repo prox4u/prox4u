@@ -72,6 +72,7 @@ export function EditRulePage() {
       centreonService: values.centreonService.trim(),
       messageTemplate: values.messageTemplate,
       active: values.active,
+      notifyChannels: values.notifyChannels,
     });
     window.location.assign('/alarms');
   }

@@ -91,6 +91,9 @@ export class NscaStore {
         if (r.pendingDeletion === undefined) { r.pendingDeletion = false; migrated = true; }
         if (r.pendingDeletionError === undefined) { r.pendingDeletionError = null; migrated = true; }
         if (r.pendingDeletionAt === undefined) { r.pendingDeletionAt = null; migrated = true; }
+        // Migration canaux webhook (piste A1, GitHub #46) : règle créée avant
+        // → pas de canal → NSCA uniquement.
+        if (r.notifyChannels === undefined) { r.notifyChannels = []; migrated = true; }
       }
       // Migration gestion des orphelins : `managedHosts` absent (fichier créé
       // avant) → défaut vide (aucun hôte auto-supprimable).
@@ -305,6 +308,23 @@ export class NscaStore {
     this.data.rules = this.data.rules.filter((r) => r.id !== id);
     if (this.data.rules.length === before) throw new Error('rule-not-found');
     this.persist();
+  }
+
+  /**
+   * Retire un id de canal webhook de toutes les règles (piste A1, GitHub #46)
+   * — appelé par DELETE /api/admin/notify/channels/:id pour garder les règles
+   * propres. Sans effet si aucune règle ne référence le canal.
+   */
+  removeNotifyChannelRefs(channelId: string): void {
+    let touched = false;
+    for (const r of this.data.rules) {
+      if (r.notifyChannels?.includes(channelId)) {
+        r.notifyChannels = r.notifyChannels.filter((id) => id !== channelId);
+        r.updatedAt = nowIso();
+        touched = true;
+      }
+    }
+    if (touched) this.persist();
   }
 
   /**

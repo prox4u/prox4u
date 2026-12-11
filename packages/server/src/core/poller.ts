@@ -55,6 +55,9 @@ import type { SensorThresholdStore } from '../modules/nodesensors/thresholds.js'
 import type { AuditAckStore } from '../modules/audit/acks.js';
 import type { AuditWeightsStore } from '../modules/audit/weights.js';
 import type { AnnouncementStore } from '../modules/announcements/store.js';
+import type { NotifyChannelStore } from '../modules/notify/store.js';
+import type { Notifier } from '../modules/notify/index.js';
+import type { NscaStore } from '../modules/centreonnsca/store.js';
 
 /** Endpoint surveillé : config + source de données + topologie (sites). */
 export interface EndpointRuntime {
@@ -124,6 +127,19 @@ export interface AppContext {
    * des mocks de tests (→ aucune annonce).
    */
   announcements?: AnnouncementStore;
+  /**
+   * Canaux de notification webhook (data/notify-channels.json — piste A1) +
+   * fan-out des alarmes (Notifier branché sur l'AlarmEngine). Optionnels :
+   * absents des mocks de tests (→ aucun fan-out).
+   */
+  notifyStore?: NotifyChannelStore;
+  notifier?: Notifier;
+  /**
+   * Store NSCA (règles d'alarme) — exposé pour le nettoyage des références de
+   * canaux supprimés (DELETE /api/admin/notify/channels/:id). Posé par
+   * registerAlarmNsca au démarrage. Optionnel (mocks).
+   */
+  nsca?: NscaStore;
 }
 
 const DAY_MS = 86_400_000;

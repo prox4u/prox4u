@@ -252,6 +252,12 @@ export interface AlarmRule {
   lastOkSendAt: number | null;
   /** plugin_output de la dernière trame. */
   lastOutput: string;
+  /**
+   * Canaux de notification webhook (ids NotifyChannel — piste A1, GitHub #46).
+   * Vide / absent (défaut) = NSCA uniquement. Les ids inconnus sont ignorés au
+   * fan-out. Complété à `[]` par la migration du store (pattern #20).
+   */
+  notifyChannels?: string[];
   /** état courant de la machine à états (ok = nomimal). */
   currentState: 'ok' | AlarmSeverity;
   // --- Suppression en attente (GitHub #20) — cohérence Prox4u ↔ Centreon ---
