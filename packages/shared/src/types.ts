@@ -785,27 +785,30 @@ export interface PveReplicationStatus {
 }
 
 /**
- * Tâche PVE récente (GET /cluster/tasks — piste A3, GitHub #47). Pas de filtre
- * `status` côté serveur → le filtrage FAILED/ERROR se fait côté client
- * (`filterFailedTasks`, shared). Champs unix en SECONDES.
+ * Tâche PVE récente (GET /cluster/tasks — piste A3, GitHub #47). Contrats
+ * vérifiés sur PVE 9.1 (labo) : l'endpoint **n'accepte AUCUN paramètre**
+ * (`start`/`type`/`limit`/`vmid` → HTTP 400) → fetch complet + filtrage
+ * client (`filterFailedTasks`, shared). Horodatages en SECONDES unix.
+ * En cas d'échec, `status` porte le **message d'erreur brut** (ex.
+ * « command 'apt-get update' failed: exit code 100 ») — pas le littéral
+ * « FAILED » → échec = tâche terminée (`endtime`) avec `status ≠ 'OK'`.
  */
 export interface PveTaskInfo {
-  /** identifiant unique PVE (`UPID:<node>:<pid>:<stamp>:<type>:<id>:`). */
+  /** identifiant unique PVE (`UPID:<node>:<pid>:<stamp>:<type>:<id>:<user>:`). */
   upid: string;
   /** nœud qui a exécuté la tâche. */
   node: string;
-  /** type de tâche (ex. `vzdump`, `qmcreate`, `pvesm scan`…). */
+  /** type de tâche (ex. `vzdump`, `qmstart`, `aptupdate`…). */
   type: string;
-  /** vmid concerné — absent pour les tâches sans VM. */
-  vmid?: number;
-  /** statut (`OK`, `FAILED`, `running`…). */
+  /** champ PVE `id` : vmid (CHAÎNE) pour les tâches guest, id de job pour
+   *  les jobs, '' sinon — PAS de champ `vmid` dans la réponse. */
+  id: string;
+  /** `'OK'` si succès ; sinon message d'erreur brut (PVE 9.1) ou « FAILED ». */
   status: string;
-  /** début (unix secondes). */
-  startime: number;
+  /** début (unix secondes, champ `starttime`). */
+  starttime: number;
   /** fin (unix secondes) — null/absent si encore en cours. */
   endtime?: number | null;
-  /** timestamp de départ (ms, champ PVE `pstart`) — null si absent. */
-  pstart?: number | null;
 }
 
 /** Configuration d'une VM (GET /nodes/{n}/{type}/{vmid}/config, parsé) — cache 1 h côté serveur. */

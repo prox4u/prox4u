@@ -567,10 +567,13 @@ export const REPLICATION_STALE_SENTINEL_HOURS = 1_000_000;
 /**
  * `task_failed` (vm / nœud) — NOMBRE de tâches PVE en échec sur la cible dans
  * la fenêtre [now − windowMs, now] (fenêtrage figé côté appelant, ex. 1 h) :
- * - statut FAILED/ERROR uniquement (comparaison insensible à la casse) ;
- * - instant de référence = `endtime` (sinon `startime` si encore en cours) ;
- * - cible vm : `task.vmid === target.vmid` · cible nœud : `task.node ===
- *   target.node` (tâches EXÉCUTÉES sur le nœud) · cible cluster : 0 (n/a).
+ * - **échec = tâche TERMINÉE (`endtime` renseigné) avec `status ≠ 'OK'`** —
+ *   PVE 9.1 met le message d'erreur BRUT dans `status` (ex. « command …
+ *   failed: exit code 100 »), pas le littéral « FAILED » ; les tâches en
+ *   cours (endtime null) sont ignorées ;
+ * - instant de référence = `endtime` ;
+ * - cible vm : `id` PVE (= vmid en CHAÎNE) · cible nœud : `node` (tâches
+ *   EXÉCUTÉES sur le nœud) · cible cluster : 0 (n/a).
  *
  * Retourne 0 si aucune tâche en échec (règle typique : op « > » seuil 0).
  */
@@ -579,12 +582,10 @@ export function filterFailedTasks(tasks: PveTaskInfo[], target: AlarmTarget, now
   const sinceSec = (nowMs - windowMs) / 1000;
   let count = 0;
   for (const t of tasks) {
-    const st = t.status.toUpperCase();
-    if (st !== 'FAILED' && st !== 'ERROR') continue;
-    const atSec = t.endtime ?? t.startime;
-    if (!(atSec >= sinceSec)) continue; // hors fenêtre (ou horodatage invalide)
+    if (t.endtime == null || t.status === 'OK') continue; // en cours ou succès
+    if (!(t.endtime >= sinceSec)) continue; // hors fenêtre
     if (target.kind === 'vm') {
-      if (t.vmid !== target.vmid) continue;
+      if (String(t.id) !== String(target.vmid ?? '')) continue; // `id` = vmid (chaîne)
     } else if (t.node !== target.node) continue;
     count += 1;
   }

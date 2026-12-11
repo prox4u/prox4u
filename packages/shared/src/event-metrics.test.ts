@@ -15,11 +15,12 @@ const HOUR_MS = 3_600_000;
 
 function task(over: Partial<PveTaskInfo> = {}): PveTaskInfo {
   return {
-    upid: 'UPID:pve1:1234:67890000:abcd0001::qmclone:101:',
+    upid: 'UPID:pve1:1234:67890000:abcd0001:101:root@pam:',
     node: 'pve1',
     type: 'qmclone',
+    id: '101',
     status: 'OK',
-    startime: NOW_MS / 1000 - 60,
+    starttime: NOW_MS / 1000 - 60,
     endtime: NOW_MS / 1000 - 30,
     ...over,
   };
@@ -39,38 +40,38 @@ describe('isEventMetric / EVENT_METRICS', () => {
 });
 
 describe('filterFailedTasks (task_failed)', () => {
-  it('compte les FAILED/ERROR dans la fenêtre, cible vm', () => {
+  it('compte les tâches en échec dans la fenêtre, cible vm', () => {
     const tasks = [
-      task({ status: 'FAILED', vmid: 101 }), // dans la fenêtre → compté
-      task({ status: 'failed', vmid: 101 }), // casse insensible → compté
-      task({ status: 'ERROR', vmid: 202 }), // autre VM → ignoré
-      task({ status: 'OK', vmid: 101 }), // succès → ignoré
-      task({ status: 'running', vmid: 101 }), // en cours → ignoré
+      task({ status: "command 'apt-get update' failed: exit code 100", id: '101' }), // message d'erreur brut (PVE 9.1) → compté
+      task({ status: 'FAILED', id: '101' }), // littéral FAILED (PVE anciens) → compté
+      task({ status: 'OK', id: '202' }), // succès → ignoré
+      task({ status: 'FAILED', id: '202' }), // autre VM → ignoré
+      task({ status: 'running', id: '101', endtime: null }), // en cours → ignoré (pas encore d'échec constaté)
     ];
     expect(filterFailedTasks(tasks, vmTarget, NOW_MS, HOUR_MS)).toBe(2);
   });
 
   it('tâche hors fenêtre (endtime < now − window) → ignorée', () => {
-    const old = task({ status: 'FAILED', vmid: 101, endtime: NOW_MS / 1000 - 2 * HOUR_MS / 1000, startime: NOW_MS / 1000 - 3 * HOUR_MS / 1000 });
+    const old = task({ status: 'FAILED', id: '101', endtime: NOW_MS / 1000 - 2 * HOUR_MS / 1000, starttime: NOW_MS / 1000 - 3 * HOUR_MS / 1000 });
     expect(filterFailedTasks([old], vmTarget, NOW_MS, HOUR_MS)).toBe(0);
   });
 
-  it('tâche sans endtime (en cours) → startime comme référence', () => {
-    const running = task({ status: 'FAILED', vmid: 101, endtime: null, startime: NOW_MS / 1000 - 120 });
-    expect(filterFailedTasks([running], vmTarget, NOW_MS, HOUR_MS)).toBe(1);
+  it('tâche en cours (endtime null) → ignorée même si status suspect', () => {
+    const running = task({ status: 'running', id: '101', endtime: null, starttime: NOW_MS / 1000 - 120 });
+    expect(filterFailedTasks([running], vmTarget, NOW_MS, HOUR_MS)).toBe(0);
   });
 
-  it('cible nœud : tâches exécutées sur le nœud (vmid indifférent)', () => {
+  it('cible nœud : tâches exécutées sur le nœud (id indifférent)', () => {
     const tasks = [
-      task({ status: 'FAILED', node: 'pve1', vmid: 101 }),
-      task({ status: 'FAILED', node: 'pve1' }), // sans vmid
-      task({ status: 'FAILED', node: 'pve2', vmid: 101 }), // autre nœud
+      task({ status: 'FAILED', node: 'pve1', id: '101' }),
+      task({ status: 'FAILED', node: 'pve1', id: '' }), // tâche sans VM (ex. aptupdate)
+      task({ status: 'FAILED', node: 'pve2', id: '101' }), // autre nœud
     ];
     expect(filterFailedTasks(tasks, nodeTarget, NOW_MS, HOUR_MS)).toBe(2);
   });
 
   it('cible cluster → 0 (non applicable)', () => {
-    expect(filterFailedTasks([task({ status: 'FAILED', vmid: 101 })], clusterTarget, NOW_MS, HOUR_MS)).toBe(0);
+    expect(filterFailedTasks([task({ status: 'FAILED', id: '101' })], clusterTarget, NOW_MS, HOUR_MS)).toBe(0);
   });
 
   it('liste vide → 0', () => {

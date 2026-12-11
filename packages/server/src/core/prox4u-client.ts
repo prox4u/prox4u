@@ -568,24 +568,25 @@ export class Prox4uClient implements DataSource {
   }
 
   /**
-   * Tâches PVE récentes (GET /cluster/tasks `?start=` — piste A3, GitHub #47).
-   * Le champ `status` n'est pas filtrable côté serveur → le filtrage FAILED/
-   * ERROR se fait client (`filterFailedTasks`, shared). `[]` si endpoint
-   * indisponible (la règle événementielle n'a alors pas d'échantillon).
+   * Tâches PVE récentes (GET /cluster/tasks — piste A3, GitHub #47). Contrôlé
+   * sur PVE 9.1 : l'endpoint **n'accepte AUCUN paramètre** (`start`/`type`/
+   * `limit`/`vmid` → HTTP 400) → fetch COMPLET du log de tâches (borné côté
+   * serveur par la rétention PVE) ; le filtrage (type/status/fenêtre) se fait
+   * client (`filterFailedTasks`, shared). `[]` si endpoint indisponible (la
+   * règle événementielle n'a alors pas d'échantillon).
    */
-  async getTasks(sinceSec: number): Promise<PveTaskInfo[]> {
+  async getTasks(): Promise<PveTaskInfo[]> {
     try {
-      const list = await this.get<Record<string, unknown>[]>(`/cluster/tasks?start=${Math.floor(sinceSec)}`);
+      const list = await this.get<Record<string, unknown>[]>('/cluster/tasks');
       return list
         .map((t) => ({
           upid: str(t.upid) ?? '',
           node: str(t.node) ?? '',
           type: str(t.type) ?? '',
-          vmid: num(t.vmid) ?? undefined,
+          id: str(t.id) ?? '',
           status: str(t.status) ?? '',
-          startime: num(t.startime) ?? 0,
+          starttime: num(t.starttime) ?? 0,
           endtime: num(t.endtime) ?? null,
-          pstart: num(t.pstart) ?? null,
         }))
         .filter((t) => t.upid !== '');
     } catch {

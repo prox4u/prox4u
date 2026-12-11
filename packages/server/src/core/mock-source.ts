@@ -328,7 +328,7 @@ export class MockSource implements DataSource {
   }
 
   /** Aucune tâche récente dans le mock (règle `task_failed` sans échantillon). */
-  async getTasks(_sinceSec: number): Promise<PveTaskInfo[]> {
+  async getTasks(): Promise<PveTaskInfo[]> {
     return [];
   }
 

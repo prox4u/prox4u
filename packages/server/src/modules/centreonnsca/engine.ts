@@ -85,9 +85,9 @@ const SAMPLE_HORIZON_MS = 4 * 3_600_000; // garde 4 h d'échantillons max
 
 /**
  * Fenêtre figée de la métrique `task_failed` (piste A3, GitHub #47) : seules
- * les tâches PVE terminées (FAILED/ERROR) dans la dernière heure comptent.
- * Le poller fetche /cluster/tasks sur 2 h (marge du cache 60 s) — le
- * filtrage 1 h reste ici (fonction pure `filterFailedTasks`).
+ * les tâches PVE terminées en échec (endtime + status ≠ 'OK') dans la dernière
+ * heure comptent. /cluster/tasks ne prend AUCUN paramètre (PVE 9.1) → fetch
+ * complet côté poller (cache 60 s), filtrage ici (`filterFailedTasks`).
  */
 const TASK_LOOKBACK_MS = 3_600_000;
 

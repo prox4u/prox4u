@@ -122,12 +122,12 @@ export interface DataSource {
   getReplicationStatus(): Promise<PveReplicationStatus[]>;
 
   /**
-   * Tâches PVE récentes (GET /cluster/tasks `?start=<sinceSec>`) — règle
-   * événementielle `task_failed` (piste A3, GitHub #47). Pas de filtre `status`
-   * côté serveur (le filtrage FAILED/ERROR se fait client, `filterFailedTasks`).
-   * `[]` si endpoint indisponible.
+   * Tâches PVE récentes (GET /cluster/tasks — piste A3, GitHub #47). Contrôlé
+   * sur PVE 9.1 : AUCUN paramètre accepté (`start`/`type`/`limit` → 400) →
+   * fetch complet, filtrage client (`filterFailedTasks` : échec = endtime +
+   * status ≠ 'OK', `id` = vmid chaîne). `[]` si endpoint indisponible.
    */
-  getTasks(sinceSec: number): Promise<PveTaskInfo[]>;
+  getTasks(): Promise<PveTaskInfo[]>;
 
   /**
    * Drift horloge (ms) d'un nœud — header `Date` de l'API du nœud (audit P5,

@@ -841,10 +841,10 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     await engine.tick();
   }
 
-  it('task_failed (VM) : tâche FAILED < 1 h → alarme ; toujours là → PAS de re-déclenchement ; sortie de fenêtre → récupération', async () => {
+  it('task_failed (VM) : tâche en échec (status ≠ OK) < 1 h → alarme ; toujours là → PAS de re-déclenchement ; sortie de fenêtre → récupération', async () => {
     const rule = createEventRule('task_failed', vmTarget, 0);
     const nowSec = Date.now() / 1000;
-    tasks = [{ upid: 'UPID:pve1:1:a::qmclone:101:', node: 'pve1', type: 'qmclone', vmid: 101, status: 'FAILED', startime: nowSec - 120, endtime: nowSec - 60 }];
+    tasks = [{ upid: 'UPID:pve1:1:a::qmclone:101:', node: 'pve1', type: 'qmclone', id: '101', status: "qmclone failed: exit code 1", starttime: nowSec - 120, endtime: nowSec - 60 }];
     await tick();
     expect(framesSent()).toHaveLength(1);
     expect(framesSent()[0]).toContain('\t1\t'); // warn
@@ -858,13 +858,14 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     expect(store.ruleById(rule.id)!.currentState).toBe('ok');
   });
 
-  it('task_failed (nœud) : seules les tâches FAILED exécutées sur le nœud dans la fenêtre comptent', async () => {
+  it('task_failed (nœud) : seules les tâches en échec exécutées sur le nœud dans la fenêtre comptent', async () => {
     createEventRule('task_failed', nodeTarget, 0);
     const nowSec = Date.now() / 1000;
     tasks = [
-      { upid: 'a', node: 'pve1', type: 'vzdump', status: 'OK', startime: nowSec - 60, endtime: nowSec - 30 }, // succès → ignoré
-      { upid: 'b', node: 'pve2', type: 'vzdump', status: 'FAILED', startime: nowSec - 60, endtime: nowSec - 30 }, // autre nœud → ignoré
-      { upid: 'c', node: 'pve1', type: 'vzdump', status: 'FAILED', startime: nowSec - 7200, endtime: nowSec - 7100 }, // hors fenêtre 1 h → ignoré
+      { upid: 'a', node: 'pve1', type: 'vzdump', id: '', status: 'OK', starttime: nowSec - 60, endtime: nowSec - 30 }, // succès → ignoré
+      { upid: 'b', node: 'pve2', type: 'vzdump', id: '', status: 'FAILED', starttime: nowSec - 60, endtime: nowSec - 30 }, // autre nœud → ignoré
+      { upid: 'c', node: 'pve1', type: 'vzdump', id: '', status: 'FAILED', starttime: nowSec - 7200, endtime: nowSec - 7100 }, // hors fenêtre 1 h → ignoré
+      { upid: 'd', node: 'pve1', type: 'vzdump', id: '', status: 'running', starttime: nowSec - 60, endtime: null }, // en cours → ignoré
     ];
     await tick();
     expect(framesSent()).toHaveLength(0);

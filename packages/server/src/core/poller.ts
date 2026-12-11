@@ -156,12 +156,6 @@ const AUDIT_NETWORK_TTL_MS = 5 * 60 * 1000;
 const AUDIT_REPLICATION_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache des tâches PVE (règles événementielles A3, GitHub #47) — 60 s. */
 const TASKS_TTL_MS = 60_000;
-/**
- * Fenêtre de FETCH de /cluster/tasks (2 h) — marge sur le filtrage 1 h figé de
- * l'engine (`filterFailedTasks`) : avec le cache 60 s, la fenêtre utile reste
- * couverte en continu.
- */
-const TASKS_FETCH_MS = 2 * 3_600_000;
 /** TTL du cache ZFS ARC pour l'audit (check `zfs_arc_max`) — quasi statique. */
 const AUDIT_ZFSARC_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache SMART pour l'audit (checks `disk_errors`/`disk_service_life`). */
@@ -635,8 +629,10 @@ export class Poller {
   /**
    * Tâches PVE récentes d'un endpoint (règle événementielle `task_failed`,
    * piste A3, GitHub #47) — cache 60 s par endpoint (1 appel /cluster/tasks
-   * par minute, partagé entre toutes les règles). Le FETCH couvre 2 h (marge
-   * sur le filtrage 1 h de l'engine) ; `[]` si endpoint inconnu ou échec.
+   * par minute, partagé entre toutes les règles). PVE 9.1 n'accepte AUCUN
+   * paramètre sur cet endpoint → fetch COMPLET du log (rétention PVE), le
+   * filtrage 1 h figé se fait dans l'engine (`filterFailedTasks`) ; `[]` si
+   * endpoint inconnu ou échec.
    */
   async getEndpointTasks(endpointId: string): Promise<PveTaskInfo[]> {
     const st = this.states.get(endpointId);
@@ -645,7 +641,7 @@ export class Poller {
     if (cached && Date.now() - cached.at < TASKS_TTL_MS) return cached.tasks;
     let tasks: PveTaskInfo[] = [];
     try {
-      tasks = await st.rt.source.getTasks(Math.floor((Date.now() - TASKS_FETCH_MS) / 1000));
+      tasks = await st.rt.source.getTasks();
     } catch {
       tasks = [];
     }
