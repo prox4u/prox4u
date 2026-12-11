@@ -12,7 +12,7 @@ import { downloadCsvFile } from '../../../lib/monitor-charts';
 import { ExportCsvButton } from '../../../core/widgets/export-csv-button';
 import { fetchMetrics } from '../../../core/api/apiClient';
 import type { MetricsResponse } from '../../../core/api/types';
-import { RangeSelector } from '../../../core/widgets/range-selector';
+import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
 
 /** Mode du graphe — « all » = combiné (CPU + RAM + réseau), sinon un seul élément. */
@@ -289,7 +289,8 @@ export function MetricsPanelBody({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+          <RangeSelectorInline value={tf} onChange={setTf} />
           {unitary && (
             <ExportCsvButton
               disabled={!data || data.points.length === 0}
@@ -298,8 +299,7 @@ export function MetricsPanelBody({
           )}
         </div>
       </div>
-      <div className="relative flex min-h-[200px] flex-1 flex-col">
-        <RangeSelector value={tf} onChange={setTf} />
+      <div className="flex min-h-[200px] flex-1 flex-col">
         {loading && !data ? (
           <Skeleton className="min-h-[200px] w-full flex-1" />
         ) : (

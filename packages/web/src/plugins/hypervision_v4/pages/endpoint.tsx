@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeft, Loader2 } from 'lucide-react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import type { WidgetItem } from '@prox4u/shared';
+import type { MetricsTimeframe, WidgetItem } from '@prox4u/shared';
 import { addWidget, mergePageConfig, removeWidget, usageSeverity } from '@prox4u/shared';
 import { useDashboard } from '../../../core/data/dashboard';
 import { useEndpoint, useOvercommitConfig } from '../../../core/data/use-endpoint';
@@ -12,6 +12,7 @@ import { DEFAULT_LAYOUT } from '../../../store/layout';
 import { WidgetGridLayout } from '../../../core/widgets/widget-grid';
 import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
+import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
 import { ResourceChartBody, resourceCurrent } from '../components/resource-chart';
 import { KpiNodesBody, KpiCpuRamBody, KpiStorageBody, KpiVmsBody } from '../components/kpi-row';
@@ -89,6 +90,10 @@ export function EndpointPage() {
   const clearPage = useUserConfig((s) => s.clearPage);
   const [libraryOpen, setLibraryOpen] = useState(false);
 
+  // Échelles de temps des 3 graphiques ressource (UNE par métrique — sélecteur
+  // dans l'en-tête du widget, à la hauteur de la valeur courante).
+  const [resTfs, setResTfs] = useState<Record<'cpu' | 'ram' | 'storage', MetricsTimeframe>>({ cpu: 'week', ram: 'week', storage: 'week' });
+
   // données lourdes (capacity, trends, risque dynamique) : au montage puis toutes les 5 min
   useEffect(() => {
     if (!endpointId) return;
@@ -121,12 +126,17 @@ export function EndpointPage() {
           const current = resourceCurrent(metric, kpis);
           const sev = usageSeverity(current, config);
           return (
-            <span className={`text-sm font-semibold tabular-nums ${sev === 'crit' ? 'text-crit' : sev === 'warn' ? 'text-warn' : 'text-ok'}`}>
-              {current.toFixed(0)} %
-            </span>
+            <>
+              <RangeSelectorInline value={resTfs[metric]} onChange={(r) => setResTfs((s) => ({ ...s, [metric]: r }))} />
+              <span className={`shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums ${sev === 'crit' ? 'text-crit' : sev === 'warn' ? 'text-warn' : 'text-ok'}`}>
+                {current.toFixed(0)} %
+              </span>
+            </>
           );
         },
-        render: () => <ResourceChartBody metric={metric} endpointId={ep.id} kpis={kpis} />,
+        render: () => (
+          <ResourceChartBody metric={metric} endpointId={ep.id} kpis={kpis} timeframe={resTfs[metric]} />
+        ),
       });
     }
     defs.push(
@@ -217,7 +227,7 @@ export function EndpointPage() {
       },
     );
     return defs;
-  }, [snapshot, ep, spark, capacity, risk, t, config]);
+  }, [snapshot, ep, spark, capacity, risk, resTfs, t, config]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = ENDPOINT_DEFAULT_LAYOUT;

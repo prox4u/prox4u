@@ -54,7 +54,7 @@ export function RangeSelectorInline({
 }) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap justify-end gap-0.5 rounded-md border p-0.5">
+    <div className="flex min-w-[150px] flex-wrap justify-end gap-0.5 rounded-md border p-0.5">
       {TIME_RANGES.map((x) => (
         <button
           key={x}

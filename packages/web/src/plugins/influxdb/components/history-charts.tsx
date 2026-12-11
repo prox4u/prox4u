@@ -8,7 +8,7 @@ import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Skeleton } from '../../../components/ui/skeleton';
-import { RangeSelector } from '../../../core/widgets/range-selector';
+import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
 /**
  * Charge l'historique InfluxDB PAR range — une entrée par range DISTINCT présent
@@ -109,11 +109,11 @@ function MiniChart({ title, unit, series, color, loading, empty, tf, onTf }: Min
   const ref = useEChart(option);
   return (
     <Card className="border">
-      <CardHeader className="pb-1">
+      <CardHeader className="flex-row items-center justify-between gap-2 pb-1">
         <CardTitle className="text-sm">{title}</CardTitle>
+        {tf && onTf && <RangeSelectorInline value={tf} onChange={onTf} />}
       </CardHeader>
-      <CardContent className="relative p-0">
-        {tf && onTf && <RangeSelector value={tf} onChange={onTf} />}
+      <CardContent className="p-0">
         {loading ? (
           <div className="p-3">
             <Skeleton className="h-32 w-full" />

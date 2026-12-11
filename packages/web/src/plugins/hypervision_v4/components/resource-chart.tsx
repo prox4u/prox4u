@@ -39,19 +39,30 @@ function timeLabel(t: number, tf: MetricsTimeframe): string {
  * `endpointId` absent → agrégat de tous les endpoints (vue d'ensemble).
  *
  * `ResourceChartBody` = corps de carte (graphe seul) — utilisé par la vue
- * d'ensemble v2 (grille personnalisable : la frame fournit en-tête/drag).
+ * d'ensemble v2 (grille personnalisable : la frame fournit en-tête/drag) ;
+ * l'échelle de temps peut être PILOTÉE par la page (`timeframe` → sélecteur
+ * dans l'en-tête du widget, à hauteur du bouton export), sinon état interne
+ * + pastille overlay (carte autonome).
  * `ResourceChart` = carte complète (en-tête + corps) — page détail endpoint.
  *
  * `kpis` optionnel : vue d'ensemble avec un cluster sélectionné mais sans
  * snapshot (endpoint en erreur) → pas de valeur courante ni de ligne
  * d'allocation (jamais de valeur inventée), couleur neutre.
  */
-export function ResourceChartBody({ metric, endpointId, kpis }: { metric: ResourceMetric; endpointId?: string; kpis?: KpiSummary | null }) {
+export function ResourceChartBody({ metric, endpointId, kpis, timeframe }: {
+  metric: ResourceMetric;
+  endpointId?: string;
+  kpis?: KpiSummary | null;
+  /** Échelle pilotée par la page (sélecteur en en-tête de widget) — absente → état interne + overlay. */
+  timeframe?: MetricsTimeframe;
+}) {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const config = useOvercommitConfig();
   const [data, setData] = useState<MetricsResponse | null>(null);
-  const [tf, setTf] = useState<MetricsTimeframe>('week');
+  const [internalTf, setInternalTf] = useState<MetricsTimeframe>('week');
+  const controlled = timeframe !== undefined;
+  const tf = controlled ? timeframe : internalTf;
 
   useEffect(() => {
     let cancelled = false;
@@ -162,7 +173,7 @@ export function ResourceChartBody({ metric, endpointId, kpis }: { metric: Resour
 
   return (
     <div className="relative flex h-full flex-col">
-      <RangeSelector value={tf} onChange={setTf} />
+      {!controlled && <RangeSelector value={internalTf} onChange={setInternalTf} />}
       {!hasData ? (
         <Skeleton className="min-h-[140px] w-full flex-1" />
       ) : (

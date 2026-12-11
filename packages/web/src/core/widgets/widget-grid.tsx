@@ -37,7 +37,7 @@ export function WidgetFrame({ def, ctx, onRemove, children }: FrameProps) {
             <p className="truncate text-[11px] text-muted-foreground">{def.subtitle}</p>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
           {def.extra?.(ctx)}
           <button
             onClick={onRemove}

@@ -29,7 +29,7 @@ import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
 import { ExportCsvButton } from '../../../core/widgets/export-csv-button';
 import { widgetIdFrom, layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
-import { RangeSelector } from '../../../core/widgets/range-selector';
+import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
 /** Auto-refresh pendant que l'onglet est ouvert (données pushées toutes les 5 s côté serveur). */
 const REFRESH_MS = 60_000;
@@ -678,7 +678,8 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => (
-          <span className="flex items-center gap-1.5">
+          <>
+            <RangeSelectorInline value={cpuTf} onChange={(r) => setTfOf('cpu', r)} />
             {cpuD.data && cpuD.hasData && (
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
@@ -689,11 +690,10 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
               </span>
             )}
             <ExportCsvButton disabled={!cpuD.hasData} onClick={() => exportStaticCsv(cpuD.data, vmName, cpuTf, 'cpu', ALL_COLS.slice(0, 1))} />
-          </span>
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={cpuTf} onChange={(r) => setTfOf('cpu', r)} />
+          <div className="h-full">
             <StaticChartBody option={cpuOption} loading={cpuD.loading} hasData={cpuD.hasData} />
           </div>
         ),
@@ -704,10 +704,14 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!memD.hasData} onClick={() => exportStaticCsv(memD.data, vmName, memTf, 'mem', ALL_COLS.slice(1, 2))} />,
+        extra: () => (
+          <>
+            <RangeSelectorInline value={memTf} onChange={(r) => setTfOf('mem', r)} />
+            <ExportCsvButton disabled={!memD.hasData} onClick={() => exportStaticCsv(memD.data, vmName, memTf, 'mem', ALL_COLS.slice(1, 2))} />
+          </>
+        ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={memTf} onChange={(r) => setTfOf('mem', r)} />
+          <div className="h-full">
             <StaticChartBody option={memOption} loading={memD.loading} hasData={memD.hasData} />
           </div>
         ),
@@ -718,10 +722,14 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!diskD.hasData} onClick={() => exportStaticCsv(diskD.data, vmName, diskTf, 'disk', ALL_COLS.slice(2, 4))} />,
+        extra: () => (
+          <>
+            <RangeSelectorInline value={diskTf} onChange={(r) => setTfOf('disk', r)} />
+            <ExportCsvButton disabled={!diskD.hasData} onClick={() => exportStaticCsv(diskD.data, vmName, diskTf, 'disk', ALL_COLS.slice(2, 4))} />
+          </>
+        ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={diskTf} onChange={(r) => setTfOf('disk', r)} />
+          <div className="h-full">
             <StaticChartBody option={diskOption} loading={diskD.loading} hasData={diskD.hasData} />
           </div>
         ),
@@ -740,11 +748,13 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         default: { w: 12, h: 5 },
         minH: 4,
         extra: () => (
-          <ExportCsvButton disabled={!series || series.points.length === 0} onClick={() => series && exportPerDeviceCsv(series, vmName, tfi)} />
+          <>
+            <RangeSelectorInline value={tfi} onChange={(r) => setTfOf(id, r)} />
+            <ExportCsvButton disabled={!series || series.points.length === 0} onClick={() => series && exportPerDeviceCsv(series, vmName, tfi)} />
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfi} onChange={(r) => setTfOf(id, r)} />
+          <div className="h-full">
             {series && <PerDeviceBody series={series} tf={tfi} loading={d.loading} />}
           </div>
         ),
@@ -763,11 +773,13 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => (
-          <ExportCsvButton disabled={!series || series.points.length === 0} onClick={() => series && exportFsCsv(series, vmName, tfi)} />
+          <>
+            <RangeSelectorInline value={tfi} onChange={(r) => setTfOf(id, r)} />
+            <ExportCsvButton disabled={!series || series.points.length === 0} onClick={() => series && exportFsCsv(series, vmName, tfi)} />
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfi} onChange={(r) => setTfOf(id, r)} />
+          <div className="h-full">
             {series && <FsUsageBody series={series} tf={tfi} loading={d.loading} hasData={series.points.length > 0} />}
           </div>
         ),
@@ -779,10 +791,14 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
       subtitle,
       default: { w: 12, h: 4 },
       minH: 3,
-      extra: () => <ExportCsvButton disabled={!netD.hasData} onClick={() => exportStaticCsv(netD.data, vmName, netTf, 'net', ALL_COLS.slice(4))} />,
+      extra: () => (
+        <>
+          <RangeSelectorInline value={netTf} onChange={(r) => setTfOf('net', r)} />
+          <ExportCsvButton disabled={!netD.hasData} onClick={() => exportStaticCsv(netD.data, vmName, netTf, 'net', ALL_COLS.slice(4))} />
+        </>
+      ),
       render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={netTf} onChange={(r) => setTfOf('net', r)} />
+          <div className="h-full">
             <StaticChartBody option={netOption} loading={netD.loading} hasData={netD.hasData} />
           </div>
         ),
@@ -800,11 +816,13 @@ export function VmMonitor({ endpointId, vmid, vmName, maxmemBytes, maxdiskBytes 
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => (
-          <ExportCsvButton disabled={!series || series.points.length === 0} onClick={() => series && exportPerIfaceCsv(series, vmName, tfi)} />
+          <>
+            <RangeSelectorInline value={tfi} onChange={(r) => setTfOf(id, r)} />
+            <ExportCsvButton disabled={!series || series.points.length === 0} onClick={() => series && exportPerIfaceCsv(series, vmName, tfi)} />
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfi} onChange={(r) => setTfOf(id, r)} />
+          <div className="h-full">
             {series && <PerIfaceBody series={series} tf={tfi} loading={d.loading} />}
           </div>
         ),

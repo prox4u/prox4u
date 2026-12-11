@@ -5,6 +5,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Info, Loader2, OctagonAlert } 
 import type {
   EndpointSnapshot,
   KpiSummary,
+  MetricsTimeframe,
   NodeSensorsResponse,
   NodeSystemRow,
   OvercommitConfig,
@@ -31,6 +32,7 @@ import { useUserConfig } from '../../../store/user-config';
 import { WidgetGridLayout } from '../../../core/widgets/widget-grid';
 import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
+import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
 
 /**
@@ -450,6 +452,10 @@ export function OverviewPage() {
   const clearPage = useUserConfig((s) => s.clearPage);
   const [libraryOpen, setLibraryOpen] = useState(false);
 
+  // Échelles de temps des 3 graphiques ressource (UNE par métrique — sélecteur
+  // dans l'en-tête du widget, à la hauteur de la valeur courante).
+  const [resTfs, setResTfs] = useState<Record<'cpu' | 'ram' | 'storage', MetricsTimeframe>>({ cpu: 'week', ram: 'week', storage: 'week' });
+
   const eps = multi?.endpoints ?? [];
   // Clés stables pour les memo (pas l'identité des tableaux — les pushes WS
   // reconstruisent les arrays à chaque seconde).
@@ -483,16 +489,26 @@ export function OverviewPage() {
         minW: 3,
         minH: 2,
         extra: () => {
-          if (!resKpis) return <span className="text-sm text-muted-foreground">—</span>;
-          const current = resourceCurrent(metric, resKpis);
-          const sev = usageSeverity(current, config);
+          let valueEl = <span className="text-sm text-muted-foreground">—</span>;
+          if (resKpis) {
+            const current = resourceCurrent(metric, resKpis);
+            const sev = usageSeverity(current, config);
+            valueEl = (
+              <span className={`shrink-0 whitespace-nowrap text-sm font-semibold tabular-nums ${sev === 'crit' ? 'text-crit' : sev === 'warn' ? 'text-warn' : 'text-ok'}`}>
+                {current.toFixed(0)} %
+              </span>
+            );
+          }
           return (
-            <span className={`text-sm font-semibold tabular-nums ${sev === 'crit' ? 'text-crit' : sev === 'warn' ? 'text-warn' : 'text-ok'}`}>
-              {current.toFixed(0)} %
-            </span>
+            <>
+              <RangeSelectorInline value={resTfs[metric]} onChange={(r) => setResTfs((s) => ({ ...s, [metric]: r }))} />
+              {valueEl}
+            </>
           );
         },
-        render: () => <ResourceChartBody metric={metric} endpointId={resEp?.id} kpis={resKpis} />,
+        render: () => (
+          <ResourceChartBody metric={metric} endpointId={resEp?.id} kpis={resKpis} timeframe={resTfs[metric]} />
+        ),
       });
     }
     defs.push(
@@ -592,7 +608,7 @@ export function OverviewPage() {
       { id: 'table', title: t('overview.endpoints'), default: { w: 7, h: 3 }, minW: 6, minH: 2, render: () => <EndpointsTableBody eps={eps} /> },
     );
     return defs;
-  }, [eps, kpis, resEndpointId, sysRows, sysLoading, sensorsData, sensorsLoading, t, config, multi]);
+  }, [eps, kpis, resEndpointId, resTfs, sysRows, sysLoading, sensorsData, sensorsLoading, t, config, multi]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = useMemo(() => overviewDefaultLayout(epIdsKey ? eps : []), [epIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps

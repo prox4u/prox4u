@@ -55,7 +55,7 @@ import {
 import { CpuCoresBody } from '../../vm-view_v4/components/cpu-cores-card';
 import { FwDecodeBlock } from '../../vm-view_v4/components/node-net-card';
 import { CapacityBody, HostDetailsBody, StatBody, VmTableBody, nodeDefaultLayout } from '../components/node-widgets';
-import { RangeSelector } from '../../../core/widgets/range-selector';
+import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
 /** Tick de rafraîchissement des graphiques (identique au Monitor nœud vm-view_v4). */
 const REFRESH_MS = 60_000;
@@ -352,7 +352,8 @@ export function NodePage() {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => (
-          <span className="flex items-center gap-1.5">
+          <>
+            <RangeSelectorInline value={cpuTf} onChange={(r) => setTfOf('cpu', r)} />
             {cpuD && cpuD.points.length > 0 && (
               <span
                 className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
@@ -363,11 +364,10 @@ export function NodePage() {
               </span>
             )}
             <ExportCsvButton disabled={!cpuD || cpuD.points.length === 0} onClick={() => exportNodeCsv(cpuD, node.node, cpuTf, 'cpu', ALL_COLS.slice(0, 1))} />
-          </span>
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={cpuTf} onChange={(r) => setTfOf('cpu', r)} />
+          <div className="h-full">
             <StaticChartBody option={cpuOption} loading={metrics.loading} hasData={!!cpuD && cpuD.points.length > 0} />
           </div>
         ),
@@ -394,10 +394,14 @@ export function NodePage() {
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!ramD || ramD.points.length === 0} onClick={() => exportNodeCsv(ramD, node.node, ramTf, 'ram', ALL_COLS.slice(1, 2))} />,
+        extra: () => (
+          <>
+            <RangeSelectorInline value={ramTf} onChange={(r) => setTfOf('ram', r)} />
+            <ExportCsvButton disabled={!ramD || ramD.points.length === 0} onClick={() => exportNodeCsv(ramD, node.node, ramTf, 'ram', ALL_COLS.slice(1, 2))} />
+          </>
+        ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={ramTf} onChange={(r) => setTfOf('ram', r)} />
+          <div className="h-full">
             <StaticChartBody option={ramOption} loading={metrics.loading} hasData={!!ramD && ramD.points.length > 0} />
           </div>
         ),
@@ -408,10 +412,14 @@ export function NodePage() {
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!rootfsD || rootfsD.points.length === 0} onClick={() => exportNodeCsv(rootfsD, node.node, rootfsTf, 'disk', ALL_COLS.slice(2, 3))} />,
+        extra: () => (
+          <>
+            <RangeSelectorInline value={rootfsTf} onChange={(r) => setTfOf('rootfs', r)} />
+            <ExportCsvButton disabled={!rootfsD || rootfsD.points.length === 0} onClick={() => exportNodeCsv(rootfsD, node.node, rootfsTf, 'disk', ALL_COLS.slice(2, 3))} />
+          </>
+        ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={rootfsTf} onChange={(r) => setTfOf('rootfs', r)} />
+          <div className="h-full">
             <StaticChartBody option={diskOption} loading={metrics.loading} hasData={!!rootfsD && rootfsD.points.length > 0} />
           </div>
         ),
@@ -423,14 +431,16 @@ export function NodePage() {
         default: { w: 12, h: 6 },
         minH: 5,
         extra: () => (
-          <ExportCsvButton
-            disabled={!diskioW || diskioW.devices.length === 0}
-            onClick={() => diskioW && exportNodeDiskioCsv(diskioW, node.node, tfDiskio)}
-          />
+          <>
+            <RangeSelectorInline value={tfDiskio} onChange={(r) => setTfOf('diskio', r)} />
+            <ExportCsvButton
+              disabled={!diskioW || diskioW.devices.length === 0}
+              onClick={() => diskioW && exportNodeDiskioCsv(diskioW, node.node, tfDiskio)}
+            />
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfDiskio} onChange={(r) => setTfOf('diskio', r)} />
+          <div className="h-full">
             <NodeDiskioBody data={diskioW} loading={diskio.loading} timeframe={tfDiskio} />
           </div>
         ),
@@ -441,10 +451,14 @@ export function NodePage() {
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={!netD || netD.points.length === 0} onClick={() => exportNodeCsv(netD, node.node, netTf, 'net', ALL_COLS.slice(3))} />,
+        extra: () => (
+          <>
+            <RangeSelectorInline value={netTf} onChange={(r) => setTfOf('net', r)} />
+            <ExportCsvButton disabled={!netD || netD.points.length === 0} onClick={() => exportNodeCsv(netD, node.node, netTf, 'net', ALL_COLS.slice(3))} />
+          </>
+        ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={netTf} onChange={(r) => setTfOf('net', r)} />
+          <div className="h-full">
             <StaticChartBody option={netOption} loading={metrics.loading} hasData={!!netD && netD.points.length > 0} />
           </div>
         ),
@@ -456,11 +470,13 @@ export function NodePage() {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => (
-          <ExportCsvButton disabled={!tempsW || tempsW.series.length === 0} onClick={() => tempsW && exportNodeTempsCsv(tempsW, node.node, tfTemps)} />
+          <>
+            <RangeSelectorInline value={tfTemps} onChange={(r) => setTfOf('temp-cpu', r)} />
+            <ExportCsvButton disabled={!tempsW || tempsW.series.length === 0} onClick={() => tempsW && exportNodeTempsCsv(tempsW, node.node, tfTemps)} />
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfTemps} onChange={(r) => setTfOf('temp-cpu', r)} />
+          <div className="h-full">
             <HostTempsBody data={tempsW} loading={temps.loading} timeframe={tfTemps} />
           </div>
         ),
@@ -472,14 +488,16 @@ export function NodePage() {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => (
-          <ExportCsvButton
-            disabled={!smartTempsW || smartTempsW.series.length === 0}
-            onClick={() => smartTempsW && exportSmartTempsCsv(smartTempsW, node.node, tfSmart)}
-          />
+          <>
+            <RangeSelectorInline value={tfSmart} onChange={(r) => setTfOf('smart-temps', r)} />
+            <ExportCsvButton
+              disabled={!smartTempsW || smartTempsW.series.length === 0}
+              onClick={() => smartTempsW && exportSmartTempsCsv(smartTempsW, node.node, tfSmart)}
+            />
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfSmart} onChange={(r) => setTfOf('smart-temps', r)} />
+          <div className="h-full">
             <SmartTempsBody data={smartTempsW} loading={smartTemps.loading} timeframe={tfSmart} />
           </div>
         ),
@@ -505,11 +523,13 @@ export function NodePage() {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => (
-          <ExportCsvButton disabled={!zfsArcW || zfsArcW.points.length === 0} onClick={() => zfsArcW && exportZfsArcCsv(zfsArcW, node.node, tfZfs)} />
+          <>
+            <RangeSelectorInline value={tfZfs} onChange={(r) => setTfOf('zfs-arc', r)} />
+            <ExportCsvButton disabled={!zfsArcW || zfsArcW.points.length === 0} onClick={() => zfsArcW && exportZfsArcCsv(zfsArcW, node.node, tfZfs)} />
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfZfs} onChange={(r) => setTfOf('zfs-arc', r)} />
+          <div className="h-full">
             <ZfsArcBody data={zfsArcW} loading={zfsArc.loading} timeframe={tfZfs} />
           </div>
         ),
@@ -521,14 +541,16 @@ export function NodePage() {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => (
-          <ExportCsvButton
-            disabled={!loadW || loadW.points.length === 0}
-            onClick={() => loadW && exportHostHistoryCsv(loadW, node.node, tfLoad, 'load')}
-          />
+          <>
+            <RangeSelectorInline value={tfLoad} onChange={(r) => setTfOf('load', r)} />
+            <ExportCsvButton
+              disabled={!loadW || loadW.points.length === 0}
+              onClick={() => loadW && exportHostHistoryCsv(loadW, node.node, tfLoad, 'load')}
+            />
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfLoad} onChange={(r) => setTfOf('load', r)} />
+          <div className="h-full">
             <LoadBody data={loadW} loading={hostHist.loading} timeframe={tfLoad} />
           </div>
         ),
@@ -540,14 +562,16 @@ export function NodePage() {
         default: { w: 12, h: 4 },
         minH: 3,
         extra: () => (
-          <ExportCsvButton
-            disabled={!swapW || swapW.points.length === 0}
-            onClick={() => swapW && exportHostHistoryCsv(swapW, node.node, tfSwap, 'swap')}
-          />
+          <>
+            <RangeSelectorInline value={tfSwap} onChange={(r) => setTfOf('swap', r)} />
+            <ExportCsvButton
+              disabled={!swapW || swapW.points.length === 0}
+              onClick={() => swapW && exportHostHistoryCsv(swapW, node.node, tfSwap, 'swap')}
+            />
+          </>
         ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfSwap} onChange={(r) => setTfOf('swap', r)} />
+          <div className="h-full">
             <SwapBody data={swapW} loading={hostHist.loading} timeframe={tfSwap} />
           </div>
         ),
@@ -565,10 +589,14 @@ export function NodePage() {
         subtitle,
         default: { w: 12, h: 4 },
         minH: 3,
-        extra: () => <ExportCsvButton disabled={rows.length === 0} onClick={() => exportNodeNetIfaceCsv(iface, rows, node.node, tfi)} />,
+        extra: () => (
+          <>
+            <RangeSelectorInline value={tfi} onChange={(r) => setTfOf(id, r)} />
+            <ExportCsvButton disabled={rows.length === 0} onClick={() => exportNodeNetIfaceCsv(iface, rows, node.node, tfi)} />
+          </>
+        ),
         render: () => (
-          <div className="relative h-full">
-            <RangeSelector value={tfi} onChange={(r) => setTfOf(id, r)} />
+          <div className="h-full">
             <NodeNetIfaceBody iface={iface} rows={rows} hasAnyPoints={hasAnyPoints} loading={net.loading} timeframe={tfi} />
           </div>
         ),
