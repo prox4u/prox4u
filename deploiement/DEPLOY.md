@@ -518,6 +518,17 @@ curl -sk https://localhost:8181/api/v3/query_sql -H "Authorization: Bearer $TOK"
 l'agent s'activent au tick suivant du poller (caches 5 min). Dépannage sur le nœud :
 `journalctl -u telegraf -n 30 --no-pager`.
 
+> **CVE debsecan (optionnel, F2 #56)** : les tables `node_cve` + `cve_packages` (widget
+> « CVE — par nœud » + section nœud) exigent `apt install debsecan` sur chaque nœud —
+> **dépendance optionnelle** : sans elle le script exec sort immédiatement (fail-graceful,
+> aucun impact). debsecan télécharge les vulnérabilités depuis security-tracker.debian.org
+> (**internet requis** — nœuds sans internet : pas d'écriture, jamais de faux 0) et le script
+> est **throttlé 6 h** (stamp `/var/tmp/prox4u-cve-last-run`). Conseillé : cron hebdomadaire
+> `debsecan-update` (rafraîchit la base locale des vulnérabilités). Les comptages sont par
+> **urgence Debian** (high/medium/low) — debsecan n'a PAS de palier « critical » (ce n'est pas
+> la sévérité CVE). Vérification : `SELECT * FROM node_cve` (1 ligne/nœud/exécution,
+> `total=0` = nœud sain).
+
 ## 11. Centreon — compte, token API & NSCA (module « Alarmes & Centreon »)
 
 Optionnel : le module « Alarmes & Centreon » (famille `centreon-nsca`) provisionne des

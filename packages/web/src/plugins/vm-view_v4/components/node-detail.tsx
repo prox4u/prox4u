@@ -15,6 +15,7 @@ import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
 import { useUserConfig } from '../../../store/user-config';
 import { CapacityChartBody } from '../../hypervision_v4/components/capacity-chart';
+import { NodeCveBody } from './cve-card';
 import { NodeMonitor } from './node-monitor';
 import { VmTable, type VmRow } from './vm-table';
 import { cn, formatBytes, formatUptime } from '../../../lib/utils';
@@ -220,8 +221,20 @@ export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpe
         minH: 3,
         render: () => <CapacityChartBody capacity={capacity} metric="disk" />,
       },
+      // CVE — debsecan (F2, GitHub #56) : comptages par urgence Debian + table
+      // des CVE × paquets installés. Ajouté au catalogue → merge auto en bas
+      // pour les layouts persistés.
+      {
+        id: 'cve',
+        title: t('cve.title'),
+        subtitle: t('cve.subtitle'),
+        default: { w: 12, h: 4 },
+        minW: 6,
+        minH: 3,
+        render: () => <NodeCveBody endpointId={endpointId} node={node.node} />,
+      },
     ];
-  }, [t, node, usedCores, capacity]);
+  }, [t, node, usedCores, capacity, endpointId]);
 
   // Clé du catalogue (ids) — stable (widgets statiques).
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
@@ -236,6 +249,7 @@ export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpe
       { widgetId: 'capacity-cpu', x: 0, y: 2, w: 4, h: 4 },
       { widgetId: 'capacity-ram', x: 4, y: 2, w: 4, h: 4 },
       { widgetId: 'capacity-disk', x: 8, y: 2, w: 4, h: 4 },
+      { widgetId: 'cve', x: 0, y: 6, w: 12, h: 4 },
     ],
     [],
   );

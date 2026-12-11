@@ -474,6 +474,167 @@ else
   echo "[dry-run] installerait le script $ZPOOL_SCRIPT (état des pools ZFS : zpool status)"
 fi
 
+# ── 5i. CVE par nœud via debsecan (tables node_cve + cve_packages) ─────────
+# debsecan N'A PAS de format JSON (vérifié code 0.4.20 — formatters bugs /
+# packages / summary / detail / report / simple) → parsing de `--format detail`
+# (blocs multi-lignes : id du bug, notes « fixed » / « remotely exploitable » /
+# « <urgency> urgency », version installée, versions corrigées). Comptages par
+# URGENCE Debian (high/medium/low/none) — l'urgence n'est PAS la sévérité CVE
+# (aucun palier « critical » côté debsecan — limite assumée, F2 GitHub #56).
+# FAIL-GRACEFUL (piège #26 — nœuds parfois sans internet) : debsecan absent /
+# suite inconnue / téléchargement du tracker en échec (exit ≠ 0) → exit 0 SANS
+# écriture (prox4u affiche « pas de mesure », jamais de faux 0).
+# THROTTLE 6 h (stamp /var/tmp) : debsecan = réseau + secondes, incompatible
+# avec le cycle exec 10 s du reste des scripts. python3 est présent sur tout
+# hôte Debian (debsecan est lui-même python). Override PROX4U_DEBSECAN_BIN
+# (tests / E2E).
+CVE_SCRIPT=/usr/local/lib/prox4u-telegraf-cve.sh
+if [[ $DRY_RUN -eq 0 ]]; then
+  cat > "$CVE_SCRIPT" <<'EOS'
+#!/usr/bin/env bash
+# Prox4u — CVE debsecan (tables node_cve + cve_packages pour Telegraf).
+# Sortie : line protocol InfluxDB (les tags node/cluster sont ajoutés côté
+# serveur — les tables Telegraf portent le tag node via global_tags).
+#   node_cve      : total, urg_high, urg_medium, urg_low, fixable,
+#                   remote_exploitable — TOUJOURS une ligne (total=0 = sain).
+#   cve_packages  : tags package/bug/urgency + champs version/fixed (string),
+#                   fixable/remotely/obsolete (0/1i) — une ligne par CVE×paquet.
+set -uo pipefail
+
+STAMP=/var/tmp/prox4u-cve-last-run
+NOW="$(date +%s)"
+LAST="$(cat "$STAMP" 2>/dev/null || echo 0)"
+[[ "$LAST" =~ ^[0-9]+$ ]] || LAST=0
+(( NOW - LAST >= 21600 )) || exit 0 # throttle 6 h
+
+DEBSECAN="${PROX4U_DEBSECAN_BIN:-debsecan}"
+command -v "$DEBSECAN" >/dev/null 2>&1 || exit 0
+
+# Suite Debian : /etc/os-release (VERSION_CODENAME) → repli lsb_release.
+suite=""
+if [[ -r /etc/os-release ]]; then
+  suite="$(. /etc/os-release && printf '%s' "${VERSION_CODENAME:-}")"
+fi
+[[ -n "$suite" ]] || suite="$(lsb_release -cs 2>/dev/null || true)"
+[[ -n "$suite" ]] || exit 0
+
+# Échec téléchargement tracker (pas de réseau) → exit ≠ 0 → silencieux.
+out="$(timeout 120 "$DEBSECAN" --suite "$suite" --format detail 2>/dev/null)" || exit 0
+printf '%s' "$NOW" > "$STAMP" 2>/dev/null || true
+
+tmp="$(mktemp)"
+printf '%s\n' "$out" > "$tmp"
+python3 - "$tmp" <<'PY'
+import re
+import sys
+
+try:
+    text = open(sys.argv[1], encoding='utf-8', errors='replace').read()
+except OSError:
+    sys.exit(0)
+
+
+def esc_tag(v):
+    """Échappement TAG line protocol (\\ , = espace)."""
+    return str(v).replace('\\', '\\\\').replace(',', '\\,').replace('=', '\\=').replace(' ', '\\ ')
+
+
+def esc_str(v):
+    """Échappement champ STRING (entre guillemets) : \\ et \" seulement —
+    la virgule est SANS risque dans une valeur quoted (contrat escapeFieldString
+    côté serveur prox4u)."""
+    return str(v).replace('\\', '\\\\').replace('"', '\\"')
+
+
+counts = {'total': 0, 'high': 0, 'medium': 0, 'low': 0, 'fixable': 0, 'remote': 0}
+pkg_lines = []
+
+
+def flush(b):
+    urg = b.get('urgency') or 'none'
+    counts['total'] += 1
+    if urg in ('high', 'medium', 'low'):
+        counts[urg] += 1
+    if b.get('fixable'):
+        counts['fixable'] += 1
+    if b.get('remote'):
+        counts['remote'] += 1
+    pkg = b.get('pkg')
+    if not pkg:
+        return
+    fixed = ','.join(b.get('fixed', []))
+    pkg_lines.append(
+        'cve_packages,package=%s,bug=%s,urgency=%s version="%s",fixed="%s",fixable=%di,remotely=%di,obsolete=%di'
+        % (esc_tag(pkg), esc_tag(b['bug']), urg, esc_str(b.get('version') or ''), esc_str(fixed),
+           1 if b.get('fixable') else 0, 1 if b.get('remote') else 0, 1 if b.get('obsolete') else 0)
+    )
+
+
+block = None
+for raw in text.splitlines():
+    line = raw.rstrip('\r')
+    if not line.strip():
+        if block is not None:
+            flush(block)
+            block = None
+        continue
+    if not line.startswith(' '):
+        # Nouvelle entrée : `<bug>` ou `<bug> (notes)` — les lignes internes
+        # (description, installed, fixed…) sont indentées de 2+ espaces.
+        if block is not None:
+            flush(block)
+        m = re.match(r'^(\S+)(?: \((.*)\))?$', line)
+        if not m:
+            block = None
+            continue
+        notes = m.group(2) or ''
+        block = {
+            'bug': m.group(1),
+            'fixable': 'fixed' in notes,
+            'remote': 'remotely exploitable' in notes,
+            'urgency': None,
+            'pkg': None,
+            'version': None,
+            'fixed': [],
+            'obsolete': False,
+        }
+        um = re.search(r'\b(low|medium|high) urgency\b', notes)
+        if um:
+            block['urgency'] = um.group(1)
+        continue
+    if block is None:
+        continue
+    s = line.strip()
+    im = re.match(r'^installed: (\S+) (\S+)$', s)
+    if im:
+        block['pkg'] = im.group(1)
+        block['version'] = im.group(2)
+        continue
+    fm = re.match(r'^fixed (?:in unstable|on branch):\s+(\S+) (\S+)', s)
+    if fm:
+        block['fixed'].append(fm.group(2))
+        continue
+    if s == 'package is obsolete':
+        block['obsolete'] = True
+
+if block is not None:
+    flush(block)
+
+print('node_cve total=%di,urg_high=%di,urg_medium=%di,urg_low=%di,fixable=%di,remote_exploitable=%di,present=1i'
+      % (counts['total'], counts['high'], counts['medium'], counts['low'], counts['fixable'], counts['remote']))
+for pl in pkg_lines:
+    print(pl)
+PY
+rc=$?
+rm -f "$tmp"
+exit $rc
+EOS
+  chmod 755 "$CVE_SCRIPT"
+  ok "script CVE debsecan installé → $CVE_SCRIPT"
+else
+  echo "[dry-run] installerait le script $CVE_SCRIPT (CVE debsecan --format detail, throttle 6 h)"
+fi
+
 if [[ $DRY_RUN -eq 1 ]]; then
   # Aperçu sans écrire (et sans exposer le token en clair sur la console).
   cat <<EOF
@@ -481,7 +642,7 @@ if [[ $DRY_RUN -eq 1 ]]; then
   agent         : interval=10s, hostname=$NODE_TAG
   global_tags   : node=$NODE_TAG, node_source=telegraf
   outputs.influxdb_v2 : $INFLUX_URL (bucket=$INFLUX_BUCKET, org=$INFLUX_ORG, insecure_skip_verify=true)
-  plugins       : smart, sensors, zfs, systemd_units, ping, disk, diskio, mem, cpu, system, net, exec (dm_names, iface_mac, hw_info, quorum, reboot, updates, zpool)
+  plugins       : smart, sensors, zfs, systemd_units, ping, disk, diskio, mem, cpu, system, net, exec (dm_names, iface_mac, hw_info, quorum, reboot, updates, zpool, cve)
   (token masqué)
 EOF
 else
@@ -593,6 +754,16 @@ cat > "$CONF" <<EOF
   commands = ["/usr/local/lib/prox4u-telegraf-zpool.sh"]
   data_format = "influx"
   timeout = "10s"
+
+# ── CVE par nœud via debsecan (tables node_cve + cve_packages) — F2 #56 ──
+# `debsecan --format detail` (pas de JSON natif) — parsing python3 dans le
+# script. Throttle 6 h INTERNE au script (stamp /var/tmp) : les cycles exec
+# 10 s suivants sortent immédiatement. Timeout 130 s (debsecan 120 s + marge).
+# Dépendance optionnelle : `apt install debsecan` (+ cron debsecan-update).
+[[inputs.exec]]
+  commands = ["/usr/local/lib/prox4u-telegraf-cve.sh"]
+  data_format = "influx"
+  timeout = "130s"
 
 # ── Réseau : counters par interface (table net) — trafic par NIC ──
 # Toutes les interfaces : NICs physiques, ponts (vmbr*) ET tap des VMs

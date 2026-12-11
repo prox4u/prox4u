@@ -123,3 +123,6 @@ export interface ApiLatencyResponse {
   series: ApiLatencySeries[];
   fetchedAt: number;
 }
+
+/** Réponse GET /api/node-cves (F2, GitHub #56) — re-export shared (types NodeCves*). */
+export type { NodeCvesResponse, NodeCvesNode, NodeCveSummary, NodeCvePackage, DebsecanUrgency } from '@prox4u/shared';

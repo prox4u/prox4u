@@ -32,6 +32,7 @@ import type {
 } from '@prox4u/shared';
 import type {
   ApiLatencyResponse,
+  NodeCvesResponse,
   CapacityResponse,
   InfluxDbResponse,
   InfluxSizingResponse,
@@ -297,6 +298,16 @@ export function fetchTasks(endpoint?: string, window?: string): Promise<TasksRes
   if (window) qs.set('window', window);
   const suffix = qs.toString() !== '' ? `?${qs.toString()}` : '';
   return getJson<TasksResponse>(`/api/tasks${suffix}`);
+}
+
+/**
+ * CVE par nœud via debsecan (F2, GitHub #56) — tables Telegraf node_cve +
+ * cve_packages (script exec prox4u-telegraf-cve.sh, throttle 6 h côté nœud).
+ * endpoint omis → endpoint par défaut.
+ */
+export function fetchNodeCves(endpoint?: string): Promise<NodeCvesResponse> {
+  const suffix = endpoint ? `?endpoint=${encodeURIComponent(endpoint)}` : '';
+  return getJson<NodeCvesResponse>(`/api/node-cves${suffix}`);
 }
 
 /**

@@ -1019,6 +1019,59 @@ export interface VmFsResponse {
   source: 'influx' | 'insufficientData';
 }
 
+// --- CVE par nœud (debsecan, piste F2 GitHub #56) ------------------------------------------
+// Source : script exec Telegraf `prox4u-telegraf-cve.sh` (tables `node_cve` +
+// `cve_packages`). debsecan n'a PAS de format JSON → parsing de `--format detail`
+// → comptages par **urgence Debian** (high/medium/low/none) — l'urgence n'est PAS
+// la sévérité CVE (aucun palier « critical » n'existe côté debsecan).
+
+/** Urgence Debian d'un CVE (debsecan detail — pas la sévérité NVD). */
+export type DebsecanUrgency = 'high' | 'medium' | 'low' | 'none';
+
+/** Comptages CVE d'un nœud (dernier point de `node_cve`, fenêtre 1 h). */
+export interface NodeCveSummary {
+  node: string;
+  total: number;
+  urgHigh: number;
+  urgMedium: number;
+  urgLow: number;
+  /** CVE avec un correctif disponible (note « fixed » debsecan). */
+  fixable: number;
+  /** CVE exploitables à distance (note « remotely exploitable » debsecan). */
+  remote: number;
+  /** unix seconds du dernier point */
+  at: number;
+}
+
+/** Une CVE × paquet installée (dernier point de `cve_packages` par clé). */
+export interface NodeCvePackage {
+  /** identifiant du bug (CVE-YYYY-NNNN, DSA-…, etc.) */
+  bug: string;
+  pkg: string;
+  urgency: DebsecanUrgency;
+  /** version installée sur le nœud (null si illisible) */
+  version: string | null;
+  /** versions corrigées annoncées par debsecan (unstable + branches) */
+  fixed: string[];
+  fixable: boolean;
+  remote: boolean;
+  obsolete: boolean;
+}
+
+export interface NodeCvesNode {
+  node: string;
+  summary: NodeCveSummary;
+  /** trié : urgence desc (high → none), puis bug */
+  packages: NodeCvePackage[];
+}
+
+/** Réponse GET /api/node-cves?endpoint= — un bloc par nœud CONNU du snapshot. */
+export interface NodeCvesResponse {
+  endpoint: string;
+  nodes: NodeCvesNode[];
+  fetchedAt: number;
+}
+
 // --- Alertes ---------------------------------------------------------------------------
 
 export interface Alert {

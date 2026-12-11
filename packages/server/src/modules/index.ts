@@ -9,6 +9,7 @@ import { registerCostsModule } from './costs/index.js';
 import { registerWhatIfModule } from './whatif/index.js';
 import { registerTaskCenterModule } from './taskcenter/index.js';
 import { registerApiLatencyModule } from './apilatency/index.js';
+import { registerNodeCveModule } from './cve/index.js';
 import { registerDashboard } from './dashboard/routes.js';
 import { registerProxInventory } from './proxinventory/routes.js';
 import { registerSupervision } from './supervision/routes.js';
@@ -46,6 +47,8 @@ import { registerNotifyModule } from './notify/index.js';
  *   migrations, C2 GitHub #53, source cache poller 60 s d'A3)
  * - apilatency : GET /api/api-latency (latences PVE mesurées par le poller —
  *   table Influx pve_api_latency, G5 GitHub #55)
+ * - nodecves : GET /api/node-cves (CVE par nœud via debsecan — tables Telegraf
+ *   node_cve/cve_packages, script exec prox4u-telegraf-cve.sh, F2 GitHub #56)
  * - audit : GET /api/audit (audit best-practices — 2ᵉ score de configuration,
  *   checks purs shared/audit.ts, cache 5 min)
  * - userconfig : GET/PUT/DELETE /api/user-config (personnalisation d'interface
@@ -80,6 +83,7 @@ export const modules: Module[] = [
   { name: 'whatif', register: registerWhatIfModule },
   { name: 'taskcenter', register: registerTaskCenterModule },
   { name: 'apilatency', register: registerApiLatencyModule },
+  { name: 'nodecves', register: registerNodeCveModule },
   { name: 'nodesensors', register: registerNodeSensorsModule },
   { name: 'audit', register: registerAuditModule },
   { name: 'userconfig', register: registerUserConfig },

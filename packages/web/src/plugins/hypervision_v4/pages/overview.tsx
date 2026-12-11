@@ -23,6 +23,7 @@ import { ResourceChartBody, resourceCurrent } from '../components/resource-chart
 import { NodeMatrixBody } from '../components/node-matrix-card';
 import { SystemNodesBody } from '../components/system-nodes-card';
 import { TempNodesBody } from '../components/temp-nodes-card';
+import { CveNodesBody } from '../components/cve-nodes-card';
 import { PraPanelBody } from '../components/pra-panel';
 import { InfluxDbBody } from '../components/influxdb-card';
 import { Badge } from '../../../components/ui/badge';
@@ -116,8 +117,10 @@ function overviewDefaultLayout(eps: EndpointSnapshot[]): WidgetItem[] {
     // Tâches PVE (C2, GitHub #53) — rangée au-dessus d'alertes/table.
     { widgetId: 'recent-tasks', x: 0, y: bottomY, w: 6, h: 3 },
     { widgetId: 'last-migrations', x: 6, y: bottomY, w: 6, h: 3 },
-    { widgetId: 'alerts', x: 0, y: bottomY + 3, w: 5, h: 3 },
-    { widgetId: 'table', x: 5, y: bottomY + 3, w: 7, h: 3 },
+    // CVE par nœud (F2, GitHub #56) — pleine largeur sous les tâches.
+    { widgetId: 'cve-nodes', x: 0, y: bottomY + 3, w: 12, h: 3 },
+    { widgetId: 'alerts', x: 0, y: bottomY + 6, w: 5, h: 3 },
+    { widgetId: 'table', x: 5, y: bottomY + 6, w: 7, h: 3 },
   ];
 }
 
@@ -642,6 +645,8 @@ export function OverviewPage() {
       // Tâches PVE (C2, GitHub #53) — vignettes du task center (fenêtre 24 h).
       { id: 'recent-tasks', title: t('overview.recentTasks'), default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <RecentTasksBody data={tasksData} loading={tasksLoading} /> },
       { id: 'last-migrations', title: t('overview.lastMigrations'), default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <LastMigrationsBody data={tasksData} loading={tasksLoading} /> },
+      // CVE par nœud via debsecan (F2, GitHub #56) — comptages par urgence.
+      { id: 'cve-nodes', title: t('overview.cveNodes'), default: { w: 12, h: 3 }, minW: 6, minH: 2, render: () => <CveNodesBody endpointIds={eps.map((e) => e.id)} /> },
       { id: 'alerts', title: t('overview.alerts'), default: { w: 5, h: 3 }, minW: 4, minH: 2, render: () => <OverviewAlertsBody eps={eps} /> },
       { id: 'table', title: t('overview.endpoints'), default: { w: 7, h: 3 }, minW: 6, minH: 2, render: () => <EndpointsTableBody eps={eps} /> },
     );
