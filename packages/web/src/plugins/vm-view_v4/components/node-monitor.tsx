@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EChartsOption } from 'echarts';
 import type {
@@ -94,6 +94,13 @@ export function useTfFetch<T>(node: string, tfsKey: string, fetcher: (node: stri
   const [loading, setLoading] = useState(true);
   const [done, setDone] = useState(false);
   const [tick, setTick] = useState(0);
+  // Le fetcher est souvent une arrow inline (identité neuve à CHAQUE render — pushes
+  // WS ~5 s en prod) : gardé dans une ref pour que l'effet se relance UNIQUEMENT au
+  // montage, au changement de nœud/échelles ou au tick 60 s. Avant, chaque render
+  // relançait le fetch → setLoading(true) → assombrissement (opacity-50) des corps de
+  // graphiques → clignotement toutes les 2-3 s (issue #38).
+  const fetcherRef = useRef(fetcher);
+  fetcherRef.current = fetcher;
 
   useEffect(() => {
     const id = setInterval(() => setTick((x) => x + 1), REFRESH_MS);
@@ -107,7 +114,7 @@ export function useTfFetch<T>(node: string, tfsKey: string, fetcher: (node: stri
     Promise.all(
       list.map(async (tf) => {
         try {
-          return [tf, await fetcher(node, tf)] as const;
+          return [tf, await fetcherRef.current(node, tf)] as const;
         } catch (err) {
           console.warn(`chargement (${tf}) en échec`, err);
           return [tf, null] as const;
@@ -126,7 +133,7 @@ export function useTfFetch<T>(node: string, tfsKey: string, fetcher: (node: stri
     return () => {
       cancelled = true;
     };
-  }, [node, tfsKey, tick, fetcher]);
+  }, [node, tfsKey, tick]);
 
   return { byTf, loading, done };
 }
@@ -329,7 +336,7 @@ export function StaticChartBody({ option, loading, hasData }: { option: EChartsO
       {loading && !hasData ? (
         <Skeleton className="min-h-[260px] w-full flex-1" />
       ) : (
-        <div ref={ref} className={`min-h-[260px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+        <div ref={ref} className="min-h-[260px] w-full flex-1" />
       )}
     </div>
   );
@@ -505,7 +512,7 @@ export function HostTempsBody({ data, loading, timeframe }: { data: NodeTempsRes
       ) : empty ? (
         <div className="flex flex-1 items-center justify-center px-4 text-center text-[11px] text-muted-foreground">{t('vm.node.temps.none')}</div>
       ) : (
-        <div ref={ref} className={`min-h-[260px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+        <div ref={ref} className="min-h-[260px] w-full flex-1" />
       )}
     </div>
   );
@@ -557,7 +564,7 @@ export function SmartTempsBody({ data, loading, timeframe }: { data: SmartTempsR
       ) : empty ? (
         <div className="flex flex-1 items-center justify-center px-4 text-center text-[11px] text-muted-foreground">{t('vm.node.smartTemps.none')}</div>
       ) : (
-        <div ref={ref} className={`min-h-[260px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+        <div ref={ref} className="min-h-[260px] w-full flex-1" />
       )}
     </div>
   );
@@ -629,7 +636,7 @@ export function ZfsArcBody({ data, loading, timeframe }: { data: ZfsArcResponse 
       ) : empty ? (
         <div className="flex flex-1 items-center justify-center px-4 text-center text-[11px] text-muted-foreground">{t('vm.node.zfsArc.none')}</div>
       ) : (
-        <div ref={ref} className={`min-h-[260px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+        <div ref={ref} className="min-h-[260px] w-full flex-1" />
       )}
     </div>
   );
@@ -679,7 +686,7 @@ export function LoadBody({ data, loading, timeframe }: { data: NodeHostHistoryRe
       ) : empty ? (
         <div className="flex flex-1 items-center justify-center px-4 text-center text-[11px] text-muted-foreground">{t('vm.node.load.none')}</div>
       ) : (
-        <div ref={ref} className={`min-h-[240px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+        <div ref={ref} className="min-h-[240px] w-full flex-1" />
       )}
     </div>
   );
@@ -744,7 +751,7 @@ export function SwapBody({ data, loading, timeframe }: { data: NodeHostHistoryRe
       ) : empty ? (
         <div className="flex flex-1 items-center justify-center px-4 text-center text-[11px] text-muted-foreground">{t('vm.node.swap.noSwap')}</div>
       ) : (
-        <div ref={ref} className={`min-h-[260px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+        <div ref={ref} className="min-h-[260px] w-full flex-1" />
       )}
     </div>
   );
@@ -1022,8 +1029,8 @@ export function NodeDiskioBody({
         <Skeleton className="w-full" style={{ height: CHART_H }} />
       ) : (
         <>
-          <div ref={rwRef} style={{ height: CHART_H }} className={`w-full ${loading ? 'opacity-50' : ''}`} />
-          <div ref={busyRef} style={{ height: CHART_H }} className={`w-full ${loading ? 'opacity-50' : ''}`} />
+          <div ref={rwRef} style={{ height: CHART_H }} className="w-full" />
+          <div ref={busyRef} style={{ height: CHART_H }} className="w-full" />
         </>
       )}
       {data && !loading && times.length === 0 && (

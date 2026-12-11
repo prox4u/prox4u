@@ -271,8 +271,8 @@ export function NodeDiskioCard({ node, timeframe }: { node: string; timeframe: M
           <Skeleton className="w-full" style={{ height: CHART_H }} />
         ) : (
           <>
-            <div ref={rwRef} style={{ height: CHART_H }} className={`w-full ${loading ? 'opacity-50' : ''}`} />
-            <div ref={busyRef} style={{ height: CHART_H }} className={`w-full ${loading ? 'opacity-50' : ''}`} />
+            <div ref={rwRef} style={{ height: CHART_H }} className="w-full" />
+            <div ref={busyRef} style={{ height: CHART_H }} className="w-full" />
           </>
         )}
         {data && !loading && times.length === 0 && (

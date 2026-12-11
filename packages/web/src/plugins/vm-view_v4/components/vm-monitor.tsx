@@ -205,7 +205,7 @@ function StaticChartBody({ option, loading, hasData }: { option: EChartsOption |
       {loading && !hasData ? (
         <Skeleton className="min-h-[260px] w-full flex-1" />
       ) : (
-        <div ref={ref} className={`min-h-[260px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+        <div ref={ref} className="min-h-[260px] w-full flex-1" />
       )}
     </div>
   );
@@ -298,7 +298,7 @@ function FsUsageBody({ series, tf, loading, hasData }: { series: VmFsSeries; tf:
       {loading && !hasData ? (
         <Skeleton className="min-h-[260px] w-full flex-1" />
       ) : (
-        <div ref={ref} className={`min-h-[260px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+        <div ref={ref} className="min-h-[260px] w-full flex-1" />
       )}
     </div>
   );
@@ -484,8 +484,8 @@ function PerDeviceBody({ series, tf, loading }: { series: VmDiskioSeries; tf: Me
         <div className="rounded-lg border px-3 py-4 text-center text-xs text-muted-foreground">{t('vm.mon.perDevice.noData')}</div>
       ) : (
         <>
-          <div ref={rwRef} className={`h-[170px] w-full ${loading ? 'opacity-50' : ''}`} />
-          <div ref={busyRef} className={`h-[170px] w-full ${loading ? 'opacity-50' : ''}`} />
+          <div ref={rwRef} className="h-[170px] w-full" />
+          <div ref={busyRef} className="h-[170px] w-full" />
         </>
       )}
     </div>
@@ -528,7 +528,7 @@ function PerIfaceBody({ series, tf, loading }: { series: VmNetSeries; tf: Metric
       ) : note ? (
         <div className="rounded-lg border px-3 py-4 text-center text-xs text-muted-foreground">{note}</div>
       ) : (
-        <div ref={ref} className={`h-[170px] w-full ${loading ? 'opacity-50' : ''}`} />
+        <div ref={ref} className="h-[170px] w-full" />
       )}
     </div>
   );

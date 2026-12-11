@@ -303,7 +303,7 @@ export function MetricsPanelBody({
         {loading && !data ? (
           <Skeleton className="min-h-[200px] w-full flex-1" />
         ) : (
-          <div ref={ref} className={`min-h-[200px] w-full flex-1 ${loading ? 'opacity-50' : ''}`} />
+          <div ref={ref} className="min-h-[200px] w-full flex-1" />
         )}
       </div>
     </div>
