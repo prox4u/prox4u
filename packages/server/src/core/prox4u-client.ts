@@ -14,6 +14,8 @@ import {
   type PveClusterStatus,
   type PveNodeStatus,
   type PvePool,
+  type PveBackupFile,
+  type PveBackupJob,
   type PveReplicationStatus,
   type PveTaskInfo,
   type PveStorage,
@@ -29,7 +31,7 @@ import {
 } from '@prox4u/shared';
 import { probeNtpDrift } from './endpoint-probe.js';
 import type { EndpointConfig } from './config.js';
-import type { DataSource, NodeNetwork, Timeframe, VmConfigInfo } from './data-source.js';
+import type { DataSource, NodeNetwork, StorageDefInfo, Timeframe, VmConfigInfo } from './data-source.js';
 
 export class PveError extends Error {
   constructor(
@@ -594,6 +596,79 @@ export class Prox4uClient implements DataSource {
     }
   }
 
+  /**
+   * Jobs de backup (GET /cluster/backup — piste B1, GitHub #48). `[]` si
+   * endpoint indisponible : donnée INFORMATIONNELLE (affichée + couverture
+   * job↔VM) — la vérité RPO est constituée par les FICHIERS de backup
+   * (`getStorageContent`), donc un échec ici ne bloque pas la collecte.
+   */
+  async getBackupJobs(): Promise<PveBackupJob[]> {
+    try {
+      const list = await this.get<Record<string, unknown>[]>('/cluster/backup');
+      return list
+        .map((j) => ({
+          id: str(j.id) ?? '',
+          enabled: j.enabled === 1 || j.enabled === true || j.enabled === '1',
+          schedule: str(j.schedule),
+          storage: str(j.storage),
+          vmid: num(j.vmid) ?? undefined,
+          all: num(j.all) ?? undefined,
+          pool: str(j.pool),
+          node: str(j.node),
+          pruneBackups: str(j['prune-backups']),
+          notes: str(j.notes),
+        }))
+        .filter((j) => j.id !== '');
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Définitions de storages allégées (GET /storage — piste B1, GitHub #48) :
+   * nom + contenus + nœuds exposants, SANS le calcul de capacités par nœud de
+   * `getStorage()` (trop lourd pour un cache 15 min). `[]` si endpoint indisponible.
+   */
+  async getStorageDefs(): Promise<StorageDefInfo[]> {
+    try {
+      const list = await this.get<Array<Record<string, unknown>>>('/storage');
+      return list
+        .map((s) => ({
+          storage: str(s.storage) ?? '',
+          // PVE renvoie `content`/`nodes` en ChaîNE CSV ('backup,iso' ou 'proxmox')
+          // — défensif si une version future renvoie des tableaux.
+          content: csvList(s.content) ?? [],
+          nodes: csvList(s.nodes),
+        }))
+        .filter((s) => s.storage !== '');
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Fichiers de backup d'un datastore (GET /nodes/{n}/storage/{s}/content
+   * `?content=backup` — piste B1, GitHub #48). `null` si la liste ÉCHOUE :
+   * le poller est alors CONSERVATIF (pas d'échantillon backup plutôt qu'un
+   * faux « VM sans backup » sur un datastore illisible).
+   */
+  async getStorageContent(node: string, storage: string): Promise<PveBackupFile[] | null> {
+    try {
+      const list = await this.get<Array<Record<string, unknown>>>(
+        `/nodes/${encodeURIComponent(node)}/storage/${encodeURIComponent(storage)}/content?content=backup`,
+      );
+      return list
+        .map((f) => ({
+          volid: str(f.volid) ?? '',
+          size: num(f.size) ?? null,
+          ctime: num(f.ctime) ?? null,
+        }))
+        .filter((f) => f.volid !== '');
+    } catch {
+      return null;
+    }
+  }
+
   async getVmConfig(node: string, vmid: number, type: 'qemu' | 'lxc'): Promise<VmConfigInfo | null> {
     const k = key(node, vmid);
     const cached = this.configCache.get(k);
@@ -1084,6 +1159,17 @@ function loadavg(v: unknown): [number, number, number] | null {
 
 function str(v: unknown): string | undefined {
   return typeof v === 'string' && v.length > 0 ? v : undefined;
+}
+
+/**
+ * Champ liste PVE : chaîne CSV ('backup,iso' / 'proxmox') OU tableau selon
+ * les versions → tableau (undefined si vide). Piège vérifié sur PVE 9.1 :
+ * `/storage` renvoie `content` et `nodes` en ChaîNE CSV, pas en tableaux.
+ */
+function csvList(v: unknown): string[] | undefined {
+  const raw = Array.isArray(v) ? v : typeof v === 'string' && v.length > 0 ? v.split(',') : [];
+  const out = raw.map((x) => String(x).trim()).filter(Boolean);
+  return out.length > 0 ? out : undefined;
 }
 
 /** Tags de la config PVE : chaîne « a,b,c » (ou tableau) → tableau non vide. */

@@ -1,5 +1,5 @@
-import type { AgentFsUsage, HaProbeResult, NodeHaState, ParsedVmNet, PveClusterStatus, PveNodeStatus, PvePool, PveReplicationStatus, PveStorage, PveTaskInfo, PveVmResource, PveVmSnapshot, QuorumState, RrddataPoint, VmAgentNetIf, VmOsInfo, VmPressure } from '@prox4u/shared';
-import type { DataSource, NodeNetwork, Timeframe, VmConfigInfo } from './data-source.js';
+import type { AgentFsUsage, HaProbeResult, NodeHaState, ParsedVmNet, PveBackupFile, PveBackupJob, PveClusterStatus, PveNodeStatus, PvePool, PveReplicationStatus, PveStorage, PveTaskInfo, PveVmResource, PveVmSnapshot, QuorumState, RrddataPoint, VmAgentNetIf, VmOsInfo, VmPressure } from '@prox4u/shared';
+import type { DataSource, NodeNetwork, StorageDefInfo, Timeframe, VmConfigInfo } from './data-source.js';
 
 const GB = 1024 ** 3;
 const DAY = 86_400;
@@ -330,6 +330,32 @@ export class MockSource implements DataSource {
   /** Aucune tâche récente dans le mock (règle `task_failed` sans échantillon). */
   async getTasks(): Promise<PveTaskInfo[]> {
     return [];
+  }
+
+  /** Job de démo : toutes les VM, nuit (piste B1, GitHub #48). */
+  async getBackupJobs(): Promise<PveBackupJob[]> {
+    return [{ id: 'demo-nightly', enabled: true, schedule: '02:00', storage: 'local', all: 1 }];
+  }
+
+  /** Un seul storage « local » avec contenu backup (scan de démo, tous nœuds). */
+  async getStorageDefs(): Promise<StorageDefInfo[]> {
+    return [{ storage: 'local', content: ['iso', 'vztmpl', 'backup'] }];
+  }
+
+  /**
+   * Fichiers de backup de démo : ~80 % des VM du nœud (vmid % 5 ≠ 0), âge
+   * 1–20 h — la page /backups en mode démo montre des VM couvertes ET des
+   * « VMs sans backup » (20 %) sans configuration.
+   */
+  async getStorageContent(node: string): Promise<PveBackupFile[]> {
+    const nowSec = Math.floor(Date.now() / 1000);
+    return this.vms
+      .filter((v) => v.node === node && v.vmid % 5 !== 0)
+      .map((v) => ({
+        volid: `local:backup/vzdump-${v.type}-${v.vmid}-demo.vma.zst`,
+        size: 4 * GB + (v.vmid % 7) * GB,
+        ctime: nowSec - (1 + (v.vmid % 20)) * 3600,
+      }));
   }
 
   async getVmConfig(node: string, vmid: number): Promise<VmConfigInfo | null> {

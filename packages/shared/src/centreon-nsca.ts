@@ -87,7 +87,9 @@ export type MetricId =
   | 'zfs_pool_state'
   | 'task_failed'
   | 'replication_stale'
-  | 'clock_drift';
+  | 'clock_drift'
+  | 'backup_age'
+  | 'backup_coverage';
 
 export const METRIC_IDS: MetricId[] = [
   'cpu_pct',
@@ -112,6 +114,8 @@ export const METRIC_IDS: MetricId[] = [
   'task_failed',
   'replication_stale',
   'clock_drift',
+  'backup_age',
+  'backup_coverage',
 ];
 
 /** Poller Centreon cible (liste configurable — page de config du module). */
@@ -417,6 +421,8 @@ const METRIC_SHORT: Record<MetricId, string> = {
   task_failed: 'TASK-FAILED',
   replication_stale: 'REPL-STALE',
   clock_drift: 'CLOCK-DRIFT',
+  backup_age: 'BACKUP-AGE',
+  backup_coverage: 'BACKUP-COVERAGE',
 };
 
 // ---------------------------------------------------------------------------
@@ -538,10 +544,11 @@ export function resolveSensorThresholds(
 }
 
 // ---------------------------------------------------------------------------
-// Métriques ÉVÉNEMENTIELLES (piste A3, GitHub #47 — lot 1)
+// Métriques ÉVÉNEMENTIELLES (piste A3, GitHub #47 — lot 1 ; piste B1, GitHub
+// #48 — backup_age / backup_coverage, valeurs dans `backups.ts`)
 //
-// Valeurs dérivées d'événements PVE (tâches, réplication) ou de constats
-// d'audit (dérive d'horloge) — PAS le snapshot poller ni InfluxDB. Sémantique
+// Valeurs dérivées d'événements PVE (tâches, réplication, backups) ou de
+// constats d'audit (dérive d'horloge) — PAS le snapshot poller ni InfluxDB. Sémantique
 // « fire-once / clear-once » par COMPTAGE FENÊTRÉ 1/0 : la valeur reste à 1
 // tant que l'événement est présent dans la fenêtre (ex. tâche échouée < 1 h),
 // retombe à 0 quand il en sort → la machine à états existante déclenche une
@@ -550,7 +557,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'replication_stale', 'clock_drift'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage'];
 
 export function isEventMetric(metric: MetricId): boolean {
   return (EVENT_METRICS as MetricId[]).includes(metric);

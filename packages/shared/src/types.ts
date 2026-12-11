@@ -811,6 +811,49 @@ export interface PveTaskInfo {
   endtime?: number | null;
 }
 
+/**
+ * Job de backup PVE (GET /cluster/backup — piste B1, GitHub #48). Un job
+ * cible soit UNE vm (`vmid`), soit toutes les VM du cluster (`all: 1`), soit
+ * un pool (`pool`). Les jobs `all`/pool ne laissent PAS de vmid dans la tâche
+ * vzdump (`id: ''`) → l'appartenance VM↔job se déduit d'ici (jobCoversGuest).
+ */
+export interface PveBackupJob {
+  /** id du job (ex. `backup-nightly`…). */
+  id: string;
+  /** job activé (PVE renvoie 0/1). */
+  enabled: boolean;
+  /** calendrier PVE (ex. `02:00`, `Tue,Fri 22:00`…). */
+  schedule?: string;
+  /** datastore de destination. */
+  storage?: string;
+  /** cible mono-VM. */
+  vmid?: number;
+  /** 1 = toutes les VM du cluster. */
+  all?: number;
+  /** cible pool (nom du pool). */
+  pool?: string;
+  /** nœud d'exécution force (absent = choisi par PVE). */
+  node?: string;
+  /** rétention (`prune-backups`, ex. `keep-last=7,keep-daily=7`). */
+  pruneBackups?: string;
+  notes?: string;
+}
+
+/**
+ * Fichier de backup sur un datastore (GET /nodes/{n}/storage/{s}/content
+ * `?content=backup` — piste B1, GitHub #48). `ctime` = instant de la copie =
+ * âge AUTHORITATIF du dernier backup réussi (survit à la rotation du log de
+ * tâches PVE). Attribution VM par parsing du volid (`parseBackupVmid`).
+ */
+export interface PveBackupFile {
+  /** volid complet (ex. `local:backup/vzdump-qemu-101-2026_12_10-14_30_00.vma.zst`). */
+  volid: string;
+  /** taille en octets — null si non rapporté. */
+  size: number | null;
+  /** création (unix secondes) = instant du backup — null si non rapporté. */
+  ctime: number | null;
+}
+
 /** Configuration d'une VM (GET /nodes/{n}/{type}/{vmid}/config, parsé) — cache 1 h côté serveur. */
 /** Disque d'une VM (un volume de la config) : datastore + taille allouée. */
 export interface VmDisk {

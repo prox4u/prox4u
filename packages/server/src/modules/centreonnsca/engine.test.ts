@@ -753,10 +753,10 @@ describe('AlarmEngine — fan-out webhook (A1)', () => {
 });
 
 /**
- * Métriques ÉVÉNEMENTIELLES (piste A3, GitHub #47) : task_failed /
- * replication_stale / clock_drift — fire-once/clear-once par comptage
- * fenêtré (la machine à états existante fait le reste : pas de re-déclenchement
- * tant que la condition tient, une seule récupération).
+ * Métriques ÉVÉNEMENTIELLES (piste A3, GitHub #47 ; piste B1, GitHub #48
+ * pour backup_age/backup_coverage) : fire-once/clear-once (la machine à
+ * états existante fait le reste : pas de re-déclenchement tant que la
+ * condition tient, une seule récupération).
  */
 describe('AlarmEngine — métriques événementielles (A3)', () => {
   let dir: string;
@@ -766,8 +766,10 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
   let auditFindings: Array<Record<string, unknown>>;
   let tasks: Array<Record<string, unknown>>;
   let replications: Array<Record<string, unknown>>;
+  let backups: { jobs: unknown[]; states: Array<Record<string, unknown>>; storagesScanned: string[]; fetchedAt: number } | null;
   let getEndpointTasks: ReturnType<typeof vi.fn>;
   let getEndpointReplications: ReturnType<typeof vi.fn>;
+  let getEndpointBackups: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -779,8 +781,10 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     auditFindings = [];
     tasks = [];
     replications = [];
+    backups = null;
     getEndpointTasks = vi.fn(async () => tasks);
     getEndpointReplications = vi.fn(async () => replications);
+    getEndpointBackups = vi.fn(async () => backups);
     multi = {
       endpoints: [
         {
@@ -794,7 +798,7 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
         },
       ],
     } as unknown as MultiDashboardSnapshot;
-    const poller = { getMulti: () => multi, getEndpointTasks, getEndpointReplications } as unknown as Poller;
+    const poller = { getMulti: () => multi, getEndpointTasks, getEndpointReplications, getEndpointBackups } as unknown as Poller;
     engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
   });
 
@@ -919,5 +923,84 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     await tick();
     expect(framesSent()).toHaveLength(0);
     expect(getEndpointTasks).not.toHaveBeenCalled();
+  });
+
+  // --- piste B1 (GitHub #48) : backup_age / backup_coverage ---
+
+  function backupState(over: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      vmid: 101,
+      name: 'vm-101',
+      node: 'pve1',
+      type: 'qemu',
+      isTemplate: false,
+      lastBackupAtSec: null,
+      lastBackupSize: null,
+      lastBackupVolid: null,
+      lastAttempt: null,
+      jobIds: [],
+      ...over,
+    };
+  }
+
+  it('backup_age (VM) : jamais backupé (sentinelle) → alarme ; backup récent → récupération', async () => {
+    const rule = createEventRule('backup_age', vmTarget, 24);
+    backups = { jobs: [], states: [backupState()], storagesScanned: ['local'], fetchedAt: Date.now() };
+    await tick();
+    expect(framesSent()).toHaveLength(1); // sentinelle ≫ 24 h
+    backups = { jobs: [], states: [backupState({ lastBackupAtSec: Date.now() / 1000 - 3600 })], storagesScanned: ['local'], fetchedAt: Date.now() };
+    await tick();
+    expect(framesSent()).toHaveLength(2); // 1 h < 24 h → récupération
+    expect(framesSent()[1]).toContain('\t0\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('backup_age (VM) : collecte impossible (null) → pas d\'échantillon, pas d\'alarme', async () => {
+    const rule = createEventRule('backup_age', vmTarget, 24);
+    backups = null;
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+    expect(getEndpointBackups).toHaveBeenCalled();
+  });
+
+  it('backup_coverage (nœud) : guests sans fichier → alarme ; fichiers → récupération ; template et autre nœud exclus', async () => {
+    const rule = createEventRule('backup_coverage', nodeTarget, 0);
+    backups = {
+      jobs: [],
+      states: [
+        backupState(), // pve1 sans backup → compté
+        backupState({ vmid: 200, isTemplate: true }), // template → exclu
+        backupState({ vmid: 300, node: 'pve2' }), // autre nœud → exclu
+      ],
+      storagesScanned: ['local'],
+      fetchedAt: Date.now(),
+    };
+    await tick();
+    expect(framesSent()).toHaveLength(1); // 1 > 0
+    backups = {
+      jobs: [],
+      states: [
+        backupState({ lastBackupAtSec: Date.now() / 1000 }),
+        backupState({ vmid: 200, isTemplate: true }),
+        backupState({ vmid: 300, node: 'pve2' }),
+      ],
+      storagesScanned: ['local'],
+      fetchedAt: Date.now(),
+    };
+    await tick();
+    expect(framesSent()).toHaveLength(2); // 0 → récupération
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('backup_coverage (cluster) : compte tous les nœuds de l\'endpoint', async () => {
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    createEventRule('backup_coverage', clusterTarget, 2);
+    backups = { jobs: [], states: [backupState(), backupState({ vmid: 102, node: 'pve2' })], storagesScanned: ['local'], fetchedAt: Date.now() };
+    await tick();
+    expect(framesSent()).toHaveLength(0); // 2 > 2 faux
+    backups = { jobs: [], states: [backupState(), backupState({ vmid: 102, node: 'pve2' }), backupState({ vmid: 103, node: 'pve2' })], storagesScanned: ['local'], fetchedAt: Date.now() };
+    await tick();
+    expect(framesSent()).toHaveLength(1); // 3 > 2
   });
 });

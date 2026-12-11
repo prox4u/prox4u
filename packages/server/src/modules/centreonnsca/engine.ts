@@ -1,5 +1,7 @@
 import path from 'node:path';
 import {
+  backupAgeValue,
+  backupCoverageValue,
   buildNscaFrame,
   buildNscaHostFrame,
   clockDriftValue,
@@ -365,19 +367,27 @@ export class AlarmEngine {
   }
 
   /**
-   * VALEUR D'UNE MÉTRIQUE ÉVÉNEMENTIELLE (piste A3, GitHub #47) — les 3
-   * métriques du lot 1, sémantique fire-once/clear-once par comptage fenêtré :
+   * VALEUR D'UNE MÉTRIQUE ÉVÉNEMENTIELLE (piste A3, GitHub #47 ; piste B1,
+   * GitHub #48 pour `backup_age`/`backup_coverage`) — sémantique
+   * fire-once/clear-once :
    *
-   * - `task_failed` (vm / nœud) : nb de tâches PVE FAILED/ERROR de la cible
-   *   sur la fenêtre figée 1 h (cache poller 60 s, fetch 2 h en marge) ;
+   * - `task_failed` (vm / nœud) : nb de tâches PVE EN ÉCHEC de la cible
+   *   (endtime + status ≠ 'OK') sur la fenêtre figée 1 h — fetch complet
+   *   (PVE 9.1 sans paramètres), cache poller 60 s ;
    * - `replication_stale` (nœud) : âge effectif max (heures) des jobs de
    *   réplication du nœud (sentinelle si job en échec / jamais exécuté) —
    *   cache poller 5 min partagé avec l'audit ;
    * - `clock_drift` (nœud) : dérive (s) du constat d'audit
-   *   `system.time_synchronisation` — ZÉRO fetch (snapshot déjà en main).
+   *   `system.time_synchronisation` — ZÉRO fetch (snapshot déjà en main) ;
+   * - `backup_age` (vm) : âge (h) du dernier fichier de backup (sentinelle
+   *   « jamais backupé ») — cache poller 15 min ;
+   * - `backup_coverage` (nœud / cluster) : nb de guests SANS fichier de
+   *   backup sur la cible (templates exclus) — même cache 15 min.
    *
-   * Endpoint indisponible (pas de snapshot) → null : PAS d'échantillon (pas
-   * de fausse récupération pendant une panne API). Erreur → null + log.
+   * Endpoint indisponible (pas de snapshot) OU données backups indisponibles
+   * (`null` poller) → null : PAS d'échantillon (pas de fausse récupération
+   * pendant une panne API, pas de fausse alarme sur datastore illisible).
+   * Erreur → null + log.
    */
   private async eventMetricValue(rule: AlarmRule, ep: EndpointSnapshot | undefined, now: number): Promise<number | null> {
     if (!ep?.snapshot) return null; // endpoint indisponible → pas d'échantillon
@@ -395,6 +405,17 @@ export class AlarmEngine {
         case 'clock_drift': {
           if (rule.target.kind !== 'node') return null;
           return clockDriftValue(ep.snapshot.audit.findings, rule.target.node ?? '');
+        }
+        case 'backup_age': {
+          if (rule.target.kind !== 'vm') return null;
+          const data = await this.poller.getEndpointBackups(rule.target.endpointId);
+          if (!data) return null; // collecte impossible → pas d'échantillon
+          return backupAgeValue(data.states, rule.target.vmid ?? -1, now);
+        }
+        case 'backup_coverage': {
+          const data = await this.poller.getEndpointBackups(rule.target.endpointId);
+          if (!data) return null;
+          return backupCoverageValue(data.states, rule.target.kind === 'node' ? (rule.target.node ?? '') : null);
         }
         default:
           return null;

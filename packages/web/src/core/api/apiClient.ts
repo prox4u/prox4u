@@ -1,4 +1,5 @@
 import type {
+  BackupsResponse,
   DatastoreHistoryResponse,
   MetricsTimeframe,
   NodeDiskioResponse,
@@ -124,6 +125,11 @@ export function fetchVmFs(endpoint: string, vmid: number, timeframe: MetricsTime
 /** Inventaire Proxmox consolidé de tous les endpoints (cache serveur 5 min) — plugin proxmox-inventory. */
 export function fetchProxmoxInventory(): Promise<ProxmoxInventoryResponse> {
   return getJson<ProxmoxInventoryResponse>('/api/proxmox-inventory');
+}
+
+/** Backups PVE natifs (jobs vzdump + état par guest + résumé) — tous les endpoints, cache poller 15 min — plugin backups. */
+export function fetchBackups(): Promise<BackupsResponse> {
+  return getJson<BackupsResponse>('/api/backups');
 }
 
 /** Métriques locales Telegraf (SMART, capteurs, ZFS, unités systemd) — plugin node-sensors. */

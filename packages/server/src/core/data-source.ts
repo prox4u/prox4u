@@ -4,6 +4,8 @@ import type {
   NodeBond,
   NodeBridge,
   NodeNic,
+  PveBackupFile,
+  PveBackupJob,
   PveClusterStatus,
   PvePool,
   PveReplicationStatus,
@@ -19,6 +21,20 @@ import type {
 } from '@prox4u/shared';
 
 export type Timeframe = 'hour' | 'day' | 'week' | 'month' | 'year';
+
+/**
+ * Définition de storage allégée (GET /storage — piste B1, GitHub #48) : le
+ * poller n'a que nom/contenus/nœuds pour choisir les datastores à scanner
+ * (`content` inclut `backup`) — pas besoin des capacités par nœud de
+ * `getStorage()`.
+ */
+export interface StorageDefInfo {
+  storage: string;
+  /** contenus autorisés (ex. `['iso', 'vztmpl', 'backup']`). */
+  content: string[];
+  /** nœuds exposant ce datastore — vide/absent = inconnu (scan de tous les nœuds en ligne). */
+  nodes?: string[];
+}
 
 // VmConfigInfo vit dans @prox4u/shared (source unique des types server/web) — re-exporté
 // pour ne pas casser les imports existants (prox4u-client, mock-source).
@@ -128,6 +144,22 @@ export interface DataSource {
    * status ≠ 'OK', `id` = vmid chaîne). `[]` si endpoint indisponible.
    */
   getTasks(): Promise<PveTaskInfo[]>;
+
+  /**
+   * Jobs de backup (GET /cluster/backup — piste B1, GitHub #48). Donnée
+   * informationnelle : `[]` si endpoint indisponible (la vérité RPO = fichiers).
+   */
+  getBackupJobs(): Promise<PveBackupJob[]>;
+
+  /** Définitions de storages allégées (GET /storage — nom/contenus/nœuds). `[]` si indisponible. */
+  getStorageDefs(): Promise<StorageDefInfo[]>;
+
+  /**
+   * Fichiers de backup d'un datastore (GET /nodes/{n}/storage/{s}/content
+   * `?content=backup`). `null` si la liste ÉCHOUE → le poller est conservatif
+   * (pas d'échantillon backup plutôt qu'un faux « VM sans backup »).
+   */
+  getStorageContent(node: string, storage: string): Promise<PveBackupFile[] | null>;
 
   /**
    * Drift horloge (ms) d'un nœud — header `Date` de l'API du nœud (audit P5,

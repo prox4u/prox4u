@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AppContext, Poller } from '../core/poller.js';
 import { registerAuth } from './auth/index.js';
 import { registerAlarmNsca } from './centreonnsca/index.js';
+import { registerBackupsModule } from './backups/index.js';
 import { registerDashboard } from './dashboard/routes.js';
 import { registerProxInventory } from './proxinventory/routes.js';
 import { registerSupervision } from './supervision/routes.js';
@@ -24,6 +25,8 @@ import { registerNotifyModule } from './notify/index.js';
  * - proxinventory : GET /api/proxmox-inventory (inventaire consolidé multi-endpoints)
  * - centreonnsca : /api/alarms/* (règles, cibles, config) + engine d'alarmes
  *   (tick 15 s) + provisioning Centreon (CLAPI/REST) + envoi send_nsca
+ * - backups : GET /api/backups (jobs vzdump + état de backup par guest +
+ *   résumé « VMs sans backup », piste B1 GitHub #48 — cache poller 15 min)
  * - audit : GET /api/audit (audit best-practices — 2ᵉ score de configuration,
  *   checks purs shared/audit.ts, cache 5 min)
  * - userconfig : GET/PUT/DELETE /api/user-config (personnalisation d'interface
@@ -51,6 +54,7 @@ export const modules: Module[] = [
   { name: 'vmview', register: registerVmInventory },
   { name: 'proxinventory', register: registerProxInventory },
   { name: 'centreonnsca', register: registerAlarmNsca },
+  { name: 'backups', register: registerBackupsModule },
   { name: 'nodesensors', register: registerNodeSensorsModule },
   { name: 'audit', register: registerAuditModule },
   { name: 'userconfig', register: registerUserConfig },

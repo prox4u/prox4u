@@ -152,6 +152,15 @@ export {
   replicationStaleValue,
   clockDriftValue,
 } from './centreon-nsca.js';
+export {
+  BACKUP_AGE_SENTINEL_HOURS,
+  parseBackupVmid,
+  jobCoversGuest,
+  backupGuestStates,
+  backupAgeValue,
+  backupCoverageValue,
+} from './backups.js';
+export type { BackupGuestState, BackupSummary, BackupsEndpointData, BackupsResponse } from './backups.js';
 export type {
   AlarmSeverity,
   AlarmOperator,

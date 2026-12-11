@@ -22,6 +22,8 @@ export const FEATURES = {
   USE_PLUGIN_PROXMOX_INVENTORY: env.VITE_USE_PLUGIN_PROXMOX_INVENTORY !== 'false',
   // Alarmes & Checks passifs NSCA (règles → Centreon via send_nsca) : défaut ON, disjoncteur opt-out.
   USE_PLUGIN_CENTREON_NSCA: env.VITE_USE_PLUGIN_CENTREON_NSCA !== 'false',
+  // Backups PVE natifs (vzdump : jobs, VMs sans backup, âge vs RPO) : défaut ON, disjoncteur opt-out.
+  USE_PLUGIN_BACKUPS: env.VITE_USE_PLUGIN_BACKUPS !== 'false',
   // Métriques locales Telegraf (SMART, capteurs, ZFS, unités systemd) : défaut ON, disjoncteur opt-out.
   USE_PLUGIN_NODE_SENSORS: env.VITE_USE_PLUGIN_NODE_SENSORS !== 'false',
   // Audit / best-practices (2ᵉ score de configuration, P3) : défaut ON, disjoncteur opt-out.

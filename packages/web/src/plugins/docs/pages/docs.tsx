@@ -5,6 +5,7 @@ import {
   BookOpen,
   Boxes,
   Database,
+  DatabaseBackup,
   HardDrive,
   LayoutDashboard,
   MonitorSmartphone,
@@ -40,6 +41,8 @@ import auditFr from '../content/audit.md?raw';
 import auditEn from '../content/en/audit.md?raw';
 import influxdbFr from '../content/influxdb.md?raw';
 import influxdbEn from '../content/en/influxdb.md?raw';
+import backupsFr from '../content/backups.md?raw';
+import backupsEn from '../content/en/backups.md?raw';
 
 /** Contenu d'une notice : FR (référence) + EN (optionnelle, repli FR si null). */
 type DocContent = { fr: string; en: string | null };
@@ -66,6 +69,7 @@ const DOC_MODULES: Array<{
   { id: 'node-sensors', labelKey: 'nav.nodeSensors', icon: Thermometer, content: { fr: nodeSensorsFr, en: nodeSensorsEn } },
   { id: 'audit', labelKey: 'nav.audit', icon: ShieldCheck, content: { fr: auditFr, en: auditEn } },
   { id: 'influxdb', labelKey: 'nav.influxdb', icon: Database, content: { fr: influxdbFr, en: influxdbEn } },
+  { id: 'backups', labelKey: 'nav.backups', icon: DatabaseBackup, content: { fr: backupsFr, en: backupsEn } },
 ];
 
 /**

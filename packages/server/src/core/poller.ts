@@ -9,6 +9,7 @@ import {
   resolveNodeHa,
   runAudit,
   usageSeverity,
+  backupGuestStates,
   type AgentFsUsage,
   type Alert,
   type AuditBond,
@@ -22,6 +23,7 @@ import {
   type AuditSecurityUpdates,
   type AuditSmartDisk,
   type AuditZfsArc,
+  type BackupGuestState,
   type DashboardSnapshot,
   type EndpointSnapshot,
   type InfluxStatus,
@@ -30,6 +32,8 @@ import {
   type NodeHealth,
   type PoolAggregate,
   type PraReport,
+  type PveBackupFile,
+  type PveBackupJob,
   type PveNodeStatus,
   type PveTaskInfo,
   type PveVmResource,
@@ -156,6 +160,8 @@ const AUDIT_NETWORK_TTL_MS = 5 * 60 * 1000;
 const AUDIT_REPLICATION_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache des tâches PVE (règles événementielles A3, GitHub #47) — 60 s. */
 const TASKS_TTL_MS = 60_000;
+/** TTL du cache backups par endpoint (piste B1, GitHub #48) — 15 min (fichiers quasi figés entre deux vzdump). */
+const BACKUPS_TTL_MS = 15 * 60_000;
 /** TTL du cache ZFS ARC pour l'audit (check `zfs_arc_max`) — quasi statique. */
 const AUDIT_ZFSARC_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache SMART pour l'audit (checks `disk_errors`/`disk_service_life`). */
@@ -230,6 +236,23 @@ interface EndpointState {
 }
 
 /**
+ * Données de backups collectées pour un endpoint (piste B1, GitHub #48) —
+ * agrégat mis en cache 15 min par `Poller.getEndpointBackups`. `null` =
+ * collecte impossible (datastore backup illisible, endpoint down) → les
+ * métriques `backup_age`/`backup_coverage` n'ont PAS d'échantillon.
+ */
+export interface EndpointBackups {
+  /** jobs de backup déclarés (GET /cluster/backup — [] si aucun/illisible). */
+  jobs: PveBackupJob[];
+  /** état de backup par guest (fichiers + derniers essais vzdump + jobs couvrants). */
+  states: BackupGuestState[];
+  /** datastores à contenu backup scannés avec succès. */
+  storagesScanned: string[];
+  /** instant de la collecte (ms). */
+  fetchedAt: number;
+}
+
+/**
  * Poller multi-endpoints : toutes les 5 s, interroge chaque endpoint en
  * parallèle (échecs isolés par endpoint), construit le MultiDashboardSnapshot
  * et le pousse via le WsHub.
@@ -293,6 +316,14 @@ export class Poller {
    * est aussi mis en cache.
    */
   private taskCache = new Map<string, { at: number; tasks: PveTaskInfo[] }>();
+  /**
+   * Backups d'un endpoint (règles `backup_age`/`backup_coverage`, piste B1,
+   * GitHub #48) — cache 15 min. `null` (collecte impossible : datastore
+   * backup illisible / endpoint down) est aussi mis en cache : pas de
+   * martèlement d'un datastore HS, et PAS d'échantillon (pas de fausse
+   * « VM sans backup »).
+   */
+  private backupsCache = new Map<string, { at: number; data: EndpointBackups | null }>();
   /**
    * ZFS ARC max par nœud pour l'audit (check `zfs_arc_max`) — cache 5 min par
    * endpoint (table Telegraf `zfs`, quasi statique). `[]` (pas de données) mis en cache.
@@ -647,6 +678,65 @@ export class Poller {
     }
     this.taskCache.set(endpointId, { at: Date.now(), tasks });
     return tasks;
+  }
+
+  /**
+   * Backups d'un endpoint (règles `backup_age`/`backup_coverage`, piste B1,
+   * GitHub #48) — cache 15 min par endpoint (jobs + datastores backup +
+   * fichiers + tâches vzdump réutilisées + guests). `null` si endpoint
+   * inconnu ou collecte impossible (datastore backup illisible → PAS
+   * d'échantillon plutôt qu'un faux « VM sans backup »).
+   */
+  async getEndpointBackups(endpointId: string): Promise<EndpointBackups | null> {
+    const st = this.states.get(endpointId);
+    if (!st) return null;
+    const cached = this.backupsCache.get(endpointId);
+    if (cached && Date.now() - cached.at < BACKUPS_TTL_MS) return cached.data;
+    let data: EndpointBackups | null = null;
+    try {
+      data = await this.fetchEndpointBackups(st);
+    } catch (err) {
+      this.ctx.logger.warn(`backups(${endpointId}) : collecte impossible — ${(err as Error).message}`);
+      data = null;
+    }
+    this.backupsCache.set(endpointId, { at: Date.now(), data });
+    return data;
+  }
+
+  /**
+   * Collecte backups d'un endpoint :
+   * 1. jobs (GET /cluster/backup) + définitions de storages (GET /storage léger) ;
+   * 2. pour chaque storage à contenu `backup` : liste des fichiers sur CHAQUE
+   *    nœud l'exposant (un `local` dir est PAR nœud ; dédup par volid pour les
+   *    storages partagés). Tout échec de liste → throw (conservatif) ;
+   * 3. tâches vzdump : cache 60 s d'A3 (`getEndpointTasks`) ;
+   * 4. guests : dernières resources connues (`st.lastVms`).
+   */
+  private async fetchEndpointBackups(st: EndpointState): Promise<EndpointBackups> {
+    const src = st.rt.source;
+    const [jobs, defs] = await Promise.all([src.getBackupJobs(), src.getStorageDefs()]);
+    const onlineNodes = st.lastNodes.filter((n) => n.online).map((n) => n.node);
+    const files: PveBackupFile[] = [];
+    const seen = new Set<string>();
+    const scanned: string[] = [];
+    for (const def of defs.filter((d) => d.content.includes('backup'))) {
+      // Storages dir PAR nœud (`local`…) : scanner tous les nœuds exposants
+      // (ou tous les nœuds en ligne si le champ `nodes` est absent).
+      const nodes = def.nodes && def.nodes.length > 0 ? def.nodes.filter((n) => onlineNodes.includes(n)) : onlineNodes;
+      if (nodes.length === 0) throw new Error(`datastore « ${def.storage} » exposé sur aucun nœud en ligne`);
+      for (const node of nodes) {
+        const list = await src.getStorageContent(node, def.storage);
+        if (list == null) throw new Error(`datastore « ${def.storage} » illisible sur le nœud « ${node} »`);
+        for (const f of list) {
+          if (seen.has(f.volid)) continue; // storage partagé : même volid vu depuis plusieurs nœuds
+          seen.add(f.volid);
+          files.push(f);
+        }
+      }
+      scanned.push(def.storage);
+    }
+    const tasks = await this.getEndpointTasks(st.rt.id);
+    return { jobs, states: backupGuestStates(st.lastVms, files, tasks, jobs), storagesScanned: scanned, fetchedAt: Date.now() };
   }
 
   /**

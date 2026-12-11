@@ -105,6 +105,9 @@ export const VM_METRICS: MetricId[] = [
   // Événementielle (piste A3, GitHub #47) : tâches PVE échouées de la VM
   // (fenêtre figée 1 h — op « > » seuil 0 typique).
   'task_failed',
+  // Événementielle (piste B1, GitHub #48) : âge du dernier backup de la VM
+  // (h — sentinelle si jamais backupé ; op « > » seuil = RPO typique).
+  'backup_age',
 ];
 
 /**
@@ -127,6 +130,9 @@ export const NODE_METRICS: MetricId[] = [
   'task_failed',
   'replication_stale',
   'clock_drift',
+  // Événementielle (piste B1, GitHub #48) : guests du nœud SANS fichier de
+  // backup (templates exclus — op « > » seuil 0 typique).
+  'backup_coverage',
 ];
 
-export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice'];
+export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage'];

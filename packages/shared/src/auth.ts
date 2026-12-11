@@ -254,6 +254,12 @@ export const DEFAULT_MODULES: ModuleDef[] = [
     globallyEnabled: true,
   },
   {
+    id: 'backups',
+    name: 'Backups',
+    description: 'Backups PVE natifs (vzdump) : jobs, VMs sans backup, âge du dernier vs RPO',
+    globallyEnabled: true,
+  },
+  {
     id: 'node-sensors',
     name: 'Capteurs nœuds',
     description: 'Métriques locales Telegraf : SMART disques, températures, ZFS ARC, unités systemd',

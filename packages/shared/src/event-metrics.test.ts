@@ -31,8 +31,8 @@ const nodeTarget = { kind: 'node' as const, endpointId: 'e1', node: 'pve1', labe
 const clusterTarget = { kind: 'cluster' as const, endpointId: 'e1', label: 'cluster' };
 
 describe('isEventMetric / EVENT_METRICS', () => {
-  it('les 3 métriques A3 sont événementielles', () => {
-    expect(EVENT_METRICS).toEqual(['task_failed', 'replication_stale', 'clock_drift']);
+  it('les 5 métriques événementielles (A3 #47 + B1 #48) sont événementielles', () => {
+    expect(EVENT_METRICS).toEqual(['task_failed', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage']);
     for (const m of EVENT_METRICS) expect(isEventMetric(m)).toBe(true);
     expect(isEventMetric('cpu_pct')).toBe(false);
     expect(isEventMetric('sensor_temp_c')).toBe(false);
