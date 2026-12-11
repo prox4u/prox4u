@@ -1,4 +1,4 @@
-import type { AgentFsUsage, HaProbeResult, NodeHaState, ParsedVmNet, PveClusterStatus, PveNodeStatus, PvePool, PveReplicationStatus, PveStorage, PveVmResource, PveVmSnapshot, QuorumState, RrddataPoint, VmAgentNetIf, VmOsInfo } from '@prox4u/shared';
+import type { AgentFsUsage, HaProbeResult, NodeHaState, ParsedVmNet, PveClusterStatus, PveNodeStatus, PvePool, PveReplicationStatus, PveStorage, PveVmResource, PveVmSnapshot, QuorumState, RrddataPoint, VmAgentNetIf, VmOsInfo, VmPressure } from '@prox4u/shared';
 import type { DataSource, NodeNetwork, Timeframe, VmConfigInfo } from './data-source.js';
 
 const GB = 1024 ** 3;
@@ -410,6 +410,21 @@ export class MockSource implements DataSource {
   /** Mock : pas de cache agent — toujours undefined (le poller n'écrit pas Influx en mode mock). */
   cachedFsUsage(_node: string, _vmid: number): AgentFsUsage[] | undefined {
     return undefined;
+  }
+
+  /** Mock : PSI déterministe par vmid (démo) — 0 partout sauf une VM « qui souffre » (vmid % 7 === 3 → I/O élevé). */
+  async getVmPressure(node: string, vmid: number, type: 'qemu' | 'lxc'): Promise<VmPressure | null> {
+    const v = this.vms.find((x) => x.node === node && x.vmid === vmid);
+    if (!v || v.type !== type || v.node === PROFILES[this.scenario].offline) return null;
+    const suffering = vmid % 7 === 3;
+    return {
+      cpuSome: suffering ? 12.5 : 0.4,
+      cpuFull: suffering ? 1.2 : 0,
+      memSome: 0.8,
+      memFull: 0,
+      ioSome: suffering ? 27.3 : 1.6,
+      ioFull: suffering ? 2.1 : 0.3,
+    };
   }
 
   /** Déterministe : même MAC que la config net0 (mockMac) + IP identique à getResources. */

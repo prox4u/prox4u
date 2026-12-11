@@ -650,6 +650,22 @@ export interface NodeHealth {
   ha?: NodeHaState | null;
 }
 
+/**
+ * Pression d'une VM (PSI — Pressure Stall Information), en % du temps :
+ * - `*Some` : au moins une tâche a été GÊNÉE (ralentie en attendant la ressource) ;
+ * - `*Full` : TOUTES les tâches runnable étaient BLOQUÉES sur la ressource.
+ * Source : champs `pressure*` du status PVE (`/nodes/{n}/{qemu|lxc}/{vmid}/status/current`).
+ * `null` par champ = absent du status (PVE sans PSI / champ non rapporté).
+ */
+export interface VmPressure {
+  cpuSome: number | null;
+  cpuFull: number | null;
+  memSome: number | null;
+  memFull: number | null;
+  ioSome: number | null;
+  ioFull: number | null;
+}
+
 /** VM compacte (snapshot) — listes par nœud, sans les flux réseau. */
 export interface VmSummary {
   vmid: number;
@@ -662,6 +678,14 @@ export interface VmSummary {
   memBytes: number;
   maxmemBytes: number | null;
   // --- Vue VM (plugin vm-view) ---
+  /**
+   * Pression (PSI — Pressure Stall Information) de la VM, extraite du status
+   * PVE (`/nodes/{n}/{qemu|lxc}/{vmid}/status/current`, champs `pressure*`) :
+   * % du temps où des tâches ont été GÊNÉES (some) ou BLOQUÉES (full) en
+   * attendant CPU / mémoire / I/O. `null` = VM arrêtée, PVE sans PSI, ou
+   * collecte pas encore réchauffée (poller, TTL 60 s).
+   */
+  pressure: VmPressure | null;
   /** octets disque utilisés (null si indisponible) */
   diskBytes: number | null;
   /** octets disque alloués (null si indisponible) */

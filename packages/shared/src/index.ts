@@ -7,6 +7,7 @@ export { extractNodeHaStates, extractHaProbe, isNodeInMaintenance, resolveNodeHa
 export { computePra, sitesFromTopology } from './pra.js';
 export { linearRegression, buildForecast, forecastReliable, FORECAST_MIN_R2, FORECAST_MIN_SLOPE_RATIO } from './capacity.js';
 export type { RegressionResult } from './capacity.js';
+export { parseVmPressure, psiSeverity } from './psi.js';
 export {
   THIN_STORAGE_TYPES,
   isThinStorage,

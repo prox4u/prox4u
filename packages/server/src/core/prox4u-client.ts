@@ -23,6 +23,8 @@ import {
   type VmAgentNetIf,
   type VmDisk,
   type VmOsInfo,
+  type VmPressure,
+  parseVmPressure,
 } from '@prox4u/shared';
 import { probeNtpDrift } from './endpoint-probe.js';
 import type { EndpointConfig } from './config.js';
@@ -720,6 +722,22 @@ export class Prox4uClient implements DataSource {
   cachedFsUsage(node: string, vmid: number): AgentFsUsage[] | undefined {
     const c = this.fsUsageCache.get(key(node, vmid));
     return c && Date.now() - c.at < AGENT_FSINFO_TTL_MS ? c.value : undefined;
+  }
+
+  /**
+   * Pression (PSI) d'une VM — champs `pressure*` du status courant
+   * (`/nodes/{n}/{qemu|lxc}/{vmid}/status/current`). Aucun cache ici : le TTL
+   * (60 s) et le single-flight sont portés par le poller (refreshPsiData) —
+   * cette méthode ne fait que lire le status PVE. `null` si VM injoignable ou
+   * PVE sans PSI (aucun des 6 champs). Timeout 5 s comme les appels agent.
+   */
+  async getVmPressure(node: string, vmid: number, type: 'qemu' | 'lxc'): Promise<VmPressure | null> {
+    try {
+      const raw = await this.get<Record<string, unknown>>(`/nodes/${node}/${type}/${vmid}/status/current`, 5_000);
+      return parseVmPressure(raw);
+    } catch {
+      return null;
+    }
   }
 
   /**

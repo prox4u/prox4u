@@ -14,6 +14,7 @@ import type {
   VmAgentNetIf,
   VmConfigInfo,
   VmOsInfo,
+  VmPressure,
 } from '@prox4u/shared';
 
 export type Timeframe = 'hour' | 'day' | 'week' | 'month' | 'year';
@@ -101,6 +102,14 @@ export interface DataSource {
 
   /** Lecture seule du cache usage disque (aucun fetch) — undefined si jamais interrogé / périmé. */
   cachedFsUsage(node: string, vmid: number): AgentFsUsage[] | undefined;
+
+  /**
+   * Pression (PSI) d'une VM — champs `pressure*` du status
+   * (`/nodes/{n}/{qemu|lxc}/{vmid}/status/current`). `null` si VM injoignable,
+   * PVE sans PSI, ou réponse sans les 6 champs. Optionnel : absent des sources
+   * qui ne le supportent pas → le poller pose `pressure: null`.
+   */
+  getVmPressure?(node: string, vmid: number, type: 'qemu' | 'lxc'): Promise<VmPressure | null>;
 
   /** réseau des nœuds (NICs + ponts + bonds) — topologie auto-découverte */
   getNetwork(): Promise<NodeNetwork[]>;

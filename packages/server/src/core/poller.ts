@@ -39,6 +39,7 @@ import {
   type StorageDiskAlloc,
   type StorageVolume,
   type TopConsumer,
+  type VmPressure,
 } from '@prox4u/shared';
 import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
 import type { DataSource } from './data-source.js';
@@ -148,6 +149,11 @@ const AUDIT_NTP_TTL_MS = 5 * 60 * 1000;
  * (un par VM) ne se font qu'une fois par heure par VM, en background.
  */
 const AUDIT_SNAPSHOT_TTL_MS = 60 * 60 * 1000;
+/**
+ * TTL de la collecte PSI par VM (piste E6) : un appel status/current par VM
+ * toutes les 60 s (tick 5 s → 12 appels/min au lieu de 84), en background.
+ */
+const PSI_TTL_MS = 60 * 1000;
 
 interface DailySample {
   time: number;
@@ -176,6 +182,13 @@ interface EndpointState {
    * Absence d'entrée = inconnu (1ers ticks) → le check ne produit pas de constat.
    */
   snapshotAge: Map<number, { at: number; ageDays: number | null }>;
+  /**
+   * Pression (PSI) par vmid, mise à jour par le réchauffage background
+   * (refreshPsiData, TTL 60 s). `value=null` = PVE sans PSI / status en erreur
+   * (mis en cache aussi : pas de martèlement). Absence d'entrée = jamais
+   * collecté (1ers ticks) → le snapshot pose `pressure: null`.
+   */
+  psi: Map<number, { at: number; value: VmPressure | null }>;
   /**
    * Données brutes du dernier poll RÉUSSI (nœuds + VMs) — conservées pour le
    * PRA global cross-endpoints (tick) : un endpoint down garde son dernier état
@@ -223,6 +236,12 @@ export class Poller {
    * vrais appels API ne se font qu'une fois par heure par VM, en background.
    */
   private snapshotRefreshing = new Set<string>();
+  /**
+   * Guard single-flight de la collecte PSI par VM (piste E6), par endpoint.
+   * Le TTL de 60 s (PSI_TTL_MS) est vérifié par VM dans l'état : un appel
+   * status/current par VM par minute, en background (jamais dans le tick).
+   */
+  private psiRefreshing = new Set<string>();
   /**
    * Détail du quorum corosync (table Telegraf `quorum_detail`) par endpoint —
    * cache 30 s (donnée quasi statique, écrite toutes les 10 s par Telegraf).
@@ -297,6 +316,7 @@ export class Poller {
         lastDayKey: null,
         agentActive: new Map(),
         snapshotAge: new Map(),
+        psi: new Map(),
         lastNodes: [],
         lastVms: [],
         lastStorages: [],
@@ -860,6 +880,10 @@ export class Poller {
       // un appel API par VM, une fois par heure, hors du tick.
       void this.refreshSnapshotData(rt, vms);
 
+      // Réchauffage BACKGROUND de la PSI par VM (piste E6, TTL 60 s) — un appel
+      // status/current par VM par minute, hors du tick.
+      void this.refreshPsiData(rt, vms);
+
       // Allocations VMs (templates exclus) : par nœud et au total — ratios de surallocation
       const allocVms = vms.filter((v) => !v.template);
       const cpuAllocByNode = new Map<string, number>();
@@ -1041,6 +1065,9 @@ export class Poller {
         diskReadBps: v.diskread != null ? Math.round(v.diskread) : null,
         diskWriteBps: v.diskwrite != null ? Math.round(v.diskwrite) : null,
         ipAddresses: v.ipAddresses ?? [],
+        // PSI (piste E6) — null si arrêtée ou pas encore collectée (1ers ticks,
+        // TTL 60 s) ou PVE sans PSI.
+        pressure: v.status === 'running' ? st.psi.get(v.vmid)?.value ?? null : null,
         // null = n/a (LXC/arrêtée) ou inconnu (1ers ticks, avant le réchauffage agent)
         agentActive: v.type === 'qemu' && v.status === 'running' ? st.agentActive.get(v.vmid) ?? null : null,
         // Audit / best-practices (config, cache 1 h) — absents si config inconnue.
@@ -1196,6 +1223,36 @@ export class Poller {
       for (const vmid of st.snapshotAge.keys()) if (!current.has(vmid)) st.snapshotAge.delete(vmid);
     } finally {
       this.snapshotRefreshing.delete(rt.id);
+    }
+  }
+
+  /**
+   * Réchauffe en background la PSI (pressions CPU/mémoire/I/O) par VM — piste
+   * E6. Un appel status/current par VM (QEMU + LXC tournants), TTL 60 s vérifié
+   * par VM dans l'état, single-flight par endpoint, concurrence bornée à
+   * AGENT_CONCURRENCY. Le tick de 5 s ne déclenche JAMAIS d'appel direct.
+   * `value=null` (PVE sans PSI / status en erreur) est mis en cache : pas de
+   * martèlement d'un endpoint qui ne supporte pas la PSI.
+   */
+  private async refreshPsiData(rt: EndpointRuntime, vms: PveVmResource[]): Promise<void> {
+    if (!rt.source.getVmPressure) return; // source sans PSI (mock sans méthode, etc.)
+    if (this.psiRefreshing.has(rt.id)) return;
+    this.psiRefreshing.add(rt.id);
+    try {
+      const st = this.states.get(rt.id)!;
+      const now = Date.now();
+      const targets = vms.filter((v) => !v.template && v.status === 'running');
+      await mapLimit(targets, AGENT_CONCURRENCY, async (v) => {
+        const cached = st.psi.get(v.vmid);
+        if (cached && now - cached.at < PSI_TTL_MS) return; // frais
+        const value = await rt.source.getVmPressure!(v.node, v.vmid, v.type);
+        st.psi.set(v.vmid, { at: now, value });
+      });
+      // purge des VMs disparues / arrêtées (la PSI n'a pas de sens arrêtée)
+      const current = new Set(targets.map((v) => v.vmid));
+      for (const vmid of st.psi.keys()) if (!current.has(vmid)) st.psi.delete(vmid);
+    } finally {
+      this.psiRefreshing.delete(rt.id);
     }
   }
 

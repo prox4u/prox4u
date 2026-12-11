@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Container, MonitorSmartphone } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { VmDetailResponse, WidgetItem } from '@prox4u/shared';
-import { addWidget, matchAgentNetsByMac, mergePageConfig, pveConsoleUrl, removeWidget } from '@prox4u/shared';
+import { addWidget, matchAgentNetsByMac, mergePageConfig, psiSeverity, pveConsoleUrl, removeWidget } from '@prox4u/shared';
 import { fetchCapacity, fetchVmDetail } from '../../../core/api/apiClient';
 import type { CapacityResponse } from '../../../core/api/types';
 import { CapacityChartBody } from '../../hypervision_v4/components/capacity-chart';
@@ -86,6 +86,28 @@ function UsageBar({ used, max }: { used: number; max: number | null }) {
         className={cn('h-1.5 rounded-full', pct >= 90 ? 'bg-crit' : pct >= 80 ? 'bg-warn' : 'bg-primary')}
         style={{ width: `${pct}%` }}
       />
+    </div>
+  );
+}
+
+/**
+ * Ligne PSI d'une ressource : « some » et « full » en colonnes alignées sous
+ * l'en-tête du panneau, colorées selon psiSeverity (warn : some ≥ 10 ou
+ * full ≥ 1 ; crit : some ≥ 25 ou full ≥ 10). null → « — ».
+ */
+function PsiRow({ label, some, full }: { label: string; some: number | null; full: number | null }) {
+  const cls = (some: number | null, full: number | null) => {
+    const sev = psiSeverity(some, full);
+    return sev === 'crit' ? 'text-crit' : sev === 'warn' ? 'text-warn' : '';
+  };
+  const fmt = (v: number | null) => (v != null ? `${v.toFixed(2)}` : '—');
+  return (
+    <div className="flex items-baseline justify-between gap-3 text-xs">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-right font-medium tabular-nums">
+        <span className="inline-block w-14">{fmt(some)}</span>
+        <span className={cn('inline-block w-14', cls(some, full))}>{fmt(full)}</span>
+      </dd>
     </div>
   );
 }
@@ -321,6 +343,39 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
         ),
       },
       {
+        // PSI par VM (piste E6) — pressions CPU / mémoire / I/O (champs `pressure*`
+        // du status PVE, collectés par le poller TTL 60 s). Ajouté EN BAS du
+        // catalogue → les users existants le récupèrent par le merge.
+        id: 'vm-pressure',
+        title: t('vm.sum.pressure'),
+        default: { w: 4, h: 3 },
+        minW: 3,
+        minH: 2,
+        render: () => {
+          const p = vm?.pressure ?? null;
+          return (
+            <PanelBody>
+              <div className="flex items-baseline justify-between text-[11px] text-muted-foreground">
+                <span>{t('vm.psi.some')}</span>
+                <span>{t('vm.psi.full')}</span>
+              </div>
+              {vm?.status !== 'running' || !p ? (
+                <div className="text-xs text-muted-foreground">
+                  {vm?.status !== 'running' ? t('vm.psi.stopped') : t('vm.psi.unavailable')}
+                </div>
+              ) : (
+                <>
+                  <PsiRow label={t('vm.psi.cpu')} some={p.cpuSome} full={p.cpuFull} />
+                  <PsiRow label={t('vm.psi.memory')} some={p.memSome} full={p.memFull} />
+                  <PsiRow label={t('vm.psi.io')} some={p.ioSome} full={p.ioFull} />
+                </>
+              )}
+              <div className="pt-1 text-[11px] text-muted-foreground">{t('vm.psi.hint')}</div>
+            </PanelBody>
+          );
+        },
+      },
+      {
         id: 'vm-related',
         title: t('vm.sum.related'),
         default: { w: 4, h: 3 },
@@ -399,6 +454,7 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
       { widgetId: 'vm-usage', x: 4, y: 3, w: 4, h: 3 },
       { widgetId: 'vm-related', x: 8, y: 3, w: 4, h: 3 },
       { widgetId: 'vm-info', x: 0, y: 6, w: 4, h: 3 },
+      { widgetId: 'vm-pressure', x: 4, y: 6, w: 4, h: 3 },
       { widgetId: 'capacity-cpu', x: 0, y: 9, w: 4, h: 4 },
       { widgetId: 'capacity-ram', x: 4, y: 9, w: 4, h: 4 },
       { widgetId: 'capacity-disk', x: 8, y: 9, w: 4, h: 4 },
