@@ -145,6 +145,12 @@ export {
   sensorTargetFields,
   sensorMetricValue,
   resolveSensorThresholds,
+  EVENT_METRICS,
+  isEventMetric,
+  REPLICATION_STALE_SENTINEL_HOURS,
+  filterFailedTasks,
+  replicationStaleValue,
+  clockDriftValue,
 } from './centreon-nsca.js';
 export type {
   AlarmSeverity,

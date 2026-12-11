@@ -15,6 +15,7 @@ import {
   type PveNodeStatus,
   type PvePool,
   type PveReplicationStatus,
+  type PveTaskInfo,
   type PveStorage,
   type PveVmResource,
   type PveVmSnapshot,
@@ -561,6 +562,32 @@ export class Prox4uClient implements DataSource {
         lastResult: str(j.lastResult) ?? null,
         lastEndTime: num(j.lastEndTime),
       }));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * Tâches PVE récentes (GET /cluster/tasks `?start=` — piste A3, GitHub #47).
+   * Le champ `status` n'est pas filtrable côté serveur → le filtrage FAILED/
+   * ERROR se fait client (`filterFailedTasks`, shared). `[]` si endpoint
+   * indisponible (la règle événementielle n'a alors pas d'échantillon).
+   */
+  async getTasks(sinceSec: number): Promise<PveTaskInfo[]> {
+    try {
+      const list = await this.get<Record<string, unknown>[]>(`/cluster/tasks?start=${Math.floor(sinceSec)}`);
+      return list
+        .map((t) => ({
+          upid: str(t.upid) ?? '',
+          node: str(t.node) ?? '',
+          type: str(t.type) ?? '',
+          vmid: num(t.vmid) ?? undefined,
+          status: str(t.status) ?? '',
+          startime: num(t.startime) ?? 0,
+          endtime: num(t.endtime) ?? null,
+          pstart: num(t.pstart) ?? null,
+        }))
+        .filter((t) => t.upid !== '');
     } catch {
       return [];
     }

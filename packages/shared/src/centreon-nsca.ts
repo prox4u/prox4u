@@ -18,6 +18,8 @@ import {
   type SensorAlarmData,
   type SensorThresholds,
 } from './node-sensors.js';
+import type { AuditFinding, AuditReplication } from './audit.js';
+import type { PveTaskInfo } from './types.js';
 
 /** Sévérités d'une règle — mappées vers le return code NSCA. */
 export type AlarmSeverity = 'ok' | 'warn' | 'crit' | 'unknown';
@@ -82,7 +84,10 @@ export type MetricId =
   | 'smart_health'
   | 'sensor_temp_c'
   | 'systemd_unit_failed'
-  | 'zfs_pool_state';
+  | 'zfs_pool_state'
+  | 'task_failed'
+  | 'replication_stale'
+  | 'clock_drift';
 
 export const METRIC_IDS: MetricId[] = [
   'cpu_pct',
@@ -104,6 +109,9 @@ export const METRIC_IDS: MetricId[] = [
   'sensor_temp_c',
   'systemd_unit_failed',
   'zfs_pool_state',
+  'task_failed',
+  'replication_stale',
+  'clock_drift',
 ];
 
 /** Poller Centreon cible (liste configurable — page de config du module). */
@@ -406,6 +414,9 @@ const METRIC_SHORT: Record<MetricId, string> = {
   sensor_temp_c: 'SENSOR-TEMP',
   systemd_unit_failed: 'SYSTEMD-UNIT',
   zfs_pool_state: 'ZFS-POOL',
+  task_failed: 'TASK-FAILED',
+  replication_stale: 'REPL-STALE',
+  clock_drift: 'CLOCK-DRIFT',
 };
 
 // ---------------------------------------------------------------------------
@@ -524,6 +535,102 @@ export function resolveSensorThresholds(
     if (rule.operator === '<' && recoveryThreshold <= threshold) recoveryThreshold = threshold;
   }
   return { threshold, recoveryThreshold };
+}
+
+// ---------------------------------------------------------------------------
+// Métriques ÉVÉNEMENTIELLES (piste A3, GitHub #47 — lot 1)
+//
+// Valeurs dérivées d'événements PVE (tâches, réplication) ou de constats
+// d'audit (dérive d'horloge) — PAS le snapshot poller ni InfluxDB. Sémantique
+// « fire-once / clear-once » par COMPTAGE FENÊTRÉ 1/0 : la valeur reste à 1
+// tant que l'événement est présent dans la fenêtre (ex. tâche échouée < 1 h),
+// retombe à 0 quand il en sort → la machine à états existante déclenche une
+// fois (trigger tenu confirmSeconds) et résout une fois (recover = condition
+// absente confirmSeconds). Hystérésis / suppression / ack / fan-out webhook
+// s'appliquent tels quels — zéro nouvelle machine à états.
+// ---------------------------------------------------------------------------
+
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'replication_stale', 'clock_drift'];
+
+export function isEventMetric(metric: MetricId): boolean {
+  return (EVENT_METRICS as MetricId[]).includes(metric);
+}
+
+/**
+ * Sentinelle « âge effectif infini » (heures) pour `replicationStaleValue` :
+ * un job en échec (ou jamais exécuté) compte comme si sa dernière
+ * synchronisation datait d'un million d'heures → toute règle
+ * `> <seuil raisonnable>` déclenche.
+ */
+export const REPLICATION_STALE_SENTINEL_HOURS = 1_000_000;
+
+/**
+ * `task_failed` (vm / nœud) — NOMBRE de tâches PVE en échec sur la cible dans
+ * la fenêtre [now − windowMs, now] (fenêtrage figé côté appelant, ex. 1 h) :
+ * - statut FAILED/ERROR uniquement (comparaison insensible à la casse) ;
+ * - instant de référence = `endtime` (sinon `startime` si encore en cours) ;
+ * - cible vm : `task.vmid === target.vmid` · cible nœud : `task.node ===
+ *   target.node` (tâches EXÉCUTÉES sur le nœud) · cible cluster : 0 (n/a).
+ *
+ * Retourne 0 si aucune tâche en échec (règle typique : op « > » seuil 0).
+ */
+export function filterFailedTasks(tasks: PveTaskInfo[], target: AlarmTarget, nowMs: number, windowMs: number): number {
+  if (target.kind === 'cluster') return 0;
+  const sinceSec = (nowMs - windowMs) / 1000;
+  let count = 0;
+  for (const t of tasks) {
+    const st = t.status.toUpperCase();
+    if (st !== 'FAILED' && st !== 'ERROR') continue;
+    const atSec = t.endtime ?? t.startime;
+    if (!(atSec >= sinceSec)) continue; // hors fenêtre (ou horodatage invalide)
+    if (target.kind === 'vm') {
+      if (t.vmid !== target.vmid) continue;
+    } else if (t.node !== target.node) continue;
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * `replication_stale` (nœud) — ÂGE EFFECTIF MAX (heures) des jobs de
+ * réplication du nœud :
+ * - aucun job sur le nœud (ou cache vide) → 0 (rien à surveiller) ;
+ * - job en échec (`lastResult !== 'ok'`) OU jamais exécuté (âge null) →
+ *   SENTINELLE (âge « infini » : le RPO est déjà violé) ;
+ * - sinon âge max de la dernière fin (`lastEndAgeHours`).
+ *
+ * Règle typique : op « > » seuil = âge max toléré en heures (ex. 24).
+ */
+export function replicationStaleValue(replications: AuditReplication[], node: string): number {
+  const jobs = replications.filter((r) => r.node === node);
+  if (jobs.length === 0) return 0;
+  let max = 0;
+  for (const j of jobs) {
+    if (j.lastResult !== 'ok' || j.lastEndAgeHours == null) return REPLICATION_STALE_SENTINEL_HOURS;
+    if (j.lastEndAgeHours > max) max = j.lastEndAgeHours;
+  }
+  return max;
+}
+
+/**
+ * `clock_drift` (nœud) — DÉRIVE D'HORLOGE (secondes, valeur absolue) du nœud,
+ * lue dans les constats d'audit `system.time_synchronisation` (calculés par le
+ * poller via le header `Date` des réponses API — précision 1 s) :
+ * - constat présent (|drift| ≥ seuil warn de l'audit, ≥ 1 s par défaut) →
+ *   `params.driftSec` en valeur absolue ;
+ * - aucun constat → 0 (nœud synchronisé sous le seuil de détection).
+ *
+ * Règle typique : op « > » seuil 0,5 (déclenche dès qu'un constat existe,
+ * récupère quand le drift repasse sous le seuil de détection de l'audit).
+ */
+export function clockDriftValue(findings: AuditFinding[], node: string): number {
+  for (const f of findings) {
+    if (f.check !== 'system.time_synchronisation') continue;
+    if (f.target.kind !== 'node' || f.target.node !== node) continue;
+    const d = f.params?.driftSec;
+    if (typeof d === 'number' && Number.isFinite(d)) return Math.abs(d);
+  }
+  return 0;
 }
 
 /**

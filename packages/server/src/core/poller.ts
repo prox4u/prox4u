@@ -31,6 +31,7 @@ import {
   type PoolAggregate,
   type PraReport,
   type PveNodeStatus,
+  type PveTaskInfo,
   type PveVmResource,
   type QdeviceState,
   type QuorumDetail,
@@ -153,6 +154,14 @@ const INFLUX_PING_TTL_MS = 60_000;
 const AUDIT_NETWORK_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache réplication pour l'audit (check `replication_state`). */
 const AUDIT_REPLICATION_TTL_MS = 5 * 60 * 1000;
+/** TTL du cache des tâches PVE (règles événementielles A3, GitHub #47) — 60 s. */
+const TASKS_TTL_MS = 60_000;
+/**
+ * Fenêtre de FETCH de /cluster/tasks (2 h) — marge sur le filtrage 1 h figé de
+ * l'engine (`filterFailedTasks`) : avec le cache 60 s, la fenêtre utile reste
+ * couverte en continu.
+ */
+const TASKS_FETCH_MS = 2 * 3_600_000;
 /** TTL du cache ZFS ARC pour l'audit (check `zfs_arc_max`) — quasi statique. */
 const AUDIT_ZFSARC_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache SMART pour l'audit (checks `disk_errors`/`disk_service_life`). */
@@ -283,6 +292,13 @@ export class Poller {
    * cache 5 min par endpoint. `[]` (aucun job / échec) est aussi mis en cache.
    */
   private replicationCache = new Map<string, { at: number; replications: AuditReplication[] }>();
+  /**
+   * Tâches PVE récentes par endpoint (règle événementielle `task_failed`,
+   * piste A3, GitHub #47) — cache 60 s (pattern SensorDataCache : 1 appel API
+   * par minute et par endpoint, partagé entre toutes les règles). `[]` (échec)
+   * est aussi mis en cache.
+   */
+  private taskCache = new Map<string, { at: number; tasks: PveTaskInfo[] }>();
   /**
    * ZFS ARC max par nœud pour l'audit (check `zfs_arc_max`) — cache 5 min par
    * endpoint (table Telegraf `zfs`, quasi statique). `[]` (pas de données) mis en cache.
@@ -574,12 +590,18 @@ export class Poller {
   private async getAuditReplications(st: EndpointState, vms: PveVmResource[]): Promise<AuditReplication[]> {
     const cached = this.replicationCache.get(st.rt.id);
     if (cached && Date.now() - cached.at < AUDIT_REPLICATION_TTL_MS) return cached.replications;
-    let replications: AuditReplication[] = [];
+    const replications = await this.fetchReplications(st.rt.source, vms);
+    this.replicationCache.set(st.rt.id, { at: Date.now(), replications });
+    return replications;
+  }
+
+  /** GET /cluster/replication + jointure vmid→(nœud, nom) depuis les resources. */
+  private async fetchReplications(source: DataSource, vms: PveVmResource[]): Promise<AuditReplication[]> {
     try {
-      const jobs = await st.rt.source.getReplicationStatus();
+      const jobs = await source.getReplicationStatus();
       const nowSec = Date.now() / 1000;
       const vmByVmid = new Map(vms.map((v) => [v.vmid, v]));
-      replications = jobs.map((j) => {
+      return jobs.map((j) => {
         const vm = vmByVmid.get(j.vmid);
         return {
           vmid: j.vmid,
@@ -590,10 +612,45 @@ export class Poller {
         };
       });
     } catch {
-      replications = [];
+      return [];
     }
-    this.replicationCache.set(st.rt.id, { at: Date.now(), replications });
+  }
+
+  /**
+   * Jobs de réplication d'un endpoint (règle événementielle `replication_stale`,
+   * piste A3, GitHub #47) — RÉUTILISE le cache 5 min de l'audit ; à péremption,
+   * fetch + jointure avec les dernières resources connues (st.lastVms, aucun
+   * appel /cluster/resources supplémentaire). `[]` si endpoint inconnu.
+   */
+  async getEndpointReplications(endpointId: string): Promise<AuditReplication[]> {
+    const st = this.states.get(endpointId);
+    if (!st) return [];
+    const cached = this.replicationCache.get(endpointId);
+    if (cached && Date.now() - cached.at < AUDIT_REPLICATION_TTL_MS) return cached.replications;
+    const replications = await this.fetchReplications(st.rt.source, st.lastVms);
+    this.replicationCache.set(endpointId, { at: Date.now(), replications });
     return replications;
+  }
+
+  /**
+   * Tâches PVE récentes d'un endpoint (règle événementielle `task_failed`,
+   * piste A3, GitHub #47) — cache 60 s par endpoint (1 appel /cluster/tasks
+   * par minute, partagé entre toutes les règles). Le FETCH couvre 2 h (marge
+   * sur le filtrage 1 h de l'engine) ; `[]` si endpoint inconnu ou échec.
+   */
+  async getEndpointTasks(endpointId: string): Promise<PveTaskInfo[]> {
+    const st = this.states.get(endpointId);
+    if (!st) return [];
+    const cached = this.taskCache.get(endpointId);
+    if (cached && Date.now() - cached.at < TASKS_TTL_MS) return cached.tasks;
+    let tasks: PveTaskInfo[] = [];
+    try {
+      tasks = await st.rt.source.getTasks(Math.floor((Date.now() - TASKS_FETCH_MS) / 1000));
+    } catch {
+      tasks = [];
+    }
+    this.taskCache.set(endpointId, { at: Date.now(), tasks });
+    return tasks;
   }
 
   /**

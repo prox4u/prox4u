@@ -102,12 +102,17 @@ export const VM_METRICS: MetricId[] = [
   'uptime_sec',
   'net_in_bps',
   'net_out_bps',
+  // Événementielle (piste A3, GitHub #47) : tâches PVE échouées de la VM
+  // (fenêtre figée 1 h — op « > » seuil 0 typique).
+  'task_failed',
 ];
 
 /**
  * Métriques nœud : snapshot poller (node_cpu_pct…node_online) + métriques
  * CAPTEURS (GitHub #4, source InfluxDB raw via node-sensors — ciblent un nœud
- * + un identifiant : device / chip+feature / unit / pool).
+ * + un identifiant : device / chip+feature / unit / pool) + métriques
+ * ÉVÉNEMENTIELLES (piste A3, GitHub #47 : tâches du nœud, réplication,
+ * dérive d'horloge — aucune cible capteur requise).
  */
 export const NODE_METRICS: MetricId[] = [
   'node_cpu_pct',
@@ -119,6 +124,9 @@ export const NODE_METRICS: MetricId[] = [
   'sensor_temp_c',
   'systemd_unit_failed',
   'zfs_pool_state',
+  'task_failed',
+  'replication_stale',
+  'clock_drift',
 ];
 
 export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice'];

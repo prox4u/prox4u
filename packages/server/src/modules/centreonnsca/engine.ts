@@ -2,15 +2,20 @@ import path from 'node:path';
 import {
   buildNscaFrame,
   buildNscaHostFrame,
+  clockDriftValue,
   evaluateAlarmHysteresis,
+  filterFailedTasks,
+  isEventMetric,
   isSensorMetric,
   nscaReturnCode,
   renderOutput,
   resolveSensorThresholds,
   sensorMetricValue,
+  replicationStaleValue,
   type AlarmRule,
   type AlarmTarget,
   type CentreonConfig,
+  type EndpointSnapshot,
   type MetricSample,
   type MultiDashboardSnapshot,
   type SensorAlarmData,
@@ -66,9 +71,25 @@ import type { NscaStore } from './store.js';
  *
  * Le return code de la trame alarme est celui de la sévérité de la règle
  * (warn=1, crit=2, unknown=3) ; la récupération et le heartbeat sont 0 (OK).
+ *
+ * MÉTRIQUES ÉVÉNEMENTIELLES (piste A3, GitHub #47) : task_failed /
+ * replication_stale / clock_drift — valeurs dérivées d'événements PVE (tâches
+ * `/cluster/tasks`, jobs `/cluster/replication`) ou de constats d'audit
+ * (drift d'horloge), échantillonnées par `eventMetricValue` (cache poller).
+ * Fire-once/clear-once par COMPTAGE FENÊTRÉ : la valeur reste à 1 tant que
+ * l'événement est dans la fenêtre → la machine à états déclenche une fois et
+ * résout une fois (hystérésis/suppression/ack/fan-out inchangés).
  */
 
 const SAMPLE_HORIZON_MS = 4 * 3_600_000; // garde 4 h d'échantillons max
+
+/**
+ * Fenêtre figée de la métrique `task_failed` (piste A3, GitHub #47) : seules
+ * les tâches PVE terminées (FAILED/ERROR) dans la dernière heure comptent.
+ * Le poller fetche /cluster/tasks sur 2 h (marge du cache 60 s) — le
+ * filtrage 1 h reste ici (fonction pure `filterFailedTasks`).
+ */
+const TASK_LOOKBACK_MS = 3_600_000;
 
 /**
  * Throttle du réessai des suppressions en attente (GitHub #20) : on ne retente
@@ -246,7 +267,13 @@ export class AlarmEngine {
     // firmware prime sur le seuil de la règle (repli si aucun seuil défini).
     let threshold = rule.threshold;
     let recoveryThreshold = rule.recoveryThreshold ?? null;
-    if (isSensorMetric(rule.metric)) {
+    if (isEventMetric(rule.metric)) {
+      // Métrique ÉVÉNEMENTIELLE (piste A3, GitHub #47) : valeur dérivée
+      // d'événements PVE (tâches, réplication) ou de constats d'audit (drift
+      // d'horloge) — pas le snapshot poller. Sémantique fire-once/clear-once
+      // par comptage fenêtré (la machine à états existante fait le reste).
+      value = await this.eventMetricValue(rule, ep, now);
+    } else if (isSensorMetric(rule.metric)) {
       // Métrique capteur : source InfluxDB raw (node-sensors), PAS le snapshot
       // poller — la règle fonctionne même si l'endpoint PVE est down.
       if (sensorData) value = sensorMetricValue(rule.metric, rule.target, sensorData);
@@ -334,6 +361,47 @@ export class AlarmEngine {
       const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, 0, output);
       const send = await this.sendOkHeartbeat(rule, cfg, frame, output, now);
       this.logger.info(`alarm : OK heartbeat « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+    }
+  }
+
+  /**
+   * VALEUR D'UNE MÉTRIQUE ÉVÉNEMENTIELLE (piste A3, GitHub #47) — les 3
+   * métriques du lot 1, sémantique fire-once/clear-once par comptage fenêtré :
+   *
+   * - `task_failed` (vm / nœud) : nb de tâches PVE FAILED/ERROR de la cible
+   *   sur la fenêtre figée 1 h (cache poller 60 s, fetch 2 h en marge) ;
+   * - `replication_stale` (nœud) : âge effectif max (heures) des jobs de
+   *   réplication du nœud (sentinelle si job en échec / jamais exécuté) —
+   *   cache poller 5 min partagé avec l'audit ;
+   * - `clock_drift` (nœud) : dérive (s) du constat d'audit
+   *   `system.time_synchronisation` — ZÉRO fetch (snapshot déjà en main).
+   *
+   * Endpoint indisponible (pas de snapshot) → null : PAS d'échantillon (pas
+   * de fausse récupération pendant une panne API). Erreur → null + log.
+   */
+  private async eventMetricValue(rule: AlarmRule, ep: EndpointSnapshot | undefined, now: number): Promise<number | null> {
+    if (!ep?.snapshot) return null; // endpoint indisponible → pas d'échantillon
+    try {
+      switch (rule.metric) {
+        case 'task_failed': {
+          const tasks = await this.poller.getEndpointTasks(rule.target.endpointId);
+          return filterFailedTasks(tasks, rule.target, now, TASK_LOOKBACK_MS);
+        }
+        case 'replication_stale': {
+          if (rule.target.kind !== 'node') return null;
+          const reps = await this.poller.getEndpointReplications(rule.target.endpointId);
+          return replicationStaleValue(reps, rule.target.node ?? '');
+        }
+        case 'clock_drift': {
+          if (rule.target.kind !== 'node') return null;
+          return clockDriftValue(ep.snapshot.audit.findings, rule.target.node ?? '');
+        }
+        default:
+          return null;
+      }
+    } catch (err) {
+      this.logger.warn(`alarm-engine : métrique événementielle « ${rule.metric} » indisponible (${(err as Error).message})`);
+      return null;
     }
   }
 

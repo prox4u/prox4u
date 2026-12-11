@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { MultiDashboardSnapshot, VmSummary } from '@prox4u/shared';
+import type { AlarmTarget, MetricId, MultiDashboardSnapshot, VmSummary } from '@prox4u/shared';
 import type { Poller } from '../../core/poller.js';
 import { AlarmEngine } from './engine.js';
 import { NscaStore } from './store.js';
@@ -749,5 +749,174 @@ describe('AlarmEngine — fan-out webhook (A1)', () => {
     createRule({ notifyChannels: [] });
     await tickWithCpu(95);
     expect(notifier.fanoutForRule).toHaveBeenCalledTimes(1);
+  });
+});
+
+/**
+ * Métriques ÉVÉNEMENTIELLES (piste A3, GitHub #47) : task_failed /
+ * replication_stale / clock_drift — fire-once/clear-once par comptage
+ * fenêtré (la machine à états existante fait le reste : pas de re-déclenchement
+ * tant que la condition tient, une seule récupération).
+ */
+describe('AlarmEngine — métriques événementielles (A3)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let multi: MultiDashboardSnapshot | null;
+  let auditFindings: Array<Record<string, unknown>>;
+  let tasks: Array<Record<string, unknown>>;
+  let replications: Array<Record<string, unknown>>;
+  let getEndpointTasks: ReturnType<typeof vi.fn>;
+  let getEndpointReplications: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-engine-a3-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    auditFindings = [];
+    tasks = [];
+    replications = [];
+    getEndpointTasks = vi.fn(async () => tasks);
+    getEndpointReplications = vi.fn(async () => replications);
+    multi = {
+      endpoints: [
+        {
+          id: 'e1',
+          snapshot: {
+            vms: [],
+            nodes: [{ node: 'pve1', online: true }],
+            cluster: { quorumState: null, qdevice: 'unknown' },
+            audit: { findings: auditFindings },
+          },
+        },
+      ],
+    } as unknown as MultiDashboardSnapshot;
+    const poller = { getMulti: () => multi, getEndpointTasks, getEndpointReplications } as unknown as Poller;
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createEventRule(metric: MetricId, target: AlarmTarget, threshold: number) {
+    return store.createRule({
+      name: `Event ${metric}`,
+      target,
+      metric,
+      operator: '>',
+      threshold,
+      confirmSeconds: 0,
+      severity: 'warn',
+      pollerId: 'linux',
+      centreonHost: 'pve1',
+      centreonService: `Prox4u-Alarm-${metric}`,
+      messageTemplate: '{{vm}} {{metric}} = {{value}} (seuil {{threshold}})',
+      active: true,
+      recoveryThreshold: null,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+    });
+  }
+
+  const nodeTarget: AlarmTarget = { kind: 'node', endpointId: 'e1', node: 'pve1', label: 'pve1' };
+  const vmTarget: AlarmTarget = { kind: 'vm', endpointId: 'e1', vmid: 101, label: 'vm-101' };
+
+  async function tick() {
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+  }
+
+  it('task_failed (VM) : tâche FAILED < 1 h → alarme ; toujours là → PAS de re-déclenchement ; sortie de fenêtre → récupération', async () => {
+    const rule = createEventRule('task_failed', vmTarget, 0);
+    const nowSec = Date.now() / 1000;
+    tasks = [{ upid: 'UPID:pve1:1:a::qmclone:101:', node: 'pve1', type: 'qmclone', vmid: 101, status: 'FAILED', startime: nowSec - 120, endtime: nowSec - 60 }];
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t1\t'); // warn
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+    await tick(); // condition toujours tenue → fire-once (pas de 2ᵉ trame)
+    expect(framesSent()).toHaveLength(1);
+    tasks = []; // la tâche est sortie de la fenêtre 1 h
+    await tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t'); // code OK
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('task_failed (nœud) : seules les tâches FAILED exécutées sur le nœud dans la fenêtre comptent', async () => {
+    createEventRule('task_failed', nodeTarget, 0);
+    const nowSec = Date.now() / 1000;
+    tasks = [
+      { upid: 'a', node: 'pve1', type: 'vzdump', status: 'OK', startime: nowSec - 60, endtime: nowSec - 30 }, // succès → ignoré
+      { upid: 'b', node: 'pve2', type: 'vzdump', status: 'FAILED', startime: nowSec - 60, endtime: nowSec - 30 }, // autre nœud → ignoré
+      { upid: 'c', node: 'pve1', type: 'vzdump', status: 'FAILED', startime: nowSec - 7200, endtime: nowSec - 7100 }, // hors fenêtre 1 h → ignoré
+    ];
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+  });
+
+  it('replication_stale : job en erreur → sentinelle → alarme ; jobs sains récents → pas d\'alarme ; plus de job → récupération', async () => {
+    const rule = createEventRule('replication_stale', nodeTarget, 24);
+    replications = [{ vmid: 1, node: 'pve1', name: 'vm-1', lastResult: 'ok', lastEndAgeHours: 2 }];
+    await tick();
+    expect(framesSent()).toHaveLength(0); // âge 2 h < seuil 24 h
+    replications = [{ vmid: 1, node: 'pve1', name: 'vm-1', lastResult: 'error', lastEndAgeHours: 3 }];
+    await tick();
+    expect(framesSent()).toHaveLength(1); // sentinelle ≫ 24 h
+    replications = [];
+    await tick();
+    expect(framesSent()).toHaveLength(2); // rien à surveiller → récupération
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+    expect(getEndpointReplications).toHaveBeenCalled();
+  });
+
+  it('clock_drift : constat d\'audit du nœud → alarme ; constat disparu → récupération ; autre nœud → pas d\'alarme', async () => {
+    const rule = createEventRule('clock_drift', nodeTarget, 0.5);
+    auditFindings.push({
+      check: 'system.time_synchronisation',
+      severity: 'warn',
+      messageKey: 'audit.finding.ntp_drift',
+      params: { node: 'pve2', driftSec: 9, threshold: 1 },
+      target: { kind: 'node', endpointId: 'e1', node: 'pve2', label: 'pve2' },
+    });
+    await tick();
+    expect(framesSent()).toHaveLength(0); // constat d'un AUTRE nœud
+    auditFindings.length = 0; // mutation en place : le snapshot capture la RÉFÉRENCE du tableau
+    auditFindings.push({
+      check: 'system.time_synchronisation',
+      severity: 'warn',
+      messageKey: 'audit.finding.ntp_drift',
+      params: { node: 'pve1', driftSec: 2.5, threshold: 1 },
+      target: { kind: 'node', endpointId: 'e1', node: 'pve1', label: 'pve1' },
+    });
+    await tick();
+    expect(framesSent()).toHaveLength(1); // 2,5 s > 0,5
+    auditFindings.length = 0;
+    await tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('endpoint indisponible (snapshot null) → pas d\'échantillon, aucun fetch tâches', async () => {
+    createEventRule('task_failed', vmTarget, 0);
+    multi = null;
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+    expect(getEndpointTasks).not.toHaveBeenCalled();
   });
 });

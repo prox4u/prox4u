@@ -7,6 +7,7 @@ import type {
   PveClusterStatus,
   PvePool,
   PveReplicationStatus,
+  PveTaskInfo,
   PveStorage,
   PveVmResource,
   PveVmSnapshot,
@@ -119,6 +120,14 @@ export interface DataSource {
    * inclus). `[]` si aucun job ou endpoint indisponible.
    */
   getReplicationStatus(): Promise<PveReplicationStatus[]>;
+
+  /**
+   * Tâches PVE récentes (GET /cluster/tasks `?start=<sinceSec>`) — règle
+   * événementielle `task_failed` (piste A3, GitHub #47). Pas de filtre `status`
+   * côté serveur (le filtrage FAILED/ERROR se fait client, `filterFailedTasks`).
+   * `[]` si endpoint indisponible.
+   */
+  getTasks(sinceSec: number): Promise<PveTaskInfo[]>;
 
   /**
    * Drift horloge (ms) d'un nœud — header `Date` de l'API du nœud (audit P5,

@@ -784,6 +784,30 @@ export interface PveReplicationStatus {
   lastEndTime: number | null;
 }
 
+/**
+ * Tâche PVE récente (GET /cluster/tasks — piste A3, GitHub #47). Pas de filtre
+ * `status` côté serveur → le filtrage FAILED/ERROR se fait côté client
+ * (`filterFailedTasks`, shared). Champs unix en SECONDES.
+ */
+export interface PveTaskInfo {
+  /** identifiant unique PVE (`UPID:<node>:<pid>:<stamp>:<type>:<id>:`). */
+  upid: string;
+  /** nœud qui a exécuté la tâche. */
+  node: string;
+  /** type de tâche (ex. `vzdump`, `qmcreate`, `pvesm scan`…). */
+  type: string;
+  /** vmid concerné — absent pour les tâches sans VM. */
+  vmid?: number;
+  /** statut (`OK`, `FAILED`, `running`…). */
+  status: string;
+  /** début (unix secondes). */
+  startime: number;
+  /** fin (unix secondes) — null/absent si encore en cours. */
+  endtime?: number | null;
+  /** timestamp de départ (ms, champ PVE `pstart`) — null si absent. */
+  pstart?: number | null;
+}
+
 /** Configuration d'une VM (GET /nodes/{n}/{type}/{vmid}/config, parsé) — cache 1 h côté serveur. */
 /** Disque d'une VM (un volume de la config) : datastore + taille allouée. */
 export interface VmDisk {
