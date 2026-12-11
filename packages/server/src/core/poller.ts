@@ -54,6 +54,7 @@ import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
 import type { ConfigDriftStore } from './config-drift-store.js';
 import type { ChargebackConfigStore } from './chargeback-config.js';
+import type { WhatIfCriticalityStore } from './whatif-criticality.js';
 import { collectDriftSnapshot, driftDiffWithNodeAttribution, type DriftGuest } from '../modules/configdrift/collect.js';
 import { probeTlsCert } from './endpoint-probe.js';
 import { AGENT_CONCURRENCY, mapLimit } from './prox4u-client.js';
@@ -170,6 +171,12 @@ export interface AppContext {
    * GitHub #51) : hot-reload mtime, module `costs`. Optionnel (mocks).
    */
   chargebackConfig?: ChargebackConfigStore;
+  /**
+   * Config de criticité What-if / SPOF (data/whatif-criticality.json — E5,
+   * GitHub #52) : poids par tag PVE + surcharges par VMID, hot-reload mtime,
+   * module `whatif`. Optionnel (mocks).
+   */
+  whatifCriticality?: WhatIfCriticalityStore;
 }
 
 const DAY_MS = 86_400_000;

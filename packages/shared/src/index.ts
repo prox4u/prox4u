@@ -201,6 +201,29 @@ export {
   buildCsv,
 } from './chargeback.js';
 export type { ChargebackRates, VmWindowStats, VmCost, NodeEnergy, RightSizingVerdict, RightSizingKind, CostRange } from './chargeback.js';
+export {
+  WHATIF_DEFAULT_CRITICALITY,
+  SPOF_WEIGHTS,
+  whatIfCriticality,
+  mergeWhatIfCriticality,
+  simulateWhatIf,
+  rankWhatIfSpof,
+} from './whatif.js';
+export type {
+  WhatIfScenario,
+  WhatIfOutcomeKind,
+  WhatIfAssertion,
+  WhatIfReasonCode,
+  WhatIfNetIf,
+  WhatIfVm,
+  WhatIfStorage,
+  WhatIfElement,
+  WhatIfCriticalityConfig,
+  WhatIfOutcome,
+  WhatIfResult,
+  WhatIfInput,
+  WhatIfSpofCandidate,
+} from './whatif.js';
 export type {
   AlarmSeverity,
   AlarmOperator,

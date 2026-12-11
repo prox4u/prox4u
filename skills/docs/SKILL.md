@@ -1,6 +1,6 @@
 ---
 name: docs
-description: Base de connaissance du plugin Documentation de Prox4u — module in-app « Documentation » (routes /docs + /docs/:moduleId, menu BookOpen order 90) : notices d'utilisation par module en Markdown (source .md dans le repo, bundlées au build via `?raw`), rendues en HTML par `marked` (GFM) + `DOMPurify` (sanitization), **bilingues FR + EN** (FR `content/<id>.md` + EN `content/en/<id>.md`, sélection par `i18n.language`, repli FR). Une notice par famille de plugin (13 modules : hypervision, network, storage, vm-view, proxmox-inventory, centreon-nsca, node-sensors, audit, influxdb, backups, timeline, drift, costs). Accès par module (pas d'accès au plugin = pas accès à sa doc, même source visibleModuleIds que ModuleRoute), le module `docs` lui-même géré par le catalogue (globallyEnabled — visible par tous les users connectés, migration reconcileModules). Bibliothèque de screenshots packages/web/public/screenshots/ (28 images, servies à /screenshots/…). Structure type d'une notice (6 sections) + règles de rédaction/translation. Use when working on the docs plugin (packages/web/src/plugins/docs/), the /docs page, adding or editing a notice (content/*.md + content/en/*.md), the screenshot library, or the docs access control / migration.
+description: Base de connaissance du plugin Documentation de Prox4u — module in-app « Documentation » (routes /docs + /docs/:moduleId, menu BookOpen order 90) : notices d'utilisation par module en Markdown (source .md dans le repo, bundlées au build via `?raw`), rendues en HTML par `marked` (GFM) + `DOMPurify` (sanitization), **bilingues FR + EN** (FR `content/<id>.md` + EN `content/en/<id>.md`, sélection par `i18n.language`, repli FR). Une notice par famille de plugin (14 modules : hypervision, network, storage, vm-view, proxmox-inventory, centreon-nsca, node-sensors, audit, influxdb, backups, timeline, drift, costs, whatif). Accès par module (pas d'accès au plugin = pas accès à sa doc, même source visibleModuleIds que ModuleRoute), le module `docs` lui-même géré par le catalogue (globallyEnabled — visible par tous les users connectés, migration reconcileModules). Bibliothèque de screenshots packages/web/public/screenshots/ (28 images, servies à /screenshots/…). Structure type d'une notice (6 sections) + règles de rédaction/translation. Use when working on the docs plugin (packages/web/src/plugins/docs/), the /docs page, adding or editing a notice (content/*.md + content/en/*.md), the screenshot library, or the docs access control / migration.
 ---
 
 # Documentation — Base de connaissance
@@ -22,8 +22,8 @@ Module in-app de **documentation utilisateur** : une **notice d'utilisation par 
 | `pages/docs.tsx` | La page : catalogue `DOC_MODULES` (9 entrées `{ id, labelKey, icon, content: { fr, en } }`), sidebar des modules accessibles, **sélection de la langue** (`i18n.language` → `fr`/`en`, repli FR), rendu de la notice active. |
 | `lib/markdown.tsx` | `renderMarkdown(md)` — rendu Markdown → HTML via `marked` (GFM : tableaux, listes, code), puis **`DOMPurify.sanitize()`** (défense en profondeur, audit sécurité 2026-12-05 item 5 — contenu de confiance aujourd'hui, mais prêt pour un futur flux éditable). `marked.setOptions({ gfm: true, breaks: false })`. |
 | `docs.css` | Styles de la prose (`.docs-prose`) : titres, tableaux, code, images, listes. |
-| `content/*.md` | **Les 13 notices FR** (source de vérité du contenu, dans le repo). |
-| `content/en/*.md` | **Les 13 notices EN** (traductions fidèles des FR). |
+| `content/*.md` | **Les 14 notices FR** (source de vérité du contenu, dans le repo). |
+| `content/en/*.md` | **Les 14 notices EN** (traductions fidèles des FR). |
 
 ## 3. Catalogue des notices (`DOC_MODULES` dans `docs.tsx`)
 Tableau de 10 entrées `{ id, labelKey, icon, content }`. `content` = le Markdown importé via **`?raw`** (bundlé au build) ou `null` (→ état « à venir »). **Toutes les 10 sont rédigées** (v1) :
@@ -43,11 +43,12 @@ Tableau de 10 entrées `{ id, labelKey, icon, content }`. `content` = le Markdow
 | `timeline` | Timeline | `/timeline` | `content/timeline.md` | 83 | 0 |
 | `drift` | Dérive de configuration | `/drift` | `content/drift.md` | 75 | 0 |
 | `costs` | Coûts & énergie | `/costs` | `content/costs.md` | 86 | 0 |
+| `whatif` | What-if / SPOF | `/whatif` | `content/whatif.md` | 93 | 0 |
 
 - `labelKey` = la clé i18n du **menu du module concerné** (`nav.overview`, `nav.topology`, …) — la sidebar réutilise le libellé du menu, pas un libellé dédié.
 - `icon` = l'icône lucide du module (réutilisée).
-- **Bilingue** : chaque notice a une version EN dans **`content/en/<id>.md`** (traduction fidèle de la FR — mêmes sections, mêmes screenshots, mêmes termes `code`). Le tableau ci-dessus liste la source FR ; les 13 fichiers EN existent (`content/en/`).
-- **Total** : 1295 lignes FR + 1294 lignes EN, 17 screenshots référencés (tous présents dans `public/screenshots/`).
+- **Bilingue** : chaque notice a une version EN dans **`content/en/<id>.md`** (traduction fidèle de la FR — mêmes sections, mêmes screenshots, mêmes termes `code`). Le tableau ci-dessus liste la source FR ; les 14 fichiers EN existent (`content/en/`).
+- **Total** : 1388 lignes FR + 1387 lignes EN, 17 screenshots référencés (tous présents dans `public/screenshots/`).
 
 ## 4. Accès par module (règle clé)
 - La sidebar ne liste que les modules de **`visibleModuleIds`** (autorisé ∩ préférences user) — **même source que `ModuleRoute`** : un user **sans accès à un plugin n'a pas accès à sa doc**.

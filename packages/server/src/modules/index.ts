@@ -6,6 +6,7 @@ import { registerBackupsModule } from './backups/index.js';
 import { registerTimelineModule } from './timeline/index.js';
 import { registerConfigDriftModule } from './configdrift/index.js';
 import { registerCostsModule } from './costs/index.js';
+import { registerWhatIfModule } from './whatif/index.js';
 import { registerDashboard } from './dashboard/routes.js';
 import { registerProxInventory } from './proxinventory/routes.js';
 import { registerSupervision } from './supervision/routes.js';
@@ -36,6 +37,9 @@ import { registerNotifyModule } from './notify/index.js';
  *   (dérive de configuration — snapshots 6 h vs baseline admin, piste D1 GitHub #50)
  * - costs : GET /api/costs + /api/costs/export + GET/PUT /api/admin/chargeback
  *   (analytics coûts/énergie/right-sizing — lot 3 GitHub #51)
+ * - whatif : GET /api/whatif + /api/whatif/spof + /api/whatif/elements +
+ *   GET/PUT /api/admin/whatif-criticality (simulateur de panne / SPOF —
+ *   E5 GitHub #52, outcomes typés par VM + affirmations)
  * - audit : GET /api/audit (audit best-practices — 2ᵉ score de configuration,
  *   checks purs shared/audit.ts, cache 5 min)
  * - userconfig : GET/PUT/DELETE /api/user-config (personnalisation d'interface
@@ -67,6 +71,7 @@ export const modules: Module[] = [
   { name: 'timeline', register: registerTimelineModule },
   { name: 'configdrift', register: registerConfigDriftModule },
   { name: 'costs', register: registerCostsModule },
+  { name: 'whatif', register: registerWhatIfModule },
   { name: 'nodesensors', register: registerNodeSensorsModule },
   { name: 'audit', register: registerAuditModule },
   { name: 'userconfig', register: registerUserConfig },

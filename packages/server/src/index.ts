@@ -24,6 +24,7 @@ import { AuditAckStore } from './modules/audit/acks.js';
 import { TimelineEventStore } from './core/timeline-store.js';
 import { ConfigDriftStore } from './core/config-drift-store.js';
 import { ChargebackConfigStore } from './core/chargeback-config.js';
+import { WhatIfCriticalityStore } from './core/whatif-criticality.js';
 import { AuditWeightsStore } from './modules/audit/weights.js';
 import { AnnouncementStore } from './modules/announcements/store.js';
 import { NotifyChannelStore } from './modules/notify/store.js';
@@ -185,6 +186,10 @@ async function main(): Promise<void> {
   // Analytics coûts/énergie (lot 3, GitHub #51) — taux dans data/chargeback.json
   // (hot-reload mtime, défauts intégrés si absent), relu par le module `costs`.
   const chargebackConfig = new ChargebackConfigStore(path.join(path.dirname(config.authFile), 'chargeback.json'), logger);
+  // Criticité What-if / SPOF (E5, GitHub #52) — poids par tag PVE + surcharges
+  // par VMID dans data/whatif-criticality.json (hot-reload mtime, défauts
+  // intégrés si absent), relu par le module `whatif`.
+  const whatifCriticality = new WhatIfCriticalityStore(path.join(path.dirname(config.authFile), 'whatif-criticality.json'), logger);
   // Poids d'audit par check (data/audit-weights.json) — onglet Administration
   // « Poids d'audit » : une clé ÉCRASE la pénalité de sévérité pour tous les
   // constats du check (runAudit, recalculé au tick suivant ≤ 5 s).
@@ -228,6 +233,7 @@ async function main(): Promise<void> {
     timeline,
     configDrift,
     chargebackConfig,
+    whatifCriticality,
   };
   const poller = new Poller(ctx, hub);
   const consolidator = new InfluxConsolidator(ctx);

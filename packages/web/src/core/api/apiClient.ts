@@ -23,6 +23,14 @@ import type {
 } from '@prox4u/shared';
 import type { InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
 import type {
+  WhatIfScenario,
+  WhatIfElement,
+  WhatIfOutcome,
+  WhatIfResult,
+  WhatIfSpofCandidate,
+  WhatIfCriticalityConfig,
+} from '@prox4u/shared';
+import type {
   CapacityResponse,
   InfluxDbResponse,
   InfluxSizingResponse,
@@ -176,6 +184,76 @@ export function fetchChargebackAdmin(): Promise<ChargebackAdminResponse> {
 
 export async function putChargebackAdmin(body: Record<string, unknown>): Promise<{ ok: boolean }> {
   const res = await fetch('/api/admin/chargeback', {
+    method: 'PUT',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
+  if (!res.ok) throw new Error(data.message ?? data.error ?? `HTTP ${res.status}`);
+  return { ok: data.ok ?? true };
+}
+
+// --- What-if / SPOF (E5, GitHub #52) ------------------------------------------
+
+/** Simulation d'une panne (un élément) — outcomes typés par VM + score SPOF. */
+export interface WhatIfSimResponse {
+  endpointId: string;
+  scenario: WhatIfScenario;
+  element: WhatIfElement;
+  outcomes: WhatIfOutcome[];
+  spofScore: number;
+  affectedCount: number;
+  thresholds: { cpuPct: number | null; ramPct: number | null };
+  fetchedAt: number;
+}
+
+/** Classement SPOF par élément (datastores / bridges). */
+export interface WhatIfSpofResponse {
+  endpointId: string;
+  scenario: WhatIfScenario;
+  results: WhatIfResult[];
+  thresholds: { cpuPct: number | null; ramPct: number | null };
+  fetchedAt: number;
+}
+
+/** Éléments candidates (sélecteur UI) + compteurs d'aide. */
+export interface WhatIfElementsResponse {
+  endpointId: string;
+  scenario: WhatIfScenario;
+  elements: WhatIfSpofCandidate[];
+  vmCount: number;
+  haCount: number;
+  thresholds: { cpuPct: number | null; ramPct: number | null };
+  fetchedAt: number;
+}
+
+/** Shape éditable de whatif-criticality.json (onglet admin). */
+export interface WhatIfCriticalityAdminResponse {
+  file: { tagWeights?: Record<string, number>; vms?: Record<string, number> };
+  defaults: WhatIfCriticalityConfig;
+}
+
+export function fetchWhatIf(endpoint: string, scenario: WhatIfScenario, element: string, vlan?: number | null): Promise<WhatIfSimResponse> {
+  const vlanQ = vlan != null ? `&vlan=${encodeURIComponent(String(vlan))}` : '';
+  return getJson<WhatIfSimResponse>(
+    `/api/whatif?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}&element=${encodeURIComponent(element)}${vlanQ}`,
+  );
+}
+
+export function fetchWhatIfSpof(endpoint: string, scenario: WhatIfScenario): Promise<WhatIfSpofResponse> {
+  return getJson<WhatIfSpofResponse>(`/api/whatif/spof?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}`);
+}
+
+export function fetchWhatIfElements(endpoint: string, scenario: WhatIfScenario): Promise<WhatIfElementsResponse> {
+  return getJson<WhatIfElementsResponse>(`/api/whatif/elements?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}`);
+}
+
+export function fetchWhatIfCriticalityAdmin(): Promise<WhatIfCriticalityAdminResponse> {
+  return getJson<WhatIfCriticalityAdminResponse>('/api/admin/whatif-criticality');
+}
+
+export async function putWhatIfCriticalityAdmin(body: Record<string, unknown>): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/admin/whatif-criticality', {
     method: 'PUT',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify(body),

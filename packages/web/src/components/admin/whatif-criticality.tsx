@@ -1,0 +1,175 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Plus, Save, ShieldAlert, X } from 'lucide-react';
+import { fetchWhatIfCriticalityAdmin, putWhatIfCriticalityAdmin, type WhatIfCriticalityAdminResponse } from '../../core/api/apiClient';
+import { Button } from '../ui/button';
+import { Input } from '../ui/input';
+
+/**
+ * Onglet Administration « What-if » (fichier whatif-criticality.json —
+ * E5 GitHub #52) : édition des poids PAR TAG PVE (défauts intégrés critical ×3
+ * / important ×2) et des surcharges PAR VMID (prioritaires sur les tags).
+ * Validation serveur (vmid numérique, poids bornés 0–1000) — payload invalide
+ * rejeté (400) sans rien écrire. Écriture atomique + audit HMAC.
+ */
+export function WhatIfCriticality() {
+  const { t } = useTranslation();
+  const [cfg, setCfg] = useState<WhatIfCriticalityAdminResponse | null>(null);
+  const [tagDrafts, setTagDrafts] = useState<Array<{ tag: string; weight: string }>>([]);
+  const [vmDrafts, setVmDrafts] = useState<Array<{ vmid: string; weight: string }>>([]);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const res = await fetchWhatIfCriticalityAdmin();
+      setCfg(res);
+      // Tags = fusion défauts ⊕ fichier (l'admin édite la vue EFFECTIVE).
+      const merged: Record<string, number> = { ...res.defaults.tagWeights, ...(res.file.tagWeights ?? {}) };
+      setTagDrafts(Object.entries(merged).map(([tag, weight]) => ({ tag, weight: String(weight) })));
+      setVmDrafts(Object.entries(res.file.vms ?? {}).map(([vmid, weight]) => ({ vmid, weight: String(weight) })));
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const save = async () => {
+    if (!cfg) return;
+    setSaving(true);
+    setMsg(null);
+    try {
+      const tagWeights: Record<string, number> = {};
+      for (const { tag, weight } of tagDrafts) {
+        if (tag.trim() === '') continue;
+        const n = weight !== '' ? Number(weight) : cfg.defaults.tagWeights[tag.trim()] ?? 1;
+        if (!Number.isFinite(n) || n < 0 || n > 1000) throw new Error(t('whatif.admin.badNumber', { field: tag }));
+        tagWeights[tag.trim()] = n;
+      }
+      const vms: Record<string, number> = {};
+      for (const { vmid, weight } of vmDrafts) {
+        if (vmid.trim() === '') continue;
+        if (!/^\d+$/.test(vmid.trim())) throw new Error(t('whatif.admin.badVmid', { field: vmid }));
+        const n = weight !== '' ? Number(weight) : 1;
+        if (!Number.isFinite(n) || n < 0 || n > 1000) throw new Error(t('whatif.admin.badNumber', { field: vmid }));
+        vms[vmid.trim()] = n;
+      }
+      await putWhatIfCriticalityAdmin({ tagWeights, vms });
+      setMsg({ ok: true, text: t('whatif.admin.saved') });
+      void load();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!cfg) return <div className="p-4 text-xs text-muted-foreground">{t('whatif.admin.loading')}</div>;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <ShieldAlert className="h-4 w-4" />
+            {t('whatif.admin.title')}
+          </h2>
+          <p className="mt-1 max-w-2xl text-xs text-muted-foreground">{t('whatif.admin.hint')}</p>
+        </div>
+        <Button variant="outline" size="md" onClick={() => void save()} disabled={saving}>
+          <Save className="h-3.5 w-3.5" />
+          {t('whatif.admin.save')}
+        </Button>
+      </div>
+
+      {msg && (
+        <div className={`rounded-xl border p-2 text-xs ${msg.ok ? 'border-ok/40 bg-ok/10 text-ok' : 'border-crit/40 bg-crit/10 text-crit'}`}>
+          {msg.text}
+        </div>
+      )}
+
+      <div className="rounded-xl border bg-card p-3">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('whatif.admin.tagWeights')}</h3>
+        <p className="mb-2 text-xs text-muted-foreground">{t('whatif.admin.tagWeightsHint')}</p>
+        <div className="space-y-1.5">
+          {tagDrafts.map((row, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <Input
+                className="h-8 w-40"
+                placeholder="tag"
+                value={row.tag}
+                onChange={(e) => setTagDrafts((d) => d.map((r, j) => (j === i ? { ...r, tag: e.target.value } : r)))}
+              />
+              <Input
+                type="number"
+                step="any"
+                min="0"
+                max="1000"
+                className="h-8 w-24"
+                value={row.weight}
+                onChange={(e) => setTagDrafts((d) => d.map((r, j) => (j === i ? { ...r, weight: e.target.value } : r)))}
+              />
+              <button
+                className="text-muted-foreground hover:text-crit"
+                onClick={() => setTagDrafts((d) => d.filter((_, j) => j !== i))}
+                aria-label={t('whatif.admin.remove')}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button
+          className="mt-2 flex items-center gap-1 text-xs text-muted-foreground underline"
+          onClick={() => setTagDrafts((d) => [...d, { tag: '', weight: '' }])}
+        >
+          <Plus className="h-3 w-3" />
+          {t('whatif.admin.addTag')}
+        </button>
+      </div>
+
+      <div className="rounded-xl border bg-card p-3">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('whatif.admin.vmOverrides')}</h3>
+        <p className="mb-2 text-xs text-muted-foreground">{t('whatif.admin.vmOverridesHint')}</p>
+        <div className="space-y-1.5">
+          {vmDrafts.map((row, i) => (
+            <div key={i} className="flex items-center gap-2">
+              <Input
+                className="h-8 w-32"
+                placeholder="VMID"
+                value={row.vmid}
+                onChange={(e) => setVmDrafts((d) => d.map((r, j) => (j === i ? { ...r, vmid: e.target.value } : r)))}
+              />
+              <Input
+                type="number"
+                step="any"
+                min="0"
+                max="1000"
+                className="h-8 w-24"
+                value={row.weight}
+                onChange={(e) => setVmDrafts((d) => d.map((r, j) => (j === i ? { ...r, weight: e.target.value } : r)))}
+              />
+              <button
+                className="text-muted-foreground hover:text-crit"
+                onClick={() => setVmDrafts((d) => d.filter((_, j) => j !== i))}
+                aria-label={t('whatif.admin.remove')}
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          ))}
+        </div>
+        <button
+          className="mt-2 flex items-center gap-1 text-xs text-muted-foreground underline"
+          onClick={() => setVmDrafts((d) => [...d, { vmid: '', weight: '' }])}
+        >
+          <Plus className="h-3 w-3" />
+          {t('whatif.admin.addVm')}
+        </button>
+      </div>
+    </div>
+  );
+}

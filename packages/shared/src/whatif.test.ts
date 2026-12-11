@@ -1,0 +1,212 @@
+import { describe, expect, it } from 'vitest';
+import {
+  WHATIF_DEFAULT_CRITICALITY,
+  SPOF_WEIGHTS,
+  mergeWhatIfCriticality,
+  whatIfCriticality,
+  simulateWhatIf,
+  rankWhatIfSpof,
+  type WhatIfInput,
+  type WhatIfVm,
+} from './whatif.js';
+
+const vm = (over: Partial<WhatIfVm> & { vmid: number }): WhatIfVm => ({
+  name: `vm-${over.vmid}`,
+  node: 'pve1',
+  diskStorages: [],
+  nets: [],
+  ...over,
+});
+
+const baseInput = (over: Partial<WhatIfInput> = {}): WhatIfInput => ({
+  scenario: 'storage_failure',
+  element: { kind: 'storage', id: 'local-lvm' },
+  vms: [],
+  storages: [{ storage: 'local-lvm', type: 'lvmthin', shared: false }],
+  haSids: [],
+  replicatedVmids: [],
+  criticality: WHATIF_DEFAULT_CRITICALITY,
+  ...over,
+});
+
+describe('whatIfCriticality', () => {
+  it('défaut ×1 sans tag ni surcharge', () => {
+    expect(whatIfCriticality(101, undefined, WHATIF_DEFAULT_CRITICALITY)).toEqual({ factor: 1, source: 'default' });
+    expect(whatIfCriticality(101, ['web'], WHATIF_DEFAULT_CRITICALITY)).toEqual({ factor: 1, source: 'default' });
+  });
+
+  it('tag critical ×3 / important ×2 (défauts intégrés)', () => {
+    expect(whatIfCriticality(101, ['critical'], WHATIF_DEFAULT_CRITICALITY)).toEqual({ factor: 3, source: 'tag', tag: 'critical' });
+    expect(whatIfCriticality(101, ['important'], WHATIF_DEFAULT_CRITICALITY)).toEqual({ factor: 2, source: 'tag', tag: 'important' });
+  });
+
+  it('plusieurs tags → poids le plus élevé', () => {
+    const r = whatIfCriticality(101, ['web', 'important', 'critical'], WHATIF_DEFAULT_CRITICALITY);
+    expect(r).toEqual({ factor: 3, source: 'tag', tag: 'critical' });
+  });
+
+  it('override JSON prioritaire sur les tags', () => {
+    const cfg = mergeWhatIfCriticality({ vms: { '101': 5 } });
+    expect(whatIfCriticality(101, ['critical'], cfg)).toEqual({ factor: 5, source: 'override' });
+  });
+
+  it('poids de tag réglables (override config)', () => {
+    const cfg = mergeWhatIfCriticality({ tagWeights: { critical: 10 } });
+    expect(whatIfCriticality(101, ['critical'], cfg).factor).toBe(10);
+    // tag 'important' retiré de la config → défaut ×1 (fusion avec défauts : conservé)
+    expect(whatIfCriticality(102, ['important'], cfg).factor).toBe(2);
+  });
+
+  it('merge conserve les défauts + complète les surcharges', () => {
+    const cfg = mergeWhatIfCriticality({ vms: { '7': 4 } });
+    expect(cfg.tagWeights).toEqual({ critical: 3, important: 2 });
+    expect(cfg.vms).toEqual({ '7': 4 });
+    expect(mergeWhatIfCriticality(null)).toEqual(WHATIF_DEFAULT_CRITICALITY);
+  });
+});
+
+describe('simulateWhatIf — storage_failure', () => {
+  it('VM sans HA ni réplication → down (assumed)', () => {
+    const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 101, diskStorages: ['local-lvm'] })] }));
+    expect(r.outcomes).toHaveLength(1);
+    expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'down', reason: 'no-ha-down', assertion: 'assumed' });
+    expect(r.spofScore).toBe(3);
+  });
+
+  it('règle HA + datastore partagé → moved (known)', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        vms: [vm({ vmid: 105, diskStorages: ['local-lvm'] })],
+        storages: [{ storage: 'local-lvm', type: 'rbd', shared: true }],
+        haSids: ['vm:105'],
+      }),
+    );
+    expect(r.outcomes[0]).toMatchObject({ kind: 'moved', reason: 'ha-shared-moved', assertion: 'known' });
+    expect(r.spofScore).toBe(2);
+  });
+
+  it('règle HA + datastore local → restarted (known, averti)', () => {
+    const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 105, diskStorages: ['local-lvm'] })], haSids: ['vm:105'] }));
+    expect(r.outcomes[0]).toMatchObject({ kind: 'restarted', reason: 'ha-restart', assertion: 'known' });
+    expect(r.spofScore).toBe(0.5);
+  });
+
+  it('réplication fraîche → moved (calculated) même sans HA', () => {
+    const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 200, diskStorages: ['local-lvm'] })], replicatedVmids: [200] }));
+    expect(r.outcomes[0]).toMatchObject({ kind: 'moved', reason: 'ha-replicated', assertion: 'calculated' });
+  });
+
+  it('réplication prioritaire sur HA local', () => {
+    const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 105, diskStorages: ['local-lvm'] })], haSids: ['vm:105'], replicatedVmids: [105] }));
+    expect(r.outcomes[0].kind).toBe('moved');
+    expect(r.outcomes[0].reason).toBe('ha-replicated');
+  });
+
+  it('sid LXC (ct:<id>) reconnu', () => {
+    const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 300, diskStorages: ['local-lvm'] })], haSids: ['ct:300'] }));
+    expect(r.outcomes[0].kind).toBe('restarted');
+  });
+
+  it('VM sans disque sur le datastore → non affectée', () => {
+    const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 101, diskStorages: ['vm-store'] })] }));
+    expect(r.outcomes).toHaveLength(0);
+    expect(r.spofScore).toBe(0);
+    expect(r.affectedCount).toBe(0);
+  });
+
+  it('pbs_failure utilise la même logique de disques', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        scenario: 'pbs_failure',
+        element: { kind: 'pbs', id: 'pbs-store' },
+        vms: [vm({ vmid: 101, diskStorages: ['pbs-store'] })],
+        storages: [{ storage: 'pbs-store', type: 'pbs', shared: true }],
+      }),
+    );
+    expect(r.outcomes[0]).toMatchObject({ kind: 'down', assertion: 'assumed' });
+  });
+
+  it('score SPOF pondéré par la criticité', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        vms: [vm({ vmid: 101, tags: ['critical'], diskStorages: ['local-lvm'] }), vm({ vmid: 102, diskStorages: ['local-lvm'] })],
+        criticality: mergeWhatIfCriticality({ vms: { '102': 2 } }),
+      }),
+    );
+    // 101 : down ×3 (tag critical) = 9 ; 102 : down ×2 (override) = 6 → 15
+    expect(r.spofScore).toBe(15);
+  });
+});
+
+describe('simulateWhatIf — network_failure', () => {
+  const netInput = (over: Partial<WhatIfInput> = {}): WhatIfInput =>
+    baseInput({ scenario: 'network_failure', element: { kind: 'bridge', id: 'vmbr0' }, storages: [], ...over });
+
+  it('carte unique sur le bridge → down (assumed)', () => {
+    const r = simulateWhatIf(netInput({ vms: [vm({ vmid: 101, nets: [{ bridge: 'vmbr0', tag: null }] })] }));
+    expect(r.outcomes[0]).toMatchObject({ kind: 'down', reason: 'net-down', assertion: 'assumed' });
+  });
+
+  it('2ᵉ carte sur un autre bridge → degraded (calculated)', () => {
+    const r = simulateWhatIf(
+      netInput({
+        vms: [vm({ vmid: 101, nets: [{ bridge: 'vmbr0', tag: null }, { bridge: 'vmbr1', tag: null }] })],
+      }),
+    );
+    expect(r.outcomes[0]).toMatchObject({ kind: 'degraded', reason: 'net-degraded', assertion: 'calculated' });
+  });
+
+  it('filtre VLAN tagué', () => {
+    const r = simulateWhatIf(
+      netInput({
+        vlanTag: 10,
+        vms: [
+          vm({ vmid: 101, nets: [{ bridge: 'vmbr0', tag: 10 }] }),
+          vm({ vmid: 102, nets: [{ bridge: 'vmbr0', tag: 20 }] }),
+        ],
+      }),
+    );
+    expect(r.outcomes.map((o) => o.vmid)).toEqual([101]);
+  });
+
+  it('VM sur un autre bridge → non affectée', () => {
+    const r = simulateWhatIf(netInput({ vms: [vm({ vmid: 101, nets: [{ bridge: 'vmbr1', tag: null }] })] }));
+    expect(r.outcomes).toHaveLength(0);
+  });
+});
+
+describe('rankWhatIfSpof', () => {
+  it('classe par score décroissant, éléments sans impact en fin', () => {
+    const input: Omit<WhatIfInput, 'element'> = {
+      scenario: 'storage_failure',
+      vms: [
+        vm({ vmid: 101, diskStorages: ['ds-a'], tags: ['critical'] }),
+        vm({ vmid: 102, diskStorages: ['ds-a', 'ds-b'] }),
+      ],
+      storages: [
+        { storage: 'ds-a', type: 'zfs' },
+        { storage: 'ds-b', type: 'zfs' },
+        { storage: 'ds-c', type: 'zfs' },
+      ],
+      haSids: [],
+      replicatedVmids: [],
+      criticality: WHATIF_DEFAULT_CRITICALITY,
+    };
+    const ranked = rankWhatIfSpof(input, [
+      { kind: 'storage', id: 'ds-c' },
+      { kind: 'storage', id: 'ds-a' },
+      { kind: 'storage', id: 'ds-b' },
+    ]);
+    // ds-a : 101 down×3 + 102 down×1 = 12 ; ds-b : 102 down×1 = 3 ; ds-c : 0
+    expect(ranked.map((r) => r.element.id)).toEqual(['ds-a', 'ds-b', 'ds-c']);
+    expect(ranked[0].spofScore).toBe(12);
+    expect(ranked[1].spofScore).toBe(3);
+    expect(ranked[2].spofScore).toBe(0);
+  });
+});
+
+describe('SPOF_WEIGHTS', () => {
+  it('poids documentés down=3 moved=2 degraded=1 restarted=0.5 unknown=1', () => {
+    expect(SPOF_WEIGHTS).toEqual({ down: 3, moved: 2, degraded: 1, restarted: 0.5, unknown: 1 });
+  });
+});

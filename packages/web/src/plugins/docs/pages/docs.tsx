@@ -13,6 +13,7 @@ import {
   LayoutDashboard,
   MonitorSmartphone,
   Network,
+  ShieldAlert,
   ShieldCheck,
   Siren,
   Thermometer,
@@ -52,6 +53,8 @@ import driftFr from '../content/drift.md?raw';
 import driftEn from '../content/en/drift.md?raw';
 import costsFr from '../content/costs.md?raw';
 import costsEn from '../content/en/costs.md?raw';
+import whatifFr from '../content/whatif.md?raw';
+import whatifEn from '../content/en/whatif.md?raw';
 
 /** Contenu d'une notice : FR (référence) + EN (optionnelle, repli FR si null). */
 type DocContent = { fr: string; en: string | null };
@@ -82,6 +85,7 @@ const DOC_MODULES: Array<{
   { id: 'timeline', labelKey: 'nav.timeline', icon: Activity, content: { fr: timelineFr, en: timelineEn } },
   { id: 'drift', labelKey: 'nav.drift', icon: FileDiff, content: { fr: driftFr, en: driftEn } },
   { id: 'costs', labelKey: 'nav.costs', icon: Coins, content: { fr: costsFr, en: costsEn } },
+  { id: 'whatif', labelKey: 'nav.whatif', icon: ShieldAlert, content: { fr: whatifFr, en: whatifEn } },
 ];
 
 /**

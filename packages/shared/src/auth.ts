@@ -278,6 +278,12 @@ export const DEFAULT_MODULES: ModuleDef[] = [
     globallyEnabled: true,
   },
   {
+    id: 'whatif',
+    name: 'What-if / SPOF',
+    description: 'Simulation de panne (datastore, réseau, PBS) : outcomes typés par VM avec affirmations, classement SPOF, criticité configurable',
+    globallyEnabled: true,
+  },
+  {
     id: 'node-sensors',
     name: 'Capteurs nœuds',
     description: 'Métriques locales Telegraf : SMART disques, températures, ZFS ARC, unités systemd',
