@@ -21,6 +21,7 @@ import { registerInfluxDbModule } from './influxdb/index.js';
 import { registerOvercommitModule } from './overcommit/index.js';
 import { registerAnnouncementsModule } from './announcements/index.js';
 import { registerNotifyModule } from './notify/index.js';
+import { registerStatusPageModule } from './statuspage/index.js';
 
 /**
  * Manifeste des modules : chaque module enregistre ses routes REST.
@@ -62,6 +63,9 @@ import { registerNotifyModule } from './notify/index.js';
  *   /api/admin/announcements (bannières in-app, piste G8)
  * - notify : GET /api/notify/channels + CRUD /api/admin/notify/channels
  *   (canaux webhook d'alarmes, piste A1 — fan-out branché sur l'AlarmEngine)
+ * - statuspage : GET /api/status (PUBLIC — clé en query param, piste H3
+ *   GitHub #58) + GET/PUT /api/admin/status-page (toggle/maintenance/clé
+ *   générée une fois — uptime 30 j accumulé par le poller)
  * `register` peut être asynchrone (initialisation de dépendances).
  */
 export interface Module {
@@ -91,4 +95,5 @@ export const modules: Module[] = [
   { name: 'overcommit', register: (app, ctx) => registerOvercommitModule(app, ctx) },
   { name: 'announcements', register: (app, ctx) => registerAnnouncementsModule(app, ctx) },
   { name: 'notify', register: (app, ctx) => registerNotifyModule(app, ctx) },
+  { name: 'statuspage', register: (app, ctx, poller) => registerStatusPageModule(app, ctx, poller) },
 ];

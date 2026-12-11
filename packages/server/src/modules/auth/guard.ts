@@ -50,6 +50,9 @@ export function registerAuthGuard(
     const url = req.url.split('?')[0];
     if (!url.startsWith('/api/') && url !== '/sample') return; // SPA, statiques…
     if (url === '/api/auth/login' || url === '/api/health') return; // publics (login + liveness probe)
+    // Status page publique (piste H3 #58) : accès par clé en query param
+    // (comparée en temps constant dans la route — 404 si erronée/désactivée).
+    if (url === '/api/status') return;
 
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     const session = auth.sessions.get(token);

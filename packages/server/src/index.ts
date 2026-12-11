@@ -28,6 +28,7 @@ import { WhatIfCriticalityStore } from './core/whatif-criticality.js';
 import { AuditWeightsStore } from './modules/audit/weights.js';
 import { AnnouncementStore } from './modules/announcements/store.js';
 import { NotifyChannelStore } from './modules/notify/store.js';
+import { StatusPageStore } from './modules/statuspage/store.js';
 import { Notifier } from './modules/notify/index.js';
 import { parseCookies, SessionStore, SESSION_COOKIE } from './modules/auth/session.js';
 import { AuthStore } from './modules/auth/store.js';
@@ -205,6 +206,10 @@ async function main(): Promise<void> {
   const notifyStore = new NotifyChannelStore(path.join(path.dirname(config.authFile), 'notify-channels.json'), logger);
   notifyStore.init();
   const notifier = new Notifier(notifyStore, logger);
+  // Status page publique (piste H3, GitHub #58) — data/status-page.json :
+  // toggle/maintenance/clé (admin) + uptime 30 j accumulé par le poller.
+  const statusPage = new StatusPageStore(path.join(path.dirname(config.authFile), 'status-page.json'), logger);
+  statusPage.init();
   // Sharding multi-InfluxDB par endpoint (GitHub #18, Phase 0 dormant) : store
   // data/influx-shards.json + routeur (repli global si aucun shard configuré).
   const influxShardStore = new InfluxShardStore(path.join(path.dirname(config.authFile), 'influx-shards.json'), logger);
@@ -230,6 +235,7 @@ async function main(): Promise<void> {
     announcements,
     notifyStore,
     notifier,
+    statusPage,
     timeline,
     configDrift,
     chargebackConfig,

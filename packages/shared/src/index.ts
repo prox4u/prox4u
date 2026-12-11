@@ -178,6 +178,21 @@ export {
 } from './timeline.js';
 export type { TimelineKind, TimelineEvent, TimelineStoredEvent, TimelineFilter, TimelineResponse } from './timeline.js';
 export {
+  STATUS_INCIDENT_WINDOW_MS,
+  STATUS_INCIDENT_MAX,
+  computeUptimePct,
+  deriveGlobalStatus,
+  aggregateStatusIncidents,
+} from './status-page.js';
+export type {
+  StatusUptimeDay,
+  StatusMaintenance,
+  StatusGlobal,
+  StatusEndpointRow,
+  StatusIncident,
+  StatusPayload,
+} from './status-page.js';
+export {
   DRIFT_CATEGORIES,
   DRIFT_MAX_DIFFS,
   DRIFT_MAX_AGE_MS,

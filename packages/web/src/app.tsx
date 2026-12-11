@@ -12,6 +12,7 @@ import { syncModuleCatalog } from './core/plugin/catalog-sync';
 import { ModuleDisabled } from './core/ui/ModuleDisabled';
 import { VersionSwitch, type VersionRef } from './core/ui/VersionSwitch';
 import { LoginPage } from './pages/login';
+import { StatusPage } from './pages/status';
 import { ProfilePage } from './pages/profile';
 import { AdminPage } from './pages/admin';
 import { useAuth } from './store/auth';
@@ -19,7 +20,9 @@ import { useUserConfig } from './store/user-config';
 
 /**
  * Arborescence de routes :
- * - /login : public (page de connexion)
+ * - /login : public (page de connexion) ;
+ * - /status : PUBLIC (status page — piste H3 #58, accès par clé en query
+ *   param, hors session et hors AppShell) ;
  * - le reste est protégé par session (ProtectedRoute) ; mustChangePassword
  *   force /profile?tab=password avant tout accès.
  * - chaque famille de plugin a son ModuleRoute (visibilité = autorisés ∩ préférences).
@@ -77,6 +80,7 @@ export default function App() {
     <BrowserRouter>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/status" element={<StatusPage />} />
         <Route element={<ProtectedRoute />}>
           <Route element={<AppShell />}>
             {/*

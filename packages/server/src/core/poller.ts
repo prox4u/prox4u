@@ -52,6 +52,7 @@ import {
 import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
 import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
+import type { StatusPageStore } from '../modules/statuspage/store.js';
 import type { ConfigDriftStore } from './config-drift-store.js';
 import type { ChargebackConfigStore } from './chargeback-config.js';
 import type { WhatIfCriticalityStore } from './whatif-criticality.js';
@@ -160,6 +161,13 @@ export interface AppContext {
    * (mocks de tests → aucun archivage, comportement classique).
    */
   timeline?: TimelineEventStore;
+  /**
+   * Store de la status page publique (data/status-page.json — piste H3,
+   * GitHub #58) : le poller y accumule les ticks par endpoint (up/down) à
+   * chaque tick — flush throttled 60 s, purge 30 j. Optionnel (mocks de
+   * tests → aucun comptage).
+   */
+  statusPage?: StatusPageStore;
   /**
    * Store de la dérive de configuration (data/config-drift/<endpoint>.json —
    * piste D1, GitHub #50) : snapshots 6 h vs baseline admin, relu par
@@ -473,6 +481,9 @@ export class Poller {
       reloadOvercommitConfig(this.ctx.config, this.ctx.logger);
       reloadTunableConfigs(this.ctx.config, this.ctx.logger);
       const endpoints = await Promise.all([...this.states.values()].map((st) => this.pollEndpoint(st)));
+      // Uptime status page publique (H3 #58) : 1 comptage par endpoint par tick
+      // (tick réussi = up). Fire-and-forget, flush throttled côté store.
+      for (const ep of endpoints) this.ctx.statusPage?.recordTick(ep.id, ep.ok);
       this.multi = {
         generatedAt: Date.now(),
         mock: this.ctx.config.mock,
