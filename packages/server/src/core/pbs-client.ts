@@ -7,6 +7,7 @@ import type {
   PbsJob,
   PbsJobKind,
   PbsServerData,
+  PbsSnapshot,
   PbsTask,
   PbsUsageForecast,
 } from '@prox4u/shared';
@@ -72,14 +73,18 @@ interface RawGroupItem {
 
 /**
  * Snapshot PBS (`GET /admin/datastore/{store}/snapshots` — sondé sur PBS 4.2) :
- * la taille par guest n'est PAS dans les groups, elle est ici (champ `size` du
- * snapshot, `backup-time` = instant du backup).
+ * UNE entrée par sauvegarde conservée (restaurable) — la taille par guest n'est
+ * PAS dans les groups, elle est ici (champ `size` du snapshot, `backup-time` =
+ * instant du backup). Champs `owner` / `protected` / `comment` sondés aussi.
  */
 interface RawSnapshot {
   'backup-type'?: string;
   'backup-id'?: string;
   'backup-time'?: number;
   size?: number | null;
+  owner?: string | null;
+  protected?: boolean;
+  comment?: string | null;
 }
 
 interface RawJobStatus {
@@ -192,21 +197,34 @@ export class PbsClient {
         .filter((raw) => (raw.name ?? raw.store) != null)
         .map(async (raw): Promise<PbsDatastore> => {
           const storeName = raw.name ?? raw.store!;
-          const [status, groups, snapshots] = await Promise.all([
+          const [status, groups, snapshotsRaw] = await Promise.all([
             this.get<RawDataStoreStatus>(`/admin/datastore/${encodeURIComponent(storeName)}/status`, true),
             this.get<RawGroupItem[]>(`/admin/datastore/${encodeURIComponent(storeName)}/groups`, true),
-            // Taille par guest : seuls les snapshots la portent (404 toléré →
-            // null, pas d'erreur datastore : la taille est un bonus).
+            // Liste des sauvegardes conservées + taille par guest : seuls les
+            // snapshots les portent (404 toléré → vide/null, pas d'erreur
+            // datastore : ce sont des bonus).
             this.get<RawSnapshot[]>(`/admin/datastore/${encodeURIComponent(storeName)}/snapshots`, true),
           ]);
-          // Taille du DERNIER snapshot par guest (backup-time max).
+          // Liste COMPLÈTE des snapshots conservés (sauvegardes restaurables),
+          // triée par date décroissante — la taille du DERNIER snapshot par
+          // guest en est dérivée (backup-time max).
+          const snapshots: PbsSnapshot[] = (snapshotsRaw ?? [])
+            .filter((s) => s['backup-id'] != null)
+            .map((s) => ({
+              backupType: backupType(s['backup-type']),
+              backupId: String(s['backup-id']),
+              backupTimeSec: Number(s['backup-time'] ?? 0),
+              sizeBytes: s.size ?? null,
+              owner: s.owner ?? null,
+              protectedSnapshot: s.protected === true,
+              comment: s.comment ?? null,
+            }))
+            .sort((a, b) => b.backupTimeSec - a.backupTimeSec);
           const sizeByGuest = new Map<string, { time: number; size: number | null }>();
-          for (const s of snapshots ?? []) {
-            if (s['backup-id'] == null) continue;
-            const key = `${backupType(s['backup-type'])}/${s['backup-id']}`;
-            const time = Number(s['backup-time'] ?? 0);
+          for (const s of snapshots) {
+            const key = `${s.backupType}/${s.backupId}`;
             const cur = sizeByGuest.get(key);
-            if (cur == null || time >= cur.time) sizeByGuest.set(key, { time, size: s.size ?? null });
+            if (cur == null || s.backupTimeSec >= cur.time) sizeByGuest.set(key, { time: s.backupTimeSec, size: s.sizeBytes });
           }
           const guests: PbsGuestBackup[] = (groups ?? [])
             .filter((g) => g['backup-id'] != null && g['last-backup'] != null)
@@ -235,6 +253,7 @@ export class PbsClient {
             usedBytes: nonNeg(status?.used),
             availBytes: nonNeg(status?.avail),
             guests,
+            snapshots,
             error: errs.length > 0 ? errs.join(' — ') : null,
           };
         }),
@@ -283,9 +302,11 @@ export class PbsClient {
       }));
     }
 
-    // Tâches récentes (bornées — le log PBS peut être long).
+    // Tâches récentes (bornées — le log PBS peut être long). `limit=500` :
+    // la fenêtre des compteurs « Backups (30 j) » ne doit pas être tronquée
+    // par la pagination PBS (champ `total` > limit si beaucoup de tâches).
     let tasks: PbsTask[] = [];
-    const rawTasks = await this.get<RawTask[]>('/nodes/localhost/tasks?limit=50', true);
+    const rawTasks = await this.get<RawTask[]>('/nodes/localhost/tasks?limit=500', true);
     if (rawTasks != null) {
       tasks = rawTasks.map((t) => ({
         upid: t.upid,

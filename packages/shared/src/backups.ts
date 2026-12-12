@@ -1,4 +1,4 @@
-import type { PbsGuestBackup } from './pbs.js';
+import type { PbsGuestBackup, PbsTaskCounts } from './pbs.js';
 import type { PveBackupFile, PveBackupJob, PveTaskInfo, PveVmResource } from './types.js';
 
 /**
@@ -44,6 +44,13 @@ export interface BackupGuestState {
   lastAttempt: { status: string; ok: boolean; endtimeSec: number } | null;
   /** ids des jobs couvrant ce guest (vmid / all / pool — `jobCoversGuest`). */
   jobIds: string[];
+  /**
+   * Compteurs des tâches de BACKUP PBS des 30 derniers jours pour ce vmid
+   * (lot « Backups : liste + compteurs » — tâches PBS fusionnées dans la
+   * table PVE). Null si le guest n'est pas backupé via un PBS supervisé
+   * (backups vzdump natifs : pas de compteur PBS).
+   */
+  pbsRuns30d: PbsTaskCounts | null;
 }
 
 /**
@@ -113,13 +120,16 @@ export function pbsServerForStorage(
  * - fichiers : dernier par vmid (ctime max) ; volid non attribuable ignoré ;
  * - tâches vzdump : dernière terminée par vmid (`id` numérique, `endtime`
  *   renseigné) — statut brut conservé (OK ou message d'erreur PVE) ;
- * - jobs : couverture vmid / all / pool (`jobIds`).
+ * - jobs : couverture vmid / all / pool (`jobIds`) ;
+ * - `pbsRuns` (optionnel, lot « Backups : liste + compteurs ») : compteurs
+ *   des tâches de backup PBS 30 j par vmid → `pbsRuns30d` (null si absent).
  */
 export function backupGuestStates(
   guests: PveVmResource[],
   files: PveBackupFile[],
   tasks: PveTaskInfo[],
   jobs: PveBackupJob[],
+  pbsRuns?: Map<number, PbsTaskCounts> | null,
 ): BackupGuestState[] {
   // Dernier fichier par vmid (ctime max).
   const byVmid = new Map<number, PveBackupFile>();
@@ -153,6 +163,7 @@ export function backupGuestStates(
       lastBackupVolid: f?.volid ?? null,
       lastAttempt: attempts.get(g.vmid) ?? null,
       jobIds: jobs.filter((j) => jobCoversGuest(j, g)).map((j) => j.id),
+      pbsRuns30d: pbsRuns?.get(g.vmid) ?? null,
     };
   });
 }

@@ -39,6 +39,27 @@ export interface PbsGuestBackup {
   lastBackupSizeBytes: number | null;
 }
 
+/**
+ * Un snapshot PBS conservé (`GET /admin/datastore/{store}/snapshots` — sondé
+ * sur PBS 4.2) : UNE ligne par sauvegarde restaurable (la rétention des jobs
+ * prune soustrait les anciens). Distinct des tâches (`PbsTask` = exécutions
+ * récentes, échecs compris).
+ */
+export interface PbsSnapshot {
+  backupType: PbsBackupType;
+  backupId: string;
+  /** unix secondes du backup (`backup-time`). */
+  backupTimeSec: number;
+  /** taille du snapshot (octets) — null si PBS ne la rapporte pas. */
+  sizeBytes: number | null;
+  /** propriétaire du snapshot (PBS `owner`, ex. « root@pam ») — null si absent. */
+  owner: string | null;
+  /** snapshot protégé contre la rétention (PBS `protected`). */
+  protectedSnapshot: boolean;
+  /** note du snapshot (PBS `comment`) — null si absente. */
+  comment: string | null;
+}
+
 /** Un datastore PBS : config + capacité + guests (âge par guest). */
 export interface PbsDatastore {
   name: string;
@@ -54,6 +75,12 @@ export interface PbsDatastore {
   availBytes: number | null;
   /** guests du datastore triés par âge décroissant (plus vieux d'abord). */
   guests: PbsGuestBackup[];
+  /**
+   * TOUS les snapshots conservés du datastore (liste des sauvegardes
+   * restaurables) triés par date décroissante — vide si `/snapshots` absent
+   * (vieille version PBS → 404 toléré) ou datastore vide.
+   */
+  snapshots: PbsSnapshot[];
   /** erreur de collecte pour CE datastore (null = OK). */
   error: string | null;
 }
@@ -234,4 +261,131 @@ export function pbsSummary(server: PbsServerData, nowSec: number): PbsSummary {
     failedJobs: server.jobs.filter(pbsJobFailed).length,
     fullInDays,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Compteurs de tâches PBS (fenêtre 30 j) — backlog Phase 1B, lot « Backups :
+// liste + compteurs » (décision utilisateur 2026-12-12, sans issue).
+// Source : `/nodes/localhost/tasks` déjà collecté — AUCUN appel PBS neuf.
+// ---------------------------------------------------------------------------
+
+/** Fenêtre (jours) des compteurs de tâches — alignée sur le Task Summary PBS. */
+export const PBS_TASK_WINDOW_DAYS = 30;
+
+/** Compteurs d'états de tâches PBS (une tâche = une exécutions). */
+export interface PbsTaskCounts {
+  ok: number;
+  warn: number;
+  error: number;
+  /** tâches encore en cours (`endtime` null). */
+  running: number;
+}
+
+/** Ligne du résumé « tâches par type de worker » (miroir du Task Summary PBS). */
+export interface PbsTaskSummaryRow {
+  /** type du worker brut PBS (`backup`, `prunejob`, `syncjob`…). */
+  workerType: string;
+  counts: PbsTaskCounts;
+  total: number;
+}
+
+/**
+ * Classifie UNE tâche PBS : en cours (`endtime` null) sinon par statut —
+ * « OK » → ok · « Warning… »/« WARNINGS: n » → warn · « Error… » → error ·
+ * tout autre état terminal inconnu → error (conservatif : un état inconnu
+ * n'est jamais un succès).
+ */
+export function pbsTaskTone(task: PbsTask): 'ok' | 'warn' | 'error' | 'running' {
+  if (task.endtimeSec == null) return 'running';
+  const s = task.status ?? '';
+  if (s === 'OK') return 'ok';
+  if (/^warn/i.test(s)) return 'warn';
+  return 'error'; // « Error: … », « WARNINGS » absent, état inconnu : conservatif
+}
+
+/** Accumule une tâche dans des compteurs (mutable interne). */
+function addTaskCounts(counts: PbsTaskCounts, task: PbsTask): void {
+  counts[pbsTaskTone(task)] += 1;
+}
+
+/** Tâches dans la fenêtre (starttime ≥ nowSec − windowDays), ordre PBS conservé. */
+function tasksInWindow(tasks: PbsTask[], nowSec: number, windowDays: number): PbsTask[] {
+  const since = nowSec - windowDays * 86400;
+  return tasks.filter((t) => t.starttimeSec >= since);
+}
+
+/**
+ * Compteurs d'états d'un ensemble de tâches PBS déjà fenêtrées (filtre par
+ * appelant si besoin) — pur.
+ */
+export function pbsTaskCountsOf(tasks: PbsTask[], nowSec: number, windowDays = PBS_TASK_WINDOW_DAYS): PbsTaskCounts {
+  const counts: PbsTaskCounts = { ok: 0, warn: 0, error: 0, running: 0 };
+  for (const t of tasksInWindow(tasks, nowSec, windowDays)) addTaskCounts(counts, t);
+  return counts;
+}
+
+/**
+ * Clé guest (`type/id`) extraite d'un `worker_id` de tâche PBS. Formes
+ * sondées sur PBS 4.2 : `Datastore:vm/106` (backup), `Datastore:ct/101`… ;
+ * les worker_id d'autres types (ids de jobs prune/sync…) ne matched pas →
+ * null (non attribuable à un guest).
+ */
+export function pbsWorkerIdGuestKey(workerId: string | null): string | null {
+  if (workerId == null) return null;
+  const idx = workerId.indexOf(':');
+  const rest = idx >= 0 ? workerId.slice(idx + 1) : workerId;
+  return /^(?:vm|ct|host)\/.+$/.test(rest) ? rest : null;
+}
+
+/**
+ * Compteurs de tâches de BACKUP par guest (`type/id`), fenêtre 30 j — pur.
+ * Seules les tâches `workerType === 'backup'` avec un `worker_id` attribuable
+ * comptent ; les échecs (statut Error) sont inclus (c'est l'intérêt : voir
+ * les VM dont les backups ratent).
+ */
+export function pbsBackupCountsByGuest(
+  tasks: PbsTask[],
+  nowSec: number,
+  windowDays = PBS_TASK_WINDOW_DAYS,
+): Map<string, PbsTaskCounts> {
+  const byGuest = new Map<string, PbsTaskCounts>();
+  for (const t of tasksInWindow(tasks, nowSec, windowDays)) {
+    if (t.workerType !== 'backup') continue;
+    const key = pbsWorkerIdGuestKey(t.workerId);
+    if (key == null) continue;
+    let counts = byGuest.get(key);
+    if (counts == null) {
+      counts = { ok: 0, warn: 0, error: 0, running: 0 };
+      byGuest.set(key, counts);
+    }
+    addTaskCounts(counts, t);
+  }
+  return byGuest;
+}
+
+/**
+ * Résumé des tâches par type de worker, fenêtre 30 j (miroir du « Task
+ * Summary » du tableau de bord PBS) — pur, trié par total décroissant.
+ */
+export function pbsTaskSummary(
+  tasks: PbsTask[],
+  nowSec: number,
+  windowDays = PBS_TASK_WINDOW_DAYS,
+): PbsTaskSummaryRow[] {
+  const rows = new Map<string, PbsTaskCounts>();
+  for (const t of tasksInWindow(tasks, nowSec, windowDays)) {
+    let counts = rows.get(t.workerType);
+    if (counts == null) {
+      counts = { ok: 0, warn: 0, error: 0, running: 0 };
+      rows.set(t.workerType, counts);
+    }
+    addTaskCounts(counts, t);
+  }
+  return [...rows.entries()]
+    .map(([workerType, counts]) => ({
+      workerType,
+      counts,
+      total: counts.ok + counts.warn + counts.error + counts.running,
+    }))
+    .sort((a, b) => b.total - a.total || a.workerType.localeCompare(b.workerType));
 }

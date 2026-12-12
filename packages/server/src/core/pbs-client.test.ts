@@ -113,7 +113,7 @@ describe('PbsClient.collect', () => {
     expect(data.datastores[0]!.guests).toHaveLength(1);
   });
 
-  it('/snapshots → taille du DERNIER snapshot par guest (backup-time max) ; absent → null', async () => {
+  it('/snapshots → liste COMPLÈTE mappée (owner/protected/comment, tri date desc) + taille du DERNIER par guest ; absent → null', async () => {
     route([
       ['/admin/datastore/ds1/status', () => jsonRes({ total: 100, used: 10, avail: 90 })],
       ['/admin/datastore/ds1/groups', () => jsonRes([
@@ -121,15 +121,29 @@ describe('PbsClient.collect', () => {
         { 'backup-type': 'ct', 'backup-id': '102', 'last-backup': 4000, 'backup-count': 1 },
       ])],
       ['/admin/datastore/ds1/snapshots', () => jsonRes([
-        { 'backup-type': 'vm', 'backup-id': '101', 'backup-time': 4000, size: 111 },
-        { 'backup-type': 'vm', 'backup-id': '101', 'backup-time': 5000, size: 222 },
+        { 'backup-type': 'vm', 'backup-id': '101', 'backup-time': 4000, size: 111, owner: 'root@pam', protected: false },
+        { 'backup-type': 'vm', 'backup-id': '101', 'backup-time': 5000, size: 222, owner: 'root@pam', protected: true, comment: 'ProxSite2' },
+        { 'backup-type': 'ct', 'backup-id': '102', 'backup-time': 3000, size: null },
+        { 'backup-type': 'vm', 'backup-id': null, 'backup-time': 9999 }, // sans id → ignoré
       ])],
       ['/admin/datastore', () => jsonRes([{ name: 'ds1' }])],
     ]);
     const data = await new PbsClient(cfg(), false).collect();
-    const guests = data.datastores[0]!.guests;
+    const ds = data.datastores[0]!;
+    const guests = ds.guests;
     expect(guests.find((g) => g.backupId === '101')!.lastBackupSizeBytes).toBe(222);
     expect(guests.find((g) => g.backupId === '102')!.lastBackupSizeBytes).toBeNull();
+    // Liste complète des sauvegardes disponibles, triée par date décroissante.
+    expect(ds.snapshots.map((s) => s.backupTimeSec)).toEqual([5000, 4000, 3000]);
+    expect(ds.snapshots[0]).toMatchObject({
+      backupType: 'vm',
+      backupId: '101',
+      sizeBytes: 222,
+      owner: 'root@pam',
+      protectedSnapshot: true,
+      comment: 'ProxSite2',
+    });
+    expect(ds.snapshots[2]).toMatchObject({ backupType: 'ct', backupId: '102', sizeBytes: null, owner: null, protectedSnapshot: false, comment: null });
   });
 
   it('PBS ancien (jobs/forecast/tâches en 404) → collecte partielle sans erreur', async () => {

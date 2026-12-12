@@ -14,7 +14,7 @@ Visibilité complète sur les **backups PVE natifs (vzdump)** : jobs déclarés,
 Ouvrez **Backups** dans le menu. Sélectionnez un **endpoint** (chaque cluster a ses propres datastores), puis lisez :
 
 - les **KPIs de couverture** : nombre de VMs, avec backup, **sans backup** (en rouge s'il y en a), âge du backup le plus vieux, datastores scannés, instant de la collecte ;
-- la table **backups par guest** : VMID, nom, type (qemu/lxc), nœud, jobs couvrants, date du dernier backup, **âge** (colorisé si jamais backupé), statut du dernier essai vzdump, taille du fichier ;
+- la table **backups par guest** : VMID, nom — **format « NomVm (Id) »** (ex. « Centreon (106) ») —, type (qemu/lxc), nœud, jobs couvrants, date du dernier backup, **âge** (colorisé si jamais backupé), statut du dernier essai vzdump, taille du fichier et — pour les VM backupées sur un **PBS supervisé** — le compteur **« Backups 30 j »** (exécutions de backup PBS des 30 derniers jours) ;
 - la table **jobs de backup** : identifiant, activé, calendrier, périmètre (VM ciblée / toutes les VM / pool), datastore, rétention, nœud forcé.
 
 La table des guests est **triable** (dont par âge — « jamais backupé » en premier) et **filtrable** par recherche (nom, VMID, nœud, job). Le bouton **Exporter CSV** télécharge la vue filtrée (séparateur `;`, compatible Excel FR).
@@ -38,7 +38,9 @@ Si au moins un serveur **PBS** est déclaré dans la section `pbs` de `clusters.
 
 - **KPIs** : datastores, capacité (utilisée / totale), utilisation %, guests backupés, **âge du backup le plus vieux**, **saturation estimée** (en rouge si < 14 jours), jobs en erreur ;
 - **table des datastores** : capacity, utilisation, guests, âge le plus vieux, planning garbage collection, mode maintenance ;
-- **table par guest** : datastore, type (vm/ct/host), ID, nombre de snapshots, date du dernier backup et **âge** (colorisé ≥ 48 h) — la même recherche que la page filtre cette table ;
+- **table par guest** : datastore, type (vm/ct/host), ID — **nom de la VM si connu** (format « NomVm (Id) », ex. « Centreon (106) » — nom lu côté PVE, repli sur l'Id seul), nombre de snapshots, date du dernier backup, **âge** (colorisé ≥ 48 h) et **compteur « Backups (30 j) »** (badges ✓ / ⚠ / ✗ / ⟳ des exécutions de backup PBS des 30 derniers jours — les échecs sont visibles) — la même recherche que la page filtre cette table (le nom est aussi cherchable) ;
+- **table « Sauvegardes disponibles »** : **toutes** les sauvegardes restaurables du PBS (snapshots conservés, la rétention des jobs prune soustrait les anciens) : date, datastore, type, ID (« NomVm (Id) »), taille, propriétaire, protégée 🔒 — triées de la plus récente à la plus ancienne (100 dernières affichées) ;
+- **table « Tâches (30 jours) »** : résumé par type de worker (Backups, Prune, Sync, Verify, Garbage collection…) avec les compteurs OK / avertissements / erreurs / en cours — le miroir du « Task Summary » du tableau de bord PBS ;
 - **jobs PBS** : prune / sync / verify — calendrier, dernier run (badge OK / Warning / Error), prochain run ;
 - **tâches récentes** : les 10 dernières tâches du serveur (type, utilisateur, début/fin, état).
 
@@ -66,7 +68,9 @@ Le poller collecte les backups **chaque endpoint, cache 15 min** (les fichiers v
 
 **Posture conservatrice** : si un datastore backup est **illisible** (permissions, datastore HS) ou l'endpoint injoignable, Prox4u **ne publie pas d'échantillon** plutôt que de faux « VMs sans backup » — pas de fausse alarme RPO pendant une panne. La page affiche alors « collecte impossible ».
 
-**Et côté PBS ?** Le poller collecte chaque serveur PBS (section `pbs` de `clusters.json`) avec le même **cache 15 min** : liste des datastores, capacity + guests par datastore, jobs prune/sync/verify, historique d'usage + saturation estimée (calculée par PBS lui-même), tâches récentes. Les endpoints « optionnels » des vieilles versions PBS (jobs, forecast) manquants sont simplement absents — jamais d'erreur globale.
+**Et côté PBS ?** Le poller collecte chaque serveur PBS (section `pbs` de `clusters.json`) avec le même **cache 15 min** : liste des datastores, capacity + guests + **liste complète des snapshots** par datastore, jobs prune/sync/verify, historique d'usage + saturation estimée (calculée par PBS lui-même), tâches récentes (500 dernières). Les endpoints « optionnels » des vieilles versions PBS (jobs, forecast) manquants sont simplement absents — jamais d'erreur globale.
+
+**Snapshots ≠ tâches.** Deux sources complémentaires : les **snapshots** (`/admin/datastore/{store}/snapshots`) = les sauvegardes **disponibles** (restaurables — la rétention des jobs prune soustrait les anciens) ; les **tâches** (`/nodes/localhost/tasks`) = les **exécutions récentes** (30 jours, échecs compris). Une VM peut donc avoir 5 exécutions et 2 snapshots conservés — les deux vues sont affichées. Les compteurs « Backups (30 j) » (table guests + table PVE fusionnée) dérivent des tâches de type `backup` ; la liste « Sauvegardes disponibles » dérive des snapshots.
 
 ---
 
@@ -96,7 +100,7 @@ Le poller collecte les backups **chaque endpoint, cache 15 min** (les fichiers v
 Vérifiez que votre datastore apparaît dans la colonne « Datastores scannés ». Un datastore dont le champ PVE `content` n'inclut pas `backup` n'est pas scanné ; un datastore illisible rend la collecte indisponible (message affiché).
 
 **L'âge n'a pas bougé depuis 15 min ?**
-Normal : le cache poller est de 15 min. Le bouton **Rafraîchir** force un rechargement de la page mais pas de la collecte (patientez la fin du TTL, ou attendez le tick).
+Le cache poller est de 15 min. Le bouton **Rafraîchir** force une **re-collecte immédiate** côté serveur (PBS et PVE) — patientez la fin de la collecte, les données affichées sont alors à jour.
 
 **Pourquoi l'âge d'une VM est « Jamais » alors qu'un job la couvre ?**
 Un job déclaré ne garantit pas un fichier : soit le job est désactivé, soit tous ses runs ont échoué, soit la rétention a tout supprimé. La colonne « Dernier essai » indique le statut du dernier run vzdump connu.

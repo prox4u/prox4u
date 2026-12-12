@@ -166,6 +166,20 @@ describe('backupGuestStates', () => {
     const states = backupGuestStates([guest()], [], [task({ status: "command 'vzdump' failed: exit code 1", endtime: NOW_MS / 1000 - 60 })], []);
     expect(states[0]!.lastAttempt).toEqual({ status: "command 'vzdump' failed: exit code 1", ok: false, endtimeSec: NOW_MS / 1000 - 60 });
   });
+
+  it('pbsRuns30d : compteurs PBS répercutés par vmid, null sinon (lot Backups liste+compteurs)', () => {
+    const states = backupGuestStates(
+      [guest({ vmid: 101 }), guest({ vmid: 202, type: 'lxc' })],
+      [],
+      [],
+      [],
+      new Map([[101, { ok: 2, warn: 1, error: 0, running: 0 }]]),
+    );
+    expect(states[0]!.pbsRuns30d).toEqual({ ok: 2, warn: 1, error: 0, running: 0 });
+    expect(states[1]!.pbsRuns30d).toBeNull(); // pas de PBS supervisé pour ce guest
+    // Sans 5ᵉ argument (comportement historique) → null partout.
+    expect(backupGuestStates([guest()], [], [], [])[0]!.pbsRuns30d).toBeNull();
+  });
 });
 
 describe('backupAgeValue (backup_age)', () => {

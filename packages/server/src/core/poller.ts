@@ -12,6 +12,7 @@ import {
   runAudit,
   usageSeverity,
   backupGuestStates,
+  pbsBackupCountsByGuest,
   pbsGuestsToBackupFiles,
   pbsServerForStorage,
   type AgentFsUsage,
@@ -40,6 +41,7 @@ import {
   type PveBackupFile,
   type PveBackupJob,
   type PbsServerData,
+  type PbsTaskCounts,
   type PveNodeStatus,
   type PveTaskInfo,
   type PveVmResource,
@@ -845,6 +847,26 @@ export class Poller {
     const files: PveBackupFile[] = [];
     const seen = new Set<string>();
     const scanned: string[] = [];
+    // Compteurs des tâches de backup PBS 30 j par vmid (colonne « Backups
+    // 30 j » de la table fusionnée) — cumulé si plusieurs datastores PBS
+    // couvrent le même guest.
+    const pbsRuns = new Map<number, PbsTaskCounts>();
+    const mergePbsRuns = (tasks: PbsServerData['tasks']) => {
+      const nowSec = Math.floor(Date.now() / 1000);
+      for (const [key, counts] of pbsBackupCountsByGuest(tasks, nowSec)) {
+        const m = /^(?:vm|ct)\/(\d+)$/.exec(key);
+        if (m == null) continue;
+        const vmid = Number(m[1]);
+        const cur = pbsRuns.get(vmid);
+        if (cur == null) pbsRuns.set(vmid, { ...counts });
+        else {
+          cur.ok += counts.ok;
+          cur.warn += counts.warn;
+          cur.error += counts.error;
+          cur.running += counts.running;
+        }
+      }
+    };
     for (const def of defs.filter((d) => d.content.includes('backup'))) {
       if (def.type === 'pbs') {
         const pbsId = pbsServerForStorage(
@@ -855,6 +877,7 @@ export class Poller {
         const ds = pdata?.datastores.find((d) => d.name === def.datastore);
         if (ds != null) {
           files.push(...pbsGuestsToBackupFiles(def.storage, ds.guests));
+          if (pdata != null) mergePbsRuns(pdata.tasks);
           scanned.push(def.storage);
           continue;
         }
@@ -877,7 +900,7 @@ export class Poller {
       scanned.push(def.storage);
     }
     const tasks = await this.getEndpointTasks(st.rt.id);
-    return { jobs, states: backupGuestStates(st.lastVms, files, tasks, jobs), storagesScanned: scanned, fetchedAt: Date.now() };
+    return { jobs, states: backupGuestStates(st.lastVms, files, tasks, jobs, pbsRuns), storagesScanned: scanned, fetchedAt: Date.now() };
   }
 
   /**

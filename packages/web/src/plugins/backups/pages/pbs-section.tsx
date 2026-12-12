@@ -1,11 +1,30 @@
 import { useTranslation } from 'react-i18next';
-import type { PbsGuestBackup, PbsJob, PbsServerData, PbsSummary, PbsTask } from '@prox4u/shared';
-import { fmtSize, pbsGuestAgeHours, pbsStateTone, pbsUsagePct } from '@prox4u/shared';
+import type { PbsGuestBackup, PbsJob, PbsServerData, PbsSummary, PbsTask, PbsTaskCounts } from '@prox4u/shared';
+import { fmtSize, pbsBackupCountsByGuest, pbsGuestAgeHours, pbsStateTone, pbsTaskSummary, pbsUsagePct } from '@prox4u/shared';
 import { Badge } from '../../../components/ui/badge';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 
 type T = (k: string, o?: Record<string, unknown>) => string;
+
+/**
+ * Badges de compteurs de tâches PBS (ok / avertissements / erreurs / en
+ * cours) — réutilisés dans la table des guests PBS ET la table PVE fusionnée.
+ * `null` (aucune tâche dans la fenêtre) → « — ».
+ */
+export function TaskCountsBadges({ counts, t }: { counts: PbsTaskCounts | null | undefined; t: T }) {
+  if (counts == null || (counts.ok === 0 && counts.warn === 0 && counts.error === 0 && counts.running === 0)) {
+    return <span className="text-muted-foreground">—</span>;
+  }
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      {counts.ok > 0 && <Badge tone="ok" title={t('pbs.counts.okTitle')}>{counts.ok} ✓</Badge>}
+      {counts.warn > 0 && <Badge tone="warn" title={t('pbs.counts.warnTitle')}>{counts.warn} ⚠</Badge>}
+      {counts.error > 0 && <Badge tone="crit" title={t('pbs.counts.errorTitle')}>{counts.error} ✗</Badge>}
+      {counts.running > 0 && <Badge tone="primary" title={t('pbs.counts.runningTitle')}>{counts.running} ⟳</Badge>}
+    </span>
+  );
+}
 
 /** Âge (heures) — Infinity si jamais (même convention que la section PVE). */
 function ageOf(g: PbsGuestBackup, nowSec: number): number {
@@ -37,13 +56,25 @@ interface GuestRow {
 }
 
 /**
+ * Libellé d'un guest PBS : « NomVm (Id) » quand le nom est connu côté PVE
+ * (vmid → nom via `vmNames`, construit depuis les resources de l'endpoint),
+ * sinon l'Id seul. Les backups `host` gardent leur id (nom d'hôte, pas vmid).
+ */
+export function pbsGuestLabel(backupType: string, backupId: string, vmNames: Map<number, string> | undefined): string {
+  if (backupType === 'host') return backupId;
+  const vmid = Number(backupId);
+  const name = Number.isFinite(vmid) ? vmNames?.get(vmid) : undefined;
+  return name != null && name !== '' ? `${name} (${backupId})` : backupId;
+}
+
+/**
  * Section « PBS » de la page /backups — piste B2, GitHub #70.
  * Un bloc par serveur PBS configuré (section `pbs` de clusters.json) :
  * KPIs (capacity, guests, âge le plus vieux, forecast saturation, jobs en
  * erreur), table des datastores, table par guest (âge du dernier backup),
  * jobs prune/sync/verify et tâches récentes. Lecture seule, cache 15 min.
  */
-export function PbsSection({ servers, search }: { servers: Array<PbsServerData & { summary: PbsSummary }>; search: string }) {
+export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsServerData & { summary: PbsSummary }>; search: string; vmNames?: Map<number, string> }) {
   const { t } = useTranslation();
   const nowSec = Math.floor(Date.now() / 1000);
   const q = search.trim().toLowerCase();
@@ -57,9 +88,29 @@ export function PbsSection({ servers, search }: { servers: Array<PbsServerData &
         const guestRows: GuestRow[] = [];
         for (const ds of s.datastores) for (const g of ds.guests) guestRows.push({ store: ds.name, guest: g });
         const filteredGuests = q
-          ? guestRows.filter((r) => r.store.toLowerCase().includes(q) || r.guest.backupId.toLowerCase().includes(q) || r.guest.backupType.includes(q))
+          ? guestRows.filter(
+              (r) =>
+                r.store.toLowerCase().includes(q) ||
+                pbsGuestLabel(r.guest.backupType, r.guest.backupId, vmNames).toLowerCase().includes(q) ||
+                r.guest.backupType.includes(q),
+            )
           : guestRows;
         filteredGuests.sort((a, b) => ageOf(b.guest, nowSec) - ageOf(a.guest, nowSec));
+
+        // Compteurs « Backups (30 j) » par guest (tâches PBS déjà collectées).
+        const backupCounts = pbsBackupCountsByGuest(s.tasks, nowSec);
+
+        // Sauvegardes DISPONIBLES : tous les snapshots conservés (tous
+        // datastores), triés par date décroissante, filtrés par la recherche.
+        const snapRows = s.datastores
+          .flatMap((ds) => ds.snapshots.map((sn) => ({ store: ds.name, sn })))
+          .filter((r) => !q || r.store.toLowerCase().includes(q) || pbsGuestLabel(r.sn.backupType, r.sn.backupId, vmNames).toLowerCase().includes(q) || r.sn.backupType.includes(q))
+          .sort((a, b) => b.sn.backupTimeSec - a.sn.backupTimeSec);
+        const SNAPS_MAX = 100;
+        const shownSnaps = snapRows.slice(0, SNAPS_MAX);
+
+        // Résumé des tâches par type de worker (fenêtre 30 j).
+        const taskSummary = pbsTaskSummary(s.tasks, nowSec);
 
         const kpis: Array<[string, string, boolean]> = [
           [t('pbs.kpi.datastores'), String(s.summary.datastores), false],
@@ -179,6 +230,7 @@ export function PbsSection({ servers, search }: { servers: Array<PbsServerData &
                       <TableHead>{t('pbs.guests.col.count')}</TableHead>
                       <TableHead>{t('pbs.guests.col.last')}</TableHead>
                       <TableHead>{t('pbs.guests.col.age')}</TableHead>
+                      <TableHead>{t('pbs.guests.col.runs30')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -188,13 +240,93 @@ export function PbsSection({ servers, search }: { servers: Array<PbsServerData &
                         <TableRow key={`${r.store}/${r.guest.backupType}/${r.guest.backupId}`}>
                           <TableCell>{r.store}</TableCell>
                           <TableCell>{r.guest.backupType}</TableCell>
-                          <TableCell className="tabular-nums">{r.guest.backupId}</TableCell>
+                          <TableCell className="tabular-nums">{pbsGuestLabel(r.guest.backupType, r.guest.backupId, vmNames)}</TableCell>
                           <TableCell className="tabular-nums">{r.guest.backupCount}</TableCell>
                           <TableCell className="text-xs">{fmtDate(r.guest.lastBackupAtSec, t)}</TableCell>
                           <TableCell className={age >= 48 ? 'font-semibold text-crit' : ''}>{fmtAge(age, t)}</TableCell>
+                          <TableCell>
+                            <TaskCountsBadges counts={backupCounts.get(`${r.guest.backupType}/${r.guest.backupId}`)} t={t} />
+                          </TableCell>
                         </TableRow>
                       );
                     })}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+
+            {/* Sauvegardes disponibles (tous les snapshots conservés) */}
+            <div className="rounded-xl border bg-card">
+              <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.snaps.title')}</div>
+              {shownSnaps.length === 0 ? (
+                <div className="p-4 text-xs text-muted-foreground">{t('pbs.snaps.empty')}</div>
+              ) : (
+                <>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t('pbs.snaps.col.date')}</TableHead>
+                        <TableHead>{t('pbs.snaps.col.datastore')}</TableHead>
+                        <TableHead>{t('pbs.snaps.col.type')}</TableHead>
+                        <TableHead>{t('pbs.snaps.col.id')}</TableHead>
+                        <TableHead>{t('pbs.snaps.col.size')}</TableHead>
+                        <TableHead>{t('pbs.snaps.col.owner')}</TableHead>
+                        <TableHead>{t('pbs.snaps.col.protected')}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {shownSnaps.map((r) => (
+                        <TableRow key={`${r.store}/${r.sn.backupType}/${r.sn.backupId}/${r.sn.backupTimeSec}`}>
+                          <TableCell className="text-xs">{fmtDate(r.sn.backupTimeSec, t)}</TableCell>
+                          <TableCell>{r.store}</TableCell>
+                          <TableCell>{r.sn.backupType}</TableCell>
+                          <TableCell className="tabular-nums">{pbsGuestLabel(r.sn.backupType, r.sn.backupId, vmNames)}</TableCell>
+                          <TableCell className="text-xs tabular-nums">
+                            {r.sn.sizeBytes != null ? fmtSize(r.sn.sizeBytes / 1024 / 1024) : t('backups.na')}
+                          </TableCell>
+                          <TableCell className="text-xs">{r.sn.owner ?? '—'}</TableCell>
+                          <TableCell>
+                            {r.sn.protectedSnapshot ? <Badge tone="primary">🔒 {t('pbs.snaps.protected')}</Badge> : <span className="text-muted-foreground">—</span>}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                  {snapRows.length > SNAPS_MAX && (
+                    <div className="border-t px-4 py-2 text-xs text-muted-foreground">{t('pbs.snaps.truncated', { n: snapRows.length - SNAPS_MAX })}</div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Résumé des tâches par type (fenêtre 30 j — miroir du Task Summary PBS) */}
+            <div className="rounded-xl border bg-card">
+              <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.summary30.title')}</div>
+              {taskSummary.length === 0 ? (
+                <div className="p-4 text-xs text-muted-foreground">{t('pbs.summary30.empty')}</div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('pbs.summary30.col.type')}</TableHead>
+                      <TableHead>{t('pbs.summary30.col.ok')}</TableHead>
+                      <TableHead>{t('pbs.summary30.col.warn')}</TableHead>
+                      <TableHead>{t('pbs.summary30.col.error')}</TableHead>
+                      <TableHead>{t('pbs.summary30.col.running')}</TableHead>
+                      <TableHead>{t('pbs.summary30.col.total')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {taskSummary.map((row) => (
+                      <TableRow key={row.workerType}>
+                        <TableCell className="text-xs font-medium">{t(`pbs.tasks.kind.${row.workerType}`, { defaultValue: row.workerType })}</TableCell>
+                        <TableCell className="tabular-nums">{row.counts.ok}</TableCell>
+                        <TableCell className={`tabular-nums ${row.counts.warn > 0 ? 'text-warn' : ''}`}>{row.counts.warn}</TableCell>
+                        <TableCell className={`tabular-nums ${row.counts.error > 0 ? 'font-semibold text-crit' : ''}`}>{row.counts.error}</TableCell>
+                        <TableCell className="tabular-nums">{row.counts.running}</TableCell>
+                        <TableCell className="tabular-nums font-medium">{row.total}</TableCell>
+                      </TableRow>
+                    ))}
                   </TableBody>
                 </Table>
               )}

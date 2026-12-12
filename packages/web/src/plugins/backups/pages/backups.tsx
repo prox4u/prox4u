@@ -10,7 +10,7 @@ import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { VersionBadge } from '../../../components/ui/version-badge';
-import { PbsSection } from './pbs-section';
+import { PbsSection, TaskCountsBadges } from './pbs-section';
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, RefreshCw, Search } from 'lucide-react';
 
 type SortKey = 'vmid' | 'name' | 'node' | 'age';
@@ -35,7 +35,7 @@ function csvEscape(v: string): string {
 }
 
 function toCsv(rows: BackupGuestState[], nowMs: number, t: (k: string, o?: Record<string, unknown>) => string): string {
-  const header = [t('backups.col.vmid'), t('backups.col.name'), t('backups.col.type'), t('backups.col.node'), t('backups.col.jobs'), t('backups.col.lastBackup'), t('backups.col.age'), t('backups.col.attempt'), t('backups.col.size')];
+  const header = [t('backups.col.vmid'), t('backups.col.name'), t('backups.col.type'), t('backups.col.node'), t('backups.col.jobs'), t('backups.col.lastBackup'), t('backups.col.age'), t('backups.col.attempt'), t('backups.col.size'), t('backups.col.pbsRuns')];
   const lines = [header.join(';')];
   for (const s of rows) {
     lines.push(
@@ -49,6 +49,7 @@ function toCsv(rows: BackupGuestState[], nowMs: number, t: (k: string, o?: Recor
         fmtAge(ageHours(s, nowMs), t),
         s.lastAttempt?.status ?? '',
         s.lastBackupSize != null ? String(Math.round(s.lastBackupSize / 1024 / 1024)) + ' Mo' : '',
+        s.pbsRuns30d != null ? `${s.pbsRuns30d.ok}✓/${s.pbsRuns30d.warn}⚠/${s.pbsRuns30d.error}✗/${s.pbsRuns30d.running}⟳` : '',
       ]
         .map(csvEscape)
         .join(';'),
@@ -120,6 +121,14 @@ export function BackupsPage() {
 
   const ep = useMemo(() => data?.find((e) => e.endpointId === endpointId) ?? null, [data, endpointId]);
   const nowMs = Date.now();
+
+  // vmid → nom de la VM (resources de l'endpoint) : la section PBS affiche
+  // « NomVm (Id) » dans ses tables guests / sauvegardes disponibles.
+  const vmNames = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const v of ep?.vms ?? []) m.set(v.vmid, v.name);
+    return m;
+  }, [ep]);
 
   // Vue VM filtrée + triée (jamais backupé en premier en age desc).
   const rows = useMemo<BackupGuestState[]>(() => {
@@ -254,6 +263,7 @@ export function BackupsPage() {
                       <TableHead className="cursor-pointer" onClick={() => onSort('age')}>{t('backups.col.age')}{sortIcon('age')}</TableHead>
                       <TableHead>{t('backups.col.attempt')}</TableHead>
                       <TableHead>{t('backups.col.size')}</TableHead>
+                      <TableHead>{t('backups.col.pbsRuns')}</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
@@ -263,7 +273,8 @@ export function BackupsPage() {
                         <TableRow key={`${s.node}/${s.vmid}`}>
                           <TableCell className="tabular-nums">{s.vmid}</TableCell>
                           <TableCell>
-                            {s.name}
+                            {/* Format « NomVm (Id) » — cohérent avec les tables PBS (lot #74). */}
+                            {s.name !== '' ? `${s.name} (${s.vmid})` : s.vmid}
                             {s.isTemplate && <Badge tone="default">{t('backups.template')}</Badge>}
                           </TableCell>
                           <TableCell>{s.type}</TableCell>
@@ -283,6 +294,9 @@ export function BackupsPage() {
                             )}
                           </TableCell>
                           <TableCell className="text-xs tabular-nums">{s.lastBackupSize != null ? fmtSize(s.lastBackupSize / 1024 / 1024) : t('backups.na')}</TableCell>
+                          <TableCell>
+                            <TaskCountsBadges counts={s.pbsRuns30d} t={t} />
+                          </TableCell>
                         </TableRow>
                       );
                     })}
@@ -336,7 +350,7 @@ export function BackupsPage() {
             <h2 className="text-sm font-semibold tracking-tight">{t('pbs.title')}</h2>
             <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('pbs.hint')}</p>
           </div>
-          <PbsSection servers={pbsServers} search={search} />
+          <PbsSection servers={pbsServers} search={search} vmNames={vmNames} />
         </div>
       )}
     </div>
