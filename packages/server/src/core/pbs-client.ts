@@ -70,6 +70,18 @@ interface RawGroupItem {
   comment?: string | null;
 }
 
+/**
+ * Snapshot PBS (`GET /admin/datastore/{store}/snapshots` — sondé sur PBS 4.2) :
+ * la taille par guest n'est PAS dans les groups, elle est ici (champ `size` du
+ * snapshot, `backup-time` = instant du backup).
+ */
+interface RawSnapshot {
+  'backup-type'?: string;
+  'backup-id'?: string;
+  'backup-time'?: number;
+  size?: number | null;
+}
+
 interface RawJobStatus {
   id: string;
   store: string;
@@ -180,19 +192,35 @@ export class PbsClient {
         .filter((raw) => (raw.name ?? raw.store) != null)
         .map(async (raw): Promise<PbsDatastore> => {
           const storeName = raw.name ?? raw.store!;
-          const [status, groups] = await Promise.all([
+          const [status, groups, snapshots] = await Promise.all([
             this.get<RawDataStoreStatus>(`/admin/datastore/${encodeURIComponent(storeName)}/status`, true),
             this.get<RawGroupItem[]>(`/admin/datastore/${encodeURIComponent(storeName)}/groups`, true),
+            // Taille par guest : seuls les snapshots la portent (404 toléré →
+            // null, pas d'erreur datastore : la taille est un bonus).
+            this.get<RawSnapshot[]>(`/admin/datastore/${encodeURIComponent(storeName)}/snapshots`, true),
           ]);
+          // Taille du DERNIER snapshot par guest (backup-time max).
+          const sizeByGuest = new Map<string, { time: number; size: number | null }>();
+          for (const s of snapshots ?? []) {
+            if (s['backup-id'] == null) continue;
+            const key = `${backupType(s['backup-type'])}/${s['backup-id']}`;
+            const time = Number(s['backup-time'] ?? 0);
+            const cur = sizeByGuest.get(key);
+            if (cur == null || time >= cur.time) sizeByGuest.set(key, { time, size: s.size ?? null });
+          }
           const guests: PbsGuestBackup[] = (groups ?? [])
             .filter((g) => g['backup-id'] != null && g['last-backup'] != null)
-            .map((g) => ({
-              backupType: backupType(g['backup-type']),
-              backupId: String(g['backup-id']),
-              lastBackupAtSec: Number(g['last-backup']),
-              backupCount: Number(g['backup-count'] ?? 0),
-              comment: g.comment ?? null,
-            }))
+            .map((g) => {
+              const key = `${backupType(g['backup-type'])}/${g['backup-id']}`;
+              return {
+                backupType: backupType(g['backup-type']),
+                backupId: String(g['backup-id']),
+                lastBackupAtSec: Number(g['last-backup']),
+                backupCount: Number(g['backup-count'] ?? 0),
+                comment: g.comment ?? null,
+                lastBackupSizeBytes: sizeByGuest.get(key)?.size ?? null,
+              };
+            })
             .sort((a, b) => b.lastBackupAtSec - a.lastBackupAtSec);
           const errs: string[] = [];
           if (groups == null) errs.push('groups illisibles');

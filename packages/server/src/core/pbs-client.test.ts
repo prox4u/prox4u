@@ -113,6 +113,25 @@ describe('PbsClient.collect', () => {
     expect(data.datastores[0]!.guests).toHaveLength(1);
   });
 
+  it('/snapshots → taille du DERNIER snapshot par guest (backup-time max) ; absent → null', async () => {
+    route([
+      ['/admin/datastore/ds1/status', () => jsonRes({ total: 100, used: 10, avail: 90 })],
+      ['/admin/datastore/ds1/groups', () => jsonRes([
+        { 'backup-type': 'vm', 'backup-id': '101', 'last-backup': 5000, 'backup-count': 2 },
+        { 'backup-type': 'ct', 'backup-id': '102', 'last-backup': 4000, 'backup-count': 1 },
+      ])],
+      ['/admin/datastore/ds1/snapshots', () => jsonRes([
+        { 'backup-type': 'vm', 'backup-id': '101', 'backup-time': 4000, size: 111 },
+        { 'backup-type': 'vm', 'backup-id': '101', 'backup-time': 5000, size: 222 },
+      ])],
+      ['/admin/datastore', () => jsonRes([{ name: 'ds1' }])],
+    ]);
+    const data = await new PbsClient(cfg(), false).collect();
+    const guests = data.datastores[0]!.guests;
+    expect(guests.find((g) => g.backupId === '101')!.lastBackupSizeBytes).toBe(222);
+    expect(guests.find((g) => g.backupId === '102')!.lastBackupSizeBytes).toBeNull();
+  });
+
   it('PBS ancien (jobs/forecast/tâches en 404) → collecte partielle sans erreur', async () => {
     route([
       ['/admin/datastore/ds1/status', () => jsonRes({ total: 100, used: 10, avail: 90 })],

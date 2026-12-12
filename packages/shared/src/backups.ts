@@ -82,7 +82,7 @@ export function jobCoversGuest(job: PveBackupJob, guest: PveVmResource): boolean
 export function pbsGuestsToBackupFiles(storage: string, guests: PbsGuestBackup[]): PveBackupFile[] {
   return guests.map((g) => ({
     volid: `${storage}:backup/${g.backupType}/${g.backupId}/last`,
-    size: null,
+    size: g.lastBackupSizeBytes ?? null,
     ctime: g.lastBackupAtSec,
   }));
 }

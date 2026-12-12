@@ -30,6 +30,13 @@ export interface PbsGuestBackup {
   backupCount: number;
   /** première ligne des notes du groupe (PBS `comment`) — null si absente. */
   comment: string | null;
+  /**
+   * Taille (octets) du DERNIER snapshot (endpoint PBS `/snapshots`, champ
+   * `size` du snapshot au `backup-time` max) — null si PBS ne la rapporte
+   * pas (endpoint absent des vieilles versions → 404 toléré). Sert la
+   * colonne « Taille » de la table PVE pour les storages de type `pbs`.
+   */
+  lastBackupSizeBytes: number | null;
 }
 
 /** Un datastore PBS : config + capacité + guests (âge par guest). */

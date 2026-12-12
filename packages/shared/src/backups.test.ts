@@ -89,14 +89,14 @@ describe('jobCoversGuest', () => {
 
 describe('PBS → table PVE (issue #72)', () => {
   function pbsGuest(over: Partial<PbsGuestBackup> = {}): PbsGuestBackup {
-    return { backupType: 'vm', backupId: '105', lastBackupAtSec: NOW_MS / 1000 - 7200, backupCount: 3, comment: null, ...over };
+    return { backupType: 'vm', backupId: '105', lastBackupAtSec: NOW_MS / 1000 - 7200, backupCount: 3, comment: null, lastBackupSizeBytes: 1000, ...over };
   }
 
-  it('pbsGuestsToBackupFiles : volid convention chemin PBS + ctime = last-backup + size null', () => {
-    const files = pbsGuestsToBackupFiles('PBS-lent', [pbsGuest(), pbsGuest({ backupType: 'ct', backupId: '106', lastBackupAtSec: NOW_MS / 1000 - 60 })]);
+  it('pbsGuestsToBackupFiles : volid convention chemin PBS + ctime = last-backup + taille du dernier snapshot', () => {
+    const files = pbsGuestsToBackupFiles('PBS-lent', [pbsGuest(), pbsGuest({ backupType: 'ct', backupId: '106', lastBackupAtSec: NOW_MS / 1000 - 60, lastBackupSizeBytes: 2000 })]);
     expect(files).toEqual([
-      { volid: 'PBS-lent:backup/vm/105/last', size: null, ctime: NOW_MS / 1000 - 7200 },
-      { volid: 'PBS-lent:backup/ct/106/last', size: null, ctime: NOW_MS / 1000 - 60 },
+      { volid: 'PBS-lent:backup/vm/105/last', size: 1000, ctime: NOW_MS / 1000 - 7200 },
+      { volid: 'PBS-lent:backup/ct/106/last', size: 2000, ctime: NOW_MS / 1000 - 60 },
     ]);
   });
 
@@ -114,7 +114,7 @@ describe('PBS → table PVE (issue #72)', () => {
     expect(states[0]!.lastBackupAtSec).toBe(NOW_MS / 1000 - 3600);
     expect(states[1]!.lastBackupAtSec).toBe(NOW_MS / 1000 - 600);
     expect(states[2]!.lastBackupAtSec).toBeNull(); // jamais backupé
-    expect(states[0]!.lastBackupSize).toBeNull(); // groups PBS : pas de taille
+    expect(states[0]!.lastBackupSize).toBe(1000); // taille du dernier snapshot PBS
     expect(states[0]!.lastBackupVolid).toBe('PBS-lent:backup/vm/101/last');
   });
 

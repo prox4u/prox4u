@@ -23,8 +23,8 @@ function server(over: Partial<PbsServerData> = {}): PbsServerData {
         usedBytes: 400,
         availBytes: 600,
         guests: [
-          { backupType: 'vm', backupId: '101', lastBackupAtSec: NOW_SEC - 5 * 3600, backupCount: 4, comment: null },
-          { backupType: 'vm', backupId: '102', lastBackupAtSec: NOW_SEC - 50 * 3600, backupCount: 2, comment: null },
+          { backupType: 'vm', backupId: '101', lastBackupAtSec: NOW_SEC - 5 * 3600, backupCount: 4, comment: null, lastBackupSizeBytes: 4000 },
+          { backupType: 'vm', backupId: '102', lastBackupAtSec: NOW_SEC - 50 * 3600, backupCount: 2, comment: null, lastBackupSizeBytes: 2000 },
         ],
         error: null,
       },
