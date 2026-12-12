@@ -8,7 +8,6 @@ export const fr: Record<string, string> = {
   // #60 — réordonnancement du menu par glisser-déposer
   'nav.menu.dragHint': 'Glisser pour réordonner',
   'nav.menu.resetOrder': 'Réinitialiser l’ordre',
-  'nav.menu.more': 'Plus d’actions',
   'nav.favorites': 'Favoris',
   'nav.favorite.add': 'Ajouter aux favoris',
   'nav.favorite.remove': 'Retirer des favoris',

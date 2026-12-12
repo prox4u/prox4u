@@ -8,10 +8,11 @@ import { useAuth } from '../../store/auth';
 import { useUserConfig } from '../../store/user-config';
 
 /**
- * #64 — Favoris du MENU général : pages épinglées via le menu ⋮ de PluginMenu.
- * Section « Favoris » en tête du sidebar — rendue HORS de la liste draggable
- * de PluginMenu → la réorganisation des modules par glisser-déposer (#60)
- * n'est JAMAIS affectée par les favoris.
+ * #64 — Favoris du MENU général : pages épinglées via l'ÉTOILE directe des
+ * lignes du menu (PluginMenu — #64 bis : le dropdown ⋮ a été supprimé à la
+ * demande utilisateur). Section « Favoris » en tête du sidebar — rendue HORS
+ * de la liste draggable de PluginMenu → la réorganisation des modules par
+ * glisser-déposer (#60) n'est JAMAIS affectée par les favoris.
  *
  * Résolution depuis le registry ∩ versions visibles de l'user (même source que
  * PluginMenu et la recherche globale #62) ; une référence inconnue (plugin

@@ -22,9 +22,9 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 overflow-y-auto p-3">
-        {/* #64 — favoris du menu (pages épinglées via le ⋮ de PluginMenu),
-            HORS de la liste draggable → la réorganisation des modules n'est
-            jamais affectée. */}
+        {/* #64 — favoris du menu (pages épinglées via l'étoile des lignes du
+            menu), HORS de la liste draggable → la réorganisation des modules
+            n'est jamais affectée. */}
         <MenuFavorites />
         {/*
          * Menu : fourni par les plugins actifs (triés par `order` — hypervision 10,

@@ -8,7 +8,6 @@ export const en: Record<string, string> = {
   // #60 — menu reordering by drag & drop
   'nav.menu.dragHint': 'Drag to reorder',
   'nav.menu.resetOrder': 'Reset order',
-  'nav.menu.more': 'More actions',
   'nav.favorites': 'Favorites',
   'nav.favorite.add': 'Add to favorites',
   'nav.favorite.remove': 'Remove from favorites',
