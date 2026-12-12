@@ -24,17 +24,34 @@ Projet de **CIETED EURL** — [www.cieted.fr](https://www.cieted.fr) · Produit 
 *Connexion sécurisée — comptes par utilisateur avec rôles (admin / user).*
 
 - **Multi-cluster / nœuds autonomes** : plusieurs endpoints Proxmox déclarés dans `clusters.json` (un par cluster ou nœud autonome) ; vue d'ensemble agrégée + un dashboard complet par endpoint, navigation dans la barre latérale. Un endpoint en panne n'impacte pas les autres.
-- **Snapshot temps réel** (WebSocket, tick 5 s) : KPIs cluster, Health Score, PRA par site/bâtiment + **PRA global cross-endpoints**, top consommateurs VM/pools, alarmes.
+- **Snapshot temps réel** (WebSocket, tick 5 s) : KPIs cluster, Health Score, PRA par site/bâtiment + **PRA global cross-endpoints**, top consommateurs VM/pools, alarmes. **Reconnexion rapide** : backoff plafonné 5 s, retry immédiat au retour d'onglet, redirect login automatique si session invalidée.
 - **Métriques historiques** avec double source : **InfluxDB 3 Core** (natif) et repli automatique sur les **RRD Proxmox**. Un badge dans le panneau « Métriques » indique la source active.
 - **Capacity planning** : prévisions de saturation CPU/RAM/disque (30 j) + tendance 7 j.
+- **Backups PVE (vzdump)** : âge du dernier backup par guest, couverture, RPO adossé aux règles d'alarme — lecture seule.
+- **Coûts & énergie** : modèle de coût linéaire documenté (€/mois), top 10 spenders, énergie (kWh, CO₂) et right-sizing.
+- **Audit / best-practices** : score de CONFIGURATION (19 checks), constats cliquables, « Ack » pour les écarts connus.
+- **Alarmes & Centreon** : règles de surveillance sur VMs/nœuds (CPU, RAM, disque, statut, IP, uptime, réseau + capteurs : SMART, températures, systemd, ZFS) → alarmes transmises à **Centreon** en checks passifs via `send_nsca`. Moteur v2 : hystérésis, suppression de firing, ack, auto-résolution. Provisionnement automatique du service passif (CLAPI SSH/local ou API REST v1).
+- **What-if / SPOF** : simulateur de panne (datastore, PBS, bridge réseau) avec outcome par VM et affirmation typée.
+- **Export Prometheus / OpenMetrics** : KPIs calculés Prox4u exposés sur `GET /metrics` (token Bearer côté admin) + **dashboard Grafana** prêt à importer.
+- **Status page publique** : état des services agrégé, clé par endpoint, sans login.
+- **Documentation intégrée** : notices d'utilisation par module (FR/EN), rendues dans l'app.
 - **Mode démo** (`MOCK=1`) : cluster simulé multi-bâtiments, sans Proxmox.
-- **Alarmes & Centreon** : règles de surveillance sur VMs/nœuds (CPU, RAM, disque, statut, IP, uptime, réseau) → alarmes transmises à **Centreon** en checks passifs via `send_nsca`. Provisionnement automatique du service passif (CLAPI SSH/local ou API REST v1) + mapping VM→hôte Centreon (ajout manuel) + pollers avec IP (destination NSCA) + page de config admin.
 
 ### Vue d'ensemble
 
 ![Vue d'ensemble](./docs/screenshots/overview.png)
 
-Supervision agrégée de tous les serveurs Proxmox : CPU/RAM/disque sur 7 jours, allocation, stockage et système par nœud, en temps réel.
+Supervision agrégée de tous les serveurs Proxmox : CPU/RAM/disque sur 7 jours, allocation, stockage et système par nœud, températures par nœud, carte des CVE, en temps réel. Grille personnalisable par utilisateur (drag/resize, bibliothèque de widgets).
+
+![Carte des sites](./docs/screenshots/overview-sites-map.png)
+
+*Carte des sites — vue schématique des bâtiments : état des nœuds en direct, absorption PRA, clic → détail endpoint.*
+
+### Recherche globale (Cmd+K)
+
+![Recherche globale](./docs/screenshots/cmd-k.png)
+
+Recherche unifiée VM, nœud, cluster, stockage, réseau et pages — fuzzy, avec navigation directe.
 
 ### Détail endpoint
 
@@ -58,7 +75,7 @@ Inventaire temps réel (push 5 s) de toutes les VMs et conteneurs LXC du parc, m
 
 ![Détail VM](./docs/screenshots/vm-detail.png)
 
-Panneau détail d'une VM/LXC : résumé (OS invité, matériel, réseau, utilisation), monitor, configuration, snapshots et console web PVE.
+Panneau détail d'une VM/LXC : **Résumé en grille personnalisable** (OS invité, matériel, interfaces, utilisation, pression PSI, capacity planning par élément…), monitor, configuration, snapshots et console web PVE.
 
 ### Inventaire Proxmox
 
@@ -78,11 +95,53 @@ Topologie réseau auto-découverte (switches → nœuds → ponts → segments �
 
 Inventaire des datastores (local, Ceph, NFS, iSCSI, ZFS) : capacité réelle, type, surallocation et VMs hébergées, multi-endpoints.
 
+### Backups PVE
+
+![Backups PVE](./docs/screenshots/backups.png)
+
+Backups vzdump natifs, lecture seule : âge du dernier backup par guest, couverture, jobs et tâches de scan, sentinelles « jamais backupé » → alarmes `backup_age` / `backup_coverage`.
+
+### Coûts & énergie
+
+![Coûts & énergie](./docs/screenshots/costs.png)
+
+Modèle de coût linéaire documenté (CPU/RAM/stockage, tarifs par endpoint) : dépense du mois, top 10 spenders, énergie (W, kWh, CO₂) et right-sizing, export CSV.
+
+### What-if / SPOF
+
+![What-If](./docs/screenshots/whatif.png)
+
+Simulateur de panne : panne d'un datastore / PBS / bridge réseau simulée, outcome prédit par VM (down/degraded/moved/restarted) avec affirmation typée (known/calculated/assumed) ; classement SPOF.
+
+### Audit & best-practices
+
+![Audit](./docs/screenshots/audit.png)
+
+2ᵉ score — de **configuration** (19 checks : qemu-guest-agent, conteneurs privilégiés, type hôte CPU, ZFS ARC, erreurs disques, mises à jour sécurité, certificats, synchro horaire…) : score 0–100, constats par sévérité cliquables, catalogue, « Ack » pour les écarts connus (exclus du score).
+
+### Timeline
+
+![Timeline](./docs/screenshots/timeline.png)
+
+« Flight recorder » unifié : tâches PVE + transitions d'alarmes + up/down nœuds + audit admin, corrélation « peu avant » ±10 min.
+
+### Centre de tâches
+
+![Centre de tâches](./docs/screenshots/tasks.png)
+
+Tâches PVE (récentes / en cours / échouées) + migrations, fenêtre réglable 1 h → 30 j.
+
+### Dérive de configuration
+
+![Dérive de configuration](./docs/screenshots/drift.png)
+
+Snapshots périodiques (6 h) de la config PVE comparés à une baseline gérée par l'admin — met en évidence les changements sans alerte sur maintenance planifiée.
+
 ### Alarmes & Centreon
 
 ![Alarmes & Centreon](./docs/screenshots/alarms.png)
 
-Règles de surveillance VMs/nœuds (CPU, RAM, disque, statut, IP, uptime) → alarmes transmises à Centreon en checks passifs `send_nsca`, provisioning automatique.
+Règles de surveillance VMs/nœuds (CPU, RAM, disque, statut, IP, uptime, capteurs) → alarmes transmises à Centreon en checks passifs `send_nsca`, provisioning automatique, ack et auto-résolution.
 
 ### Capteurs nœuds
 
@@ -90,11 +149,27 @@ Règles de surveillance VMs/nœuds (CPU, RAM, disque, statut, IP, uptime) → al
 
 Métriques locales Telegraf par nœud : santé SMART des disques, températures capteurs, ZFS ARC et unités systemd, avec seuils personnalisables.
 
+### Status page publique
+
+![Status page](./docs/screenshots/status.png)
+
+Page publique (clé par endpoint, sans login) : état global des services, santé et uptime 30 j par cluster, incidents des 14 derniers jours.
+
+### Documentation intégrée
+
+![Documentation](./docs/screenshots/docs.png)
+
+Notices d'utilisation par module (FR/EN), rendues dans l'app, accès contrôlé par module.
+
 ### Administration
 
 ![Administration](./docs/screenshots/admin.png)
 
-Administration : catalogue des modules (activation par version), groupes, utilisateurs, Centreon (NSCA) et seuils capteurs.
+Administration : catalogue des modules (activation par version), groupes, utilisateurs, Centreon (NSCA), seuils capteurs, coûts, What-if, status page…
+
+![Export Prometheus](./docs/screenshots/admin-prometheus.png)
+
+*Onglet « Prometheus » — activation de l'export, token affiché une fois, snippet `scrape_config` prêt à coller.*
 
 ## Architecture
 
