@@ -3,6 +3,7 @@ import type { AppContext, Poller } from '../core/poller.js';
 import { registerAuth } from './auth/index.js';
 import { registerAlarmNsca } from './centreonnsca/index.js';
 import { registerBackupsModule } from './backups/index.js';
+import { registerPbsModule } from './pbs/index.js';
 import { registerTimelineModule } from './timeline/index.js';
 import { registerConfigDriftModule } from './configdrift/index.js';
 import { registerCostsModule } from './costs/index.js';
@@ -37,6 +38,9 @@ import { registerPromExportModule } from './promexport/index.js';
  *   (tick 15 s) + provisioning Centreon (CLAPI/REST) + envoi send_nsca
  * - backups : GET /api/backups (jobs vzdump + état de backup par guest +
  *   résumé « VMs sans backup », piste B1 GitHub #48 — cache poller 15 min)
+ * - pbs : GET /api/pbs (supervision PBS — datastores/capacity/âge par guest/
+ *   jobs prune·sync·verify/forecast saturation, piste B2 GitHub #70 —
+ *   cache poller 15 min)
  * - timeline : GET /api/timeline (flight recorder unifié — tâches PVE +
  *   transitions d'alarmes + flips nœuds + audit admin, piste C1 GitHub #49)
  * - configdrift : GET /api/config-drift + POST /api/admin/config-drift/baseline
@@ -86,6 +90,7 @@ export const modules: Module[] = [
   { name: 'proxinventory', register: registerProxInventory },
   { name: 'centreonnsca', register: registerAlarmNsca },
   { name: 'backups', register: registerBackupsModule },
+  { name: 'pbs', register: registerPbsModule },
   { name: 'timeline', register: registerTimelineModule },
   { name: 'configdrift', register: registerConfigDriftModule },
   { name: 'costs', register: registerCostsModule },

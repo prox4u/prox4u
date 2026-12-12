@@ -1,9 +1,9 @@
 # PVE Native Backups
 
-Full visibility into **native PVE backups (vzdump)**: declared jobs, per-guest backup status and the “VMs without backup” summary.
+Full visibility into **native PVE backups (vzdump)**: declared jobs, per-guest backup status and the “VMs without backup” summary. The page also hosts the **PBS monitoring** (Proxmox Backup Server): datastores, capacity, per-guest age, jobs and saturation forecast.
 
 - **Who uses it**: the manager / IT director who must prove backup coverage across the fleet, and the operator who checks no VM was left without a backup.
-- **What it does**: Prox4u collects (**read-only**) the PVE backup jobs, the content of backup-enabled datastores and the vzdump task log, then shows per endpoint the list of **VMs without backup** and the **age of the last backup** for each.
+- **What it does**: Prox4u collects (**read-only**) the PVE backup jobs, the content of backup-enabled datastores and the vzdump task log, then shows per endpoint the list of **VMs without backup** and the **age of the last backup** for each. If a **PBS** server is configured, its section additionally shows: datastore capacity, last-backup age per guest, prune/sync/verify jobs and the **estimated saturation date** (PBS linear regression over 30 days).
 
 ---
 
@@ -32,6 +32,25 @@ The **RPO is defined by the rule threshold** — no dedicated configuration file
 
 ---
 
+## PBS monitoring (Proxmox Backup Server)
+
+If at least one **PBS** server is declared in the `pbs` section of `clusters.json`, the Backups page shows a **PBS section** with one block per server:
+
+- **KPIs**: datastores, capacity (used / total), usage %, backed-up guests, **oldest backup age**, **estimated saturation** (in red if < 14 days), failed jobs;
+- **datastores table**: capacity, usage, guests, oldest age, garbage-collection schedule, maintenance mode;
+- **per-guest table**: datastore, type (vm/ct/host), ID, snapshot count, last backup date and **age** (highlighted ≥ 48 h) — the page search also filters this table;
+- **PBS jobs**: prune / sync / verify — schedule, last run (OK / Warning / Error badge), next run;
+- **recent tasks**: the server's 10 latest tasks (type, user, start/end, status).
+
+### Set up a PBS server
+
+1. On the PBS server (root): `deploiement/12-pbs-token.sh` creates the **`prox4u@pbs`** account + the **API token** + the **read-only ACLs** (`Audit` on `/` + `DatastoreAudit` on `/datastore` — PBS built-in roles, **no write rights**), then self-tests the token (including a write attempt that must return **403**). Details: `deploiement/DEPLOY.en.md` §2.2;
+2. On the app server: paste the `clusters.json` block printed by the script (`pbs` section: `id`, `name`, `url` (port **8007**), `apiId`, `apiToken`, optional `caFile`) then `chmod 600 clusters.json && ./server.sh restart`.
+
+The PBS section disappears when no `pbs` entry is configured — the PVE Backups page stays unchanged.
+
+---
+
 ## What happens in the background
 
 The poller collects backups **per endpoint, 15 min cache** (vzdump files move at job pace, not tick pace):
@@ -45,6 +64,8 @@ The poller collects backups **per endpoint, 15 min cache** (vzdump files move at
 
 **Conservative posture**: if a backup datastore is **unreadable** (permissions, broken datastore) or the endpoint is unreachable, Prox4u publishes **no sample** rather than fake “VMs without backup” — no false RPO alarm during an outage. The page then shows “collection not possible”.
 
+**And on the PBS side?** The poller collects each PBS server (`pbs` section of `clusters.json`) with the same **15 min cache**: datastore list, capacity + guests per datastore, prune/sync/verify jobs, usage history + estimated saturation (computed by PBS itself), recent tasks. “Optional” endpoints missing on older PBS versions (jobs, forecast) are simply absent — never a global error.
+
 ---
 
 ## Configuration (summary)
@@ -55,13 +76,14 @@ The poller collects backups **per endpoint, 15 min cache** (vzdump files move at
 | “VMs without backup” threshold | `backup_coverage` alarm rule | — |
 | Collection frequency | poller cache | 15 min |
 | “Without backup” scope | PVE templates excluded automatically | — |
+| Monitored PBS servers | `pbs` section of `clusters.json` (`12-pbs-token.sh` script) | none (section hidden) |
 
 ---
 
 ## Known limits
 
 - **`--all` / pool jobs**: PVE does NOT set the vmid in the vzdump task of an “all VMs” job (`id: ''`) — those runs are not attributable to a VM in “last attempt”. The backup **files**, however, are always attributable (volid).
-- **PBS (Proxmox Backup Server)**: full PBS management (datastores, jobs, capacity) is planned in issue #8. Only a **best-effort** attribution of PBS files is done here (`…/vm/<vmid>/…` pattern in the volid).
+- **PBS (Proxmox Backup Server)**: direct monitoring is available (PBS section above — datastores, capacity, per-guest age, jobs, forecast). However **PBS alarm rules** (datastore nearly full, failed job) are not yet wired into the alarm engine — to alert, use the displayed saturation forecast or an external Centreon. The best-effort attribution of PBS vzdump files (`…/vm/<vmid>/…` pattern in the volid) is still done on the PVE side.
 - **Task log retention**: the PVE log is bounded — for a multi-day RPO, the file-based age remains the reliable source (“last attempt” may be missing).
 
 ---

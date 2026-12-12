@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { BackupGuestState, BackupsEndpointData } from '@prox4u/shared';
+import type { BackupGuestState, BackupsEndpointData, PbsServerData, PbsSummary } from '@prox4u/shared';
 import { fmtSize } from '@prox4u/shared';
-import { fetchBackups } from '../../../core/api/apiClient';
+import { fetchBackups, fetchPbs } from '../../../core/api/apiClient';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -10,6 +10,7 @@ import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { VersionBadge } from '../../../components/ui/version-badge';
+import { PbsSection } from './pbs-section';
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, RefreshCw, Search } from 'lucide-react';
 
 type SortKey = 'vmid' | 'name' | 'node' | 'age';
@@ -83,6 +84,7 @@ function jobTarget(j: { vmid?: number; all?: number; pool?: string }, t: (k: str
 export function BackupsPage() {
   const { t } = useTranslation();
   const [data, setData] = useState<BackupsEndpointData[] | null>(null);
+  const [pbsServers, setPbsServers] = useState<Array<PbsServerData & { summary: PbsSummary }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [endpointId, setEndpointId] = useState('');
@@ -92,6 +94,9 @@ export function BackupsPage() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    // PBS en parallèle : son échec ne doit jamais masquer la section PVE (et
+    // inversement) — PBS vide = aucune section PBS affichée.
+    const pbsPromise = fetchPbs().catch(() => null);
     try {
       const res = await fetchBackups();
       setData(res.endpoints);
@@ -104,6 +109,8 @@ export function BackupsPage() {
     } finally {
       setLoading(false);
     }
+    const pbs = await pbsPromise;
+    if (pbs) setPbsServers(pbs.servers);
   }, []);
 
   useEffect(() => {
@@ -320,6 +327,16 @@ export function BackupsPage() {
             </div>
           </>
         )
+      )}
+
+      {pbsServers.length > 0 && (
+        <div className="space-y-3 border-t pt-4">
+          <div>
+            <h2 className="text-sm font-semibold tracking-tight">{t('pbs.title')}</h2>
+            <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('pbs.hint')}</p>
+          </div>
+          <PbsSection servers={pbsServers} search={search} />
+        </div>
       )}
     </div>
   );

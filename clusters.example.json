@@ -16,5 +16,15 @@
         ]
       }
     }
+  ],
+  "pbs": [
+    {
+      "id": "pbs-labo",
+      "name": "PBS — 192.168.1.90",
+      "url": "https://192.168.1.90:8007",
+      "apiId": "prox4u@pbs!prox4u",
+      "apiToken": "CHANGE_ME",
+      "caFile": "certs/pbs-ca.pem"
+    }
   ]
 }

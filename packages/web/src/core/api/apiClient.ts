@@ -12,6 +12,7 @@ import type {
   NodeSensorsResponse,
   NodeSystemResponse,
   NodeTempsResponse,
+  PbsResponse,
   ProxmoxInventoryResponse,
   SensorHistoryResponse,
   SmartHistoryResponse,
@@ -145,6 +146,11 @@ export function fetchProxmoxInventory(): Promise<ProxmoxInventoryResponse> {
 /** Backups PVE natifs (jobs vzdump + état par guest + résumé) — tous les endpoints, cache poller 15 min — plugin backups. */
 export function fetchBackups(): Promise<BackupsResponse> {
   return getJson<BackupsResponse>('/api/backups');
+}
+
+/** Supervision PBS (datastores/capacity/âge par guest/jobs/forecast) — serveurs PBS configurés, cache poller 15 min — piste B2 GitHub #70. */
+export function fetchPbs(): Promise<PbsResponse> {
+  return getJson<PbsResponse>('/api/pbs');
 }
 
 /** Coûts fenêtrés d'un endpoint (lot 3 GitHub #51 — E1+E2+E3) — plugin costs. */

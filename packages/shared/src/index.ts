@@ -171,6 +171,27 @@ export {
 } from './backups.js';
 export type { BackupGuestState, BackupSummary, BackupsEndpointData, BackupsResponse } from './backups.js';
 export {
+  pbsUsagePct,
+  pbsGuestAgeHours,
+  pbsStateTone,
+  pbsJobFailed,
+  pbsForecastDays,
+  pbsSummary,
+} from './pbs.js';
+export type {
+  PbsBackupType,
+  PbsGuestBackup,
+  PbsDatastore,
+  PbsJobKind,
+  PbsJobTone,
+  PbsJob,
+  PbsTask,
+  PbsUsageForecast,
+  PbsServerData,
+  PbsSummary,
+  PbsResponse,
+} from './pbs.js';
+export {
   TIMELINE_DEFAULT_RANGE_MS,
   TIMELINE_MAX_RANGE_MS,
   TIMELINE_CORRELATION_WINDOW_MS,

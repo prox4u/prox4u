@@ -37,6 +37,7 @@ import {
   type PraReport,
   type PveBackupFile,
   type PveBackupJob,
+  type PbsServerData,
   type PveNodeStatus,
   type PveTaskInfo,
   type PveVmResource,
@@ -50,6 +51,7 @@ import {
   type VmPressure,
 } from '@prox4u/shared';
 import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
+import { createPbsClients } from './pbs-client.js';
 import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
 import type { StatusPageStore } from '../modules/statuspage/store.js';
@@ -202,6 +204,8 @@ const AUDIT_REPLICATION_TTL_MS = 5 * 60 * 1000;
 const TASKS_TTL_MS = 60_000;
 /** TTL du cache backups par endpoint (piste B1, GitHub #48) — 15 min (fichiers quasi figés entre deux vzdump). */
 const BACKUPS_TTL_MS = 15 * 60_000;
+/** TTL du cache PBS (collecte complète : datastores + jobs + forecast + tâches) — piste B2. */
+const PBS_TTL_MS = 15 * 60_000;
 /** TTL du cache ZFS ARC pour l'audit (check `zfs_arc_max`) — quasi statique. */
 const AUDIT_ZFSARC_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache SMART pour l'audit (checks `disk_errors`/`disk_service_life`). */
@@ -364,6 +368,13 @@ export class Poller {
    * « VM sans backup »).
    */
   private backupsCache = new Map<string, { at: number; data: EndpointBackups | null }>();
+  /**
+   * Données PBS par serveur (section `pbs` de clusters.json, piste B2,
+   * GitHub #70) — cache 15 min. Clients créés paresseusement (config figée
+   * au boot). `null` (serveur inconnu) n'est PAS mis en cache.
+   */
+  private pbsClients: Array<{ cfg: import('./config.js').PbsConfig; client: import('./pbs-client.js').PbsClient }> | null = null;
+  private pbsCache = new Map<string, { at: number; data: PbsServerData | null }>();
   /**
    * Dernier état `online` connu par nœud (`${endpointId}/${node}`) — détection
    * des FLIPS up/down pour la timeline (piste C1, GitHub #49). Clé absente =
@@ -750,6 +761,56 @@ export class Poller {
     }
     this.backupsCache.set(endpointId, { at: Date.now(), data });
     return data;
+  }
+
+  /**
+   * Serveurs PBS supervisés (section `pbs` de clusters.json, piste B2,
+   * GitHub #70) — collecte complète (datastores + capacity + guests + jobs
+   * prune/sync/verify + forecast + tâches) avec cache 15 min par serveur.
+   *
+   * Erreur de collecte → objet `error` (données partielles vides) plutôt que
+   * `null` : l'UI affiche « collecte impossible » par serveur sans faire
+   * disparaître les autres. `null` uniquement si le id est inconnu.
+   */
+  async getPbsServer(id: string): Promise<PbsServerData | null> {
+    const entry = this.pbsClientList().find((e) => e.cfg.id === id);
+    if (!entry) return null;
+    const cached = this.pbsCache.get(id);
+    if (cached && Date.now() - cached.at < PBS_TTL_MS) return cached.data;
+    let data: PbsServerData;
+    try {
+      data = await entry.client.collect();
+    } catch (err) {
+      this.ctx.logger.warn(`pbs(${id}) : collecte impossible — ${(err as Error).message}`);
+      data = {
+        id: entry.cfg.id,
+        name: entry.cfg.name,
+        url: entry.cfg.url,
+        fetchedAtSec: Math.floor(Date.now() / 1000),
+        datastores: [],
+        jobs: [],
+        tasks: [],
+        forecasts: [],
+        error: (err as Error).message,
+      };
+    }
+    this.pbsCache.set(id, { at: Date.now(), data });
+    return data;
+  }
+
+  /** Tous les serveurs PBS configurés (ordre clusters.json), collectés en parallèle. */
+  async getPbsServers(): Promise<PbsServerData[]> {
+    const list = this.pbsClientList();
+    const all = await Promise.all(list.map((e) => this.getPbsServer(e.cfg.id)));
+    return all.filter((d): d is PbsServerData => d != null);
+  }
+
+  /** Clients PBS créés paresseusement depuis la config (figée au boot). */
+  private pbsClientList(): Array<{ cfg: import('./config.js').PbsConfig; client: import('./pbs-client.js').PbsClient }> {
+    if (this.pbsClients == null) {
+      this.pbsClients = createPbsClients(this.ctx.config.pbs ?? [], this.ctx.config.tlsRejectUnauthorized);
+    }
+    return this.pbsClients;
   }
 
   /**

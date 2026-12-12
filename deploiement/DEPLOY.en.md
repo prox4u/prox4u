@@ -8,6 +8,7 @@ End-to-end procedure to deploy the application on a dedicated server, **outside 
 > - `DEPLOY.en.md` — this procedure;
 > - `10-proxmox-token.sh` — to run **on each Proxmox server** (§2);
 > - `11-proxmox-topology.sh` — to run **on the app server**: read-only topology probe + generation of the `topology` block of `clusters.json` (§2.1);
+> - `12-pbs-token.sh` — to run **on the PBS server** (Proxmox Backup Server): read-only account + API token, `pbs` section of `clusters.json` (§2.2);
 > - `20-package-release.sh` — to run **on the dev machine** to produce the tarball in `releases/` (§3);
 > - `releases/prox4u-<date>.tar.gz` — **the application itself** (produced by 20);
 > - `30-env-setup.sh`, `40-tls-init.sh`, `50-influxdb-init.sh` — installation **on the app server**, numbered in execution order, taking the install directory as argument (§5);
@@ -23,7 +24,7 @@ Target server (app)                Proxmox VE servers × N
 └─────────────────────────┘
 ```
 
-**Network**: outbound TCP **8006** from the app server to each Proxmox (PVE API; 8007 for PBS later) · inbound TCP **8080** from the users' workstations.
+**Network**: outbound TCP **8006** from the app server to each Proxmox (PVE API) · **8007** to the PBS server (if the `pbs` section of `clusters.json` is set) · inbound TCP **8080** from the users' workstations.
 
 ---
 
@@ -110,6 +111,25 @@ The report shows: **access** (API + token, + PVE version if the `/version` endpo
 `--write` touches **only the `topology` field** of the selected endpoint (never `user`/`token`/`url`), with a `clusters.json.bak` backup and `chmod 600`. Careful merge: existing real values are **never** overwritten (order: existing value ≠ `A_CHANGER` → PVE node comment → `A_CHANGER` keyword).
 
 Exit codes: `0` = OK · `1` = hard error (file, API, token) · `2` = drift or remaining `A_CHANGER` (cron-able).
+
+### 2.2 PBS token — Proxmox Backup Server (`12-pbs-token.sh`)
+
+If a **Proxmox Backup Server** is monitored (`pbs` section of `clusters.json`), this script runs **as root on the PBS server** (mirror of `10-proxmox-token.sh`, idempotent, self-testing). It creates, via `proxmox-backup-manager` commands (no GUI):
+
+1. the dedicated user **`prox4u@pbs`** (local PBS realm, no password — token only);
+2. the **API token** `prox4u` — value displayed **once** (UUID, cannot be re-queried);
+3. the **read-only ACLs** — PBS only accepts built-in roles: `Audit` on `/` (task list, status) + `DatastoreAudit` on `/datastore` (datastores, capacity, snapshot listing, jobs — **without** reading backup data). No write privilege. ACLs are set on the user **and** on the token (« API tokens require their own ACL entries »);
+4. an **auto-test** with the new token (`GET /admin/datastore` + `/<store>/status` + `/nodes/localhost/tasks` + the job endpoints `/admin/prune` `/admin/sync` `/admin/verify` `/status/datastore-usage`, plus a write attempt that must return **403** — proof of the read-only posture). The auth header is `Authorization: PBSAPIToken <tokenid><separator><secret>` — the PBS docs indicate `:` as separator, the PVE convention is `=`: the script tries both and keeps the one answering 200.
+
+```bash
+# from the development machine (the script is in the kit):
+scp deploiement/12-pbs-token.sh root@<pbs>:/tmp/
+ssh root@<pbs> /tmp/12-pbs-token.sh
+```
+
+The script prints a **paste-ready `clusters.json` block** (id/name/URL auto-detected); with `--write-clusters <file>`, it merges the `pbs` section directly (upsert by id, `chmod 600`, never a placeholder — the `endpoints`/`default` keys are never touched). Optional variables: `PBS_APP_USER` (default `prox4u@pbs`), `PBS_TOKEN_ID` (default `prox4u`), `PBS_COMMENT`, `PBS_TOKEN_VALUE` (re-validate an existing token without rotation), `PBS_URL` / `PBS_ID` / `PBS_NAME`. Preview: `./deploiement/12-pbs-token.sh --dry-run`.
+
+Rotation: `proxmox-backup-manager user delete-token prox4u@pbs prox4u && proxmox-backup-manager user generate-token prox4u@pbs prox4u` then re-run the script with `PBS_TOKEN_VALUE=<value>` (or paste the printed block again).
 
 ## 3. Getting the code
 

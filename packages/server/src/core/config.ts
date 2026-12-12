@@ -157,8 +157,34 @@ export interface EndpointConfig {
   caFile?: string;
 }
 
+/**
+ * Un serveur PBS (Proxmox Backup Server) supervisé — piste B2, GitHub #70.
+ * Section optionnelle `pbs` de clusters.json (rétro-compatible : absente =
+ * aucune supervision PBS). Compte dédié LECTURE SEULE (rôles built-in
+ * `Audit` + `DatastoreAudit`, cf. deploiement/12-pbs-token.sh).
+ */
+export interface PbsConfig {
+  /** identifiant stable (slug) — utilisé dans les URLs de l'API */
+  id: string;
+  /** nom affiché dans l'UI */
+  name: string;
+  /** URL API PBS (https://host:8007) */
+  url: string;
+  /** identifiant du token : `user@realm!tokenid` (ex. prox4u@pbs!prox4u) */
+  apiId: string;
+  /** valeur secrète du token (UUID affiché une seule fois à la création) */
+  apiToken: string;
+  /**
+   * Chemin résolu du certificat CA (PEM) de l'autorité qui a signé le
+   * certificat de l'API PBS — même sémantique que `EndpointConfig.caFile`.
+   */
+  caFile?: string;
+}
+
 export interface AppConfig {
   endpoints: EndpointConfig[];
+  /** serveurs PBS supervisés (section `pbs` de clusters.json — vide si absente) */
+  pbs: PbsConfig[];
   defaultEndpointId: string;
   tlsRejectUnauthorized: boolean;
   mock: boolean;
@@ -250,9 +276,23 @@ const endpointSchema = z.object({
   caFile: z.string().min(1).optional(),
 });
 
+/** Entrée `pbs` de clusters.json (PBS supervisé — piste B2, GitHub #70). */
+const pbsSchema = z.object({
+  id: z.string().min(1).regex(/^[a-zA-Z0-9][a-zA-Z0-9_-]*$/),
+  name: z.string().min(1),
+  url: z.string().url(),
+  /** identifiant du token API : `user@realm!tokenid` */
+  apiId: z.string().min(1),
+  /** valeur secrète du token (UUID) */
+  apiToken: z.string().min(1),
+  caFile: z.string().min(1).optional(),
+});
+
 export const clustersSchema = z.object({
   default: z.string().optional(),
   endpoints: z.array(endpointSchema).min(1),
+  /** serveurs PBS supervisés — optionnel (rétro-compatible) */
+  pbs: z.array(pbsSchema).optional(),
 });
 
 /**
@@ -260,7 +300,7 @@ export const clustersSchema = z.object({
  * - `clusters.json` (racine du repo) : multi-endpoints, tokens inline (fichier 600, gitignored) ;
  * - sinon repli sur les variables PVE_* (.env) → un seul endpoint `default`.
  */
-function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointConfig[]; defaultEndpointId: string } {
+function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointConfig[]; defaultEndpointId: string; pbs: PbsConfig[] } {
   const candidates = [path.resolve(process.cwd(), 'clusters.json'), path.resolve(here, '../../../../clusters.json')];
   for (const file of candidates) {
     if (!existsSync(file)) continue;
@@ -280,8 +320,18 @@ function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointCon
     }));
     const ids = new Set(endpoints.map((e) => e.id));
     if (ids.size !== endpoints.length) throw new Error('clusters.json : identifiants d’endpoints en double');
+    const pbs: PbsConfig[] = (parsed.pbs ?? []).map((p) => ({
+      id: p.id,
+      name: p.name,
+      url: p.url.replace(/\/$/, ''),
+      apiId: p.apiId,
+      apiToken: p.apiToken,
+      caFile: p.caFile ? resolvePath(p.caFile) : undefined,
+    }));
+    const pbsIds = new Set(pbs.map((p) => p.id));
+    if (pbsIds.size !== pbs.length) throw new Error('clusters.json : identifiants de serveurs PBS en double');
     const defaultEndpointId = parsed.default && ids.has(parsed.default) ? parsed.default : endpoints[0].id;
-    return { endpoints, defaultEndpointId };
+    return { endpoints, defaultEndpointId, pbs };
   }
   // Repli mono-endpoint depuis .env
   return {
@@ -294,6 +344,7 @@ function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointCon
       },
     ],
     defaultEndpointId: 'default',
+    pbs: [],
   };
 }
 
@@ -607,13 +658,14 @@ function loadStorageVolumesConfig(): Record<string, number> {
 
 export function loadConfig(): AppConfig {
   const env = envSchema.parse(process.env);
-  const { endpoints, defaultEndpointId } = loadEndpoints(env);
+  const { endpoints, defaultEndpointId, pbs } = loadEndpoints(env);
   const { config: overcommit, mtime: overcommitMtime } = loadOvercommitConfig();
   const { config: health, mtime: healthMtime } = loadHealthConfig();
   const { config: audit, mtime: auditMtime } = loadAuditConfig();
   const lunSizes = loadStorageVolumesConfig();
   const cfg: AppConfig = {
     endpoints,
+    pbs,
     defaultEndpointId,
     tlsRejectUnauthorized: env.TLS_REJECT_UNAUTHORIZED === 'true',
     mock: env.MOCK === '1',
@@ -665,6 +717,7 @@ export function loadConfig(): AppConfig {
   }
   // Verrou option (b) : TLS_REJECT_UNAUTHORIZED=true impose un caFile par endpoint
   // (échec explicite au démarrage sinon — pas d'échec TLS silencieux au premier poll).
-  checkTlsPosture(cfg.endpoints, cfg.tlsRejectUnauthorized);
+  // Les serveurs PBS suivent la même posture (même mécanisme caFile).
+  checkTlsPosture([...cfg.endpoints, ...cfg.pbs], cfg.tlsRejectUnauthorized);
   return cfg;
 }

@@ -1,0 +1,293 @@
+import { useTranslation } from 'react-i18next';
+import type { PbsGuestBackup, PbsJob, PbsServerData, PbsSummary, PbsTask } from '@prox4u/shared';
+import { fmtSize, pbsGuestAgeHours, pbsStateTone, pbsUsagePct } from '@prox4u/shared';
+import { Badge } from '../../../components/ui/badge';
+import { Card, CardContent } from '../../../components/ui/card';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
+
+type T = (k: string, o?: Record<string, unknown>) => string;
+
+/** Âge (heures) — Infinity si jamais (même convention que la section PVE). */
+function ageOf(g: PbsGuestBackup, nowSec: number): number {
+  return pbsGuestAgeHours(g, nowSec);
+}
+
+function fmtAge(h: number, t: T): string {
+  if (!Number.isFinite(h)) return t('backups.age.never');
+  if (h < 1) return t('backups.age.min', { n: Math.round(h * 60) });
+  if (h < 48) return t('backups.age.hours', { n: Math.round(h) });
+  return t('backups.age.days', { n: Math.round(h / 24) });
+}
+
+function fmtDate(sec: number | null | undefined, t: T): string {
+  return sec == null ? t('backups.na') : new Date(sec * 1000).toLocaleString();
+}
+
+/** Badge d'un état PBS (« OK » / « Warning: … » / « Error: … »). */
+function StateBadge({ state, t }: { state: string | null; t: T }) {
+  const tone = pbsStateTone(state);
+  if (tone == null) return <span className="text-muted-foreground">{t('backups.na')}</span>;
+  return <Badge tone={tone}>{state}</Badge>;
+}
+
+/** Un guest (ligne de la table « âge par guest »). */
+interface GuestRow {
+  store: string;
+  guest: PbsGuestBackup;
+}
+
+/**
+ * Section « PBS » de la page /backups — piste B2, GitHub #70.
+ * Un bloc par serveur PBS configuré (section `pbs` de clusters.json) :
+ * KPIs (capacity, guests, âge le plus vieux, forecast saturation, jobs en
+ * erreur), table des datastores, table par guest (âge du dernier backup),
+ * jobs prune/sync/verify et tâches récentes. Lecture seule, cache 15 min.
+ */
+export function PbsSection({ servers, search }: { servers: Array<PbsServerData & { summary: PbsSummary }>; search: string }) {
+  const { t } = useTranslation();
+  const nowSec = Math.floor(Date.now() / 1000);
+  const q = search.trim().toLowerCase();
+
+  if (servers.length === 0) return null;
+
+  return (
+    <div className="space-y-6">
+      {servers.map((s) => {
+        // Guests de tous les datastores, aplatis + filtrés par la recherche de la page.
+        const guestRows: GuestRow[] = [];
+        for (const ds of s.datastores) for (const g of ds.guests) guestRows.push({ store: ds.name, guest: g });
+        const filteredGuests = q
+          ? guestRows.filter((r) => r.store.toLowerCase().includes(q) || r.guest.backupId.toLowerCase().includes(q) || r.guest.backupType.includes(q))
+          : guestRows;
+        filteredGuests.sort((a, b) => ageOf(b.guest, nowSec) - ageOf(a.guest, nowSec));
+
+        const kpis: Array<[string, string, boolean]> = [
+          [t('pbs.kpi.datastores'), String(s.summary.datastores), false],
+          [
+            t('pbs.kpi.capacity'),
+            s.summary.usedBytes != null && s.summary.totalBytes != null
+              ? `${fmtSize(s.summary.usedBytes / 1024 / 1024)} / ${fmtSize(s.summary.totalBytes / 1024 / 1024)}`
+              : t('backups.na'),
+            false,
+          ],
+          [t('pbs.kpi.usage'), s.summary.usagePct != null ? `${Math.round(s.summary.usagePct)} %` : t('backups.na'), (s.summary.usagePct ?? 0) >= 90],
+          [t('pbs.kpi.guests'), String(s.summary.guests), false],
+          [
+            t('pbs.kpi.oldest'),
+            s.summary.oldestAgeHours == null ? t('backups.age.never') : fmtAge(s.summary.oldestAgeHours, t),
+            (s.summary.oldestAgeHours ?? 0) >= 48,
+          ],
+          [
+            t('pbs.kpi.full'),
+            s.summary.fullInDays == null ? t('pbs.kpi.fullNone') : t('pbs.kpi.fullIn', { n: Math.round(s.summary.fullInDays) }),
+            s.summary.fullInDays != null && s.summary.fullInDays < 14,
+          ],
+          [t('pbs.kpi.failedJobs'), String(s.summary.failedJobs), s.summary.failedJobs > 0],
+        ];
+
+        return (
+          <div key={s.id} className="space-y-4 rounded-xl border p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="flex items-center gap-2 text-sm font-semibold">
+                {s.name}
+                <span className="font-normal text-muted-foreground">({s.url})</span>
+              </h2>
+              <span className="text-xs text-muted-foreground">
+                {t('pbs.fetchedAt')} : {fmtDate(s.fetchedAtSec, t)}
+              </span>
+            </div>
+
+            {s.error && (
+              <div className="rounded-lg border border-crit/40 bg-crit/10 p-2 text-xs text-crit">{t('pbs.error', { msg: s.error })}</div>
+            )}
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
+              {kpis.map(([label, value, bad]) => (
+                <Card key={label}>
+                  <CardContent className="pt-4">
+                    <div className="text-xs text-muted-foreground">{label}</div>
+                    <div className={`mt-0.5 truncate text-lg font-semibold tabular-nums ${bad ? 'text-crit' : ''}`} title={value}>
+                      {value}
+                    </div>
+                  </CardContent>
+                </Card>
+              ))}
+            </div>
+
+            {/* Datastores */}
+            <div className="rounded-xl border bg-card">
+              <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.ds.title')}</div>
+              {s.datastores.length === 0 ? (
+                <div className="p-4 text-xs text-muted-foreground">{t('pbs.ds.empty')}</div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('pbs.ds.name')}</TableHead>
+                      <TableHead>{t('pbs.ds.capacity')}</TableHead>
+                      <TableHead>{t('pbs.ds.usage')}</TableHead>
+                      <TableHead>{t('pbs.ds.guests')}</TableHead>
+                      <TableHead>{t('pbs.ds.oldest')}</TableHead>
+                      <TableHead>{t('pbs.ds.gc')}</TableHead>
+                      <TableHead>{t('pbs.ds.comment')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {s.datastores.map((ds) => {
+                      const pct = pbsUsagePct(ds.usedBytes, ds.totalBytes);
+                      const oldest = ds.guests.length > 0 ? ageOf(ds.guests[ds.guests.length - 1]!, nowSec) : null;
+                      return (
+                        <TableRow key={ds.name}>
+                          <TableCell className="font-medium">
+                            {ds.name}
+                            {ds.maintenanceMode && <Badge tone="warn" className="ml-2">{ds.maintenanceMode}</Badge>}
+                          </TableCell>
+                          <TableCell className="text-xs tabular-nums">
+                            {ds.usedBytes != null && ds.totalBytes != null
+                              ? `${fmtSize(ds.usedBytes / 1024 / 1024)} / ${fmtSize(ds.totalBytes / 1024 / 1024)}`
+                              : t('backups.na')}
+                          </TableCell>
+                          <TableCell className={`tabular-nums ${pct != null && pct >= 90 ? 'font-semibold text-crit' : ''}`}>
+                            {pct != null ? `${Math.round(pct)} %` : t('backups.na')}
+                          </TableCell>
+                          <TableCell className="tabular-nums">{ds.guests.length}</TableCell>
+                          <TableCell>{oldest == null ? t('backups.age.never') : fmtAge(oldest, t)}</TableCell>
+                          <TableCell className="text-xs">{ds.gcSchedule ?? t('backups.na')}</TableCell>
+                          <TableCell className="max-w-40 truncate text-xs" title={ds.comment ?? undefined}>
+                            {ds.comment ?? '—'}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+
+            {/* Âge par guest */}
+            <div className="rounded-xl border bg-card">
+              <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.guests.title')}</div>
+              {filteredGuests.length === 0 ? (
+                <div className="p-4 text-xs text-muted-foreground">{t('pbs.guests.empty')}</div>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>{t('pbs.guests.col.datastore')}</TableHead>
+                      <TableHead>{t('pbs.guests.col.type')}</TableHead>
+                      <TableHead>{t('pbs.guests.col.id')}</TableHead>
+                      <TableHead>{t('pbs.guests.col.count')}</TableHead>
+                      <TableHead>{t('pbs.guests.col.last')}</TableHead>
+                      <TableHead>{t('pbs.guests.col.age')}</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredGuests.map((r) => {
+                      const age = ageOf(r.guest, nowSec);
+                      return (
+                        <TableRow key={`${r.store}/${r.guest.backupType}/${r.guest.backupId}`}>
+                          <TableCell>{r.store}</TableCell>
+                          <TableCell>{r.guest.backupType}</TableCell>
+                          <TableCell className="tabular-nums">{r.guest.backupId}</TableCell>
+                          <TableCell className="tabular-nums">{r.guest.backupCount}</TableCell>
+                          <TableCell className="text-xs">{fmtDate(r.guest.lastBackupAtSec, t)}</TableCell>
+                          <TableCell className={age >= 48 ? 'font-semibold text-crit' : ''}>{fmtAge(age, t)}</TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              )}
+            </div>
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              {/* Jobs PBS */}
+              <div className="rounded-xl border bg-card">
+                <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.jobs.title')}</div>
+                {s.jobs.length === 0 ? (
+                  <div className="p-4 text-xs text-muted-foreground">{t('pbs.jobs.empty')}</div>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t('pbs.jobs.kind')}</TableHead>
+                        <TableHead>{t('pbs.jobs.id')}</TableHead>
+                        <TableHead>{t('pbs.jobs.store')}</TableHead>
+                        <TableHead>{t('pbs.jobs.schedule')}</TableHead>
+                        <TableHead>{t('pbs.jobs.lastRun')}</TableHead>
+                        <TableHead>{t('pbs.jobs.nextRun')}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {s.jobs.map((j: PbsJob) => (
+                        <TableRow key={`${j.kind}/${j.id}`}>
+                          <TableCell>
+                            <Badge tone="default">{t(`pbs.jobs.kind.${j.kind}`)}</Badge>
+                            {j.disabled && <Badge tone="warn" className="ml-1">{t('pbs.jobs.disabled')}</Badge>}
+                          </TableCell>
+                          <TableCell className="text-xs font-medium">{j.id}</TableCell>
+                          <TableCell className="text-xs">{j.store}</TableCell>
+                          <TableCell className="text-xs">{j.schedule ?? t('backups.na')}</TableCell>
+                          <TableCell className="text-xs">
+                            {j.lastRunState == null ? (
+                              <span className="text-muted-foreground">{t('pbs.jobs.never')}</span>
+                            ) : (
+                              <span title={fmtDate(j.lastRunEndtimeSec, t)}>
+                                <StateBadge state={j.lastRunState} t={t} />
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="text-xs">{fmtDate(j.nextRunSec, t)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </div>
+
+              {/* Tâches récentes */}
+              <div className="rounded-xl border bg-card">
+                <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.tasks.title')}</div>
+                {s.tasks.length === 0 ? (
+                  <div className="p-4 text-xs text-muted-foreground">{t('pbs.tasks.empty')}</div>
+                ) : (
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>{t('pbs.tasks.col.type')}</TableHead>
+                        <TableHead>{t('pbs.tasks.col.user')}</TableHead>
+                        <TableHead>{t('pbs.tasks.col.start')}</TableHead>
+                        <TableHead>{t('pbs.tasks.col.end')}</TableHead>
+                        <TableHead>{t('pbs.tasks.col.status')}</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {s.tasks.slice(0, 10).map((task: PbsTask) => (
+                        <TableRow key={task.upid}>
+                          <TableCell className="text-xs font-medium" title={task.workerId ?? undefined}>
+                            {task.workerType}
+                            {task.workerId && <span className="ml-1 text-muted-foreground">({task.workerId})</span>}
+                          </TableCell>
+                          <TableCell className="text-xs">{task.user}</TableCell>
+                          <TableCell className="text-xs">{fmtDate(task.starttimeSec, t)}</TableCell>
+                          <TableCell className="text-xs">{fmtDate(task.endtimeSec, t)}</TableCell>
+                          <TableCell className="text-xs">
+                            {task.endtimeSec == null ? (
+                              <Badge tone="primary">{t('pbs.tasks.running')}</Badge>
+                            ) : (
+                              <StateBadge state={task.status} t={t} />
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

@@ -8,6 +8,7 @@ Procédure bout-en-bout pour déployer l'application sur un serveur dédié, **h
 > - `DEPLOY.md` — cette procédure ;
 > - `10-proxmox-token.sh` — à exécuter **sur chaque serveur Proxmox** (§2) ;
 > - `11-proxmox-topology.sh` — à exécuter **sur le serveur applicatif** : sonde topologie lecture seule + génération du bloc `topology` de `clusters.json` (§2.1) ;
+> - `12-pbs-token.sh` — à exécuter **sur le serveur PBS** (Proxmox Backup Server) : compte + token API lecture seule, section `pbs` de `clusters.json` (§2.2) ;
 > - `20-package-release.sh` — à exécuter **sur la machine de dev** pour produire le tarball dans `releases/` (§3) ;
 > - `releases/prox4u-<date>.tar.gz` — **l'application elle-même** (produite par 20) ;
 > - `30-env-setup.sh`, `40-tls-init.sh`, `50-influxdb-init.sh` — installation **sur le serveur applicatif**, numérotés dans l'ordre d'exécution, prennent le dossier d'installation en argument (§5) ;
@@ -23,7 +24,7 @@ Serveur cible (app)                Serveurs Proxmox VE × N
 └─────────────────────────┘
 ```
 
-**Réseau** : sortant TCP **8006** depuis le serveur de l'app vers chaque Proxmox (API PVE ; 8007 pour PBS plus tard) · entrant TCP **8080** depuis les postes des utilisateurs.
+**Réseau** : sortant TCP **8006** depuis le serveur de l'app vers chaque Proxmox (API PVE) · **8007** vers le serveur PBS (si la section `pbs` de `clusters.json` est renseignée) · entrant TCP **8080** depuis les postes des utilisateurs.
 
 ---
 
@@ -110,6 +111,25 @@ Le rapport affiche : **accès** (API + token, + version PVE si l'endpoint `/vers
 `--write` ne touche **que le champ `topology`** de l'endpoint sélectionné (jamais `user`/`token`/`url`), avec backup `clusters.json.bak` et `chmod 600`. Fusion prudente : les valeurs réelles existantes ne sont **jamais** écrasées (ordre : valeur existante ≠ `A_CHANGER` → comment PVE du nœud → mot-clé `A_CHANGER`).
 
 Codes de sortie : `0` = OK · `1` = erreur dure (fichier, API, token) · `2` = dérive ou `A_CHANGER` restant (cron-able).
+
+### 2.2 Token PBS — Proxmox Backup Server (`12-pbs-token.sh`)
+
+Si un **Proxmox Backup Server** est supervisé (section `pbs` de `clusters.json`), ce script s'exécute **en root sur le serveur PBS** (miroir de `10-proxmox-token.sh`, idempotent, auto-test). Il crée, par commandes `proxmox-backup-manager` (aucune GUI) :
+
+1. l'utilisateur dédié **`prox4u@pbs`** (realm local PBS, sans mot de passe — token uniquement) ;
+2. le **token API** `prox4u` — valeur affichée **une seule fois** (UUID non re-consultable) ;
+3. les **ACL lecture seule** — PBS n'accepte que des rôles built-in : `Audit` sur `/` (liste des tâches, statut) + `DatastoreAudit` sur `/datastore` (datastores, capacity, contenu des snapshots, jobs — **sans** lecture des données de backup). Aucun privilège d'écriture. Les ACL sont posées sur l'utilisateur **et** sur le token (« API tokens require their own ACL entries ») ;
+4. un **auto-test** avec le nouveau token (`GET /admin/datastore` + `/<store>/status` + `/nodes/localhost/tasks` + les endpoints jobs `/admin/prune` `/admin/sync` `/admin/verify` `/status/datastore-usage`, et une écriture tentée qui doit renvoyer **403** — preuve de la posture lecture seule). L'en-tête d'auth est `Authorization: PBSAPIToken <tokenid><séparateur><secret>` — la doc PBS indique `:` comme séparateur, la convention PVE est `=` : le script essaie les deux et retient celui qui répond 200.
+
+```bash
+# depuis la machine de développement (le script est dans le kit) :
+scp deploiement/12-pbs-token.sh root@<pbs>:/tmp/
+ssh root@<pbs> /tmp/12-pbs-token.sh
+```
+
+Le script affiche un **bloc `clusters.json` prêt à coller** (id/nom/URL auto-détectés) ; avec `--write-clusters <fichier>`, il fusionne la section `pbs` directement (upsert par id, `chmod 600`, jamais de placeholder — les clés `endpoints`/`default` ne sont jamais touchées). Variables optionnelles : `PBS_APP_USER` (défaut `prox4u@pbs`), `PBS_TOKEN_ID` (défaut `prox4u`), `PBS_COMMENT`, `PBS_TOKEN_VALUE` (re-valider un token existant sans rotation), `PBS_URL` / `PBS_ID` / `PBS_NAME`. Aperçu : `./deploiement/12-pbs-token.sh --dry-run`.
+
+Rotation : `proxmox-backup-manager user delete-token prox4u@pbs prox4u && proxmox-backup-manager user generate-token prox4u@pbs prox4u` puis relancer le script avec `PBS_TOKEN_VALUE=<valeur>` (ou recoller le bloc affiché).
 
 ## 3. Obtenir le code
 
