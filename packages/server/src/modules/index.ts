@@ -23,6 +23,7 @@ import { registerOvercommitModule } from './overcommit/index.js';
 import { registerAnnouncementsModule } from './announcements/index.js';
 import { registerNotifyModule } from './notify/index.js';
 import { registerStatusPageModule } from './statuspage/index.js';
+import { registerPromExportModule } from './promexport/index.js';
 
 /**
  * Manifeste des modules : chaque module enregistre ses routes REST.
@@ -101,4 +102,5 @@ export const modules: Module[] = [
   { name: 'announcements', register: (app, ctx) => registerAnnouncementsModule(app, ctx) },
   { name: 'notify', register: (app, ctx) => registerNotifyModule(app, ctx) },
   { name: 'statuspage', register: (app, ctx, poller) => registerStatusPageModule(app, ctx, poller) },
+  { name: 'promexport', register: (app, ctx, poller) => registerPromExportModule(app, ctx, poller) },
 ];

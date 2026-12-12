@@ -1,0 +1,175 @@
+{
+  "title": "Prox4u — Supervision",
+  "uid": "prox4u-overview",
+  "tags": ["prox4u", "proxmox"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": { "from": "now-6h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "ds",
+        "label": "Prometheus",
+        "type": "datasource",
+        "query": "prometheus",
+        "current": {}
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Endpoints — up",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "color": "red", "text": "DOWN" } } },
+            { "type": "value", "options": { "1": { "color": "green", "text": "UP" } } }
+          ],
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 1 }] }
+        },
+        "overrides": []
+      },
+      "targets": [{ "refId": "A", "expr": "prox4u_endpoint_up", "legendFormat": "{{endpoint}}" }]
+    },
+    {
+      "id": 2,
+      "type": "gauge",
+      "title": "Health score (0-100)",
+      "gridPos": { "h": 8, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 100,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 50 }, { "color": "green", "value": 80 }] }
+        },
+        "overrides": []
+      },
+      "options": { "showThresholdLabels": false, "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "refId": "A", "expr": "prox4u_endpoint_health_score", "legendFormat": "{{endpoint}}" }]
+    },
+    {
+      "id": 3,
+      "type": "gauge",
+      "title": "Audit score (0-100)",
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 100,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "yellow", "value": 50 }, { "color": "green", "value": 80 }] }
+        },
+        "overrides": []
+      },
+      "options": { "showThresholdLabels": false, "reduceOptions": { "calcs": ["lastNotNull"] } },
+      "targets": [{ "refId": "A", "expr": "prox4u_audit_score", "legendFormat": "{{endpoint}}" }]
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "VMs running",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": { "defaults": { "unit": "none", "colorMode": "value" }, "overrides": [] },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "value", "graphMode": "none" },
+      "targets": [{ "refId": "A", "expr": "sum(prox4u_vm_up)", "legendFormat": "running" }]
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "InfluxDB reachable",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            { "type": "value", "options": { "0": { "color": "red", "text": "DOWN" } } },
+            { "type": "value", "options": { "1": { "color": "green", "text": "UP" } } }
+          ]
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "colorMode": "background" },
+      "targets": [{ "refId": "A", "expr": "prox4u_influx_up", "legendFormat": "influx" }]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "Nodes — CPU %",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "custom": { "lineWidth": 1, "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "prox4u_node_cpu_pct", "legendFormat": "{{endpoint}}/{{node}}" }]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "Nodes — RAM %",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 8 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "custom": { "lineWidth": 1, "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "prox4u_node_ram_pct", "legendFormat": "{{endpoint}}/{{node}}" }]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Nodes — disk % (rootfs)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": { "defaults": { "unit": "percent", "min": 0, "max": 100, "custom": { "lineWidth": 1, "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "prox4u_node_disk_pct", "legendFormat": "{{endpoint}}/{{node}}" }]
+    },
+    {
+      "id": 9,
+      "type": "bargauge",
+      "title": "PRA absorption % (N-1)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "min": 0,
+          "max": 150,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 70 }, { "color": "red", "value": 100 }] }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "displayMode": "gradient" },
+      "targets": [{ "refId": "A", "expr": "prox4u_pra_absorption_pct", "legendFormat": "{{endpoint}}/{{site}}" }]
+    },
+    {
+      "id": 10,
+      "type": "bargauge",
+      "title": "Overcommit ratio (allocated / physical)",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "min": 0,
+          "max": 3,
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "yellow", "value": 1 }, { "color": "red", "value": 1.5 }] }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"] }, "displayMode": "gradient" },
+      "targets": [{ "refId": "A", "expr": "prox4u_overcommit_ratio", "legendFormat": "{{endpoint}}/{{kind}}" }]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "PVE API latency (ms)",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "${ds}" },
+      "fieldConfig": { "defaults": { "unit": "ms", "custom": { "lineWidth": 1, "fillOpacity": 10 } }, "overrides": [] },
+      "targets": [{ "refId": "A", "expr": "prox4u_endpoint_api_latency_ms", "legendFormat": "{{endpoint}}" }]
+    }
+  ]
+}

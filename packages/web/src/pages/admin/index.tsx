@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Archive, Boxes, Coins, Database, Gauge, Globe, Megaphone, Scale, ScrollText, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
+import { Activity, Archive, Boxes, Coins, Database, Gauge, Globe, Megaphone, Scale, ScrollText, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
 import { parsePluginVersion } from '@prox4u/shared';
 import { adminApi, type AdminState } from '../../lib/auth-api';
 import { registry } from '../../core/plugin/registry';
@@ -17,10 +17,11 @@ import { WhatIfCriticality } from '../../components/admin/whatif-criticality';
 import { Announcements } from '../../components/admin/announcements';
 import { NotifyChannels } from '../../components/admin/notify-channels';
 import { StatusPageAdmin } from '../../components/admin/status-page';
+import { PrometheusAdmin } from '../../components/admin/prometheus';
 import { InfluxShards } from '../../components/admin/influx-shards';
 import { UserManager } from '../../components/admin/user-manager';
 
-type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'auditWeights' | 'influxShards' | 'audit' | 'backup';
+type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxShards' | 'audit' | 'backup';
 
 /**
  * Page d'administration (rôle admin uniquement — protégée par ProtectedRoute).
@@ -64,6 +65,7 @@ export function AdminPage() {
             { id: 'announcements', label: t('admin.tab.announcements'), icon: Megaphone },
             { id: 'notify', label: t('admin.tab.notify'), icon: Webhook },
             { id: 'statusPage', label: t('admin.tab.statusPage'), icon: Globe },
+            { id: 'prometheus', label: t('admin.tab.prometheus'), icon: Activity },
             { id: 'auditWeights', label: t('admin.tab.auditWeights'), icon: Scale },
             { id: 'influxShards', label: t('admin.tab.influxShards'), icon: Database },
             { id: 'audit', label: t('admin.tab.audit'), icon: ScrollText },
@@ -120,6 +122,9 @@ export function AdminPage() {
       ) : tab === 'statusPage' ? (
         // Status page publique (piste H3 #58) — autonome (chargement propre).
         <StatusPageAdmin />
+      ) : tab === 'prometheus' ? (
+        // Export Prometheus (piste H1 #69) — autonome (chargement propre).
+        <PrometheusAdmin />
       ) : tab === 'auditWeights' ? (
         // Poids des checks du score de configuration — autonome (chargement propre).
         <AuditWeights />
