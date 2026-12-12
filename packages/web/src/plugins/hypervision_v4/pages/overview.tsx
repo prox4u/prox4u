@@ -25,6 +25,7 @@ import { SystemNodesBody } from '../components/system-nodes-card';
 import { TempNodesBody } from '../components/temp-nodes-card';
 import { CveNodesBody } from '../components/cve-nodes-card';
 import { PraPanelBody } from '../components/pra-panel';
+import { SitesMapBody, sitesMapSummary } from '../components/sites-map-card';
 import { InfluxDbBody } from '../components/influxdb-card';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
@@ -87,7 +88,9 @@ function overviewDefaultLayout(eps: EndpointSnapshot[]): WidgetItem[] {
   const TEMP_ROW_H = 4;
   const PRA_ROW_Y = TEMP_ROW_Y + TEMP_ROW_H;
   const PRA_ROW_H = 4;
-  const INFLUX_ROW_Y = PRA_ROW_Y + PRA_ROW_H;
+  const SITES_ROW_Y = PRA_ROW_Y + PRA_ROW_H;
+  const SITES_ROW_H = 4;
+  const INFLUX_ROW_Y = SITES_ROW_Y + SITES_ROW_H;
   const INFLUX_ROW_H = 4;
   const epY = INFLUX_ROW_Y + INFLUX_ROW_H;
   const epItems = eps.map((ep, i) => ({
@@ -110,6 +113,9 @@ function overviewDefaultLayout(eps: EndpointSnapshot[]): WidgetItem[] {
     { widgetId: 'sys-nodes', x: 0, y: SYS_ROW_Y, w: 12, h: SYS_ROW_H },
     { widgetId: 'temp-nodes', x: 0, y: TEMP_ROW_Y, w: 12, h: TEMP_ROW_H },
     { widgetId: 'pra-global', x: 0, y: PRA_ROW_Y, w: 12, h: PRA_ROW_H },
+    // Carte des sites (G10, GitHub #67 — schématique) : blocs sites colorés
+    // par santé des nœuds, absorption PRA, clic → endpoint.
+    { widgetId: 'sites-map', x: 0, y: SITES_ROW_Y, w: 12, h: SITES_ROW_H },
     // InfluxDB 3 Core (santé de la base de métriques) — ligne pleine largeur
     // (pattern pra-global) ; visible par défaut, redimensionnable par l'user.
     { widgetId: 'influxdb', x: 0, y: INFLUX_ROW_Y, w: 12, h: INFLUX_ROW_H },
@@ -605,6 +611,26 @@ export function OverviewPage() {
           if (!g) return <p className="p-3 text-sm text-muted-foreground">—</p>;
           return <PraPanelBody pra={g} />;
         },
+      },
+      // Carte des sites (G10, GitHub #67 — option a : schématique) : blocs
+      // sites (bâtiments) en grille déterministe, couleur = santé des nœuds,
+      // badge absorption PRA, clic → détail endpoint. Données snapshot WS
+      // (multi.globalPra + multi.endpoints) — zéro API, zéro géolocalisation.
+      {
+        id: 'sites-map',
+        title: t('overview.sitesMap'),
+        subtitle: t('overview.sitesMap.hint'),
+        default: { w: 12, h: 4 },
+        minW: 6,
+        minH: 3,
+        extra: () => {
+          const s = sitesMapSummary(multi);
+          if (s.total === 0) return null;
+          if (s.crit > 0) return <Badge tone="crit">{t('overview.sitesMap.critSites', { n: s.crit })}</Badge>;
+          if (s.warn > 0) return <Badge tone="warn">{t('overview.sitesMap.warnSites', { n: s.warn })}</Badge>;
+          return <Badge tone="ok">{t('overview.sitesMap.allOk')}</Badge>;
+        },
+        render: () => <SitesMapBody multi={multi} />,
       },
       // InfluxDB 3 Core (santé de la base de métriques) : live multi.influx (WS)
       // + mini-graphe 24 h (file + abandons). Clic → page /influxdb.
