@@ -193,9 +193,11 @@ fi
 
 # ── 4. Sauvegarde d'un telegraf.conf existant ──────────────────────────────
 CONF=/etc/telegraf/telegraf.conf
+CONF_BAK=""   # sauvegarde de CETTE exécution (rollback si config générée invalide)
 if [[ -f $CONF ]] && [[ $DRY_RUN -eq 0 ]]; then
-  cp -a "$CONF" "${CONF}.bak.$(date +%s)"
-  ok "telegraf.conf existant sauvegardé → ${CONF}.bak.*"
+  CONF_BAK="${CONF}.bak.$(date +%s)"
+  cp -a "$CONF" "$CONF_BAK"
+  ok "telegraf.conf existant sauvegardé → $CONF_BAK"
 fi
 
 # ── 5. Génération de la config ─────────────────────────────────────────────
@@ -756,10 +758,15 @@ cat > "$CONF" <<EOF
   timeout = "10s"
 
 # ── CVE par nœud via debsecan (tables node_cve + cve_packages) — F2 #56 ──
-# `debsecan --format detail` (pas de JSON natif) — parsing python3 dans le
+# NB (heredoc config NON quoté, expansion $NODE_TAG etc.) : JAMAIS de
+# backticks ni de substitution dollar-parenthèse dans ce corps — bash les
+# exécute, donc si debsecan est installé son rapport multi-lignes est injecté
+# en plein TOML → « line NNN: invalid TOML syntax ». Écrire les commandes
+# entre guillemets « » (cf. correctif 2026-12-12).
+# debsecan « --format detail » (pas de JSON natif) — parsing python3 dans le
 # script. Throttle 6 h INTERNE au script (stamp /var/tmp) : les cycles exec
 # 10 s suivants sortent immédiatement. Timeout 130 s (debsecan 120 s + marge).
-# Dépendance optionnelle : `apt install debsecan` (+ cron debsecan-update).
+# Dépendance optionnelle : « apt install debsecan » (+ cron debsecan-update).
 [[inputs.exec]]
   commands = ["/usr/local/lib/prox4u-telegraf-cve.sh"]
   data_format = "influx"
@@ -784,6 +791,28 @@ cat > "$CONF" <<EOF
 EOF
 
 ok "config générée → $CONF"
+fi
+
+# ── 5b. Validation de la config générée (garde-fou anti-config cassée) ─────
+# `telegraf --config ... --test` parse la config puis fait UN cycle de test :
+# une erreur de syntaxe TOML sort immédiatement (code 1, message dans stderr).
+# Objectif : ne jamais laisser une config invalide atteindre systemd (boucle de
+# restart). En cas d'échec → RESTAURATION de la sauvegarde pré-existante et
+# sortie : le nœud garde sa télémétrie actuelle.
+if [[ $DRY_RUN -eq 0 ]] && command -v telegraf &>/dev/null; then
+  if ! telegraf --config "$CONF" --test >/dev/null 2>/tmp/prox4u-telegraf-test.err; then
+    warn "config générée INVALIDE : $(tail -2 /tmp/prox4u-telegraf-test.err | tr '\n' ' ')"
+    if [[ -n $CONF_BAK ]]; then
+      cp -a "$CONF_BAK" "$CONF"
+      warn "rollback → $CONF_BAK restaurée — service NON redémarré (télémétrie actuelle conservée)"
+    else
+      warn "aucune sauvegarde antérieure — config invalide laissée en place, service NON redémarré"
+    fi
+    rm -f /tmp/prox4u-telegraf-test.err
+    exit 1
+  fi
+  rm -f /tmp/prox4u-telegraf-test.err
+  ok "validation config : syntaxe OK (telegraf --test)"
 fi
 
 # ── 6. Exécution en root : accès SMART / disques / capteurs ────────────────
