@@ -665,6 +665,11 @@ export class Prox4uClient implements DataSource {
           // — défensif si une version future renvoie des tableaux.
           content: csvList(s.content) ?? [],
           nodes: csvList(s.nodes),
+          // type + coordonnées PBS (issue #72) : un storage de type `pbs` ne se
+          // liste PAS via l'API content PVE — la vérité est sur le serveur PBS.
+          type: str(s.type),
+          server: str(s.server) ?? null,
+          datastore: str(s.datastore) ?? null,
         }))
         .filter((s) => s.storage !== '');
     } catch {

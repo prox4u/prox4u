@@ -42,8 +42,13 @@ function server(over: Partial<PbsServerData> = {}): PbsServerData {
   };
 }
 
-function mockPoller(servers: PbsServerData[]): Poller {
-  return { getPbsServers: async () => servers } as unknown as Poller;
+function mockPoller(servers: PbsServerData[], calls?: boolean[]): Poller {
+  return {
+    getPbsServers: async (force?: boolean) => {
+      calls?.push(force === true);
+      return servers;
+    },
+  } as unknown as Poller;
 }
 
 describe('GET /api/pbs', () => {
@@ -78,6 +83,17 @@ describe('GET /api/pbs', () => {
       failedJobs: 1,
       fullInDays: 12,
     });
+  });
+
+  it('?refresh=1 → force la re-collecte (court-circuite le cache 15 min)', async () => {
+    const calls: boolean[] = [];
+    app = Fastify();
+    registerPbs(app, mockPoller([server()], calls));
+    await app.ready();
+    await app.inject({ method: 'GET', url: '/api/pbs' });
+    const refreshed = await app.inject({ method: 'GET', url: '/api/pbs?refresh=1' });
+    expect(refreshed.statusCode).toBe(200);
+    expect(calls).toEqual([false, true]);
   });
 
   it('aucun serveur PBS configuré → servers vide (200, jamais d\'erreur)', async () => {

@@ -62,6 +62,8 @@ The poller collects backups **per endpoint, 15 min cache** (vzdump files move at
 
 **Where does the age come from?** The **ctime of the last backup file** (reliable source: it survives the PVE task-log rotation, and a failed backup leaves no file). The **last vzdump attempt** (OK or error message) complements the picture to catch recent failures.
 
+**`pbs`-type storages (issue #72).** The PVE content API lists **nothing** for a storage of type `pbs` (the files live on the PBS). When the storage's `server` + `datastore` pair matches a **supervised** PBS server (`pbs` section of `clusters.json`), Prox4u reads the guests straight from that server (groups → `last-backup`) and merges them into the table: “Last backup” / “Age” and the `backup_age` / `backup_coverage` rules become truthful for VMs backed up to PBS. With no matching supervised server, the current PVE behaviour is kept. Per-guest “Size” stays N/A (PBS groups do not report sizes). The Refresh button forces an immediate re-collection (PBS and PVE).
+
 **Conservative posture**: if a backup datastore is **unreadable** (permissions, broken datastore) or the endpoint is unreachable, Prox4u publishes **no sample** rather than fake “VMs without backup” — no false RPO alarm during an outage. The page then shows “collection not possible”.
 
 **And on the PBS side?** The poller collects each PBS server (`pbs` section of `clusters.json`) with the same **15 min cache**: datastore list, capacity + guests per datastore, prune/sync/verify jobs, usage history + estimated saturation (computed by PBS itself), recent tasks. “Optional” endpoints missing on older PBS versions (jobs, forecast) are simply absent — never a global error.

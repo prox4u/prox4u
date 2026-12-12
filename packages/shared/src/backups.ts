@@ -1,3 +1,4 @@
+import type { PbsGuestBackup } from './pbs.js';
 import type { PveBackupFile, PveBackupJob, PveTaskInfo, PveVmResource } from './types.js';
 
 /**
@@ -46,16 +47,16 @@ export interface BackupGuestState {
 }
 
 /**
- * Extrait le vmid d'un volid de backup. Deux conventions reconnues :
+ * Extrait le vmid d'un volid de backup. Trois conventions reconnues :
  * - nommage vzdump standard (`vzdump-qemu-101-…` / `vzdump-lxc-101-…`) ;
- * - chemin PBS (`…/vm/101/…`) — best effort : le pilotage PBS complet est
- *   la issue #8 (Phase 1B).
+ * - chemin PBS QEMU (`…/vm/101/…`) ;
+ * - chemin PBS LXC (`…/ct/101/…`) — issue #72 (synthèse des guests PBS).
  * Null si non attribuable (le fichier compte mais pas pour une VM).
  */
 export function parseBackupVmid(volid: string): number | null {
   const vz = /vzdump-(?:qemu|lxc)-(\d+)-/.exec(volid);
   if (vz) return Number(vz[1]);
-  const pbs = /[:/]vm\/(\d+)\//.exec(volid);
+  const pbs = /[:/](?:vm|ct)\/(\d+)\//.exec(volid);
   if (pbs) return Number(pbs[1]);
   return null;
 }
@@ -66,6 +67,45 @@ export function jobCoversGuest(job: PveBackupJob, guest: PveVmResource): boolean
   if (job.all) return true;
   if (job.pool) return guest.pool === job.pool;
   return false;
+}
+
+/**
+ * Groups de guests PBS → « fichiers » de backup pour la table PVE (issue #72).
+ * Pour un storage PVE de type `pbs`, l'API content PVE ne liste RIEN (les
+ * fichiers sont sur le serveur PBS) : le serveur PBS supervisé (section `pbs`
+ * de clusters.json) devient la source du dernier backup.
+ *
+ * Le volid suit la convention chemin PBS (`storage:backup/<type>/<id>/…`)
+ * reconnue par `parseBackupVmid` (`vm/` et `ct/`) ; `size` = null (les groups
+ * PBS ne rapportent pas la taille par guest — colonne « Taille » = N/A).
+ */
+export function pbsGuestsToBackupFiles(storage: string, guests: PbsGuestBackup[]): PveBackupFile[] {
+  return guests.map((g) => ({
+    volid: `${storage}:backup/${g.backupType}/${g.backupId}/last`,
+    size: null,
+    ctime: g.lastBackupAtSec,
+  }));
+}
+
+/**
+ * Entrée PBS supervisée correspondant à un storage PVE de type `pbs` (issue
+ * #72) : hôte de l'URL PBS == champ `server` du storage PVE. Le nom du
+ * datastore est appairé APRÈS collecte (datastores PBS). `null` = pas de
+ * correspondance → comportement PVE actuel conservé.
+ *
+ * Parse manuel de l'hôte (pas de `new URL` : lib TS de shared sans DOM/node —
+ * package isomorphe server+web).
+ */
+export function pbsServerForStorage(
+  server: string | null | undefined,
+  pbs: Array<{ id: string; url: string }>,
+): string | null {
+  if (server == null || server === '') return null;
+  for (const e of pbs) {
+    const m = /^https?:\/\/([^/:?#]+)(?::\d+)?(?:[/?#]|$)/i.exec(e.url);
+    if (m != null && m[1] === server) return e.id;
+  }
+  return null;
 }
 
 /**

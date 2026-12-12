@@ -1747,7 +1747,7 @@ export const fr: Record<string, string> = {
   'backups.attempt.none': '—',
   'backups.na': 'N/A',
   'pbs.title': 'PBS — Proxmox Backup Server',
-  'pbs.hint': 'Supervision directe du serveur PBS (lecture seule) : capacité des datastores, âge du dernier backup par guest, jobs prune/sync/verify et prévision de saturation (régression linéaire PBS sur 30 jours d’usage). Collecte toutes les 15 minutes.',
+  'pbs.hint': 'Supervision directe du serveur PBS (lecture seule) : capacité des datastores, âge du dernier backup par guest, jobs prune/sync/verify et prévision de saturation (régression linéaire PBS sur 30 jours d’usage). Collecte toutes les 15 minutes ; le bouton « Rafraîchir » force une re-collecte immédiate.',
   'pbs.error': 'Collecte PBS impossible : {{msg}} — réessayez dans quelques minutes (cache serveur 15 min).',
   'pbs.fetchedAt': 'Collecté',
   'pbs.kpi.datastores': 'Datastores',

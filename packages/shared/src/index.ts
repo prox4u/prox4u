@@ -165,6 +165,8 @@ export {
   BACKUP_AGE_SENTINEL_HOURS,
   parseBackupVmid,
   jobCoversGuest,
+  pbsGuestsToBackupFiles,
+  pbsServerForStorage,
   backupGuestStates,
   backupAgeValue,
   backupCoverageValue,

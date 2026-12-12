@@ -6,7 +6,10 @@ import {
   backupGuestStates,
   jobCoversGuest,
   parseBackupVmid,
+  pbsGuestsToBackupFiles,
+  pbsServerForStorage,
 } from './backups.js';
+import type { PbsGuestBackup } from './pbs.js';
 import type { PveBackupFile, PveBackupJob, PveTaskInfo, PveVmResource } from './types.js';
 
 const NOW_MS = 1_765_450_000_000;
@@ -51,8 +54,10 @@ describe('parseBackupVmid', () => {
     expect(parseBackupVmid('nas:backup/load/0/vzdump-lxc-202-2026_12_10-02_00_00.tar.zst')).toBe(202);
   });
 
-  it('chemin PBS (best effort — pilotage PBS complet = issue #8)', () => {
+  it('chemin PBS (vm/ et ct/ — issue #72 : synthèse des guests PBS)', () => {
     expect(parseBackupVmid('pbs@srv:vm/305/2026/12/10/drive-qemu-101.img.bin')).toBe(305);
+    expect(parseBackupVmid('PBS-lent:backup/vm/105/last')).toBe(105);
+    expect(parseBackupVmid('PBS-lent:backup/ct/106/last')).toBe(106);
   });
 
   it('volid non attribuable → null', () => {
@@ -79,6 +84,48 @@ describe('jobCoversGuest', () => {
 
   it('job sans cible → ne couvre rien', () => {
     expect(jobCoversGuest(job(), guest())).toBe(false);
+  });
+});
+
+describe('PBS → table PVE (issue #72)', () => {
+  function pbsGuest(over: Partial<PbsGuestBackup> = {}): PbsGuestBackup {
+    return { backupType: 'vm', backupId: '105', lastBackupAtSec: NOW_MS / 1000 - 7200, backupCount: 3, comment: null, ...over };
+  }
+
+  it('pbsGuestsToBackupFiles : volid convention chemin PBS + ctime = last-backup + size null', () => {
+    const files = pbsGuestsToBackupFiles('PBS-lent', [pbsGuest(), pbsGuest({ backupType: 'ct', backupId: '106', lastBackupAtSec: NOW_MS / 1000 - 60 })]);
+    expect(files).toEqual([
+      { volid: 'PBS-lent:backup/vm/105/last', size: null, ctime: NOW_MS / 1000 - 7200 },
+      { volid: 'PBS-lent:backup/ct/106/last', size: null, ctime: NOW_MS / 1000 - 60 },
+    ]);
+  });
+
+  it('backupGuestStates attribue les guests PBS synthétisés (qemu ET lxc) avec la bonne taille', () => {
+    const files = pbsGuestsToBackupFiles('PBS-lent', [
+      pbsGuest({ backupId: '101', lastBackupAtSec: NOW_MS / 1000 - 3600 }),
+      pbsGuest({ backupType: 'ct', backupId: '102', lastBackupAtSec: NOW_MS / 1000 - 600 }),
+    ]);
+    const states = backupGuestStates(
+      [guest({ vmid: 101 }), guest({ vmid: 102, type: 'lxc' }), guest({ vmid: 103 })],
+      files,
+      [],
+      [],
+    );
+    expect(states[0]!.lastBackupAtSec).toBe(NOW_MS / 1000 - 3600);
+    expect(states[1]!.lastBackupAtSec).toBe(NOW_MS / 1000 - 600);
+    expect(states[2]!.lastBackupAtSec).toBeNull(); // jamais backupé
+    expect(states[0]!.lastBackupSize).toBeNull(); // groups PBS : pas de taille
+    expect(states[0]!.lastBackupVolid).toBe('PBS-lent:backup/vm/101/last');
+  });
+
+  it("pbsServerForStorage : hôte de l'URL == champ server du storage PVE", () => {
+    const pbs = [{ id: 'pbs1', url: 'https://192.168.1.58:8007' }, { id: 'pbs2', url: 'https://autre:8007' }];
+    expect(pbsServerForStorage('192.168.1.58', pbs)).toBe('pbs1');
+    expect(pbsServerForStorage('autre', pbs)).toBe('pbs2');
+    expect(pbsServerForStorage('inconnu', pbs)).toBeNull();
+    expect(pbsServerForStorage(null, pbs)).toBeNull();
+    expect(pbsServerForStorage('', pbs)).toBeNull();
+    expect(pbsServerForStorage('192.168.1.58', [{ id: 'x', url: 'url-invalide' }])).toBeNull();
   });
 });
 

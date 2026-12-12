@@ -8,11 +8,14 @@ import type { Poller } from '../../core/poller.js';
  * GET /api/pbs : datastores (capacity + guests/âge), jobs prune/sync/verify,
  * tâches récentes, forecast de saturation (régression PBS) — PAR serveur PBS
  * (section `pbs` de clusters.json, cache poller 15 min). Lecture seule.
+ * `?refresh=1` (bouton « Rafraîchir ») : court-circuite le cache — un backup
+ * PBS fait juste avant est visible immédiatement.
  * Alimente la section « PBS » de la page /backups.
  */
 export function registerPbs(app: FastifyInstance, poller: Poller): void {
-  app.get('/api/pbs', async (_req, reply) => {
-    const servers = await poller.getPbsServers();
+  app.get('/api/pbs', async (req, reply) => {
+    const force = (req.query as { refresh?: string } | undefined)?.refresh === '1';
+    const servers = await poller.getPbsServers(force);
     const body: PbsResponse = {
       servers: servers.map((s) => ({ ...s, summary: pbsSummary(s, s.fetchedAtSec) })),
     };

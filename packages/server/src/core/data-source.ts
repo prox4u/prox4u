@@ -34,6 +34,12 @@ export interface StorageDefInfo {
   content: string[];
   /** nœuds exposant ce datastore — vide/absent = inconnu (scan de tous les nœuds en ligne). */
   nodes?: string[];
+  /** type PVE du storage (`dir`, `lvmthin`, `pbs`… — issue #72). */
+  type?: string;
+  /** storage PBS : serveur PBS (hôte/IP, sans port) — appairé aux entrées `pbs` de clusters.json (#72). */
+  server?: string | null;
+  /** storage PBS : nom du datastore PBS (`Backup-FS-300go`…). */
+  datastore?: string | null;
 }
 
 // VmConfigInfo vit dans @prox4u/shared (source unique des types server/web) — re-exporté

@@ -12,6 +12,8 @@ import {
   runAudit,
   usageSeverity,
   backupGuestStates,
+  pbsGuestsToBackupFiles,
+  pbsServerForStorage,
   type AgentFsUsage,
   type Alert,
   type AuditBond,
@@ -746,15 +748,19 @@ export class Poller {
    * fichiers + tâches vzdump réutilisées + guests). `null` si endpoint
    * inconnu ou collecte impossible (datastore backup illisible → PAS
    * d'échantillon plutôt qu'un faux « VM sans backup »).
+   *
+   * `force=true` (bouton « Rafraîchir » de la page /backups, `?refresh=1`)
+   * court-circuite le TTL : une sauvegarde faite juste avant doit être
+   * visible immédiatement, pas dans 15 min.
    */
-  async getEndpointBackups(endpointId: string): Promise<EndpointBackups | null> {
+  async getEndpointBackups(endpointId: string, force = false): Promise<EndpointBackups | null> {
     const st = this.states.get(endpointId);
     if (!st) return null;
     const cached = this.backupsCache.get(endpointId);
-    if (cached && Date.now() - cached.at < BACKUPS_TTL_MS) return cached.data;
+    if (cached && !force && Date.now() - cached.at < BACKUPS_TTL_MS) return cached.data;
     let data: EndpointBackups | null = null;
     try {
-      data = await this.fetchEndpointBackups(st);
+      data = await this.fetchEndpointBackups(st, force);
     } catch (err) {
       this.ctx.logger.warn(`backups(${endpointId}) : collecte impossible — ${(err as Error).message}`);
       data = null;
@@ -771,12 +777,16 @@ export class Poller {
    * Erreur de collecte → objet `error` (données partielles vides) plutôt que
    * `null` : l'UI affiche « collecte impossible » par serveur sans faire
    * disparaître les autres. `null` uniquement si le id est inconnu.
+   *
+   * `force=true` (bouton « Rafraîchir » de la page /backups, `?refresh=1`)
+   * court-circuite le TTL : un backup PBS fait juste avant doit être visible
+   * immédiatement, pas dans 15 min.
    */
-  async getPbsServer(id: string): Promise<PbsServerData | null> {
+  async getPbsServer(id: string, force = false): Promise<PbsServerData | null> {
     const entry = this.pbsClientList().find((e) => e.cfg.id === id);
     if (!entry) return null;
     const cached = this.pbsCache.get(id);
-    if (cached && Date.now() - cached.at < PBS_TTL_MS) return cached.data;
+    if (cached && !force && Date.now() - cached.at < PBS_TTL_MS) return cached.data;
     let data: PbsServerData;
     try {
       data = await entry.client.collect();
@@ -798,10 +808,10 @@ export class Poller {
     return data;
   }
 
-  /** Tous les serveurs PBS configurés (ordre clusters.json), collectés en parallèle. */
-  async getPbsServers(): Promise<PbsServerData[]> {
+  /** Tous les serveurs PBS configurés (ordre clusters.json), collectés en parallèle. `force` → ignore le TTL. */
+  async getPbsServers(force = false): Promise<PbsServerData[]> {
     const list = this.pbsClientList();
-    const all = await Promise.all(list.map((e) => this.getPbsServer(e.cfg.id)));
+    const all = await Promise.all(list.map((e) => this.getPbsServer(e.cfg.id, force)));
     return all.filter((d): d is PbsServerData => d != null);
   }
 
@@ -821,8 +831,14 @@ export class Poller {
    *    storages partagés). Tout échec de liste → throw (conservatif) ;
    * 3. tâches vzdump : cache 60 s d'A3 (`getEndpointTasks`) ;
    * 4. guests : dernières resources connues (`st.lastVms`).
+   *
+   * Storages de type `pbs` (issue #72) : l'API content PVE ne liste RIEN —
+   * si le couple serveur+datastore correspond à un serveur PBS supervisé
+   * (section `pbs` de clusters.json), les guests PBS (groups → `last-backup`)
+   * sont synthétisés en fichiers et fusionnés dans la table ; sans
+   * correspondance, repli sur l'API PVE (comportement actuel).
    */
-  private async fetchEndpointBackups(st: EndpointState): Promise<EndpointBackups> {
+  private async fetchEndpointBackups(st: EndpointState, force = false): Promise<EndpointBackups> {
     const src = st.rt.source;
     const [jobs, defs] = await Promise.all([src.getBackupJobs(), src.getStorageDefs()]);
     const onlineNodes = st.lastNodes.filter((n) => n.online).map((n) => n.node);
@@ -830,6 +846,21 @@ export class Poller {
     const seen = new Set<string>();
     const scanned: string[] = [];
     for (const def of defs.filter((d) => d.content.includes('backup'))) {
+      if (def.type === 'pbs') {
+        const pbsId = pbsServerForStorage(
+          def.server,
+          this.pbsClientList().map((e) => ({ id: e.cfg.id, url: e.cfg.url })),
+        );
+        const pdata = pbsId != null ? await this.getPbsServer(pbsId, force) : null;
+        const ds = pdata?.datastores.find((d) => d.name === def.datastore);
+        if (ds != null) {
+          files.push(...pbsGuestsToBackupFiles(def.storage, ds.guests));
+          scanned.push(def.storage);
+          continue;
+        }
+        // Pas de serveur PBS supervisé appairé (ou datastore absent) → repli
+        // sur l'API content PVE (renvoie [] en pratique pour un storage PBS).
+      }
       // Storages dir PAR nœud (`local`…) : scanner tous les nœuds exposants
       // (ou tous les nœuds en ligne si le champ `nodes` est absent).
       const nodes = def.nodes && def.nodes.length > 0 ? def.nodes.filter((n) => onlineNodes.includes(n)) : onlineNodes;

@@ -91,14 +91,15 @@ export function BackupsPage() {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'age', dir: 'desc' });
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (force = false) => {
     setLoading(true);
     setError(null);
     // PBS en parallèle : son échec ne doit jamais masquer la section PVE (et
-    // inversement) — PBS vide = aucune section PBS affichée.
-    const pbsPromise = fetchPbs().catch(() => null);
+    // inversement) — PBS vide = aucune section PBS affichée. `force` (bouton
+    // « Rafraîchir ») court-circuite les caches 15 min serveur.
+    const pbsPromise = fetchPbs(force).catch(() => null);
     try {
-      const res = await fetchBackups();
+      const res = await fetchBackups(force);
       setData(res.endpoints);
       setEndpointId((cur) => {
         if (cur && res.endpoints.some((e) => e.endpointId === cur)) return cur;
@@ -170,7 +171,7 @@ export function BackupsPage() {
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('backups.hint')}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="md" onClick={() => void load()} disabled={loading}>
+          <Button variant="outline" size="md" onClick={() => void load(true)} disabled={loading}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {t('backups.refresh')}
           </Button>

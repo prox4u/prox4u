@@ -28,10 +28,13 @@ export function backupSummary(states: BackupGuestState[], nowMs: number): Backup
  * moteur d'alarmes existant (métriques événementielles).
  */
 export function registerBackups(app: FastifyInstance, ctx: AppContext, poller: Poller): void {
-  app.get('/api/backups', async (_req, reply) => {
+  app.get('/api/backups', async (req, reply) => {
+    // `?refresh=1` (bouton « Rafraîchir ») : court-circuite le cache 15 min —
+    // une sauvegarde faite juste avant doit être visible immédiatement.
+    const force = (req.query as { refresh?: string } | undefined)?.refresh === '1';
     const endpoints = await Promise.all(
       ctx.endpoints.map(async (ep): Promise<BackupsEndpointData> => {
-        const data = await poller.getEndpointBackups(ep.id);
+        const data = await poller.getEndpointBackups(ep.id, force);
         if (!data) {
           return {
             endpointId: ep.id,

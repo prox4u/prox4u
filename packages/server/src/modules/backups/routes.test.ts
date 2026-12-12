@@ -48,9 +48,12 @@ describe('GET /api/backups', () => {
     return { config: {} as AppContext['config'], endpoints, logger, auth: {} as AppContext['auth'], userConfig: {} as AppContext['userConfig'], hub: {} as AppContext['hub'] };
   }
 
-  function mockPoller(dataByEndpoint: Record<string, unknown | null>): Poller {
+  function mockPoller(dataByEndpoint: Record<string, unknown | null>, calls?: Array<{ id: string; force: boolean }>): Poller {
     return {
-      getEndpointBackups: async (id: string) => dataByEndpoint[id] ?? null,
+      getEndpointBackups: async (id: string, force?: boolean) => {
+        calls?.push({ id, force: force === true });
+        return dataByEndpoint[id] ?? null;
+      },
     } as unknown as Poller;
   }
 
@@ -96,6 +99,21 @@ describe('GET /api/backups', () => {
     expect(body.endpoints[0]).toMatchObject({ endpointId: 'e1', available: false });
     expect(body.endpoints[0]!.error).toBeTruthy();
     expect(body.endpoints[0]!.vms).toBeUndefined();
+  });
+
+  it('?refresh=1 → force la re-collecte par endpoint (court-circuite le cache 15 min)', async () => {
+    const calls: Array<{ id: string; force: boolean }> = [];
+    const poller = mockPoller({ e1: { jobs: [], states: [], storagesScanned: [], fetchedAt: NOW_MS } }, calls);
+    app = Fastify();
+    registerBackups(app, makeCtx([{ id: 'e1', name: 'E1' }]), poller);
+    await app.ready();
+    await app.inject({ method: 'GET', url: '/api/backups' });
+    const refreshed = await app.inject({ method: 'GET', url: '/api/backups?refresh=1' });
+    expect(refreshed.statusCode).toBe(200);
+    expect(calls).toEqual([
+      { id: 'e1', force: false },
+      { id: 'e1', force: true },
+    ]);
   });
 
   it('plusieurs endpoints en parallèle (mélange dispo/indispo)', async () => {

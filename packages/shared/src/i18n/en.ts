@@ -1748,7 +1748,7 @@ export const en: Record<string, string> = {
   'backups.attempt.none': '—',
   'backups.na': 'N/A',
   'pbs.title': 'PBS — Proxmox Backup Server',
-  'pbs.hint': 'Direct PBS server monitoring (read-only): datastore capacity, last-backup age per guest, prune/sync/verify jobs and saturation forecast (PBS linear regression over 30 days of usage). Collected every 15 minutes.',
+  'pbs.hint': 'Direct PBS server monitoring (read-only): datastore capacity, last-backup age per guest, prune/sync/verify jobs and saturation forecast (PBS linear regression over 30 days of usage). Collected every 15 minutes; the Refresh button forces an immediate re-collection.',
   'pbs.error': 'PBS collection failed: {{msg}} — retry in a few minutes (server cache 15 min).',
   'pbs.fetchedAt': 'Collected',
   'pbs.kpi.datastores': 'Datastores',
