@@ -511,12 +511,14 @@ Puis, depuis le serveur prox4u, confirmer que les tables sont alimentées :
 cd prox4u && TOK=$(grep '^INFLUX_TOKEN=' .env | cut -d= -f2)
 curl -sk https://localhost:8181/api/v3/query_sql -H "Authorization: Bearer $TOK" \
   -H 'Content-Type: application/json' \
-  -d '{"db":"raw","q":"SELECT table_name FROM information_schema.tables WHERE table_name IN ('\''smart_device'\'','\''sensors'\'','\''zfs'\'','\''systemd_units'\'','\''disk'\'','\''diskio'\'','\''cpu'\'','\''mem'\'','\''system'\'','\''dm_names'\'','\''net'\'','\''net_if_mac'\'','\''node_hardware'\'','\''quorum_detail'\'','\''reboot_pending'\'','\''security_updates'\'')"}'
+  -d '{"db":"raw","q":"SELECT table_name FROM information_schema.tables WHERE table_name IN ('\''smart_device'\'','\''sensors'\'','\''zfs'\'','\''zpool'\'','\''systemd_units'\'','\''disk'\'','\''diskio'\'','\''cpu'\'','\''mem'\'','\''system'\'','\''dm_names'\'','\''net'\'','\''net_if_mac'\'','\''node_hardware'\'','\''quorum_detail'\'','\''reboot_pending'\'','\''security_updates'\'','\''node_cve'\'','\''cve_packages'\'')"}'
 ```
 
-**16 tables** attendues (10 plugins natifs + 6 scripts exec). Les checks d'audit fondés sur
-l'agent s'activent au tick suivant du poller (caches 5 min). Dépannage sur le nœud :
-`journalctl -u telegraf -n 30 --no-pager`.
+**17 tables** attendues (10 plugins natifs + 7 scripts exec : dm_names, net_if_mac,
+node_hardware, quorum_detail, reboot_pending, security_updates, zpool) **+ 2 conditionnelles**
+`node_cve` + `cve_packages` (script CVE debsecan — présentes si `debsecan` est installé sur le
+nœud, cf. note ci-dessous). Les checks d'audit fondés sur l'agent s'activent au tick suivant du
+poller (caches 5 min). Dépannage sur le nœud : `journalctl -u telegraf -n 30 --no-pager`.
 
 > **CVE debsecan (optionnel, F2 #56)** : les tables `node_cve` + `cve_packages` (widget
 > « CVE — par nœud » + section nœud) exigent `apt install debsecan` sur chaque nœud —
@@ -527,7 +529,12 @@ l'agent s'activent au tick suivant du poller (caches 5 min). Dépannage sur le n
 > `debsecan-update` (rafraîchit la base locale des vulnérabilités). Les comptages sont par
 > **urgence Debian** (high/medium/low) — debsecan n'a PAS de palier « critical » (ce n'est pas
 > la sévérité CVE). Vérification : `SELECT * FROM node_cve` (1 ligne/nœud/exécution,
-> `total=0` = nœud sain).
+> `total=0` = nœud sain). Deux effets à connaître : (1) la fenêtre de lecture côté
+> prox4u est de **24 h** (le throttle de 6 h écrit un point toutes les 6 h — une
+> fenêtre plus courte laisserait le widget vide la majeure partie du temps) ;
+> (2) la validation `telegraf --test` du kit **exécute une fois** le script CVE
+> (stdout jeté, mais stamp de throttle consommé) → la **première mesure réelle
+> arrive jusqu'à 6 h après le déploiement** — c'est normal, pas une panne.
 
 ## 11. Centreon — compte, token API & NSCA (module « Alarmes & Centreon »)
 

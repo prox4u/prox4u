@@ -11,12 +11,16 @@ import type { AppContext, Poller } from '../../core/poller.js';
  *
  * Les tables Telegraf N'ONT PAS de tag cluster → filtrage par les noms de nœud
  * du snapshot de l'endpoint (même approche que le check audit `security_updates`).
- * Dernier point par nœud sur fenêtre 1 h (throttle 6 h → largement assez large),
- * cache 5 min. Tolérant au schéma : tables absentes (script pas déployé) → vide.
+ * Dernier point par nœud sur fenêtre **24 h** : le script côté nœud n'écrit
+ * qu'une fois toutes les 6 h (throttle debsecan) — une fenêtre plus courte que
+ * le throttle ne verrait le point que ~1 h par cycle (widget vide le reste du
+ * temps ; bug constaté 2026-12-12). 24 h = 4× marge (nœuds éteints hors
+ * travaux) ; l'âge de la mesure est exposé par `summary.at`. Cache 5 min.
+ * Tolérant au schéma : tables absentes (script pas déployé) → vide.
  */
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const WINDOW = '1 hour';
+const WINDOW = '24 hours';
 
 /** Ordre de tri des urgences (hautes d'abord) — pour le tri des paquets. */
 const URGENCY_RANK: Record<DebsecanUrgency, number> = { high: 3, medium: 2, low: 1, none: 0 };

@@ -191,7 +191,7 @@ describe('GET /api/node-cves (F2 #56)', () => {
     expect(body.nodes[1].packages).toHaveLength(0);
     const sql = sqlLog.find((s) => s.includes('FROM node_cve'))!;
     expect(sql).toContain("node IN ('pve1', 'pve2')");
-    expect(sql).toContain("INTERVAL '1 hour'");
+    expect(sql).toContain("INTERVAL '24 hours'");
     await app.close();
   });
 
