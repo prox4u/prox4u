@@ -74,21 +74,29 @@ export interface PageConfig {
 }
 
 /**
- * #61 (G9) — Référence vers une machine épinglée en favori (section « Favoris »
- * de l'arborescence /vms). Entrée STRUCTURÉE (pas de clé string composite) :
- * la résolution se fait contre l'arbre live par `endpoint` + `vmid` (VM) ou
- * `endpoint` + `node` (nœud) → un favori suit sa VM après migration d'un nœud
- * à l'autre ; une référence inconnue (machine supprimée) est masquée mais
- * conservée dans la config (elle réapparaît si la machine revient).
+ * #61 (G9) — Référence vers un élément épinglé en favori. Entrée STRUCTURÉE
+ * (pas de clé string composite) :
+ * - `vm` / `node` (section « Favoris » de l'arborescence /vms) : résolution
+ *   contre l'arbre live par `endpoint` + `vmid` (VM) ou `endpoint` + `node`
+ *   (nœud) → un favori suit sa VM après migration d'un nœud à l'autre ; une
+ *   référence inconnue (machine supprimée) est masquée mais conservée dans la
+ *   config (elle réapparaît si la machine revient) ;
+ * - `page` (#64 — favoris du MENU général) : clé composée `pluginId:menuId`
+ *   (même convention que l'ordre de menu #60 — les ids de menu ne sont pas
+ *   uniques entre versions). La résolution (libellé traduit, href) se fait
+ *   côté web depuis le registry ∩ versions visibles — `resolveFavorites` pur
+ *   reste vm/node.
  */
-export interface FavoriteRef {
-  kind: 'vm' | 'node';
-  /** Id de l'endpoint Proxmox (identifiant de cluster côté Prox4u). */
-  endpoint: string;
-  /** Feuille VM uniquement : vmid (unique par endpoint — pas inter-endpoints). */
-  vmid?: number;
-  /** Nœud uniquement : nom du nœud PVE (identifiant stable). */
-  node?: string;
+export type FavoriteRef =
+  | { kind: 'vm'; endpoint: string; vmid: number }
+  | { kind: 'node'; endpoint: string; node: string }
+  | { kind: 'page'; page: string };
+
+/** Clé d'unicité d'un favori (dédoublonnage parsing, comparaison étoile, sections Favoris). */
+export function favoriteKey(ref: FavoriteRef): string {
+  if (ref.kind === 'page') return `page|${ref.page}`;
+  if (ref.kind === 'vm') return `vm|${ref.endpoint}|${ref.vmid}`;
+  return `node|${ref.endpoint}|${ref.node}`;
 }
 
 /** Favori résolu contre l'arbre courant (rendu : label / statut / ids de sélection). */
@@ -382,8 +390,14 @@ export function applyMenuOrder<T>(items: T[], menu: string[] | null | undefined,
 
 /** Égalité structurelle de deux références de favori (dédoublonnage / retrait). */
 function sameFavorite(a: FavoriteRef, b: FavoriteRef): boolean {
-  if (a.kind !== b.kind || a.endpoint !== b.endpoint) return false;
-  return a.kind === 'vm' ? a.vmid === b.vmid : a.node === b.node;
+  switch (a.kind) {
+    case 'page':
+      return b.kind === 'page' && a.page === b.page;
+    case 'vm':
+      return b.kind === 'vm' && a.endpoint === b.endpoint && a.vmid === b.vmid;
+    case 'node':
+      return b.kind === 'node' && a.endpoint === b.endpoint && a.node === b.node;
+  }
 }
 
 /**
@@ -433,10 +447,12 @@ export function resolveFavorites(favorites: FavoriteRef[] | null | undefined, tr
 
   const out: FavoriteEntry[] = [];
   for (const ref of favorites) {
+    // #64 — les références `page` ne sont PAS des nœuds d'arbre (résolvées
+    // côté web depuis le registry) → ignorées ici.
     const node =
-      ref.kind === 'vm' && ref.vmid !== undefined
+      ref.kind === 'vm'
         ? vmIndex.get(`${ref.endpoint}/${ref.vmid}`)
-        : ref.kind === 'node' && ref.node !== undefined
+        : ref.kind === 'node'
           ? nodeIndex.get(`${ref.endpoint}/${ref.node}`)
           : undefined;
     if (node) out.push({ ref, node });
@@ -465,13 +481,18 @@ export function clearScopePage(
 }
 
 /**
- * #61 — Validation stricte d'une référence de favori : `kind` ∈ {vm, node},
- * `endpoint` borné, et le champ porteur du kind (`vmid` entier positif pour vm,
- * `node` borné pour node). Champs superflus ignorés (comme le reste du parse).
+ * #61 / #64 — Validation stricte d'une référence de favori : `kind` ∈
+ * {vm, node, page}, `endpoint` borné (vm/node), champ porteur du kind
+ * (`vmid` entier positif pour vm, `node` borné pour node, `page` bornée pour
+ * page — clé composée `pluginId:menuId`). Champs superflus ignorés.
  */
 function parseFavoriteRef(raw: unknown): FavoriteRef | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
+  if (r.kind === 'page') {
+    if (typeof r.page !== 'string' || r.page.length === 0 || r.page.length > MAX_MENU_ID_LEN) return null;
+    return { kind: 'page', page: r.page };
+  }
   if (r.kind !== 'vm' && r.kind !== 'node') return null;
   if (typeof r.endpoint !== 'string' || r.endpoint.length === 0 || r.endpoint.length > MAX_SCOPE_LEN) return null;
   if (r.kind === 'vm') {
@@ -546,7 +567,7 @@ export function parseUserConfig(raw: unknown): UserConfig | null {
     for (const raw of r.favorites) {
       const ref = parseFavoriteRef(raw);
       if (!ref) return null;
-      const key = ref.kind === 'vm' ? `vm|${ref.endpoint}|${ref.vmid}` : `node|${ref.endpoint}|${ref.node}`;
+      const key = favoriteKey(ref);
       if (seenFav.has(key)) continue; // doublon → le premier gagne
       seenFav.add(key);
       favorites.push(ref);

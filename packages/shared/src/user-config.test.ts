@@ -14,6 +14,7 @@ import {
   setMenuOrder,
   setScopePage,
   toggleFavorite,
+  favoriteKey,
   type PageConfig,
   type UserConfig,
   type WidgetDef,
@@ -673,5 +674,80 @@ describe('resolveFavorites (GitHub #61)', () => {
       tree,
     );
     expect(out.map((e) => e.node.id)).toEqual(['ep1/pve2', 'ep1/pve1/101']);
+  });
+});
+
+// --- #64 (polish G4 bis) : favoris de PAGE (menu général) ------------------------
+
+describe('favoriteKey (GitHub #64)', () => {
+  it('clé distincte par kind et par porteur', () => {
+    expect(favoriteKey({ kind: 'vm', endpoint: 'ep1', vmid: 101 })).toBe('vm|ep1|101');
+    expect(favoriteKey({ kind: 'node', endpoint: 'ep1', node: 'pve1' })).toBe('node|ep1|pve1');
+    expect(favoriteKey({ kind: 'page', page: 'timeline:timeline' })).toBe('page|timeline:timeline');
+  });
+});
+
+describe('parseUserConfig — favorites page (GitHub #64)', () => {
+  const base = { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {} };
+
+  it('favori page valide conservé (clé composée pluginId:menuId) + dédoublonné', () => {
+    const parsed = parseUserConfig({
+      ...base,
+      favorites: [
+        { kind: 'page', page: 'timeline:timeline' },
+        { kind: 'page', page: 'timeline:timeline' }, // doublon → ignoré
+        { kind: 'vm', endpoint: 'ep1', vmid: 101 }, // coexistence vm/node/page
+        { kind: 'page', page: 'audit:audit' },
+      ],
+    })!;
+    expect(parsed.favorites).toEqual([
+      { kind: 'page', page: 'timeline:timeline' },
+      { kind: 'vm', endpoint: 'ep1', vmid: 101 },
+      { kind: 'page', page: 'audit:audit' },
+    ]);
+  });
+
+  it('page : champs superflus ignorés (endpoint/vmid non requis)', () => {
+    const parsed = parseUserConfig({
+      ...base,
+      favorites: [{ kind: 'page', page: 'a:b', endpoint: 'ep', vmid: 5 }],
+    })!;
+    expect(parsed.favorites).toEqual([{ kind: 'page', page: 'a:b' }]);
+  });
+
+  it('rejette : page vide / non string / trop longue / manquante', () => {
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'page' }] })).toBeNull();
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'page', page: '' }] })).toBeNull();
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'page', page: 42 }] })).toBeNull();
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'page', page: 'x'.repeat(129) }] })).toBeNull(); // > MAX_MENU_ID_LEN
+  });
+});
+
+describe('toggleFavorite — page (GitHub #64)', () => {
+  const page = { kind: 'page' as const, page: 'timeline:timeline' };
+
+  it('épingle puis désépingle une page (retour à la clé supprimée si liste vide)', () => {
+    const on = toggleFavorite(null, page);
+    expect(on.favorites).toEqual([page]);
+    const off = toggleFavorite(on, page);
+    expect(off.favorites).toBeUndefined();
+  });
+
+  it('coexistence vm + page dans la même liste (toggle indépendant)', () => {
+    const vm = { kind: 'vm' as const, endpoint: 'ep1', vmid: 101 };
+    const both = toggleFavorite(toggleFavorite(null, vm), page);
+    expect(both.favorites).toEqual([vm, page]);
+    const withoutPage = toggleFavorite(both, page);
+    expect(withoutPage.favorites).toEqual([vm]);
+  });
+});
+
+describe('resolveFavorites — page ignorée (GitHub #64)', () => {
+  it('les références page ne sont pas des nœuds d’arbre → ignorées par resolveFavorites', () => {
+    //resolveFavorites est testé plus haut avec un arbre factice ; ici on vérifie
+    //seulement que la narrowed ne plante pas et ignore page.
+    const tree = { id: 'dc', kind: 'datacenter', children: [] } as unknown as VmTreeNode;
+    const out = resolveFavorites([{ kind: 'page', page: 'timeline:timeline' }], tree);
+    expect(out).toEqual([]);
   });
 });

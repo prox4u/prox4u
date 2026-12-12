@@ -1,5 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { useDashboard } from '../../core/data/dashboard';
+import { MenuFavorites } from '../../core/ui/menu-favorites';
 import { PluginMenu } from '../../core/ui/PluginMenu';
 
 export function Sidebar() {
@@ -21,6 +22,10 @@ export function Sidebar() {
       </div>
 
       <nav className="flex-1 overflow-y-auto p-3">
+        {/* #64 — favoris du menu (pages épinglées via le ⋮ de PluginMenu),
+            HORS de la liste draggable → la réorganisation des modules n'est
+            jamais affectée. */}
+        <MenuFavorites />
         {/*
          * Menu : fourni par les plugins actifs (triés par `order` — hypervision 10,
          * network 20, storage 30). Un plugin désactivé par feature flag ne fournit

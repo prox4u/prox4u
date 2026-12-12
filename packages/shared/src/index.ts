@@ -353,6 +353,7 @@ export {
   applyMenuOrder,
   toggleFavorite,
   resolveFavorites,
+  favoriteKey,
   parseUserConfig,
 } from './user-config.js';
 export type { UserConfigPage, WidgetItem, PageConfig, UserConfig, WidgetDef, FavoriteRef, FavoriteEntry } from './user-config.js';

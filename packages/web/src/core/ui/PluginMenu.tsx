@@ -1,8 +1,8 @@
-import { useMemo, useState, type DragEvent } from 'react';
-import { ChevronDown, ChevronRight, GripVertical } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
+import { ChevronDown, ChevronRight, GripVertical, MoreVertical, Star } from 'lucide-react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { applyMenuOrder, parsePluginVersion } from '@prox4u/shared';
+import { applyMenuOrder, favoriteKey, parsePluginVersion } from '@prox4u/shared';
 import { registry } from '../plugin/registry';
 import { useAuth } from '../../store/auth';
 import { useLayout } from '../../store/layout';
@@ -49,6 +49,29 @@ export function PluginMenu() {
   // #60 — ordre personnalisé du menu (null/absent = ordre par défaut).
   const menuOrder = useUserConfig((s) => s.config?.menu);
   const setMenu = useUserConfig((s) => s.setMenu);
+  // #64 — favoris de PAGES (menu ⋮) : même clé `favorites` que l'arbre /vms.
+  const favorites = useUserConfig((s) => s.config?.favorites);
+  const toggleFavorite = useUserConfig((s) => s.toggleFavorite);
+  const favKeys = useMemo(() => new Set((favorites ?? []).map(favoriteKey)), [favorites]);
+
+  // #64 — dropdown ⋮ ouvert (une entrée à la fois) ; fermeture clic-hors/Échap.
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const openWrapRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!openKey) return;
+    const onDown = (e: MouseEvent) => {
+      if (openWrapRef.current && !openWrapRef.current.contains(e.target as Node)) setOpenKey(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenKey(null);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [openKey]);
 
   // État du drag en cours : clé de l'entrée saisie + cible survolée (avec le
   // côté d'insertion — haut/bas du point milieu).
@@ -128,6 +151,50 @@ export function PluginMenu() {
         const key = menuKeyOf(item);
         const isDragging = dragKey === key;
         const indicator = over && over.key === key && dragKey && dragKey !== key ? (over.after ? 'bottom' : 'top') : null;
+        // #64 — favori PAGE (clé composée `pluginId:menuId`, même convention que
+        // l'ordre de menu #60). Le ⋮ vit DANS la ligne draggable mais n'est pas
+        // une cible de drag (clic = dropdown) ; la section Favoris du sidebar
+        // est rendue HORS de cette liste → DnD des modules jamais impacté.
+        const pageRef = { kind: 'page' as const, page: key };
+        const isFavPage = favKeys.has(favoriteKey(pageRef));
+        const isMenuOpen = openKey === key;
+        const moreControl = (
+          <div
+            className="relative flex shrink-0 items-center"
+            ref={isMenuOpen ? openWrapRef : undefined}
+          >
+            {isFavPage && <Star className="mr-0.5 h-3 w-3 shrink-0 fill-amber-400 text-amber-400" aria-hidden />}
+            <button
+              type="button"
+              onClick={() => setOpenKey((o) => (o === key ? null : key))}
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              aria-label={t('nav.menu.more')}
+              title={t('nav.menu.more')}
+              className={`cursor-pointer rounded p-1 text-muted-foreground transition-opacity hover:bg-secondary hover:text-foreground focus:opacity-100 group-hover:opacity-100 ${
+                isMenuOpen ? 'opacity-100' : 'opacity-0'
+              }`}
+            >
+              <MoreVertical className="h-3.5 w-3.5" />
+            </button>
+            {isMenuOpen && (
+              <div role="menu" className="absolute right-0 top-full z-50 mt-1 w-48 rounded-lg border bg-card p-1 shadow-lg">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    toggleFavorite(pageRef);
+                    setOpenKey(null);
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"
+                >
+                  <Star className="h-3 w-3 shrink-0" fill={isFavPage ? 'currentColor' : 'none'} />
+                  {isFavPage ? t('nav.favorite.remove') : t('nav.favorite.add')}
+                </button>
+              </div>
+            )}
+          </div>
+        );
         const label = (
           <NavLink
             to={to}
@@ -152,12 +219,13 @@ export function PluginMenu() {
             }}
             onDragEnd={clearDrag}
             {...dragOverProps(key)}
-            className={`group relative ${isDragging ? 'opacity-40' : ''} ${
+            className={`group relative flex items-center ${isDragging ? 'opacity-40' : ''} ${
               indicator === 'top' ? 'before:absolute before:inset-x-1 before:-top-px before:h-0.5 before:rounded before:bg-primary' : ''
             } ${indicator === 'bottom' ? 'after:absolute after:inset-x-1 after:-bottom-px after:h-0.5 after:rounded after:bg-primary' : ''}`}
             title={t('nav.menu.dragHint')}
           >
             {label}
+            {moreControl}
           </div>
         );
         if (!item.submenu) return <div key={key}>{row}</div>;

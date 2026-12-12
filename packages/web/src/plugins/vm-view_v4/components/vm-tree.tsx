@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Building2, ChevronDown, ChevronRight, Container, Cpu, MonitorSmartphone, Server, Star } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { FavoriteEntry, FavoriteRef, VmTreeNode } from '@prox4u/shared';
-import { resolveFavorites } from '@prox4u/shared';
+import { favoriteKey, resolveFavorites } from '@prox4u/shared';
 import { cn } from '../../../lib/utils';
 
 interface Props {
@@ -21,9 +21,9 @@ const KIND_ICON = {
   node: Cpu,
 } as const;
 
-/** Clé d'unicité d'un favori (dédoublonnage / comparaison étoile). */
+/** Clé d'unicité d'un favori (dédoublonnage / comparaison étoile) — #64 : déléguée au shared. */
 function favKey(ref: FavoriteRef): string {
-  return ref.kind === 'vm' ? `vm|${ref.endpoint}|${ref.vmid}` : `node|${ref.endpoint}|${ref.node}`;
+  return favoriteKey(ref);
 }
 
 /**
@@ -74,7 +74,10 @@ export function VmTree({ tree, selectedId, onSelect, favorites, onToggleFavorite
   const favEntries: FavoriteEntry[] = useMemo(() => resolveFavorites(favorites ?? [], tree), [favorites, tree]);
   const favKeys = useMemo(() => new Set((favorites ?? []).map(favKey)), [favorites]);
 
-  /** Étoile d'une ligne (VM/nœud) — absente si la ligne n'est pas épinglable. */
+  /** Étoile d'une ligne (VM/nœud) — absente si la ligne n'est pas épinglable.
+   *  #64 — en FLUX NORMAL à droite du statut (pastille/compteur), place
+   *  réservée en permanence (pas de superposition au survol, pas de saut de
+   *  layout) : visible au survol de la ligne, persistante si épinglée. */
   const starButton = (node: VmTreeNode) => {
     const ref = refOf(node);
     if (!ref || !onToggleFavorite) return null;
@@ -90,7 +93,7 @@ export function VmTree({ tree, selectedId, onSelect, favorites, onToggleFavorite
         aria-label={isFav ? t('vm.favorite.remove') : t('vm.favorite.add')}
         aria-pressed={isFav}
         className={cn(
-          'absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 transition-opacity hover:bg-accent',
+          'rounded p-0.5 transition-opacity hover:bg-accent',
           isFav ? 'text-amber-400 opacity-100' : 'text-muted-foreground opacity-0 focus:opacity-100 group-hover/row:opacity-100',
         )}
       >
@@ -105,12 +108,12 @@ export function VmTree({ tree, selectedId, onSelect, favorites, onToggleFavorite
     const Icon = node.kind === 'vm' ? (node.type === 'lxc' ? Container : MonitorSmartphone) : KIND_ICON[node.kind];
     const hasChildren = !isVm && (node.children?.length ?? 0) > 0;
     const isOpen = expanded.has(node.id);
-    // #61 — une ligne épinglée réserve la place de son étoile (pastille/compteur
-    // reste visible) ; sinon l'étoile survolée se superpose temporairement.
-    const starred = refOf(node) !== null && favKeys.has(favKey(refOf(node)!));
     return (
       <div key={node.id}>
-        <div className="group/row relative flex items-center">
+        {/* #64 — étoile en flux à droite du statut (pastille/compteur) : la
+            place est TOUJOURS réservée (w-5) → pas de superposition ni de
+            saut de layout au survol / épinglage. */}
+        <div className="group/row flex items-center">
           <button
             onClick={() => {
               onSelect(node.id);
@@ -118,8 +121,7 @@ export function VmTree({ tree, selectedId, onSelect, favorites, onToggleFavorite
             }}
             style={{ paddingLeft: `${8 + depth * 14}px` }}
             className={cn(
-              'flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-2 text-left text-xs transition-colors',
-              starred ? 'pr-6' : '',
+              'flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pr-1 text-left text-xs transition-colors',
               selectedId === node.id
                 ? 'bg-accent font-medium text-foreground'
                 : 'text-muted-foreground hover:bg-accent/60 hover:text-foreground',
@@ -154,7 +156,7 @@ export function VmTree({ tree, selectedId, onSelect, favorites, onToggleFavorite
               </span>
             )}
           </button>
-          {starButton(node)}
+          <span className="flex w-5 shrink-0 justify-center">{starButton(node)}</span>
         </div>
         {isOpen && node.children?.map((c) => renderNode(c, depth + 1))}
       </div>
@@ -172,10 +174,10 @@ export function VmTree({ tree, selectedId, onSelect, favorites, onToggleFavorite
             <span className="tabular-nums">{favEntries.length}</span>
           </div>
           {favEntries.map(({ ref, node }) => (
-            <div key={favKey(ref)} className="group/fav relative flex items-center" title={node.id}>
+            <div key={favKey(ref)} className="group/fav flex items-center" title={node.id}>
               <button
                 onClick={() => onSelect(node.id)}
-                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pl-2 pr-6 text-left text-xs transition-colors hover:bg-accent/60 hover:text-foreground"
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md py-1 pl-2 pr-1 text-left text-xs transition-colors hover:bg-accent/60 hover:text-foreground"
               >
                 <RowIcon node={node} />
                 <span className="min-w-0 flex-1 truncate">{node.label}</span>
@@ -196,15 +198,17 @@ export function VmTree({ tree, selectedId, onSelect, favorites, onToggleFavorite
                   </span>
                 )}
               </button>
-              <button
-                type="button"
-                onClick={() => onToggleFavorite?.(ref)}
-                title={t('vm.favorite.remove')}
-                aria-label={t('vm.favorite.remove')}
-                className="absolute right-1 top-1/2 -translate-y-1/2 rounded p-0.5 text-amber-400 transition-opacity hover:bg-accent"
-              >
-                <Star className="h-3 w-3" fill="currentColor" />
-              </button>
+              <span className="flex w-5 shrink-0 justify-center">
+                <button
+                  type="button"
+                  onClick={() => onToggleFavorite?.(ref)}
+                  title={t('vm.favorite.remove')}
+                  aria-label={t('vm.favorite.remove')}
+                  className="rounded p-0.5 text-amber-400 transition-opacity hover:bg-accent"
+                >
+                  <Star className="h-3 w-3" fill="currentColor" />
+                </button>
+              </span>
             </div>
           ))}
         </div>
