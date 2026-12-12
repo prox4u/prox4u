@@ -212,6 +212,18 @@ export const fr: Record<string, string> = {
   'cve.flag.remote': 'À distance',
   'cve.flag.obsolete': 'Obsolète',
   'cve.fixedHint': 'Première version corrigée annoncée par debsecan (unstable/branches).',
+  // #65 — carte CVE exploitable : explications + liens Debian Security Tracker.
+  'cve.explain':
+    'Comptages debsecan — urgence DEBIAN (pas la sévérité CVSS). « Corrigeable » = une version corrigée existe dans les dépôts (apt update && apt upgrade). Cliquez sur un identifiant pour ouvrir la fiche du Debian Security Tracker.',
+  'cve.tracker': 'Ouvrir la fiche Debian Security Tracker (nouvel onglet)',
+  'cve.hint.endpoint': 'Cluster Proxmox (identifiant côté prox4u)',
+  'cve.hint.total': 'Vulnérabilités connues affectant les paquets installés sur ce nœud (debsecan, rafraîchi toutes les 6 h).',
+  'cve.hint.urgency':
+    'Urgence estimée par Debian (high/medium/low) — pas la sévérité CVSS ; debsecan n’a pas de palier « critical ».',
+  'cve.hint.fixable': 'Au moins une version corrigée existe dans les dépôts — apt update && apt upgrade suffit.',
+  'cve.hint.remote': 'Exploitable à distance (sans authentification locale) — priorité maximale.',
+  'cve.expand': 'Afficher les CVE de ce nœud',
+  'cve.collapse': 'Masquer les CVE de ce nœud',
   'endpoint.apiLatency': 'Latence API PVE',
   'endpoint.apiLatency.subtitle': 'Temps de réponse de l’API Proxmox mesuré par le poller (zéro appel supplémentaire)',
   'endpoint.apiLatency.hint': 'Latence endpoint = mur du poll principal ; latence nœud = /nodes/{n}/status. Fenêtre glissante, agrégats par bucket.',

@@ -213,6 +213,18 @@ export const en: Record<string, string> = {
   'cve.flag.remote': 'Remote',
   'cve.flag.obsolete': 'Obsolete',
   'cve.fixedHint': 'First fixed version reported by debsecan (unstable/branches).',
+  // #65 — actionable CVE card : explanations + Debian Security Tracker links.
+  'cve.explain':
+    'debsecan counts — DEBIAN urgency (not CVE severity). "Fixable" = a fixed version exists in the repositories (apt update && apt upgrade). Click an identifier to open its Debian Security Tracker page.',
+  'cve.tracker': 'Open the Debian Security Tracker page (new tab)',
+  'cve.hint.endpoint': 'Proxmox cluster (prox4u identifier)',
+  'cve.hint.total': 'Known vulnerabilities affecting the packages installed on this node (debsecan, refreshed every 6 h).',
+  'cve.hint.urgency':
+    'Urgency estimated by Debian (high/medium/low) — not CVE severity; debsecan has no "critical" tier.',
+  'cve.hint.fixable': 'At least one fixed version exists in the repositories — apt update && apt upgrade is enough.',
+  'cve.hint.remote': 'Remotely exploitable (no local authentication needed) — top priority.',
+  'cve.expand': 'Show the CVEs of this node',
+  'cve.collapse': 'Hide the CVEs of this node',
   'endpoint.apiLatency': 'PVE API latency',
   'endpoint.apiLatency.subtitle': 'Proxmox API response times measured by the poller (zero extra calls)',
   'endpoint.apiLatency.hint': 'Endpoint latency = main poll wall time; node latency = /nodes/{n}/status. Sliding window, bucketed aggregates.',
