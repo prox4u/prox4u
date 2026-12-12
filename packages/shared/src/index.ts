@@ -153,6 +153,10 @@ export {
   failedTaskCount,
   replicationStaleValue,
   clockDriftValue,
+  snapshotAgeValue,
+  RestartTracker,
+  RESTART_LOOP_LOOKBACK_MS,
+  RESTART_LOOP_MIN_RESETS,
 } from './centreon-nsca.js';
 export {
   BACKUP_AGE_SENTINEL_HOURS,

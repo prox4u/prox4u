@@ -92,7 +92,10 @@ export type MetricId =
   | 'clock_drift'
   | 'backup_age'
   | 'backup_coverage'
-  | 'config_drift';
+  | 'config_drift'
+  // A3 lot 2 (GitHub #66) — fraîcheur collecte prox4u + boucle de redémarrages.
+  | 'snapshot_age'
+  | 'restart_loop';
 
 export const METRIC_IDS: MetricId[] = [
   'cpu_pct',
@@ -122,6 +125,8 @@ export const METRIC_IDS: MetricId[] = [
   'backup_age',
   'backup_coverage',
   'config_drift',
+  'snapshot_age',
+  'restart_loop',
 ];
 
 /** Poller Centreon cible (liste configurable — page de config du module). */
@@ -432,6 +437,8 @@ const METRIC_SHORT: Record<MetricId, string> = {
   backup_age: 'BACKUP-AGE',
   backup_coverage: 'BACKUP-COVERAGE',
   config_drift: 'CONFIG-DRIFT',
+  snapshot_age: 'SNAPSHOT-AGE',
+  restart_loop: 'RESTART-LOOP',
 };
 
 // ---------------------------------------------------------------------------
@@ -566,7 +573,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'snapshot_age', 'restart_loop'];
 
 export function isEventMetric(metric: MetricId): boolean {
   return (EVENT_METRICS as MetricId[]).includes(metric);
@@ -671,6 +678,76 @@ export function clockDriftValue(findings: AuditFinding[], node: string): number 
     if (typeof d === 'number' && Number.isFinite(d)) return Math.abs(d);
   }
   return 0;
+}
+
+/**
+ * `snapshot_age` (A3 lot 2, GitHub #66) — ÂGE EN SECONDES du dernier snapshot
+ * RÉUSSI de l'endpoint (fraîcheur de la collecte prox4u elle-même — complément
+ * de `node_online`/`vm_status` qui mesurent l'état PVE, pas la collecte) :
+ * - `generatedAt` absent/null (endpoint jamais sondé avec succès) → `null`
+ *   (pas d'échantillon — posture honnête : « jamais mesuré » ≠ « trop vieux ») ;
+ * - sinon `(now - generatedAt) / 1000` borné ≥ 0.
+ *
+ * Règle typique : op « > » seuil 600 (collecte figée depuis 10 min), cible
+ * cluster. L'endpoint DOWN fait VIEILLIR la valeur (le snapshot garde le
+ * dernier réussi) → l'alerte se déclenche bien pendant la panne.
+ */
+export function snapshotAgeValue(generatedAt: number | null | undefined, now: number): number | null {
+  if (generatedAt == null || !Number.isFinite(generatedAt)) return null;
+  return Math.max(0, Math.floor((now - generatedAt) / 1000));
+}
+
+/**
+ * `restart_loop` (A3 lot 2, GitHub #66) — détecteur de BOUCLE DE
+ * REDÉMARRAGES par reset d'uptime. Un reset = `uptimeSec` en DIMINUTION par
+ * rapport à l'échantillon précédent de la même cible (vm/nœud). La valeur est
+ * le NOMBRE DE RESETS sur la fenêtre glissante (par défaut 1 h) :
+ * - ≥ 2 resets dans la fenêtre → boucle probable (règle typique : op « > »
+ *   seuil 0 sur une valeur fire-once — ici on expose le comptage brut, le
+ *   seuil reste libre : > 1 = « au moins 2 redémarrages sur 1 h ») ;
+ * - 0/1 reset → 0 (un seul redémarrage n'est pas une boucle).
+ *
+ * État EN MÉMOIRE (par cible) : purgé au restart serveur = ré-apprentissage
+ * de la fenêtre (cohérent avec la sémantique fire-once du moteur). Limite
+ * assumée v1 : une MIGRATION de vm change l'uptime → possible faux reset ;
+ * 2 migrations en 1 h = faux positif rare, documenté.
+ */
+export const RESTART_LOOP_LOOKBACK_MS = 3_600_000;
+export const RESTART_LOOP_MIN_RESETS = 2;
+
+export class RestartTracker {
+  /** Dernier uptime vu par cible + horodatages des resets dans la fenêtre. */
+  private last = new Map<string, number>();
+  private resets = new Map<string, number[]>();
+
+  /**
+   * Note un échantillon d'uptime pour `key` (ex. `ep1|vm|101`) et renvoie le
+   * nombre de resets dans la fenêtre terminant à `now`. Premier échantillon
+   * d'une cible = référence (jamais un reset). `uptimeSec` non fini ignoré.
+   */
+  observe(key: string, uptimeSec: number, now: number, lookbackMs = RESTART_LOOP_LOOKBACK_MS): number {
+    if (!Number.isFinite(uptimeSec)) return this.countInWindow(key, now, lookbackMs);
+    const prev = this.last.get(key);
+    if (prev !== undefined && uptimeSec < prev) {
+      const list = this.resets.get(key) ?? [];
+      list.push(now);
+      this.resets.set(key, list);
+    }
+    this.last.set(key, uptimeSec);
+    return this.countInWindow(key, now, lookbackMs);
+  }
+
+  private countInWindow(key: string, now: number, lookbackMs: number): number {
+    const list = (this.resets.get(key) ?? []).filter((t) => t >= now - lookbackMs);
+    if (list.length === 0) this.resets.delete(key);
+    else this.resets.set(key, list);
+    return list.length;
+  }
+
+  /** Nombre de resets actuellement dans la fenêtre pour une cible (tests/UI). */
+  resetsFor(key: string, now: number, lookbackMs = RESTART_LOOP_LOOKBACK_MS): number {
+    return this.countInWindow(key, now, lookbackMs);
+  }
 }
 
 /**

@@ -18,7 +18,9 @@ import {
   nscaCfgContent,
   nscaReturnCode,
   renderOutput,
+  RestartTracker,
   resolveSensorThresholds,
+  snapshotAgeValue,
   SENSOR_METRICS,
   sensorMetricValue,
   sensorTargetFields,
@@ -555,5 +557,84 @@ describe('resolveSensorThresholds', () => {
     // 0 ≤ 1 → du mauvais côté → repli sur le seuil de déclenchement
     const bad = resolveSensorThresholds('smart_health', nodeTarget({ device: '/dev/sda' }), null, {}, { threshold: 1, recoveryThreshold: 0, operator: '<' });
     expect(bad.recoveryThreshold).toBe(1);
+  });
+});
+
+// --- A3 lot 2 (GitHub #66) : snapshot_age + restart_loop ------------------------
+
+describe('snapshotAgeValue (A3 lot 2, GitHub #66)', () => {
+  it('âge en secondes du dernier snapshot réussi', () => {
+    expect(snapshotAgeValue(1_000_000, 1_010_000)).toBe(10);
+  });
+  it('borné ≥ 0 (horloge inversée → 0, jamais négatif)', () => {
+    expect(snapshotAgeValue(2_000_000, 1_000_000)).toBe(0);
+  });
+  it('generatedAt null/undefined/NaN → null (jamais mesuré ≠ trop vieux)', () => {
+    expect(snapshotAgeValue(null, 1_000)).toBeNull();
+    expect(snapshotAgeValue(undefined, 1_000)).toBeNull();
+    expect(snapshotAgeValue(Number.NaN, 1_000)).toBeNull();
+  });
+});
+
+describe('RestartTracker (A3 lot 2, GitHub #66)', () => {
+  it('premier échantillon = référence, jamais un reset', () => {
+    const tr = new RestartTracker();
+    expect(tr.observe('ep1|vm|101', 3600, 1_000)).toBe(0);
+  });
+  it('uptime croissant = 0 reset', () => {
+    const tr = new RestartTracker();
+    tr.observe('k', 100, 0);
+    tr.observe('k', 200, 1_000);
+    tr.observe('k', 300, 2_000);
+    expect(tr.resetsFor('k', 2_000)).toBe(0);
+  });
+  it('uptime en diminution = reset (redémarrage)', () => {
+    const tr = new RestartTracker();
+    tr.observe('k', 5_000, 0);
+    tr.observe('k', 10, 1_000); // reboot
+    expect(tr.resetsFor('k', 1_000)).toBe(1);
+  });
+  it('≥ 2 resets dans la fenêtre = boucle (seuil RESTART_LOOP_MIN_RESETS)', () => {
+    const tr = new RestartTracker();
+    tr.observe('k', 5_000, 0);
+    tr.observe('k', 10, 1_000); // reset 1
+    tr.observe('k', 4_000, 60_000);
+    tr.observe('k', 5, 61_000); // reset 2
+    expect(tr.resetsFor('k', 61_000)).toBe(2);
+  });
+  it('fenêtre glissante 1 h : resets anciens évacués', () => {
+    const tr = new RestartTracker();
+    tr.observe('k', 5_000, 0);
+    tr.observe('k', 10, 1_000); // reset 1 (t=1 s)
+    tr.observe('k', 4_000, 2_000);
+    tr.observe('k', 5, 3_000); // reset 2 (t=3 s)
+    // à t = 1 h + 4 s : début de fenêtre = 4 s → les DEUX resets sont hors
+    // fenêtre (evacués par countInWindow — now doit être monotone en prod).
+    expect(tr.resetsFor('k', 3_604_000)).toBe(0);
+  });
+  it('cibles indépendantes (vm vs nœud vs endpoints)', () => {
+    const tr = new RestartTracker();
+    tr.observe('ep1|vm|101', 5_000, 0);
+    tr.observe('ep1|node|pve1', 5_000, 0);
+    tr.observe('ep1|vm|101', 10, 1_000);
+    tr.observe('ep1|node|pve1', 10, 1_000);
+    tr.observe('ep2|vm|101', 5_000, 0);
+    tr.observe('ep2|vm|101', 10, 1_000);
+    expect(tr.resetsFor('ep1|vm|101', 1_000)).toBe(1);
+    expect(tr.resetsFor('ep1|node|pve1', 1_000)).toBe(1);
+    expect(tr.resetsFor('ep2|vm|101', 1_000)).toBe(1); // même vmid, autre endpoint
+  });
+  it('uptime non fini ignoré (pas de reset fantôme)', () => {
+    const tr = new RestartTracker();
+    tr.observe('k', 5_000, 0);
+    tr.observe('k', Number.NaN, 1_000);
+    expect(tr.resetsFor('k', 1_000)).toBe(0);
+  });
+  it('lookback personnalisable (now monotone : fenêtre courte d’abord)', () => {
+    const tr = new RestartTracker();
+    tr.observe('k', 5_000, 0);
+    tr.observe('k', 10, 1_000); // reset @1 s
+    expect(tr.resetsFor('k', 5_000, 10_000)).toBe(1); // début fenêtre -5 s → conservé
+    expect(tr.resetsFor('k', 70_000, 10_000)).toBe(0); // début fenêtre 60 s → évacué
   });
 });

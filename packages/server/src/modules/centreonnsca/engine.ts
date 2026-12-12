@@ -15,6 +15,9 @@ import {
   resolveSensorThresholds,
   sensorMetricValue,
   replicationStaleValue,
+  snapshotAgeValue,
+  RestartTracker,
+  RESTART_LOOP_MIN_RESETS,
   type AlarmRule,
   type AlarmTarget,
   type CentreonConfig,
@@ -111,6 +114,12 @@ const PENDING_RETRY_MS = 60_000;
 
 export class AlarmEngine {
   private buffers = new Map<string, MetricSample[]>();
+  /**
+   * Detecteur de boucle de redémarrages (A3 lot 2, GitHub #66) : dernier
+   * uptime vu par cible (vm/nœud) + horodatages des resets sur 1 h. En mémoire
+   * — purgé au restart serveur = ré-apprentissage (cohérent fire-once).
+   */
+  private uptimeTracker = new RestartTracker();
   /** timestamp (ms) du dernier check hôte envoyé par hôte Centreon (mémoire). */
   private hostLastSend = new Map<string, number>();
   /** dernier code envoyé par hôte (log uniquement au changement d'état). */
@@ -449,6 +458,38 @@ export class AlarmEngine {
             rule.target.kind === 'node' ? rule.target.node : undefined,
           );
           return drift.diffs.length;
+        }
+        case 'snapshot_age': {
+          // Fraîcheur de la COLLECTE prox4u (A3 lot 2, GitHub #66) : âge (s)
+          // du dernier snapshot réussi. L'endpoint DOWN fait vieillir la
+          // valeur (snapshot = dernier réussi conservé) → l'alerte tombe
+          // pendant la panne. Jamais sondé avec succès → guard ci-dessus
+          // (ep.snapshot null) → pas d'échantillon (« jamais mesuré » ≠ vide).
+          return snapshotAgeValue(ep.snapshot.generatedAt, now);
+        }
+        case 'restart_loop': {
+          // Boucle de redémarrages (A3 lot 2, GitHub #66) par reset d'uptime
+          // (vm ou nœud) : uptime en diminution entre deux échantillons =
+          // redémarrage ; ≥ 2 resets sur 1 h → 1 (fire-once via la machine à
+          // états). Cible cluster → hors périmètre (uptime par cible).
+          if (rule.target.kind !== 'vm' && rule.target.kind !== 'node') return null;
+          const dash = ep.snapshot;
+          let uptimeSec: number | null = null;
+          let key: string;
+          if (rule.target.kind === 'vm') {
+            const vm = dash.vms.find((v) => v.vmid === rule.target.vmid);
+            if (!vm) return null;
+            uptimeSec = vm.uptimeSec;
+            key = `${rule.target.endpointId}|vm|${rule.target.vmid}`;
+          } else {
+            const node = dash.nodes.find((n) => n.node === rule.target.node);
+            if (!node) return null;
+            uptimeSec = node.uptimeSec;
+            key = `${rule.target.endpointId}|node|${rule.target.node}`;
+          }
+          if (uptimeSec == null) return null; // uptime inconnu → pas d'échantillon
+          const resets = this.uptimeTracker.observe(key, uptimeSec, now);
+          return resets >= RESTART_LOOP_MIN_RESETS ? 1 : 0;
         }
         default:
           return null;

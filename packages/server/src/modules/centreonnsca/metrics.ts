@@ -117,6 +117,9 @@ export const VM_METRICS: MetricId[] = [
   // Événementielle (piste B1, GitHub #48) : âge du dernier backup de la VM
   // (h — sentinelle si jamais backupé ; op « > » seuil = RPO typique).
   'backup_age',
+  // Événementielle (A3 lot 2, GitHub #66) : boucle de redémarrages par reset
+  // d'uptime (1 = ≥ 2 resets sur 1 h — op « > » seuil 0 typique).
+  'restart_loop',
 ];
 
 /**
@@ -152,6 +155,9 @@ export const NODE_METRICS: MetricId[] = [
   // Événementielle (piste D1, GitHub #50) : écarts de config VM du nœud vs
   // baseline (op « > » seuil 0 typique).
   'config_drift',
+  // Événementielle (A3 lot 2, GitHub #66) : boucle de redémarrages du nœud
+  // par reset d'uptime (1 = ≥ 2 resets sur 1 h — op « > » seuil 0 typique).
+  'restart_loop',
 ];
 
-export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'task_failed_window', 'api_latency_ms'];
+export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'task_failed_window', 'api_latency_ms', 'snapshot_age'];

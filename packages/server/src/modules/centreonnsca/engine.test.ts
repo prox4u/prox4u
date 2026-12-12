@@ -957,6 +957,76 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     expect(getEndpointTasks).not.toHaveBeenCalled();
   });
 
+  // --- A3 lot 2 (GitHub #66) : snapshot_age / restart_loop ---
+
+  it('snapshot_age (cluster) : collecte fraîche → pas d\'alarme ; snapshot qui vieillit > seuil → alarme ; refresh → récupération', async () => {
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    const rule = createEventRule('snapshot_age', clusterTarget, 600); // 10 min
+    const snap = multi!.endpoints[0].snapshot as Record<string, unknown>;
+    snap.generatedAt = Date.now(); // collecte à l'instant → âge 0
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+    snap.generatedAt = Date.now() - 20 * 60 * 1000; // il y a 20 min → âge 1200 s > 600
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t1\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+    snap.generatedAt = Date.now(); // poller republie → âge 0 → récupération
+    await tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('snapshot_age : endpoint JAMAIS sondé avec succès (snapshot null) → pas d\'échantillon (jamais mesuré ≠ trop vieux)', async () => {
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    createEventRule('snapshot_age', clusterTarget, 600);
+    (multi!.endpoints[0] as { snapshot: unknown }).snapshot = null;
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+  });
+
+  it('restart_loop (vm) : uptime qui baisse 2× en 1 h → alarme ; uptime stable → jamais ; fenêtre dépassée → récupération', async () => {
+    const rule = createEventRule('restart_loop', vmTarget, 0);
+    const snap = multi!.endpoints[0].snapshot as { vms: Array<Record<string, unknown>> };
+    snap.vms = [{ vmid: 101, uptimeSec: 5_000 }];
+    await tick(); // référence (5 000 s) → 0 reset
+    expect(framesSent()).toHaveLength(0);
+    snap.vms[0].uptimeSec = 10; // reset 1 (reboot)
+    await tick();
+    expect(framesSent()).toHaveLength(0); // 1 reset < 2 → pas une boucle
+    snap.vms[0].uptimeSec = 4_000;
+    await tick();
+    snap.vms[0].uptimeSec = 5; // reset 2 → valeur 1 → alarme
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t1\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+    await tick(); // fire-once : toujours 2 resets → pas de 2ᵉ trame
+    expect(framesSent()).toHaveLength(1);
+    vi.advanceTimersByTime(3_600_000 + 15_000); // fenêtre 1 h dépassée
+    await engine.tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t'); // récupération
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+    expect(rule.id).toBeTruthy();
+  });
+
+  it('restart_loop : uptime stable qui CroÎT → jamais d\'alarme ; cible vm absente du snapshot → pas d\'échantillon', async () => {
+    createEventRule('restart_loop', vmTarget, 0);
+    const snap = multi!.endpoints[0].snapshot as { vms: Array<Record<string, unknown>> };
+    snap.vms = [{ vmid: 101, uptimeSec: 100 }];
+    await tick();
+    snap.vms[0].uptimeSec = 200;
+    await tick();
+    snap.vms[0].uptimeSec = 300;
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+    snap.vms = []; // VM disparue du snapshot
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+  });
+
   // --- piste B1 (GitHub #48) : backup_age / backup_coverage ---
 
   function backupState(over: Record<string, unknown> = {}): Record<string, unknown> {
