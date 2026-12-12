@@ -5,6 +5,9 @@ export const fr: Record<string, string> = {
   'nav.proxmox': 'Proxmox',
   'nav.tree.expand': 'Déplier les clusters et nœuds Proxmox',
   'nav.tree.collapse': 'Replier les clusters et nœuds Proxmox',
+  // #60 — réordonnancement du menu par glisser-déposer
+  'nav.menu.dragHint': 'Glisser pour réordonner',
+  'nav.menu.resetOrder': 'Réinitialiser l’ordre',
 
   'topbar.live': 'LIVE',
   'topbar.cluster': '{{name}} · {{nodes}} nœuds',

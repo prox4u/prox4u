@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   clearScopePage,
+  setMenuOrder,
   setScopePage,
   type PageConfig,
   type UserConfig,
@@ -39,6 +40,11 @@ interface UserConfigState {
   updatePage: (page: UserConfigPage, scope: string | undefined, pageCfg: PageConfig) => void;
   /** Supprime une page / un scope (réinitialisation) + sauvegarde débridée. */
   clearPage: (page: UserConfigPage, scope: string | undefined) => void;
+  /**
+   * #60 — Positionne (ou réinitialise, `menu = null`) l'ordre personnalisé du
+   * menu des modules + sauvegarde débridée (mêmes garanties que updatePage).
+   */
+  setMenu: (menu: string[] | null) => void;
   /** Réinitialisation complète (DELETE → retour aux défauts de toutes les pages). */
   resetAll: () => Promise<void>;
   /** Réinitialisation de l'état local (déconnexion — la config n'appartient plus à cet user). */
@@ -117,6 +123,11 @@ export const useUserConfig = create<UserConfigState>((set, get) => {
 
     clearPage: (page, scope) => {
       set({ config: clearScopePage(get().config, page, scope), dirty: true, saveState: 'saving' });
+      scheduleSave();
+    },
+
+    setMenu: (menu) => {
+      set({ config: setMenuOrder(get().config, menu), dirty: true, saveState: 'saving' });
       scheduleSave();
     },
 

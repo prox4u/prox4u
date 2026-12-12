@@ -73,6 +73,9 @@ export class UserConfigStore {
   save(userId: string, config: UserConfig): UserConfig {
     const saved: UserConfig = {
       schemaVersion: config.schemaVersion,
+      // #60 — l'ordre personnalisé du menu est une clé de RACINE : elle doit
+      // survivre au remplacement complet (sinon perdue à chaque PUT).
+      ...(config.menu ? { menu: config.menu } : {}),
       pages: config.pages,
       lastUpdated: new Date().toISOString(),
     };

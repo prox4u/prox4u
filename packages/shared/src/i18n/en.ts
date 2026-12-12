@@ -5,6 +5,9 @@ export const en: Record<string, string> = {
   'nav.proxmox': 'Proxmox',
   'nav.tree.expand': 'Expand Proxmox clusters and nodes',
   'nav.tree.collapse': 'Collapse Proxmox clusters and nodes',
+  // #60 — menu reordering by drag & drop
+  'nav.menu.dragHint': 'Drag to reorder',
+  'nav.menu.resetOrder': 'Reset order',
 
   'topbar.live': 'LIVE',
   'topbar.cluster': '{{name}} · {{nodes}} nodes',

@@ -336,6 +336,8 @@ export {
   MAX_SCOPE_LEN,
   MAX_Y,
   MAX_H,
+  MAX_MENU_ITEMS,
+  MAX_MENU_ID_LEN,
   clampWidgetItem,
   defaultStackLayout,
   mergePageConfig,
@@ -344,6 +346,8 @@ export {
   getScopePage,
   setScopePage,
   clearScopePage,
+  setMenuOrder,
+  applyMenuOrder,
   parseUserConfig,
 } from './user-config.js';
 export type { UserConfigPage, WidgetItem, PageConfig, UserConfig, WidgetDef } from './user-config.js';

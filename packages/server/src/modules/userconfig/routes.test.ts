@@ -64,6 +64,28 @@ describe('registerUserConfigRoutes', () => {
     expect(get.json().lastUpdated).toBe(body.lastUpdated);
   });
 
+  it('PUT avec menu (#60) → conservé à la sauvegarde ET au GET suivant', async () => {
+    const payload = { ...cfg({ overview: overviewPage }), menu: ['hypervision_v4:hypervision-overview', 'drift:drift'] };
+    const put = await app.inject({ method: 'PUT', url: '/api/user-config', payload });
+    expect(put.statusCode).toBe(200);
+    expect((put.json() as { config: UserConfig }).config.menu).toEqual(payload.menu);
+    const get = await app.inject({ method: 'GET', url: '/api/user-config' });
+    expect((get.json() as { config: UserConfig }).config?.menu).toEqual(payload.menu);
+    // Les pages survivent à côté du menu.
+    expect((get.json() as { config: UserConfig }).config?.pages.overview).toEqual(overviewPage);
+  });
+
+  it('PUT menu invalide (#60) → 400 (non-tableau, élément invalide, plafond)', async () => {
+    for (const menu of ['nope', [42], [''], Array.from({ length: 101 }, (_, i) => `k${i}`)]) {
+      const res = await app.inject({
+        method: 'PUT',
+        url: '/api/user-config',
+        payload: { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, menu },
+      });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
   it('PUT invalide → 400 (forme, ids, bornes, schemaVersion)', async () => {
     for (const payload of [
       JSON.stringify('pas un objet'), // body = string (pas un objet)

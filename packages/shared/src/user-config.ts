@@ -73,6 +73,15 @@ export interface PageConfig {
 
 export interface UserConfig {
   schemaVersion: number;
+  /**
+   * #60 — Ordre personnalisé du menu des modules (clés composées
+   * `pluginId:menuId` — les ids de menu NE sont pas uniques entre versions,
+   * cf. hypervision v1-v4 qui partagent `hypervision-overview`). Absent =
+   * ordre par défaut (`order` des plugins). Les entrées inconnues (plugins
+   * ajoutés / versions rendues visibles après coup) sont ajoutées EN FIN
+   * (décision utilisateur 2026-12-12) — jamais écrasées.
+   */
+  menu?: string[];
   pages: {
     /** Vue d'ensemble (`/`) — layout unique. */
     overview?: PageConfig;
@@ -117,6 +126,9 @@ export const MAX_WIDGET_ID_LEN = 64;
 export const MAX_SCOPE_LEN = 128;
 export const MAX_Y = 500;
 export const MAX_H = 50;
+/** #60 — borne de l'ordre de menu personnalisé (ids composés `pluginId:menuId`). */
+export const MAX_MENU_ITEMS = 100;
+export const MAX_MENU_ID_LEN = 128;
 
 function clampInt(v: unknown, min: number, max: number, dflt: number): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : dflt;
@@ -269,7 +281,7 @@ export function setScopePage(
   pageCfg: PageConfig,
 ): UserConfig {
   const base: UserConfig = config
-    ? { schemaVersion: config.schemaVersion, pages: { ...config.pages }, lastUpdated: config.lastUpdated }
+    ? { schemaVersion: config.schemaVersion, pages: { ...config.pages }, lastUpdated: config.lastUpdated, ...(config.menu ? { menu: config.menu } : {}) }
     : { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
   if (page === 'overview') {
     base.pages.overview = pageCfg;
@@ -283,6 +295,57 @@ export function setScopePage(
   return base;
 }
 
+/**
+ * #60 — Positionne (ou supprime, `menu = null`) l'ordre personnalisé du menu
+ * des modules. Les autres champs de la config sont PRÉSERVÉS (pages, etc.).
+ */
+export function setMenuOrder(config: UserConfig | null | undefined, menu: string[] | null): UserConfig {
+  const base: UserConfig = config
+    ? {
+        schemaVersion: config.schemaVersion,
+        pages: { ...config.pages },
+        lastUpdated: config.lastUpdated,
+        ...(config.menu ? { menu: config.menu } : {}),
+      }
+    : { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
+  if (menu == null) delete base.menu;
+  else base.menu = menu;
+  return base;
+}
+
+/**
+ * #60 — Applique l'ordre personnalisé du menu à la liste des entrées rendues.
+ *
+ * Règles (décisions utilisateur 2026-12-12) :
+ *  - `menu` absent/vide → liste laissée telle quelle (le tri par défaut `order`
+ *    est fait par l'appelant AVANT appel) ;
+ *  - clés PRÉSENTES dans `menu` → placées à leur position sauvegardée (le
+ *    premier occurrence gagne en cas de doublon) ;
+ *  - clés INCONNUES (plugin/versions ajoutés ou rendus visibles après la
+ *    sauvegarde) → ajoutées EN FIN, triées entre elles par `order` par défaut
+ *    — jamais écrasées ni perdues.
+ *
+ * @param keyOf    clé stable d'une entrée (composite `pluginId:menuId` — les
+ *                 ids de menu ne sont pas uniques entre versions)
+ * @param orderOf  `order` par défaut de l'entrée (tri des inconnues)
+ */
+export function applyMenuOrder<T>(items: T[], menu: string[] | null | undefined, keyOf: (item: T) => string, orderOf: (item: T) => number): T[] {
+  if (!menu || menu.length === 0) return items;
+  const pos = new Map<string, number>();
+  for (let i = 0; i < menu.length; i++) {
+    const id = menu[i];
+    if (typeof id === 'string' && !pos.has(id)) pos.set(id, i);
+  }
+  return [...items].sort((a, b) => {
+    const ia = pos.get(keyOf(a));
+    const ib = pos.get(keyOf(b));
+    if (ia !== undefined && ib !== undefined) return ia - ib;
+    if (ia !== undefined) return -1; // connues avant inconnues
+    if (ib !== undefined) return 1;
+    return orderOf(a) - orderOf(b); // inconnues entre elles : ordre par défaut
+  });
+}
+
 /** Nouvelle config avec la page / le scope supprimé (map vidée → supprimée). */
 export function clearScopePage(
   config: UserConfig | null | undefined,
@@ -290,7 +353,12 @@ export function clearScopePage(
   scope: string | undefined,
 ): UserConfig {
   if (!config) return { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
-  const base: UserConfig = { schemaVersion: config.schemaVersion, pages: { ...config.pages }, lastUpdated: config.lastUpdated };
+  const base: UserConfig = {
+    schemaVersion: config.schemaVersion,
+    pages: { ...config.pages },
+    lastUpdated: config.lastUpdated,
+    ...(config.menu ? { menu: config.menu } : {}),
+  };
   if (page === 'overview') {
     delete base.pages.overview;
   } else if (scope) {
@@ -343,6 +411,21 @@ export function parseUserConfig(raw: unknown): UserConfig | null {
   if (typeof r.pages !== 'object' || r.pages === null || Array.isArray(r.pages)) return null;
   const p = r.pages as Record<string, unknown>;
   const out: UserConfig = { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
+
+  // #60 — ordre du menu : tableau d'ids composés bornés, dédoublonné.
+  // Strict comme le reste (forme invalide → null → 400 au PUT).
+  if (r.menu !== undefined) {
+    if (!Array.isArray(r.menu) || r.menu.length > MAX_MENU_ITEMS) return null;
+    const seenMenu = new Set<string>();
+    const menu: string[] = [];
+    for (const id of r.menu) {
+      if (typeof id !== 'string' || id.length === 0 || id.length > MAX_MENU_ID_LEN) return null;
+      if (seenMenu.has(id)) continue; // doublon → le premier gagne
+      seenMenu.add(id);
+      menu.push(id);
+    }
+    out.menu = menu;
+  }
 
   if (p.overview !== undefined) {
     const pc = parsePageConfig(p.overview);

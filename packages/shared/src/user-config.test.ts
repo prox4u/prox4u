@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   USER_CONFIG_SCHEMA_VERSION,
   addWidget,
+  applyMenuOrder,
   clearScopePage,
   clampWidgetItem,
   defaultStackLayout,
@@ -9,6 +10,7 @@ import {
   mergePageConfig,
   parseUserConfig,
   removeWidget,
+  setMenuOrder,
   setScopePage,
   type PageConfig,
   type UserConfig,
@@ -318,5 +320,124 @@ describe('parseUserConfig (validation serveur)', () => {
   it('les pages absentes restent absentes (pas de fabrication)', () => {
     const parsed = parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {} })!;
     expect(Object.keys(parsed.pages)).toEqual([]);
+  });
+});
+
+// --- #60 : ordre personnalisé du menu des modules --------------------------------
+
+describe('parseUserConfig — menu (GitHub #60)', () => {
+  it('menu absent → undefined (ordre par défaut)', () => {
+    const parsed = parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {} })!;
+    expect(parsed.menu).toBeUndefined();
+  });
+
+  it('menu valide conservé + dédoublonné (premier gagne)', () => {
+    const parsed = parseUserConfig({
+      schemaVersion: USER_CONFIG_SCHEMA_VERSION,
+      pages: {},
+      menu: ['b:x', 'a:y', 'b:x'],
+    })!;
+    expect(parsed.menu).toEqual(['b:x', 'a:y']);
+  });
+
+  it('menu vide → conservé tel quel (équivalent défaut au rendu)', () => {
+    const parsed = parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, menu: [] })!;
+    expect(parsed.menu).toEqual([]);
+  });
+
+  it('rejette : non-tableau, éléments invalides, id vide/trop long, plafond', () => {
+    const base = { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {} };
+    expect(parseUserConfig({ ...base, menu: 'nope' })).toBeNull();
+    expect(parseUserConfig({ ...base, menu: [42] })).toBeNull();
+    expect(parseUserConfig({ ...base, menu: [''] })).toBeNull();
+    expect(parseUserConfig({ ...base, menu: ['x'.repeat(129)] })).toBeNull();
+    expect(parseUserConfig({ ...base, menu: Array.from({ length: 101 }, (_, i) => `k${i}`) })).toBeNull();
+  });
+
+  it('les pages et le menu coexistent', () => {
+    const parsed = parseUserConfig({
+      schemaVersion: USER_CONFIG_SCHEMA_VERSION,
+      pages: { overview: { layout: [], library: [] } },
+      menu: ['a:1'],
+    })!;
+    expect(parsed.pages.overview).toEqual({ layout: [], library: [] });
+    expect(parsed.menu).toEqual(['a:1']);
+  });
+});
+
+describe('applyMenuOrder (GitHub #60)', () => {
+  const keyOf = (i: { id: string; order?: number }) => i.id;
+  const orderOf = (i: { id: string; order?: number }) => i.order ?? 100;
+  const m = (id: string, order?: number) => ({ id, order });
+
+  it('menu absent/vide → liste laissée telle quelle', () => {
+    const items = [m('a', 1), m('b', 2)];
+    expect(applyMenuOrder(items, undefined, keyOf, orderOf)).toBe(items);
+    expect(applyMenuOrder(items, [], keyOf, orderOf)).toBe(items);
+    expect(applyMenuOrder(items, null, keyOf, orderOf)).toBe(items);
+  });
+
+  it('clés connues → position du menu (pas l’ordre par défaut)', () => {
+    const items = [m('a', 1), m('b', 2), m('c', 3)];
+    const out = applyMenuOrder(items, ['c', 'a', 'b'], keyOf, orderOf);
+    expect(out.map((i) => i.id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('clés inconnues (plugins/versions futurs) → EN FIN, triées par order défaut', () => {
+    const items = [m('known1', 5), m('known2', 10), m('newest', 30), m('newer', 20)];
+    const out = applyMenuOrder(items, ['known2'], keyOf, orderOf);
+    expect(out.map((i) => i.id)).toEqual(['known2', 'known1', 'newer', 'newest']);
+  });
+
+  it('doublon dans le menu → premier gagne', () => {
+    const items = [m('a'), m('b')];
+    const out = applyMenuOrder(items, ['b', 'b', 'a'], keyOf, orderOf);
+    expect(out.map((i) => i.id)).toEqual(['b', 'a']);
+  });
+
+  it('menu partiel (sous-ensemble visible) → les absents finissent', () => {
+    const items = [m('a', 10), m('b', 20), m('c', 30)];
+    const out = applyMenuOrder(items, ['c'], keyOf, orderOf);
+    expect(out.map((i) => i.id)).toEqual(['c', 'a', 'b']);
+  });
+
+  it('n’a pas d’effet de bord sur la liste d’origine', () => {
+    const items = [m('a'), m('b')];
+    applyMenuOrder(items, ['b', 'a'], keyOf, orderOf);
+    expect(items.map((i) => i.id)).toEqual(['a', 'b']);
+  });
+});
+
+describe('setMenuOrder (GitHub #60)', () => {
+  const cfgWithPages: UserConfig = {
+    schemaVersion: USER_CONFIG_SCHEMA_VERSION,
+    pages: { overview: { layout: [], library: [] } },
+    lastUpdated: 'x',
+  };
+
+  it('pose le menu et PRÉSERVE les pages', () => {
+    const out = setMenuOrder(cfgWithPages, ['a:1', 'b:2']);
+    expect(out.menu).toEqual(['a:1', 'b:2']);
+    expect(out.pages.overview).toEqual({ layout: [], library: [] });
+  });
+
+  it('null → supprime la clé (reset ordre)', () => {
+    const cfg = setMenuOrder(cfgWithPages, ['a:1']);
+    const out = setMenuOrder(cfg, null);
+    expect(out.menu).toBeUndefined();
+    expect(out.pages.overview).toBeDefined();
+  });
+
+  it('config absente → base neuve + menu', () => {
+    const out = setMenuOrder(null, ['a:1']);
+    expect(out).toEqual({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '', menu: ['a:1'] });
+  });
+
+  it('setScopePage / clearScopePage préservent un menu existant', () => {
+    const cfg = setMenuOrder(cfgWithPages, ['a:1']);
+    const afterSet = setScopePage(cfg, 'overview', undefined, { layout: [], library: [] });
+    expect(afterSet.menu).toEqual(['a:1']);
+    const afterClear = clearScopePage(afterSet, 'overview', undefined);
+    expect(afterClear.menu).toEqual(['a:1']);
   });
 });
