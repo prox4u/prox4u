@@ -567,6 +567,10 @@ export const fr: Record<string, string> = {
   'vm.loading': 'Chargement de l’inventaire VM…',
   'vm.hint': 'Toutes les VMs et conteneurs LXC du parc, en temps réel (push 5 s). Arborescence type vCenter : Datacenter → cluster → nœud → VM.',
   'vm.tree.datacenter': 'Datacenter',
+  // #61 (G9) — favoris par user (étoiles + section « Favoris » de l'arbre /vms)
+  'vm.favorites': 'Favoris',
+  'vm.favorite.add': 'Épingler aux favoris',
+  'vm.favorite.remove': 'Retirer des favoris',
   'vm.search.placeholder': 'Rechercher nom ou vmid…',
   'vm.filter.node': 'Nœud',
   'vm.filter.status': 'Statut',

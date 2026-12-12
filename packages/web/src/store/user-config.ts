@@ -3,6 +3,8 @@ import {
   clearScopePage,
   setMenuOrder,
   setScopePage,
+  toggleFavorite,
+  type FavoriteRef,
   type PageConfig,
   type UserConfig,
   type UserConfigPage,
@@ -45,6 +47,11 @@ interface UserConfigState {
    * menu des modules + sauvegarde débridée (mêmes garanties que updatePage).
    */
   setMenu: (menu: string[] | null) => void;
+  /**
+   * #61 (G9) — Épingle / désépingle un favori (VM ou nœud) + sauvegarde
+   * débridée (mêmes garanties que updatePage).
+   */
+  toggleFavorite: (ref: FavoriteRef) => void;
   /** Réinitialisation complète (DELETE → retour aux défauts de toutes les pages). */
   resetAll: () => Promise<void>;
   /** Réinitialisation de l'état local (déconnexion — la config n'appartient plus à cet user). */
@@ -128,6 +135,11 @@ export const useUserConfig = create<UserConfigState>((set, get) => {
 
     setMenu: (menu) => {
       set({ config: setMenuOrder(get().config, menu), dirty: true, saveState: 'saving' });
+      scheduleSave();
+    },
+
+    toggleFavorite: (ref) => {
+      set({ config: toggleFavorite(get().config, ref), dirty: true, saveState: 'saving' });
       scheduleSave();
     },
 

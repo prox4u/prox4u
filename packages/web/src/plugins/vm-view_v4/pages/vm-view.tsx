@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { VmSortDir, VmSortKey, VmSummary } from '@prox4u/shared';
 import { buildVmTree } from '@prox4u/shared';
 import { useMulti } from '../../../core/data/use-endpoint';
+import { useUserConfig } from '../../../store/user-config';
 import { VmTree } from '../components/vm-tree';
 import { VmTable, type VmRow } from '../components/vm-table';
 import { VmDetail } from '../components/vm-detail';
@@ -24,6 +25,9 @@ export function VmViewPage() {
   const { t } = useTranslation();
   const multi = useMulti();
   const endpoints = useMemo(() => multi?.endpoints ?? [], [multi]);
+  // #61 (G9) — favoris par user (étoile des lignes VM/nœud + section « Favoris »).
+  const favorites = useUserConfig((s) => s.config?.favorites);
+  const toggleFavorite = useUserConfig((s) => s.toggleFavorite);
 
   // Sélection tree / recherche / filtres / VM détaillée : synchronisés dans l'URL (deep-link).
   const [searchParams, setSearchParams] = useSearchParams();
@@ -176,7 +180,13 @@ export function VmViewPage() {
       ) : (
         <div className="flex items-start gap-3">
           <aside className="w-64 shrink-0 rounded-xl border bg-card p-2">
-            <VmTree tree={tree} selectedId={treeSelectedId} onSelect={handleTreeSelect} />
+            <VmTree
+              tree={tree}
+              selectedId={treeSelectedId}
+              onSelect={handleTreeSelect}
+              favorites={favorites}
+              onToggleFavorite={toggleFavorite}
+            />
           </aside>
 
           {selectedRow ? (

@@ -10,13 +10,16 @@ import {
   mergePageConfig,
   parseUserConfig,
   removeWidget,
+  resolveFavorites,
   setMenuOrder,
   setScopePage,
+  toggleFavorite,
   type PageConfig,
   type UserConfig,
   type WidgetDef,
   type WidgetItem,
 } from './user-config.js';
+import type { VmTreeNode } from './vm-view.js';
 
 /** Catalogue statique de test (Vue d'ensemble, sans endpoints). */
 const CATALOG: WidgetDef[] = [
@@ -439,5 +442,236 @@ describe('setMenuOrder (GitHub #60)', () => {
     expect(afterSet.menu).toEqual(['a:1']);
     const afterClear = clearScopePage(afterSet, 'overview', undefined);
     expect(afterClear.menu).toEqual(['a:1']);
+  });
+});
+
+// --- #61 (G9) : favoris par user -------------------------------------------------------
+
+describe('parseUserConfig — favorites (GitHub #61)', () => {
+  const base = { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {} };
+
+  it('favorites absentes → undefined (aucun favori)', () => {
+    const parsed = parseUserConfig(base)!;
+    expect(parsed.favorites).toBeUndefined();
+  });
+
+  it('favoris valides conservés dans l’ordre + dédoublonnés (kind+endpoint+porteur)', () => {
+    const parsed = parseUserConfig({
+      ...base,
+      favorites: [
+        { kind: 'vm', endpoint: 'ep1', vmid: 101 },
+        { kind: 'node', endpoint: 'ep1', node: 'pve1' },
+        { kind: 'vm', endpoint: 'ep1', vmid: 101 }, // doublon exact → ignoré
+        { kind: 'vm', endpoint: 'ep2', vmid: 101 }, // même vmid, autre endpoint → distinct
+      ],
+    })!;
+    expect(parsed.favorites).toEqual([
+      { kind: 'vm', endpoint: 'ep1', vmid: 101 },
+      { kind: 'node', endpoint: 'ep1', node: 'pve1' },
+      { kind: 'vm', endpoint: 'ep2', vmid: 101 },
+    ]);
+  });
+
+  it('champs superflus ignorés (forme canonique repart)', () => {
+    const parsed = parseUserConfig({
+      ...base,
+      favorites: [{ kind: 'vm', endpoint: 'ep1', vmid: 101, node: 'ignore-moi', x: 42 }],
+    })!;
+    expect(parsed.favorites).toEqual([{ kind: 'vm', endpoint: 'ep1', vmid: 101 }]);
+  });
+
+  it('rejette : non-tableau, plafond 201, entrées invalides', () => {
+    expect(parseUserConfig({ ...base, favorites: 'nope' })).toBeNull();
+    expect(
+      parseUserConfig({ ...base, favorites: Array.from({ length: 201 }, (_, i) => ({ kind: 'node', endpoint: 'ep', node: `n${i}` })) }),
+    ).toBeNull();
+    // Entrées invalides → null (strict comme le reste).
+    expect(parseUserConfig({ ...base, favorites: [null] })).toBeNull();
+    expect(parseUserConfig({ ...base, favorites: ['vm'] })).toBeNull();
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'host', endpoint: 'ep' }] })).toBeNull(); // kind inconnu
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'vm' }] })).toBeNull(); // endpoint manquant
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'vm', endpoint: '' }] })).toBeNull(); // endpoint vide
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'vm', endpoint: 'e', vmid: 0 }] })).toBeNull(); // vmid < 1
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'vm', endpoint: 'e', vmid: 1.5 }] })).toBeNull(); // non entier
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'vm', endpoint: 'e' }] })).toBeNull(); // vmid manquant
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'node', endpoint: 'e' }] })).toBeNull(); // node manquant
+    expect(parseUserConfig({ ...base, favorites: [{ kind: 'node', endpoint: 'e', node: '' }] })).toBeNull(); // node vide
+  });
+
+  it('favorites coexistent avec menu et pages', () => {
+    const parsed = parseUserConfig({
+      ...base,
+      menu: ['a:1'],
+      favorites: [{ kind: 'node', endpoint: 'ep', node: 'pve1' }],
+      pages: { overview: { layout: [], library: [] } },
+    })!;
+    expect(parsed.menu).toEqual(['a:1']);
+    expect(parsed.favorites).toHaveLength(1);
+    expect(parsed.pages.overview).toEqual({ layout: [], library: [] });
+  });
+});
+
+describe('toggleFavorite (GitHub #61)', () => {
+  const vm = { kind: 'vm' as const, endpoint: 'ep1', vmid: 101 };
+  const node = { kind: 'node' as const, endpoint: 'ep1', node: 'pve1' };
+
+  it('config absente → base neuve + favori ajouté', () => {
+    const out = toggleFavorite(null, vm);
+    expect(out.favorites).toEqual([vm]);
+    expect(out.schemaVersion).toBe(USER_CONFIG_SCHEMA_VERSION);
+  });
+
+  it('épingle puis désépingle (retour à la clé supprimée si liste vide)', () => {
+    const added = toggleFavorite(null, vm);
+    const removed = toggleFavorite(added, vm);
+    expect(removed.favorites).toBeUndefined();
+  });
+
+  it('dédoublonne : épinger deux fois la même référence → une seule entrée', () => {
+    const once = toggleFavorite(null, vm);
+    const twice = toggleFavorite(once, vm); // même ref → retrait (toggle)
+    expect(twice.favorites).toBeUndefined();
+    // Variante : référence équivalente mais objet distinct → dédup par valeur.
+    const other = toggleFavorite(null, { ...vm });
+    expect(other.favorites).toHaveLength(1);
+  });
+
+  it('VM et nœud du même endpoint sont deux favoris distincts', () => {
+    let cfg = toggleFavorite(null, vm);
+    cfg = toggleFavorite(cfg, node);
+    expect(cfg.favorites).toEqual([vm, node]);
+    // Retrait du nœud → la VM survit.
+    const after = toggleFavorite(cfg, node);
+    expect(after.favorites).toEqual([vm]);
+  });
+
+  it('PRÉSERVE menu et pages (spread ...config)', () => {
+    const withAll: UserConfig = {
+      schemaVersion: USER_CONFIG_SCHEMA_VERSION,
+      menu: ['a:1'],
+      pages: { overview: { layout: [], library: [] } },
+      lastUpdated: 'x',
+    };
+    const out = toggleFavorite(withAll, vm);
+    expect(out.menu).toEqual(['a:1']);
+    expect(out.pages.overview).toEqual({ layout: [], library: [] });
+    expect(out.favorites).toEqual([vm]);
+  });
+
+  it('plafond MAX_FAVORITES_ITEMS : ajout ignoré au-delà, retrait toujours possible', () => {
+    let cfg: UserConfig | null = null;
+    for (let i = 1; i <= 200; i++) cfg = toggleFavorite(cfg, { kind: 'node', endpoint: 'ep', node: `n${i}` });
+    expect(cfg!.favorites).toHaveLength(200);
+    const overflow = toggleFavorite(cfg!, { kind: 'node', endpoint: 'ep', node: 'n201' });
+    expect(overflow.favorites).toHaveLength(200);
+    // Retre un existant passe même au plafond.
+    const removed = toggleFavorite(cfg!, { kind: 'node', endpoint: 'ep', node: 'n1' });
+    expect(removed.favorites).toHaveLength(199);
+  });
+
+  it('n’a pas d’effet de bord sur la config d’origine', () => {
+    const cfg: UserConfig = { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
+    toggleFavorite(cfg, vm);
+    expect(cfg.favorites).toBeUndefined();
+  });
+});
+
+describe('resolveFavorites (GitHub #61)', () => {
+  const leaf = (ep: string, nodeName: string, vmid: number, name: string): VmTreeNode => ({
+    id: `${ep}/${nodeName}/${vmid}`,
+    label: name,
+    kind: 'vm',
+    vmCount: 1,
+    runningCount: 1,
+    vmid,
+    type: 'qemu',
+    status: 'running',
+  });
+  const branch = (ep: string, nodeName: string, children: VmTreeNode[]): VmTreeNode => ({
+    id: `${ep}/${nodeName}`,
+    label: nodeName,
+    kind: 'node',
+    vmCount: children.length,
+    runningCount: children.length,
+    children,
+  });
+  const endpointNode = (ep: string, children: VmTreeNode[]): VmTreeNode => ({
+    id: ep,
+    label: ep,
+    kind: 'endpoint',
+    vmCount: children.reduce((s, c) => s + c.vmCount, 0),
+    runningCount: children.reduce((s, c) => s + c.runningCount, 0),
+    children,
+  });
+  const dc = (...endpoints: VmTreeNode[]): VmTreeNode => ({
+    id: 'dc',
+    label: 'Datacenter',
+    kind: 'datacenter',
+    vmCount: endpoints.reduce((s, c) => s + c.vmCount, 0),
+    runningCount: endpoints.reduce((s, c) => s + c.runningCount, 0),
+    children: endpoints,
+  });
+
+  const tree = dc(
+    endpointNode('ep1', [branch('ep1', 'pve1', [leaf('ep1', 'pve1', 101, 'web-01')]), branch('ep1', 'pve2', [leaf('ep1', 'pve2', 202, 'db-01')])]),
+    endpointNode('ep2', [branch('ep2', 'pveA', [leaf('ep2', 'pveA', 101, 'autre-101')])]),
+  );
+
+  it('favoris absents/vide → []', () => {
+    expect(resolveFavorites(undefined, tree)).toEqual([]);
+    expect(resolveFavorites([], tree)).toEqual([]);
+    expect(resolveFavorites(null, tree)).toEqual([]);
+  });
+
+  it('VM résolue par (endpoint, vmid) avec label/statut du nœud courant', () => {
+    const out = resolveFavorites([{ kind: 'vm', endpoint: 'ep1', vmid: 101 }], tree);
+    expect(out).toHaveLength(1);
+    expect(out[0].node.id).toBe('ep1/pve1/101');
+    expect(out[0].node.label).toBe('web-01');
+  });
+
+  it('le favori suit la VM après MIGRATION (nœud de la référence ignoré)', () => {
+    // La référence pointe sur l'ancien nœud ; l'arbre live l'a déplacée sur pve2.
+    const out = resolveFavorites([{ kind: 'vm', endpoint: 'ep1', vmid: 101 }], tree);
+    expect(out[0].node.id).toBe('ep1/pve1/101'); // résolution par valeur, pas par chemin stocké
+    // Arbre « après migration » : la même VM sous pve2.
+    const migrated = dc(endpointNode('ep1', [branch('ep1', 'pve2', [leaf('ep1', 'pve2', 101, 'web-01')])]));
+    const out2 = resolveFavorites([{ kind: 'vm', endpoint: 'ep1', vmid: 101 }], migrated);
+    expect(out2[0].node.id).toBe('ep1/pve2/101');
+  });
+
+  it('même vmid sur deux endpoints → désambiguïsation par endpoint', () => {
+    const out = resolveFavorites([{ kind: 'vm', endpoint: 'ep2', vmid: 101 }], tree);
+    expect(out[0].node.label).toBe('autre-101');
+  });
+
+  it('nœud résolue par (endpoint, node)', () => {
+    const out = resolveFavorites([{ kind: 'node', endpoint: 'ep1', node: 'pve2' }], tree);
+    expect(out).toHaveLength(1);
+    expect(out[0].node.id).toBe('ep1/pve2');
+  });
+
+  it('références inconnues (machine supprimée, endpoint retiré) → ignorées', () => {
+    const out = resolveFavorites(
+      [
+        { kind: 'vm', endpoint: 'ep1', vmid: 999 },
+        { kind: 'node', endpoint: 'ep1', node: 'pve9' },
+        { kind: 'vm', endpoint: 'epX', vmid: 101 },
+        { kind: 'node', endpoint: 'epX', node: 'x' },
+      ],
+      tree,
+    );
+    expect(out).toEqual([]);
+  });
+
+  it('ordre de sortie = ordre de la liste de favoris (insertion)', () => {
+    const out = resolveFavorites(
+      [
+        { kind: 'node', endpoint: 'ep1', node: 'pve2' },
+        { kind: 'vm', endpoint: 'ep1', vmid: 101 },
+      ],
+      tree,
+    );
+    expect(out.map((e) => e.node.id)).toEqual(['ep1/pve2', 'ep1/pve1/101']);
   });
 });

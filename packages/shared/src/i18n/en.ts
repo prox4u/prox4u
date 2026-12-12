@@ -568,6 +568,10 @@ export const en: Record<string, string> = {
   'vm.loading': 'Loading VM view…',
   'vm.hint': 'All VMs and LXC containers across the fleet, live (5 s push). vCenter-style tree: Datacenter → cluster → node → VM.',
   'vm.tree.datacenter': 'Datacenter',
+  // #61 (G9) — per-user favorites (stars + « Favorites » section of the /vms tree)
+  'vm.favorites': 'Favorites',
+  'vm.favorite.add': 'Pin to favorites',
+  'vm.favorite.remove': 'Remove from favorites',
   'vm.search.placeholder': 'Search name or vmid…',
   'vm.filter.node': 'Node',
   'vm.filter.status': 'Status',

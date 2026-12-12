@@ -338,6 +338,7 @@ export {
   MAX_H,
   MAX_MENU_ITEMS,
   MAX_MENU_ID_LEN,
+  MAX_FAVORITES_ITEMS,
   clampWidgetItem,
   defaultStackLayout,
   mergePageConfig,
@@ -348,9 +349,11 @@ export {
   clearScopePage,
   setMenuOrder,
   applyMenuOrder,
+  toggleFavorite,
+  resolveFavorites,
   parseUserConfig,
 } from './user-config.js';
-export type { UserConfigPage, WidgetItem, PageConfig, UserConfig, WidgetDef } from './user-config.js';
+export type { UserConfigPage, WidgetItem, PageConfig, UserConfig, WidgetDef, FavoriteRef, FavoriteEntry } from './user-config.js';
 export type { SmartDevice, SensorReading, ZfsStatus, FailedUnit, NodeSensorsResponse, SensorAlarmData, SensorThresholds, SensorThresholdEntry, SensorThresholdsResponse, SensorHistoryPoint, SensorHistoryResponse, SmartHistoryResponse } from './node-sensors.js';
 export { sensorKey, effectiveSensorThreshold, tempTone, smartHealthTone, smartTempDisplay } from './node-sensors.js';
 export type { NodeCpuCore, NodeSystemRow, NodeSystemResponse, NodeHardwareRow, NodeHardwareResponse, NodeDiskioRow, NodeDiskioResponse, VmDiskioPoint, VmDiskioSeries, VmDiskioResponse, PveMapperParse, NodeNetRow, NodeNetResponse, NodeNetIface, NodeNetFwInfo, VmNetPoint, VmNetSeries, VmNetResponse, NodeTempPoint, NodeTempSeries, NodeTempsResponse, SmartTempPoint, SmartTempSeries, SmartTempsResponse, ZfsArcPoint, ZfsArcResponse, NodeHostHistoryPoint, NodeHostHistoryResponse } from './system-metrics.js';

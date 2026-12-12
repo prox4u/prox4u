@@ -86,6 +86,41 @@ describe('registerUserConfigRoutes', () => {
     }
   });
 
+  it('PUT avec favorites (#61) → conservés à la sauvegarde ET au GET suivant, avec menu + pages', async () => {
+    const favorites = [
+      { kind: 'vm', endpoint: 'ep1', vmid: 101 },
+      { kind: 'node', endpoint: 'ep1', node: 'pve1' },
+    ];
+    const payload = { ...cfg({ overview: overviewPage }), menu: ['a:1'], favorites };
+    const put = await app.inject({ method: 'PUT', url: '/api/user-config', payload });
+    expect(put.statusCode).toBe(200);
+    expect((put.json() as { config: UserConfig }).config.favorites).toEqual(favorites);
+    const get = await app.inject({ method: 'GET', url: '/api/user-config' });
+    const stored = (get.json() as { config: UserConfig }).config!;
+    expect(stored.favorites).toEqual(favorites);
+    // Les trois clés racine coexistent (pages + menu + favorites).
+    expect(stored.pages.overview).toEqual(overviewPage);
+    expect(stored.menu).toEqual(['a:1']);
+  });
+
+  it('PUT favorites invalide (#61) → 400 (non-tableau, kind inconnu, vmid manquant, plafond)', async () => {
+    for (const favorites of [
+      'nope',
+      [{ kind: 'host', endpoint: 'ep' }],
+      [{ kind: 'vm', endpoint: 'ep' }],
+      [{ kind: 'node', endpoint: 'ep' }],
+      [{ kind: 'vm', endpoint: 'ep', vmid: 0 }],
+      Array.from({ length: 201 }, (_, i) => ({ kind: 'node', endpoint: 'ep', node: `n${i}` })),
+    ]) {
+      const res = await app.inject({
+        method: 'PUT',
+        url: '/api/user-config',
+        payload: { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, favorites },
+      });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
   it('PUT invalide → 400 (forme, ids, bornes, schemaVersion)', async () => {
     for (const payload of [
       JSON.stringify('pas un objet'), // body = string (pas un objet)

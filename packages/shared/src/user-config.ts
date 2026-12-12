@@ -34,6 +34,8 @@
  * même arbitrage que `nodeView`).
  */
 
+import type { VmTreeNode } from './vm-view.js';
+
 /** Version du schéma de config — à incrémenter à chaque changement incompatible. */
 export const USER_CONFIG_SCHEMA_VERSION = 1;
 
@@ -71,6 +73,31 @@ export interface PageConfig {
   library: string[];
 }
 
+/**
+ * #61 (G9) — Référence vers une machine épinglée en favori (section « Favoris »
+ * de l'arborescence /vms). Entrée STRUCTURÉE (pas de clé string composite) :
+ * la résolution se fait contre l'arbre live par `endpoint` + `vmid` (VM) ou
+ * `endpoint` + `node` (nœud) → un favori suit sa VM après migration d'un nœud
+ * à l'autre ; une référence inconnue (machine supprimée) est masquée mais
+ * conservée dans la config (elle réapparaît si la machine revient).
+ */
+export interface FavoriteRef {
+  kind: 'vm' | 'node';
+  /** Id de l'endpoint Proxmox (identifiant de cluster côté Prox4u). */
+  endpoint: string;
+  /** Feuille VM uniquement : vmid (unique par endpoint — pas inter-endpoints). */
+  vmid?: number;
+  /** Nœud uniquement : nom du nœud PVE (identifiant stable). */
+  node?: string;
+}
+
+/** Favori résolu contre l'arbre courant (rendu : label / statut / ids de sélection). */
+export interface FavoriteEntry {
+  ref: FavoriteRef;
+  /** Nœud d'arbre résolu (`id` = id de sélection courant — la VM peut avoir changé de nœud). */
+  node: VmTreeNode;
+}
+
 export interface UserConfig {
   schemaVersion: number;
   /**
@@ -82,6 +109,11 @@ export interface UserConfig {
    * (décision utilisateur 2026-12-12) — jamais écrasées.
    */
   menu?: string[];
+  /**
+   * #61 (G9) — VMs / nœuds épinglés en favori (section « Favoris » de l'arbre
+   * /vms). Absent/vide = aucun favori. Ordre = insertion (pas de réordonnancement).
+   */
+  favorites?: FavoriteRef[];
   pages: {
     /** Vue d'ensemble (`/`) — layout unique. */
     overview?: PageConfig;
@@ -129,6 +161,8 @@ export const MAX_H = 50;
 /** #60 — borne de l'ordre de menu personnalisé (ids composés `pluginId:menuId`). */
 export const MAX_MENU_ITEMS = 100;
 export const MAX_MENU_ID_LEN = 128;
+/** #61 — borne du nombre de favoris (par user). */
+export const MAX_FAVORITES_ITEMS = 200;
 
 function clampInt(v: unknown, min: number, max: number, dflt: number): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : dflt;
@@ -273,7 +307,12 @@ export function getScopePage(
   return map[scope] ?? null;
 }
 
-/** Nouvelle config avec la page / le scope positionné (base vide si config absente). */
+/**
+ * Nouvelle config avec la page / le scope positionné (base vide si config absente).
+ * Base construite par SPREAD `...config` → TOUTES les clés racine sont préservées
+ * (menu #60, favorites #61, futures) — seul `pages` est recopié pour ne pas
+ * muter l'objet appelant.
+ */
 export function setScopePage(
   config: UserConfig | null | undefined,
   page: UserConfigPage,
@@ -281,7 +320,7 @@ export function setScopePage(
   pageCfg: PageConfig,
 ): UserConfig {
   const base: UserConfig = config
-    ? { schemaVersion: config.schemaVersion, pages: { ...config.pages }, lastUpdated: config.lastUpdated, ...(config.menu ? { menu: config.menu } : {}) }
+    ? { ...config, pages: { ...config.pages } }
     : { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
   if (page === 'overview') {
     base.pages.overview = pageCfg;
@@ -297,16 +336,11 @@ export function setScopePage(
 
 /**
  * #60 — Positionne (ou supprime, `menu = null`) l'ordre personnalisé du menu
- * des modules. Les autres champs de la config sont PRÉSERVÉS (pages, etc.).
+ * des modules. Les autres champs de la config sont PRÉSERVÉS (pages, favorites…).
  */
 export function setMenuOrder(config: UserConfig | null | undefined, menu: string[] | null): UserConfig {
   const base: UserConfig = config
-    ? {
-        schemaVersion: config.schemaVersion,
-        pages: { ...config.pages },
-        lastUpdated: config.lastUpdated,
-        ...(config.menu ? { menu: config.menu } : {}),
-      }
+    ? { ...config, pages: { ...config.pages } }
     : { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
   if (menu == null) delete base.menu;
   else base.menu = menu;
@@ -346,6 +380,70 @@ export function applyMenuOrder<T>(items: T[], menu: string[] | null | undefined,
   });
 }
 
+/** Égalité structurelle de deux références de favori (dédoublonnage / retrait). */
+function sameFavorite(a: FavoriteRef, b: FavoriteRef): boolean {
+  if (a.kind !== b.kind || a.endpoint !== b.endpoint) return false;
+  return a.kind === 'vm' ? a.vmid === b.vmid : a.node === b.node;
+}
+
+/**
+ * #61 (G9) — Épingle / désépingle un favori. Base construite par SPREAD
+ * `...config` → toutes les clés racine préservées (menu, pages…). Liste vide
+ * → clé `favorites` supprimée (config propre). Plafond MAX_FAVORITES_ITEMS :
+ * au-delà, l'ajout est ignoré (la suppression reste possible).
+ */
+export function toggleFavorite(config: UserConfig | null | undefined, ref: FavoriteRef): UserConfig {
+  const base: UserConfig = config
+    ? { ...config, pages: { ...config.pages } }
+    : { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
+  const list = base.favorites ? [...base.favorites] : [];
+  const idx = list.findIndex((f) => sameFavorite(f, ref));
+  if (idx >= 0) list.splice(idx, 1);
+  else if (list.length < MAX_FAVORITES_ITEMS) list.push(ref);
+  if (list.length > 0) base.favorites = list;
+  else delete base.favorites;
+  return base;
+}
+
+/**
+ * #61 (G9) — Résout les favoris contre l'arbre VM courant.
+ *
+ * VM : recherche par (endpoint, vmid) SUR TOUT L'ARBRE (le nœud de la référence
+ * est ignoré) → un favori suit sa VM après migration. Nœud : id d'arbre
+ * `endpoint/node`. Ordre de sortie = ordre de la liste de favoris ; les
+ * références non résolues (machine supprimée, endpoint retiré) sont ignorées.
+ */
+export function resolveFavorites(favorites: FavoriteRef[] | null | undefined, tree: VmTreeNode): FavoriteEntry[] {
+  if (!favorites || favorites.length === 0) return [];
+  // Index des feuilles VM par « endpoint/vmid » (le nœud courant est porté par node.id).
+  const vmIndex = new Map<string, VmTreeNode>();
+  const nodeIndex = new Map<string, VmTreeNode>();
+  const walk = (n: VmTreeNode): void => {
+    if (n.kind === 'vm' && n.vmid !== undefined) {
+      // id de feuille = `<endpointId>/<node>/<vmid>` — même convention que buildVmTree.
+      const sep1 = n.id.indexOf('/');
+      const sep2 = sep1 >= 0 ? n.id.indexOf('/', sep1 + 1) : -1;
+      if (sep1 > 0 && sep2 > sep1 + 1) vmIndex.set(`${n.id.slice(0, sep1)}/${n.vmid}`, n);
+    } else if (n.kind === 'node') {
+      nodeIndex.set(n.id, n);
+    }
+    for (const c of n.children ?? []) walk(c);
+  };
+  walk(tree);
+
+  const out: FavoriteEntry[] = [];
+  for (const ref of favorites) {
+    const node =
+      ref.kind === 'vm' && ref.vmid !== undefined
+        ? vmIndex.get(`${ref.endpoint}/${ref.vmid}`)
+        : ref.kind === 'node' && ref.node !== undefined
+          ? nodeIndex.get(`${ref.endpoint}/${ref.node}`)
+          : undefined;
+    if (node) out.push({ ref, node });
+  }
+  return out;
+}
+
 /** Nouvelle config avec la page / le scope supprimé (map vidée → supprimée). */
 export function clearScopePage(
   config: UserConfig | null | undefined,
@@ -353,12 +451,7 @@ export function clearScopePage(
   scope: string | undefined,
 ): UserConfig {
   if (!config) return { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
-  const base: UserConfig = {
-    schemaVersion: config.schemaVersion,
-    pages: { ...config.pages },
-    lastUpdated: config.lastUpdated,
-    ...(config.menu ? { menu: config.menu } : {}),
-  };
+  const base: UserConfig = { ...config, pages: { ...config.pages } };
   if (page === 'overview') {
     delete base.pages.overview;
   } else if (scope) {
@@ -369,6 +462,24 @@ export function clearScopePage(
     else delete base.pages[key];
   }
   return base;
+}
+
+/**
+ * #61 — Validation stricte d'une référence de favori : `kind` ∈ {vm, node},
+ * `endpoint` borné, et le champ porteur du kind (`vmid` entier positif pour vm,
+ * `node` borné pour node). Champs superflus ignorés (comme le reste du parse).
+ */
+function parseFavoriteRef(raw: unknown): FavoriteRef | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (r.kind !== 'vm' && r.kind !== 'node') return null;
+  if (typeof r.endpoint !== 'string' || r.endpoint.length === 0 || r.endpoint.length > MAX_SCOPE_LEN) return null;
+  if (r.kind === 'vm') {
+    if (typeof r.vmid !== 'number' || !Number.isInteger(r.vmid) || r.vmid < 1 || r.vmid > 2147483647) return null;
+    return { kind: 'vm', endpoint: r.endpoint, vmid: r.vmid };
+  }
+  if (typeof r.node !== 'string' || r.node.length === 0 || r.node.length > MAX_SCOPE_LEN) return null;
+  return { kind: 'node', endpoint: r.endpoint, node: r.node };
 }
 
 function parsePageConfig(raw: unknown): PageConfig | null {
@@ -425,6 +536,22 @@ export function parseUserConfig(raw: unknown): UserConfig | null {
       menu.push(id);
     }
     out.menu = menu;
+  }
+
+  // #61 — favoris : entrées structurées bornées, dédoublonnées (kind+endpoint+vmid|node).
+  if (r.favorites !== undefined) {
+    if (!Array.isArray(r.favorites) || r.favorites.length > MAX_FAVORITES_ITEMS) return null;
+    const seenFav = new Set<string>();
+    const favorites: FavoriteRef[] = [];
+    for (const raw of r.favorites) {
+      const ref = parseFavoriteRef(raw);
+      if (!ref) return null;
+      const key = ref.kind === 'vm' ? `vm|${ref.endpoint}|${ref.vmid}` : `node|${ref.endpoint}|${ref.node}`;
+      if (seenFav.has(key)) continue; // doublon → le premier gagne
+      seenFav.add(key);
+      favorites.push(ref);
+    }
+    out.favorites = favorites;
   }
 
   if (p.overview !== undefined) {

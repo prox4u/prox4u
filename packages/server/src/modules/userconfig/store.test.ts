@@ -46,6 +46,24 @@ describe('UserConfigStore', () => {
     expect(loaded).toEqual(saved);
   });
 
+  it('save (#61) — TOUTES les clés racine survivent (menu #60 + favorites + futures)', () => {
+    const saved = store.save(
+      'u_ccc',
+      cfg({
+        menu: ['a:1', 'b:2'],
+        favorites: [
+          { kind: 'vm', endpoint: 'ep1', vmid: 101 },
+          { kind: 'node', endpoint: 'ep1', node: 'pve1' },
+        ],
+      }),
+    );
+    const loaded = store.load('u_ccc');
+    expect(loaded?.menu).toEqual(['a:1', 'b:2']);
+    expect(loaded?.favorites).toEqual(saved.favorites);
+    // pages toujours là aussi.
+    expect(loaded?.pages.overview).toEqual(saved.pages.overview);
+  });
+
   it('un fichier par utilisateur — isolation', () => {
     store.save('u_1', cfg());
     store.save('u_2', cfg({ pages: {} }));

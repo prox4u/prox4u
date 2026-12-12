@@ -71,12 +71,11 @@ export class UserConfigStore {
 
   /** Sauvegarde (remplacement complet) — pose `lastUpdated`. Écriture atomique. */
   save(userId: string, config: UserConfig): UserConfig {
+    // #61 — SPREAD `...config` : TOUTES les clés racine survivent au
+    // remplacement complet (menu #60, favorites #61, futures) — la
+    // reconstruction partielle explicite jetait les clés inconnues.
     const saved: UserConfig = {
-      schemaVersion: config.schemaVersion,
-      // #60 — l'ordre personnalisé du menu est une clé de RACINE : elle doit
-      // survivre au remplacement complet (sinon perdue à chaque PUT).
-      ...(config.menu ? { menu: config.menu } : {}),
-      pages: config.pages,
+      ...config,
       lastUpdated: new Date().toISOString(),
     };
     const file = this.fileFor(userId);
