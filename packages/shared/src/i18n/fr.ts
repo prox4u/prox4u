@@ -17,7 +17,7 @@ export const fr: Record<string, string> = {
   'topbar.theme': 'Changer de thème',
   'topbar.resetLayout': 'Réinitialiser la disposition',
 
-  'search.placeholder': 'Rechercher VM, nœud, cluster, stockage, réseau…',
+  'search.placeholder': 'Rechercher VM, nœud, cluster, stockage, réseau, page…',
   'search.filter': 'Filtrer',
   'search.filterHint': 'Aucun filtre = recherche sur tout',
   'search.removeFilter': 'Retirer ce filtre',
@@ -27,6 +27,7 @@ export const fr: Record<string, string> = {
   'search.cat.cluster': 'Clusters',
   'search.cat.storage': 'Stockages',
   'search.cat.network': 'Réseau',
+  'search.cat.page': 'Pages',
 
   'cluster.quorumOk': 'Quorum {{online}}/{{total}}',
   'cluster.quorumLost': 'Quorum perdu',

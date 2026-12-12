@@ -18,7 +18,7 @@ export const en: Record<string, string> = {
   'topbar.theme': 'Toggle theme',
   'topbar.resetLayout': 'Reset layout',
 
-  'search.placeholder': 'Search VMs, nodes, clusters, storage, network…',
+  'search.placeholder': 'Search VMs, nodes, clusters, storage, network, pages…',
   'search.filter': 'Filter',
   'search.filterHint': 'No filter = search everywhere',
   'search.removeFilter': 'Remove this filter',
@@ -28,6 +28,7 @@ export const en: Record<string, string> = {
   'search.cat.cluster': 'Clusters',
   'search.cat.storage': 'Storage',
   'search.cat.network': 'Network',
+  'search.cat.page': 'Pages',
 
   'cluster.quorumOk': 'Quorum {{online}}/{{total}}',
   'cluster.quorumLost': 'Quorum lost',

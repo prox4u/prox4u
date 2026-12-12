@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { Boxes, Check, HardDrive, Monitor, Router, Search, Server, X } from 'lucide-react';
-// (CAT_ICON utilise Boxes/Check/HardDrive/Monitor/Router/Server ; Search + X : champ et pastilles)
+import { Boxes, Check, HardDrive, LayoutGrid, Monitor, Router, Search, Server, X } from 'lucide-react';
+// (CAT_ICON utilise Boxes/Check/HardDrive/LayoutGrid/Monitor/Router/Server ; Search + X : champ et pastilles)
 import {
   SEARCH_CATEGORIES,
   buildSearchIndex,
+  normalizeSearch,
   parsePluginVersion,
   searchGlobal,
   type NetworkTopology,
@@ -14,6 +15,7 @@ import {
 } from '@prox4u/shared';
 import { useMulti } from '../../core/data/use-endpoint';
 import { useAuth } from '../../store/auth';
+import { registry } from '../../core/plugin/registry';
 
 /**
  * Recherche globale (centre de la topbar) — index construit depuis les snapshots
@@ -30,6 +32,7 @@ const CAT_ICON: Record<SearchCategory, typeof Monitor> = {
   cluster: Boxes,
   storage: HardDrive,
   network: Router,
+  page: LayoutGrid,
 };
 
 const STATE_TONE: Record<NonNullable<SearchItem['state']>, 'ok' | 'warn' | 'crit' | 'default'> = {
@@ -53,6 +56,10 @@ const CAT_FAMILY: Record<SearchCategory, string> = {
   cluster: 'hypervision',
   storage: 'storage',
   network: 'network',
+  // #62 — les pages ne dépendent PAS d'une famille unique : chaque entrée est
+  // déjà restreinte aux versions VISIBLES de l'user à sa construction (ci-dessous)
+  // → la catégorie est toujours visible (chaîne vide = jamais dans `fams`).
+  page: '',
 };
 
 export function GlobalSearch() {
@@ -81,14 +88,47 @@ export function GlobalSearch() {
       .catch(() => setTopos(null));
   };
 
-  const index = useMemo(() => buildSearchIndex(multi?.endpoints ?? [], topos), [multi, topos]);
+  // #62 — entrées PAGES : même source que le menu latéral (PluginMenu) —
+  // registry ∩ versions VISIBLES de l'user (autorisées ∩ préférences profil),
+  // clé composée `pluginId:menuId` (ids de menu non uniques entre versions),
+  // href `?v=<pluginId>` pour les versions inactives (comme le menu).
+  const visibleVersionIds = useAuth((s) => s.visibleVersionIds);
+  const pageItems = useMemo<SearchItem[]>(() => {
+    const activeIds = new Set(registry.active().map((p) => p.manifest.id));
+    return registry
+      .initialized()
+      .filter((p) => visibleVersionIds.includes(p.manifest.id))
+      .flatMap((p) =>
+        (p.manifest.menu ?? []).map((item) => {
+          const family = parsePluginVersion(p.manifest.id).family;
+          const href = activeIds.has(p.manifest.id)
+            ? item.to
+            : `${item.to}${item.to.includes('?') ? '&' : '?'}v=${p.manifest.id}`;
+          const title = t(item.labelKey);
+          return {
+            id: `page:${p.manifest.id}:${item.id}`,
+            category: 'page' as const,
+            title,
+            subtitle: family,
+            href,
+            state: null,
+            haystack: normalizeSearch(`${title} ${item.labelKey} ${p.manifest.id} ${family}`),
+          };
+        }),
+      );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [visibleVersionIds, t]);
+
+  const index = useMemo(() => [...buildSearchIndex(multi?.endpoints ?? [], topos), ...pageItems], [multi, topos, pageItems]);
 
   // Catégories visibles selon les modules de l'utilisateur (bug : un module retiré
   // continuait d'apparaître au préfiltre → deep-links vers « ModuleDisabled »).
   const visibleModuleIds = useAuth((s) => s.visibleModuleIds);
   const visibleCats = useMemo(() => {
     const fams = new Set(visibleModuleIds.map((id) => parsePluginVersion(id).family));
-    return SEARCH_CATEGORIES.filter((c) => fams.has(CAT_FAMILY[c]));
+    // #62 — « page » jamais filtrée par famille (entrées déjà restreintes aux
+    // versions visibles à la construction de l'index).
+    return SEARCH_CATEGORIES.filter((c) => c === 'page' || fams.has(CAT_FAMILY[c]));
   }, [visibleModuleIds]);
   // Une chip dont la catégorie devient invisible (retrait module en direct) est retirée.
   useEffect(() => {

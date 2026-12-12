@@ -6,12 +6,14 @@ import {
   SEARCH_MAX_TOTAL,
   buildSearchIndex,
   clusterLink,
+  isSubsequence,
   networkLink,
   nodeLink,
   normalizeSearch,
   searchGlobal,
   storageLink,
   vmLink,
+  type SearchItem,
 } from './global-search.js';
 
 // --- Fixtures (minimal — cast accepté, cf. pattern engine.test.ts) ----------------
@@ -208,5 +210,130 @@ describe('searchGlobal', () => {
     const perCat = new Map<string, number>();
     for (const i of res) perCat.set(i.category, (perCat.get(i.category) ?? 0) + 1);
     for (const c of perCat.values()) expect(c).toBeLessThanOrEqual(SEARCH_MAX_PER_CATEGORY);
+  });
+});
+
+// --- #62 (G7 tronqué) : fuzzy + catégorie « page » ------------------------------------
+
+describe('isSubsequence (GitHub #62)', () => {
+  it('tous les caractères dans l’ordre (pas nécessairement consécutifs) → true', () => {
+    expect(isSubsequence('centrn', 'centreon')).toBe(true);
+    expect(isSubsequence('tmeln', 'timeline')).toBe(true);
+    expect(isSubsequence('abc', 'a b c')).toBe(true);
+  });
+
+  it('caractère manquant ou ordre inversé → false', () => {
+    expect(isSubsequence('centrno', 'centreon')).toBe(false); // 'o' absent après n
+    expect(isSubsequence('nec', 'centreon')).toBe(false); // ordre inversé
+  });
+
+  it('needle vide → true ; needle plus long que le haystack → false', () => {
+    expect(isSubsequence('', 'anything')).toBe(true);
+    expect(isSubsequence('abcd', 'abc')).toBe(false);
+  });
+});
+
+describe('searchGlobal — fuzzy (#62)', () => {
+  const item = (title: string, extra: string, category: SearchItem['category'] = 'page'): SearchItem => ({
+    id: `${category}:${title}`,
+    category,
+    title,
+    subtitle: '',
+    href: '/',
+    state: null,
+    haystack: normalizeSearch(`${title} ${extra}`),
+  });
+
+  it('sous-séquence matchée avec le MOINDRE bon score (« centrn » → Centreon)', () => {
+    const idx = [item('Centreon', 'alarm rules', 'vm')];
+    const res = searchGlobal(idx, 'centrn');
+    expect(res.map((i) => i.title)).toEqual(['Centreon']);
+  });
+
+  it('l’exact sous-chaîne passe AVANT le fuzzy (mix dans le même index)', () => {
+    const idx = [
+      item('Centrnix', 'tools', 'vm'), // « centrn » = sous-chaîne exacte → score ≤ 2
+      item('Centreon', 'alarm rules', 'page'), // « centrn » = sous-séquence → score 3
+    ];
+    const res = searchGlobal(idx, 'centrn');
+    expect(res.map((i) => i.title)).toEqual(['Centrnix', 'Centreon']);
+  });
+
+  it('garde anti-bruit : query < 3 caractères → pas de fuzzy', () => {
+    const idx = [item('Centreon', 'alarm rules', 'vm')];
+    expect(searchGlobal(idx, 'ct')).toEqual([]); // sous-séquence de « centreon » mais 2 car.
+    expect(searchGlobal(idx, 'ctr')).toHaveLength(1); // 3 car. → fuzzy autorisé
+  });
+
+  it('fuzzy insensible aux accents et à la casse', () => {
+    const idx = [item('Dégradé', 'graphique', 'page')];
+    expect(searchGlobal(idx, 'DGRDE')).toHaveLength(1);
+    expect(searchGlobal(idx, 'degde')).toHaveLength(1);
+  });
+
+  it('le fuzzy respecte le filtre de catégorie', () => {
+    const idx = [
+      item('Zebra', 'x', 'vm'),
+      item('Alpha', 'x', 'page'),
+      item('Bravo', 'x', 'storage'),
+    ];
+    // « zbra » = sous-séquence de « zebra » → Zebra matche en fuzzy ; filtre vm → Zebra, page → rien.
+    expect(searchGlobal(idx, 'zbra', ['vm']).map((i) => i.title)).toEqual(['Zebra']);
+    expect(searchGlobal(idx, 'zbra', ['page'])).toEqual([]);
+    // Aucune sous-séquence pour « abx » (Alpha n'a pas de b, Bravo pas de z…) → [].
+    expect(searchGlobal(idx, 'abx')).toEqual([]);
+  });
+});
+
+describe('searchGlobal — catégorie « page » (#62)', () => {
+  const pages: SearchItem[] = [
+    {
+      id: 'page:timeline:timeline',
+      category: 'page',
+      title: 'Timeline',
+      subtitle: 'timeline',
+      href: '/timeline',
+      state: null,
+      haystack: normalizeSearch('Timeline timeline timeline timeline pluginId timeline'),
+    },
+    {
+      id: 'page:audit:audit',
+      category: 'page',
+      title: 'Audit / best-practices',
+      subtitle: 'audit',
+      href: '/audit',
+      state: null,
+      haystack: normalizeSearch('Audit / best-practices audit audit pluginId audit'),
+    },
+    {
+      id: 'vm:ep/pve1/101',
+      category: 'vm',
+      title: 'Centreon',
+      subtitle: '#101',
+      href: '/vms?vm=101',
+      state: 'running',
+      haystack: normalizeSearch('Centreon 101 pve1'),
+    },
+  ];
+
+  it('trouver une page par son libellé → catégorie page', () => {
+    const res = searchGlobal(pages, 'timel');
+    expect(res.map((i) => i.title)).toContain('Timeline');
+    expect(res.find((i) => i.title === 'Timeline')?.category).toBe('page');
+  });
+
+  it('filtre explicite ["page"] → uniquement des pages', () => {
+    const res = searchGlobal(pages, 'a', ['page']);
+    expect(res.length).toBeGreaterThan(0);
+    expect(res.every((i) => i.category === 'page')).toBe(true);
+  });
+
+  it('fuzzy sur les pages (« tmeln » → Timeline)', () => {
+    expect(searchGlobal(pages, 'tmeln').map((i) => i.title)).toContain('Timeline');
+  });
+
+  it('les pages coexistent avec les entités (une query mixte)', () => {
+    const res = searchGlobal(pages, 'audit');
+    expect(res.some((i) => i.category === 'page')).toBe(true);
   });
 });

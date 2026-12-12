@@ -10,13 +10,15 @@ import { encodeNetSel } from './network-inventory.js';
  * Sources de données :
  * - snapshots WS multi-endpoints (VMs, nœuds, clusters, stockages) — zéro API ;
  * - topologies réseau (ponts) passées en paramètre (fetch paresseux côté web,
- *   `null` = catégorie vide, ex. API en échec — la recherche reste fonctionnelle).
+ *   `null` = catégorie vide, ex. API en échec — la recherche reste fonctionnelle) ;
+ * - PAGES/modules : indexé côté web depuis le registry (entrées de menu ×
+ *   versions visibles, #62) — le shared ne dépend ni du registry ni de i18n.
  */
 
-export type SearchCategory = 'vm' | 'node' | 'cluster' | 'storage' | 'network';
+export type SearchCategory = 'vm' | 'node' | 'cluster' | 'storage' | 'network' | 'page';
 
 /** Ordre d'affichage des groupes dans le dropdown de résultats. */
-export const SEARCH_CATEGORIES: SearchCategory[] = ['vm', 'node', 'cluster', 'storage', 'network'];
+export const SEARCH_CATEGORIES: SearchCategory[] = ['vm', 'node', 'cluster', 'storage', 'network', 'page'];
 
 /** Garde-fous d'affichage : résultats par catégorie puis total (palette limitée). */
 export const SEARCH_MAX_PER_CATEGORY = 6;
@@ -166,8 +168,28 @@ export function buildSearchIndex(
 }
 
 /**
- * Moteur de recherche : sous-chaîne normalisée, tri par pertinence
- * (titre préfixé > titre contenant > contexte), garde-fous par catégorie et total.
+ * #62 — Sous-séquence (fuzzy) : tous les caractères de `needle` apparaissent
+ * dans `haystack` dans l'ordre, pas nécessairement consécutivement
+ * (« centrn » → « centreon », « tmeln » → « timeline »). Deux pointeurs,
+ * O(n+m). Entrées DÉJÀ normalisées (minuscules, sans diacritiques).
+ */
+export function isSubsequence(needle: string, haystack: string): boolean {
+  if (needle.length === 0) return true;
+  if (needle.length > haystack.length) return false;
+  let i = 0;
+  for (let j = 0; j < haystack.length && i < needle.length; j++) {
+    if (haystack[j] === needle[i]) i++;
+  }
+  return i === needle.length;
+}
+
+/** #62 — Garde anti-bruit du fuzzy : en dessous, trop de faux positifs (« a » matcherait tout). */
+export const SEARCH_FUZZY_MIN_LEN = 3;
+
+/**
+ * Moteur de recherche : sous-chaîne normalisée (avec fuzzy en repli — #62),
+ * tri par pertinence (titre préfixé > titre contenant > contexte > fuzzy),
+ * garde-fous par catégorie et total.
  *
  * `categories` vide/null = recherche sur TOUTES les catégories.
  */
@@ -182,14 +204,22 @@ export function searchGlobal(
   const cats = categories && categories.length > 0 ? new Set(categories) : null;
   const perCat = limits.perCategory ?? SEARCH_MAX_PER_CATEGORY;
   const total = limits.total ?? SEARCH_MAX_TOTAL;
+  // #62 — fuzzy seulement au-delà de la garde (query trop courte = bruit).
+  const fuzzyOk = q.length >= SEARCH_FUZZY_MIN_LEN;
 
   type Scored = { item: SearchItem; score: number };
   const scored: Scored[] = [];
   for (const item of index) {
     if (cats && !cats.has(item.category)) continue;
-    if (!item.haystack.includes(q)) continue;
     const title = normalizeSearch(item.title);
-    const score = title.startsWith(q) ? 0 : title.includes(q) ? 1 : 2;
+    let score: number;
+    if (item.haystack.includes(q)) {
+      score = title.startsWith(q) ? 0 : title.includes(q) ? 1 : 2;
+    } else if (fuzzyOk && isSubsequence(q, item.haystack)) {
+      score = 3; // fuzzy : toujours après les correspondances exactes
+    } else {
+      continue;
+    }
     scored.push({ item, score });
   }
   scored.sort((a, b) => a.score - b.score || a.item.title.localeCompare(b.item.title, 'fr'));
