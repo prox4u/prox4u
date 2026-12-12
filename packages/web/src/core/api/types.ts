@@ -126,3 +126,4 @@ export interface ApiLatencyResponse {
 
 /** Réponse GET /api/node-cves (F2, GitHub #56) — re-export shared (types NodeCves*). */
 export type { NodeCvesResponse, NodeCvesNode, NodeCveSummary, NodeCvePackage, DebsecanUrgency } from '@prox4u/shared';
+export type { NodeTrendsResponse, NodeTrendRow, NodeTrendPoint } from '@prox4u/shared';

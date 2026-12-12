@@ -34,6 +34,7 @@ import type {
 import type {
   ApiLatencyResponse,
   NodeCvesResponse,
+  NodeTrendsResponse,
   CapacityResponse,
   InfluxDbResponse,
   InfluxSizingResponse,
@@ -310,6 +311,15 @@ export function fetchApiLatency(endpoint?: string, range?: string): Promise<ApiL
   if (range) qs.set('range', range);
   const suffix = qs.toString() !== '' ? `?${qs.toString()}` : '';
   return getJson<ApiLatencyResponse>(`/api/api-latency${suffix}`);
+}
+
+/** Tendances CPU/RAM par nœud (piste G4, GitHub #63) — sparklines matrice nœuds. */
+export function fetchNodeTrends(endpoint?: string, days?: number): Promise<NodeTrendsResponse> {
+  const qs = new URLSearchParams();
+  if (endpoint) qs.set('endpoint', endpoint);
+  if (days) qs.set('days', String(days));
+  const suffix = qs.toString() !== '' ? `?${qs.toString()}` : '';
+  return getJson<NodeTrendsResponse>(`/api/node-trends${suffix}`);
 }
 
 /** Résumé dérive de configuration par endpoint (piste D1, GitHub #50) — plugin drift. */

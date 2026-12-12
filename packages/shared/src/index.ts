@@ -360,3 +360,5 @@ export type { SmartDevice, SensorReading, ZfsStatus, FailedUnit, NodeSensorsResp
 export { sensorKey, effectiveSensorThreshold, tempTone, smartHealthTone, smartTempDisplay } from './node-sensors.js';
 export type { NodeCpuCore, NodeSystemRow, NodeSystemResponse, NodeHardwareRow, NodeHardwareResponse, NodeDiskioRow, NodeDiskioResponse, VmDiskioPoint, VmDiskioSeries, VmDiskioResponse, PveMapperParse, NodeNetRow, NodeNetResponse, NodeNetIface, NodeNetFwInfo, VmNetPoint, VmNetSeries, VmNetResponse, NodeTempPoint, NodeTempSeries, NodeTempsResponse, SmartTempPoint, SmartTempSeries, SmartTempsResponse, ZfsArcPoint, ZfsArcResponse, NodeHostHistoryPoint, NodeHostHistoryResponse } from './system-metrics.js';
 export { parsePveMapperName, mapperLabel, isPhysicalDevice, zfsHitRatePct, swapPct } from './system-metrics.js';
+export type { NodeTrendMetric, NodeTrendPoint, NodeTrendRow, NodeTrendsResponse, NodeTrendRawRow } from './node-trends.js';
+export { NODE_TREND_DAYS, NODE_TREND_BIN_MS, NODE_TREND_SLOTS, nodeTrendsFromRows, lastTrendValue } from './node-trends.js';

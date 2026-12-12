@@ -175,7 +175,8 @@ export const fr: Record<string, string> = {
   'overview.allClusters': 'Tous les clusters',
   'overview.cluster': 'Cluster',
   'overview.nodesMatrix': 'Nœuds — tous les clusters',
-  'overview.nodesMatrix.hint': 'Usage courant par nœud (API Proxmox, live) — teintes selon les seuils d’usage d’overcommit.json. Clic sur un nœud : page du nœud.',
+  'overview.nodesMatrix.hint': 'Usage courant par nœud (API Proxmox, live) — teintes selon les seuils d’usage d’overcommit.json. Tendance 7 j : CPU à gauche, RAM à droite (agent hôte). Clic sur un nœud : page du nœud.',
+  'overview.nodesMatrix.trend': 'Tendance 7 j',
   'overview.nodesMatrix.none': 'Aucun nœud connu (snapshots en attente ?).',
 
   'endpoint.noData': 'Aucune donnée pour ce serveur Proxmox',
