@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { BookOpen, Boxes, CheckCheck, CheckCircle2, ChevronDown, Cpu, HardDrive, History, RotateCcw, Server, ShieldCheck } from 'lucide-react';
-import { auditAckKey, CHECKS_META, type AuditAckFinding, type AuditFinding, type AuditSeverity, type AuditTarget } from '@prox4u/shared';
+import { auditAckKey, CHECKS_META, vmLink, type AuditAckFinding, type AuditFinding, type AuditSeverity, type AuditTarget } from '@prox4u/shared';
 import { useMulti } from '../../../core/data/use-endpoint';
 import { useAuth } from '../../../store/auth';
 import { ackAuditFinding, unackAuditFinding } from '../lib/audit-api';
@@ -272,7 +272,8 @@ export function AuditPage() {
   function go(target: AuditTarget) {
     switch (target.kind) {
       case 'vm':
-        navigate(`/vms?tree=${target.endpointId}/${target.node}&vm=${target.vmid}`);
+        // vmid toujours présent pour kind=vm (vmTarget) — le garde-fou satisfait le type.
+        if (target.vmid != null) navigate(vmLink({ endpointId: target.endpointId, vmid: target.vmid }));
         break;
       case 'node':
         navigate(`/e/${target.endpointId}/n/${target.node}`);

@@ -9,6 +9,7 @@ import {
   encodeNetSel,
   filterNetworkRows,
   csvCell,
+  vmLink,
   type NetworkRowAll,
   type NetworkSeverity,
   type NetworkTopology,
@@ -288,7 +289,7 @@ function FragmentRow({ row, isAll, open, onToggle, impacted }: { row: NetworkRow
                       <TableCell className="text-xs font-medium">{v.iface}</TableCell>
                       <TableCell className="text-xs">
                         <Link
-                          to={`/vms?tree=${row.endpointId}/${v.node}&vm=${v.vmid}`}
+                          to={vmLink({ endpointId: row.endpointId, vmid: v.vmid })}
                           title={t('topo.inv.vmLink')}
                           onClick={(e) => e.stopPropagation()}
                           className="inline-flex items-center gap-1 font-medium hover:text-primary hover:underline"

@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ExternalLink, RefreshCw, RotateCcw, Shield, Zap } from 'lucide-react';
 import type { ImpactResult, NetworkFailure, NetworkTopology, SitePra, TopologyVm } from '@prox4u/shared';
-import { buildNetworkInventory, decodeNetSel, filterNetworkRows, impactAnalysis, segmentKey } from '@prox4u/shared';
+import { buildNetworkInventory, decodeNetSel, filterNetworkRows, impactAnalysis, segmentKey, vmLink } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
 import type { NetworkTopologyResponse } from '../../../core/api/types';
 import { TopologyFlow, type TopologyFilter, type TopologySelection } from '../components/topology-flow';
@@ -401,9 +401,9 @@ function VmList({ title, vms, tone, endpointId }: { title: string; vms: Topology
         {vms.map((v) => (
           <li key={v.vmid} className="flex items-center gap-2 text-xs">
             <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', v.status === 'running' ? 'bg-ok' : 'bg-muted-foreground/50')} />
-            {/* Lien direct vers la Vue VM (même deep-link que le panneau d'audit). */}
+            {/* Lien direct vers la Vue VM — format canonique D5 (vmLink, socle S9). */}
             <Link
-              to={`/vms?tree=${endpointId}/${v.node}&vm=${v.vmid}`}
+              to={vmLink({ endpointId, vmid: v.vmid })}
               title={t('topo.inv.vmLink')}
               className="flex min-w-0 items-center gap-1 font-medium hover:text-primary hover:underline"
             >
@@ -420,12 +420,12 @@ function VmList({ title, vms, tone, endpointId }: { title: string; vms: Topology
   );
 }
 
-/** Lien « Ouvrir dans Vue VM » — deep-link `/vms?tree=<endpoint>/<nœud>&vm=<vmid>` (détail VM/iface). */
-function VmLink({ endpointId, node, vmid }: { endpointId: string; node: string; vmid: number }) {
+/** Lien « Ouvrir dans Vue VM » — format canonique D5 `/vms?vm=<endpoint>/<vmid>` (vmLink, socle S9). */
+function VmLink({ endpointId, vmid }: { endpointId: string; vmid: number }) {
   const { t } = useTranslation();
   return (
     <Link
-      to={`/vms?tree=${endpointId}/${node}&vm=${vmid}`}
+      to={vmLink({ endpointId, vmid })}
       className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
     >
       <ExternalLink className="h-3 w-3" />
@@ -561,7 +561,7 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
           value={`${formatBytes(v.netInBps)}/s ↓ · ${formatBytes(v.netOutBps)}/s ↑`}
         />
         <div className="mt-2">
-          <VmLink endpointId={topo.endpointId} node={v.node} vmid={v.vmid} />
+          <VmLink endpointId={topo.endpointId} vmid={v.vmid} />
         </div>
       </>
     );
@@ -586,7 +586,7 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
           value={others === 0 ? t('topo.iface.down') : t('topo.iface.degraded', { n: others })}
         />
         <div className="mt-2">
-          <VmLink endpointId={topo.endpointId} node={v.node} vmid={v.vmid} />
+          <VmLink endpointId={topo.endpointId} vmid={v.vmid} />
         </div>
       </>
     );
