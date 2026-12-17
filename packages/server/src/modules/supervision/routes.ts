@@ -253,7 +253,14 @@ async function rrdDatastoreHistory(
       if (vms.length > 0) {
         // Une VM peut apparaître plusieurs fois (multi-disque même datastore) → dédoublonner.
         const unique = [...new Map(vms.map((v) => [`${v.node}/${v.vmid}`, v])).values()];
-        const rrds = await mapLimitCollect(unique, 5, (v) => ep.source.getRrddata('vm', v.node, v.vmid, timeframe, v.type));
+        // D7 (S4.4 pilote) : chaque appel RRD passe par le budget PVE GLOBAL de
+        // l'endpoint (ctx.pveLimiter — partagé avec poller/inventaire/… qui
+        // migreront) ; le mapLimitCollect local (5) reste le bornage par vague.
+        const rrds = await mapLimitCollect(unique, 5, (v) =>
+          ctx.pveLimiter
+            ? ctx.pveLimiter.run(ep.id, () => ep.source.getRrddata('vm', v.node, v.vmid, timeframe, v.type))
+            : ep.source.getRrddata('vm', v.node, v.vmid, timeframe, v.type),
+        );
         const byTime = new Map<number, number>();
         for (const rrd of rrds) for (const p of rrd) if (p.disk !== null) byTime.set(p.time, (byTime.get(p.time) ?? 0) + p.disk);
         // Le RRD sous-estime les QEMU (disk = 0). Si la somme RRD est ~0 mais que
