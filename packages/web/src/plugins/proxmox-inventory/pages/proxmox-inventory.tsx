@@ -45,11 +45,12 @@ export function ProxmoxInventoryPage() {
   /** Portée de l'export (INV-A E10 lot 2) : vue filtrée (défaut) ou tout l'inventaire. */
   const [scope, setScope] = useState<'view' | 'all'>('view');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (refresh = false) => {
     setLoading(true);
     setError(null);
     try {
-      setData(await fetchProxmoxInventory());
+      // refresh=true → ?refresh=1 : recompute serveur forcé (INV-B F2, throttle 30 s).
+      setData(await fetchProxmoxInventory(refresh));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -97,6 +98,14 @@ export function ProxmoxInventoryPage() {
     [scope, allVms, rows, sort.key, sort.dir],
   );
 
+  // Âge RÉEL des données (INV-B F3) : le plus ANCIEN `computedAt` (la donnée la moins
+  // fraîche) — `generatedAt` (heure de la réponse) était trompeur avec le cache
+  // stale-while-revalidate. Repli `generatedAt` si aucun `computedAt` (compat D6).
+  const dataAt = useMemo(() => {
+    const ats = (data?.endpoints ?? []).map((ep) => ep.computedAt).filter((x): x is number => x != null);
+    return ats.length ? Math.min(...ats) : data?.generatedAt;
+  }, [data]);
+
   const summary = useMemo(() => invSummary(allVms), [allVms]);
   const shown = rows.length;
 
@@ -123,7 +132,7 @@ export function ProxmoxInventoryPage() {
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('pxinv.hint')}</p>
         </div>
         <div className="flex items-center gap-2">
-          <Button variant="outline" size="md" onClick={() => void load()} disabled={loading}>
+          <Button variant="outline" size="md" onClick={() => void load(true)} disabled={loading}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {t('pxinv.refresh')}
           </Button>
@@ -193,6 +202,21 @@ export function ProxmoxInventoryPage() {
         </div>
       )}
 
+      {/* Bandeaux endpoint (INV-B F4) : un endpoint en erreur ne disparaît plus en
+          silence — son état est affiché (la dernière valeur connue est servie si elle
+          existe). Le `stale` SEUL est un état transitoire normal du
+          stale-while-revalidate (recompute en cours) — pas de bandeau pour ça. */}
+      {data?.endpoints.some((ep) => ep.error) && (
+        <div className="space-y-1">
+          {data.endpoints.filter((ep) => ep.error).map((ep) => (
+            <div key={ep.endpointId} className="rounded-xl border border-warn/40 bg-warn/10 p-3 text-sm text-warn">
+              {t('pxinv.endpointError', { name: ep.endpointName, error: ep.error })}
+              {ep.vms.length > 0 ? ` ${t('pxinv.endpointErrorStale')}` : ''}
+            </div>
+          ))}
+        </div>
+      )}
+
       {loading && !data ? (
         <div className="space-y-2 rounded-xl border p-4">
           <Skeleton className="h-8 w-full" />
@@ -214,9 +238,9 @@ export function ProxmoxInventoryPage() {
         </div>
       )}
 
-      {data && (
+      {data && dataAt != null && (
         <p className="text-xs text-muted-foreground">
-          {t('pxinv.generated', { at: new Date(data.generatedAt).toLocaleString() })}
+          {t('pxinv.dataFrom', { at: new Date(dataAt).toLocaleString() })}
           {' · '}
           {t('pxinv.shown', { shown, total: allVms.length })}
         </p>

@@ -138,9 +138,9 @@ export function fetchVmFs(endpoint: string, vmid: number, timeframe: MetricsTime
   );
 }
 
-/** Inventaire Proxmox consolidé de tous les endpoints (cache serveur 5 min) — plugin proxmox-inventory. */
-export function fetchProxmoxInventory(): Promise<ProxmoxInventoryResponse> {
-  return getJson<ProxmoxInventoryResponse>('/api/proxmox-inventory');
+/** Inventaire Proxmox consolidé de tous les endpoints (cache serveur 5 min) — plugin proxmox-inventory. `refresh` = force un recompute serveur (bouton « Rafraîchir », throttle serveur 30 s — INV-B F2). */
+export function fetchProxmoxInventory(refresh = false): Promise<ProxmoxInventoryResponse> {
+  return getJson<ProxmoxInventoryResponse>(refresh ? '/api/proxmox-inventory?refresh=1' : '/api/proxmox-inventory');
 }
 
 /** Backups PVE natifs (jobs vzdump + état par guest + résumé) — tous les endpoints, cache poller 15 min — plugin backups. `refresh` = force une re-collecte serveur (bouton « Rafraîchir »). */

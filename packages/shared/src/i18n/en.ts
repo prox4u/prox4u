@@ -989,6 +989,9 @@ export const en: Record<string, string> = {
   'pxinv.loading': 'Collecting API + agent…',
   'pxinv.error': 'Collection error: {{msg}}',
   'pxinv.generated': 'generated at {{at}}',
+  'pxinv.dataFrom': 'data as of {{at}}',
+  'pxinv.endpointError': 'Endpoint {{name}} in error: {{error}}',
+  'pxinv.endpointErrorStale': 'Last known values are served.',
   'pxinv.shown': '{{shown}} / {{total}} VMs shown',
   'pxinv.foot': '{{withErr}} VM(s) with error · agent OK: {{ok}}/{{total}}',
 
