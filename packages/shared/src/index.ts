@@ -225,6 +225,8 @@ export {
   timelineFilterEvents,
   timelineSortDesc,
   timelineNearby,
+  timelineGroupBursts,
+  TIMELINE_BURST_WINDOW_MS,
 } from './timeline.js';
 export type { TimelineKind, TimelineEvent, TimelineStoredEvent, TimelineFilter, TimelineResponse, TimelineDailyCounters } from './timeline.js';
 export {

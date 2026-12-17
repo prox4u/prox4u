@@ -72,6 +72,11 @@ export interface TimelineEvent {
   target?: string;
   /** nombre d'AUTRES événements dans ±10 min (plafonné TIMELINE_CORRELATION_MAX). */
   nearby?: number;
+  // --- regroupement de rafales (socle S8.3 — sémantique future ALM-F) --------
+  /** nombre d'événements fusionnés (uniquement avec `grouped`). */
+  count?: number;
+  /** true si l'événement est un GROUPE (rafale fusionnée — « 12 VMs en alarme »). */
+  grouped?: boolean;
 }
 
 /**
@@ -194,6 +199,82 @@ export function timelineNearby(
   }
   // L'ordre d'ENTRÉE est préservé (le tri desc de l'appelant n'est pas écrasé).
   return events.map((e, i) => ({ ...e, nearby: counts[i] ?? 0 }));
+}
+
+/** Fenêtre de rafale par défaut (60 s — socle S8.3). */
+export const TIMELINE_BURST_WINDOW_MS = 60_000;
+
+/**
+ * Regroupement des RAFALES d'alarmes — socle **S8.3** (D8 : « transitions des
+ * enfants regroupées — un événement « 12 VMs en alarme » », sémantique future
+ * des règles de groupe ALM-F). **Non branché** (socle pur, comme les
+ * prédiscats S7) — testé maintenant, consommé plus tard.
+ *
+ * Deux alarmes de même identité (`ruleId` + `metric` + `endpointId`) dont la
+ * portée temporelle (max t − min t) tient dans `windowMs` (défaut 60 s) et qui
+ * sont **consécutives** dans l'ordre d'entrée sont fusionnées en UN événement
+ * groupe : `count` + `grouped: true`, `from`/`t` = plus ancien, `to`/`value` =
+ * plus récent. `vmid`/`node`/`label` sont retirés (le groupe n'est PAS une VM
+ * unique — c'est tout l'intérêt de la sémantique ALM-F).
+ *
+ * Ordre d'entrée PRÉSERVÉ (le tri desc de l'appelant n'est pas écrasé — même
+ * contrat que `timelineNearby`) : le groupe occupe la position de sa PREMIÈRE
+ * occurrence. Les kinds non-alarme et les alarmes isolées traversent intacts.
+ */
+export function timelineGroupBursts(events: TimelineEvent[], opts?: { windowMs?: number }): TimelineEvent[] {
+  const windowMs = opts?.windowMs ?? TIMELINE_BURST_WINDOW_MS;
+  const keyOf = (x: TimelineEvent): string => `${x.ruleId}|${x.metric ?? ''}|${x.endpointId}`;
+  const out: TimelineEvent[] = [];
+  let i = 0;
+  while (i < events.length) {
+    const e = events[i]!;
+    if (e.kind !== 'alarm' || e.ruleId == null) {
+      out.push(e);
+      i++;
+      continue;
+    }
+    // Rafale : alarmes consécutives de même identité, portée ≤ windowMs.
+    const burst: TimelineEvent[] = [e];
+    let minT = e.t;
+    let maxT = e.t;
+    let j = i + 1;
+    while (j < events.length) {
+      const n = events[j]!;
+      if (n.kind !== 'alarm' || n.ruleId == null || keyOf(n) !== keyOf(e)) break;
+      if (Math.max(maxT, n.t) - Math.min(minT, n.t) > windowMs) break;
+      burst.push(n);
+      minT = Math.min(minT, n.t);
+      maxT = Math.max(maxT, n.t);
+      j++;
+    }
+    if (burst.length === 1) {
+      out.push(e);
+      i = j;
+      continue;
+    }
+    let first = burst[0]!;
+    let last = burst[0]!;
+    for (const b of burst) {
+      if (b.t < first.t) first = b;
+      if (b.t > last.t) last = b;
+    }
+    out.push({
+      t: first.t,
+      kind: 'alarm',
+      endpointId: first.endpointId,
+      ruleId: first.ruleId,
+      ruleName: first.ruleName,
+      metric: first.metric,
+      from: first.from,
+      to: last.to,
+      value: last.value ?? null,
+      threshold: first.threshold,
+      count: burst.length,
+      grouped: true,
+    });
+    i = j;
+  }
+  return out;
 }
 
 /**
