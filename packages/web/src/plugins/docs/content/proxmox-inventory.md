@@ -23,9 +23,10 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 
 1. Saisissez un texte dans la **recherche** : elle couvre toutes les colonnes (nom, hostname, VMID, nœud, type, statut, OS, IPs, tags, notes), insensible à la casse.
 2. Utilisez les **filtres par colonne** (dans le sommet de chaque colonne) :
-   - **Nœud**, **Type**, **Statut** : liste des valeurs présentes dans l'inventaire ;
+   - **Nœud**, **Type**, **Statut** : liste des valeurs présentes dans l'inventaire (les listes restent complètes quelle que soit la sélection) ;
    - **Agent PVE** : valeurs fixes **actif** / **inactif** / **n-a** ;
-   - **CPU**, **RAM**, **Disque** : plages min / max.
+   - **CPU** : plage min / max en **%** ; **RAM** et **Disque** : plages min / max en **Go** ;
+   - une machine dont la valeur est **inconnue** (arrêtée, agent muet…) est **exclue dès qu'une borne min/max est posée** sur cette colonne.
 3. **Triez** en cliquant sur un en-tête de colonne (nom, VMID, nœud, type, statut, agent, CPU, RAM, uptime, disques…).
 
 ### 3. Exporter (CSV / TXT / JSON)
@@ -36,7 +37,7 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 4. Le **CSV** suit la **langue de l'interface** : en français, séparateur `;` et **nombres à virgule décimale** (`94,6`) pour Excel FR ; en anglais, séparateur `,` et nombres à point (`94.6`). Les valeurs localisées aussi (agent **actif/inactif** ↔ **active/inactive**, template **oui/non** ↔ **yes/no**). Colonnes texte « Agent PVE » et « Uptime » lisible (`12 j 07 h 20 m`), et « Host » = **nom** de l'endpoint. Les cellules numériques inconnues sont **vides** (pas de `N/A`) pour rester sommables.
 5. Le **TXT** contient un tableau récapitulatif (même ordre que l'écran, colonnes alignées) suivi d'un **bloc détail par machine** (OS, uptime, disques, réseaux, tags, notes), avec en tête la **date de génération**, la portée (`8/11 VM(s)`) et les **filtres actifs** — fichier auditable.
 6. Le **JSON** est une **enveloppe auditable** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — les filtres et le tri de la vue exportée sont tracés dans le fichier.
-7. Utilisez **Rafraîchir** pour forcer le rafraîchissement des données.
+7. Le bouton **Rafraîchir** force un **recompute côté serveur** (au-delà du cache de 5 min ; un anti-abus limite les refresh forcés à un tous les 30 s par endpoint). En pied de page, la mention **« Données du … »** indique l'âge **réel** des données (le plus ancien calcul parmi les endpoints), pas l'heure de la réponse. Un endpoint indisponible n'est plus silencieux : un **bandeau** l'indique et la dernière valeur connue est servie si elle existe.
 
 ---
 
@@ -101,4 +102,4 @@ Pour les machines QEMU, cette colonne affiche le **hostname réel de l'OS**, lu 
 Par défaut, l'export porte sur la **vue filtrée** (lignes affichées). Pour exporter tout le parc, passez la portée sur **Tout l'inventaire** — le fichier `…-complet-…` ignore la recherche et les filtres.
 
 **Les données semblent anciennes ?**
-L'inventaire est mis en cache **5 minutes** par endpoint. Cliquez sur **Rafraîchir** : la dernière valeur connue s'affiche immédiatement et le recalcul part en arrière-plan.
+L'inventaire est mis en cache **5 minutes** par endpoint, et la page affiche l'âge réel des données (« Données du … »). Cliquez sur **Rafraîchir** pour forcer un **recompute** (limité à un refresh forcé tous les 30 s par endpoint — anti-abus). Si un endpoint est indisponible, un bandeau le signale et la dernière valeur connue est servie en attendant.

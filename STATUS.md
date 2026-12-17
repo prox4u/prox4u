@@ -4389,6 +4389,49 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — INV-B : filtres cohérents et données à jour (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/04c-inventaire-filtres-rafraichir.md` (validé « go +
+> ajustement » = anti-abus 30 s + exclusion null + ordre B1→B5). Chantier **B** du plan 04.
+> 4 commits code + docs, tous poussés. **D6 respecté** : côté serveur, ajouts seulement
+> (champs optionnels `computedAt`/`stale`/`error`, `generatedAt` conservé).
+
+- **B1 (`ab357eb`, F1)** — options de filtre sur l'**inventaire complet** : la table reçoit
+  `optionVms` (= `allVms`) pour les listes nœud/type/état ; les lignes affichées restent
+  filtrées. Avant : options dérivées des rows → listes qui se vidaient après sélection.
+- **B2 (`814b55a`, F2+F3+F4)** — serveur `proxinventory` :
+  - `?refresh=1` → recompute **synchrone** (single-flight unifié `inflight` partagé
+    background + forcé), **throttle anti-abus 30 s** par endpoint ;
+  - `computedAt` (âge **réel** — plus de `generatedAt` trompeur), `stale` (cache > TTL),
+    `error` (dernière erreur) — champs optionnels D6 ;
+  - **cold start parallèle** (`Promise.all` au lieu de `for…await`, ordre conservé) ;
+  - endpoint en échec → **entrée `error` visible** (au lieu de disparaître) ; refresh forcé
+    en échec avec cache → valeur stale servie + `error` (SWR préservé).
+  - Tests serveur **916 verts (+3)** : refresh+throttle, dégradation avec/sans cache,
+    parallélisme ; test « endpoint down » mis à jour (entrée error).
+- **B3 (`229a9d0`)** — UI : bouton **Rafraîchir** = `?refresh=1` (recompute forcé) ;
+  **« Données du {{at}} »** = plus ANCIEN `computedAt` (repli `generatedAt` compat) ;
+  **bandeau** par endpoint en erreur (+ « Dernière valeur connue servie ») — le `stale`
+  seul (recompute SWR en cours) n'affiche pas de bandeau (état transitoire normal,
+  pas de scintillement tous les 5 min) ; i18n `pxinv.dataFrom`/`endpointError`/
+  `endpointErrorStale` fr+en.
+- **B4 (`e6f4fde`, F5+F6)** — `filterInvRows` : helper `bounded` — **borne posée + valeur
+  null → ligne exclue** (« inconnu ne satisfait pas la borne », au lieu du `?? 0` qui
+  faisait passer une VM sans data à un « max » à tort) ; sans borne : null neutre.
+  **Diff de comportement assumé** (validé utilisateur). Filtres **RAM/disque saisis en Go**
+  (conversion ×1024 à la frontière UI — `InvFilter` reste en Mo), libellé « Go » ; CPU en %.
+  896 shared verts (+1).
+- **Validation E2E** : 896 shared + 916 serveur verts ; typecheck serveur = baseline ;
+  builds OK ; app relancée ; Playwright — F1 : Type=qemu → sélecteur propose toujours
+  lxc+qemu ; F2/F3 : « data as of 17/12/2026 14:59:49 » affiché, `?refresh=1` →
+  `computedAt` avance, 2ᵉ refresh immédiat → throttle (inchangés) ; F5 : RAM min = 4 (Go)
+  → 2 VMs ≥ 4 Go (en Mo : les 11 seraient passées).
+- **Docs** : notice module FR/EN (filtres Go + sémantique bornes, Rafraîchir forcé +
+  anti-abus 30 s, « Données du … », bandeau endpoint) + FAQ fraîcheur mise à jour.
+- **Suite** : S6–S8/S10 selon l'ordre MASTER ; INV-C ensuite (plan 04).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

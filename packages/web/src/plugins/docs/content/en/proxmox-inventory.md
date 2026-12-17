@@ -23,9 +23,10 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 
 1. Type text into the **search** : it covers all columns (name, hostname, VMID, node, type, status, OS, IPs, tags, notes), case-insensitive.
 2. Use the **per-column filters** (at the top of each column) :
-   - **Node**, **Type**, **Status** : list of the values present in the inventory ;
+   - **Node**, **Type**, **Status** : list of the values present in the inventory (the lists stay complete whatever the selection) ;
    - **PVE agent** : fixed values **active** / **inactive** / **N/A** ;
-   - **CPU**, **RAM**, **Disk** : min / max ranges.
+   - **CPU** : min / max range in **%** ; **RAM** and **Disk** : min / max ranges in **GB** ;
+   - a machine whose value is **unknown** (stopped, silent agent…) is **excluded as soon as a min/max bound is set** on that column.
 3. **Sort** by clicking a column header (name, VMID, node, type, status, agent, CPU, RAM, uptime, disks…).
 
 ### 3. Exporting (CSV / TXT / JSON)
@@ -36,7 +37,7 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 4. The **CSV** follows the **UI language** : in French, `;` separator and **comma decimal numbers** (`94,6`) for French Excel ; in English, `,` separator and dot decimals (`94.6`). Localized values too (agent **actif/inactif** ↔ **active/inactive**, template **oui/non** ↔ **yes/no**). Plain-text "PVE agent" and human-readable "Uptime" columns (`12 d 07 h 20 m`), and "Host" = the endpoint **name**. Unknown numeric cells are **empty** (no `N/A`) so the columns stay summable.
 5. The **TXT** contains a summary table (same order as the screen, aligned columns) followed by a **detail block per machine** (OS, uptime, disks, networks, tags, notes), with the **generation date**, the scope (`8/11 VM(s)`) and the **active filters** in the header — an auditable file.
 6. The **JSON** is an **auditable envelope** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — the filters and the sort applied to the exported view are recorded in the file.
-7. Use **Refresh** to force a refresh of the data.
+7. The **Refresh** button forces a **server-side recompute** (beyond the 5-minute cache ; an anti-abus guard limits forced refreshes to one per 30 s per endpoint). At the bottom of the page, **"Data as of …"** shows the **real** age of the data (the oldest computation across endpoints), not the response time. An unavailable endpoint is no longer silent : a **banner** reports it and the last known value is served if available.
 
 ---
 
@@ -101,4 +102,4 @@ For QEMU machines this column shows the **real OS hostname**, read via the guest
 By default, the export covers the **filtered view** (displayed rows). To export the whole fleet, switch the scope to **Whole inventory** — the `…-complet-…` file ignores the search and the filters.
 
 **The data looks stale?**
-The inventory is **cached for 5 minutes** per endpoint. Click **Refresh** : the last known value is displayed immediately and the recompute runs in the background.
+The inventory is **cached for 5 minutes** per endpoint, and the page shows the real age of the data ("Data as of …"). Click **Refresh** to force a **recompute** (limited to one forced refresh per 30 s per endpoint — anti-abus). If an endpoint is unavailable, a banner reports it and the last known value is served in the meantime.
