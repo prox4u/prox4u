@@ -311,14 +311,17 @@ function ifaceStr(i: InvInterface): string {
   return `${i.name} ${i.mac ?? ''} ${(i.ips.join(', ') || '')}`.replace(/\s+/g, ' ').trim();
 }
 
+/** Locale des exports (INV-A E7 — lot 2) : `fr` = `;` + virgule décimale ; `en` = `,` + point. */
+export type InvLocale = 'fr' | 'en';
+
 /**
- * Cellule numérique pour Excel FR (INV-A E2 — lot 1) : virgule décimale, cellule
- * **vide** si null (plus de `N/A` dans les colonnes numériques — Excel FR : séparateur
- * `;`, décimale `,`). Les valeurs arrivent déjà `round1` du serveur (≤ 1 décimale).
+ * Cellule numérique (INV-A E2 — lot 1, E7 — lot 2) : cellule **vide** si null (plus de
+ * `N/A` dans les colonnes numériques) ; décimale `,` en FR, `.` en EN. Les valeurs
+ * arrivent déjà `round1` du serveur (≤ 1 décimale).
  */
-function numCell(v: number | null | undefined): string {
+function numCell(v: number | null | undefined, locale: InvLocale = 'fr'): string {
   if (v == null || !Number.isFinite(v)) return '';
-  return String(v).replace('.', ',');
+  return locale === 'en' ? String(v) : String(v).replace('.', ',');
 }
 
 /**
@@ -365,8 +368,8 @@ export interface InvColumnDef {
   filter?: 'node' | 'type' | 'status' | 'agent' | 'cpu' | 'ram' | 'disk';
   /** valeur brute (base JSON, bloc détail TXT). */
   get(v: InvVm, ctx: InvExportCtx): unknown;
-  /** cellule CSV ; absent → `get` (null → N/A, numérique → vide via `numCell`). */
-  csv?(v: InvVm, ctx: InvExportCtx): string;
+  /** cellule CSV (locale : séparateur décimal + valeurs localisées) ; absent → `get` (null → N/A). */
+  csv?(v: InvVm, ctx: InvExportCtx, locale: InvLocale): string;
   /** ligne du bloc détail TXT ; absente → colonne non affichée en détail. */
   txt?(v: InvVm, ctx: InvExportCtx): string | null;
 }
@@ -387,24 +390,24 @@ export const INV_COLUMNS: InvColumnDef[] = [
     key: 'agentActive', labelKey: 'pxinv.col.agent', label: { fr: 'Agent PVE', en: 'PVE agent' }, kind: 'text',
     sortKey: 'agentActive', filter: 'agent',
     get: (v) => v.agentActive,
-    csv: (v) => (v.agentActive == null ? NA : v.agentActive ? 'actif' : 'inactif'),
+    csv: (v, _ctx, locale) => (v.agentActive == null ? NA : v.agentActive ? (locale === 'en' ? 'active' : 'actif') : locale === 'en' ? 'inactive' : 'inactif'),
   },
   { key: 'osType', labelKey: 'pxinv.col.osType', label: { fr: 'OS', en: 'OS' }, kind: 'text', get: (v) => osDisplay(v) },
   { key: 'osKernel', labelKey: 'pxinv.col.kernel', label: { fr: 'Noyau', en: 'Kernel' }, kind: 'text', get: (v) => v.osKernel },
   { key: 'osArch', labelKey: 'pxinv.col.arch', label: { fr: 'Arch', en: 'Arch' }, kind: 'text', get: (v) => v.osArch },
   { key: 'cpuCores', labelKey: 'pxinv.col.cpuCores', label: { fr: 'CPU (cœurs)', en: 'CPU (cores)' }, kind: 'num', sortKey: 'cpuCores', get: (v) => v.cpuCores },
-  { key: 'cpuPct', labelKey: 'pxinv.col.cpuPct', label: { fr: 'CPU (%)', en: 'CPU (%)' }, kind: 'num', sortKey: 'cpuPct', filter: 'cpu', get: (v) => v.cpuPct, csv: (v) => numCell(v.cpuPct) },
-  { key: 'ramAllocMb', labelKey: 'pxinv.col.ramAlloc', label: { fr: 'RAM all. (Mo)', en: 'RAM alloc. (MB)' }, kind: 'num', sortKey: 'ramAllocMb', get: (v) => v.ramAllocMb, csv: (v) => numCell(v.ramAllocMb) },
-  { key: 'ramUsedMb', labelKey: 'pxinv.col.ramUsed', label: { fr: 'RAM used (Mo)', en: 'RAM used (MB)' }, kind: 'num', sortKey: 'ramUsedMb', filter: 'ram', get: (v) => v.ramUsedMb, csv: (v) => numCell(v.ramUsedMb) },
-  { key: 'ramUsedPct', labelKey: 'pxinv.col.ramPct', label: { fr: 'RAM (%)', en: 'RAM (%)' }, kind: 'num', sortKey: 'ramUsedPct', get: (v) => v.ramUsedPct, csv: (v) => numCell(v.ramUsedPct) },
-  { key: 'uptimeS', labelKey: 'pxinv.col.uptime', label: { fr: 'Uptime (s)', en: 'Uptime (s)' }, kind: 'num', sortKey: 'uptimeS', get: (v) => v.uptimeS, csv: (v) => (v.uptimeS == null ? '' : numCell(Math.round(v.uptimeS))) },
+  { key: 'cpuPct', labelKey: 'pxinv.col.cpuPct', label: { fr: 'CPU (%)', en: 'CPU (%)' }, kind: 'num', sortKey: 'cpuPct', filter: 'cpu', get: (v) => v.cpuPct, csv: (v, _ctx, locale) => numCell(v.cpuPct, locale) },
+  { key: 'ramAllocMb', labelKey: 'pxinv.col.ramAlloc', label: { fr: 'RAM all. (Mo)', en: 'RAM alloc. (MB)' }, kind: 'num', sortKey: 'ramAllocMb', get: (v) => v.ramAllocMb, csv: (v, _ctx, locale) => numCell(v.ramAllocMb, locale) },
+  { key: 'ramUsedMb', labelKey: 'pxinv.col.ramUsed', label: { fr: 'RAM used (Mo)', en: 'RAM used (MB)' }, kind: 'num', sortKey: 'ramUsedMb', filter: 'ram', get: (v) => v.ramUsedMb, csv: (v, _ctx, locale) => numCell(v.ramUsedMb, locale) },
+  { key: 'ramUsedPct', labelKey: 'pxinv.col.ramPct', label: { fr: 'RAM (%)', en: 'RAM (%)' }, kind: 'num', sortKey: 'ramUsedPct', get: (v) => v.ramUsedPct, csv: (v, _ctx, locale) => numCell(v.ramUsedPct, locale) },
+  { key: 'uptimeS', labelKey: 'pxinv.col.uptime', label: { fr: 'Uptime (s)', en: 'Uptime (s)' }, kind: 'num', sortKey: 'uptimeS', get: (v) => v.uptimeS, csv: (v, _ctx, locale) => (v.uptimeS == null ? '' : numCell(Math.round(v.uptimeS), locale)) },
   { key: 'uptimeText', labelKey: 'pxinv.col.uptimeText', label: { fr: 'Uptime', en: 'Uptime' }, kind: 'text', get: (v) => fmtUptime(v.uptimeS) },
   { key: 'disks', labelKey: 'pxinv.col.disks', label: { fr: 'Disques', en: 'Disks' }, kind: 'multi', sortKey: 'diskMb', filter: 'disk', get: (v) => v.disks, csv: (v) => v.disks.map(diskStr).join('|') || NA },
   { key: 'interfaces', labelKey: 'pxinv.col.interfaces', label: { fr: 'Interfaces', en: 'Interfaces' }, kind: 'multi', get: (v) => v.interfaces, csv: (v) => v.interfaces.map(ifaceStr).join('|') || NA },
   { key: 'ips', labelKey: 'pxinv.col.ips', label: { fr: 'IPs', en: 'IPs' }, kind: 'multi', get: (v) => v.ips, csv: (v) => v.ips.join('|') || NA },
   { key: 'tags', labelKey: 'pxinv.col.tags', label: { fr: 'Tags', en: 'Tags' }, kind: 'multi', get: (v) => v.tags, csv: (v) => v.tags.join('|') || NA },
   { key: 'notes', labelKey: 'pxinv.col.notes', label: { fr: 'Notes', en: 'Notes' }, kind: 'text', get: (v) => v.notes },
-  { key: 'template', labelKey: 'pxinv.col.template', label: { fr: 'Template', en: 'Template' }, kind: 'bool', get: (v) => v.template, csv: (v) => (v.template ? 'oui' : 'non') },
+  { key: 'template', labelKey: 'pxinv.col.template', label: { fr: 'Template', en: 'Template' }, kind: 'bool', get: (v) => v.template, csv: (v, _ctx, locale) => (v.template ? (locale === 'en' ? 'yes' : 'oui') : locale === 'en' ? 'no' : 'non') },
 ];
 
 /** TXT : tableau aligné + bloc détail par VM. */
@@ -440,26 +443,33 @@ export function invToTxt(vms: InvVm[]): string {
   return L.join('\n');
 }
 
-/** Options d'export (INV-A E4 — lot 1) : la colonne « Host » affiche le NOM d'endpoint. */
+/** Options d'export (INV-A E4/E7 — lots 1+2). */
 export interface InvExportOpts {
   /** endpoint id → nom d'endpoint (depuis `ProxmoxInventoryEndpoint.endpointName`). */
   endpointNames?: Record<string, string>;
+  /** locale CSV : `fr` (défaut) = `;` + virgule décimale ; `en` = `,` + point décimal. */
+  locale?: InvLocale;
+  /** labelKey → libellé traduit (le web passe les `t()` ; repli = `INV_COLUMNS.label[locale]`). */
+  labels?: Record<string, string>;
 }
 
-/** CSV : séparateur `;`, UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4),
- *  nombres Excel FR : virgule décimale + cellule vide si null (INV-A E2 — lot 1).
- *  Colonnes = `INV_COLUMNS` (source unique — INV-A E4 lot 2) ; en-tête « Agent PVE »
- *  (cohérence écran) ; nom d'endpoint via `opts.endpointNames`. */
+/** CSV : UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4).
+ *  Colonnes = `INV_COLUMNS` (source unique — INV-A E4 lot 2). Locale (INV-A E7 lot 2) :
+ *  `fr` (défaut) = séparateur `;` + décimale virgule + cellule numérique vide si null ;
+ *  `en` = `,` + décimale point. En-têtes = `opts.labels` (i18n web) sinon `label[locale]` ;
+ *  nom d'endpoint via `opts.endpointNames`. */
 export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
+  const locale: InvLocale = opts.locale ?? 'fr';
+  const sep = locale === 'en' ? ',' : ';';
   const ctx: InvExportCtx = { endpointNames: opts.endpointNames };
-  const header = INV_COLUMNS.map((c) => c.label.fr);
-  const lines = [header.map(csvCell).join(';')];
+  const header = INV_COLUMNS.map((c) => opts.labels?.[c.labelKey] ?? c.label[locale]);
+  const lines = [header.map(csvCell).join(sep)];
   for (const v of vms) {
     lines.push(
       INV_COLUMNS.map((c) => {
-        const x = c.csv ? c.csv(v, ctx) : c.get(v, ctx);
+        const x = c.csv ? c.csv(v, ctx, locale) : c.get(v, ctx);
         return csvCell(x == null ? NA : String(x));
-      }).join(';'),
+      }).join(sep),
     );
   }
   return '\ufeff' + lines.join('\r\n');

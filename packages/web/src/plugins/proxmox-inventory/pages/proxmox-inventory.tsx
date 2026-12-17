@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { InvFilter, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
-import { DEFAULT_INV_FILTER, filterInvRows, fmtSize, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
+import type { InvFilter, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
+import { DEFAULT_INV_FILTER, INV_COLUMNS, filterInvRows, fmtSize, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
 import { fetchProxmoxInventory } from '../../../core/api/apiClient';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -31,7 +31,7 @@ function download(content: string, fmt: ExportFmt) {
  * globale + filtres par colonne + tri ; export TXT/CSV/JSON de la VUE FILTRÉE.
  */
 export function ProxmoxInventoryPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [data, setData] = useState<ProxmoxInventoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -78,6 +78,15 @@ export function ProxmoxInventoryPage() {
     return m;
   }, [data]);
 
+  // Locale + libellés i18n des exports CSV (INV-A E7) : fr = « ; » + virgule décimale,
+  // en = « , » + point ; les en-têtes viennent de t() (repli : libellés inline shared).
+  const locale: InvLocale = i18n.language.startsWith('en') ? 'en' : 'fr';
+  const exportLabels = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const c of INV_COLUMNS) m[c.labelKey] = t(c.labelKey);
+    return m;
+  }, [t]);
+
   const summary = useMemo(() => invSummary(allVms), [allVms]);
   const shown = rows.length;
 
@@ -121,7 +130,7 @@ export function ProxmoxInventoryPage() {
           <Button
             variant="default"
             size="md"
-            onClick={() => download(invToFormat(fmt, rows, { endpointNames }), fmt)}
+            onClick={() => download(invToFormat(fmt, rows, { endpointNames, locale, labels: exportLabels }), fmt)}
             disabled={rows.length === 0}
           >
             <Download className="h-3.5 w-3.5" />

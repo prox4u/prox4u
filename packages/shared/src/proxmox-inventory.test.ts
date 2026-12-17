@@ -275,6 +275,24 @@ describe('exports', () => {
     const csv = invToCsv([inv({ vmid: 1, name: 'a' })]);
     expect(csv.split('\r\n')[0]).toBe('\ufeff' + INV_COLUMNS.map((c) => c.label.fr).join(';'));
   });
+  it('CSV E7 lot 2 : locale EN — « , » séparateur, point décimal, yes/active, en-têtes EN', () => {
+    const csv = invToCsv(
+      [inv({ vmid: 1, name: 'a', cpuPct: 94.6, ramUsedMb: 7749.5, agentActive: true, template: true, uptimeS: 100 })],
+      { locale: 'en', endpointNames: { ep1: 'Mon Parc' } },
+    );
+    const [header, row] = csv.split('\r\n');
+    expect(header.startsWith('\ufeffName,Hostname,VMID,Host,Node,Type,Status,PVE agent,')).toBe(true);
+    expect(header).toContain('CPU (cores)');
+    expect(row).toContain(',94.6,'); // décimale à POINT
+    expect(row).toContain(',active,'); // agent localisé
+    expect(row.endsWith(',yes')).toBe(true); // template localisé
+    expect(row).not.toContain(';'); // séparateur exclusif « , »
+  });
+  it('CSV E7 lot 2 : locale par défaut FR + labels i18n prioritaires', () => {
+    const csv = invToCsv([inv({ vmid: 1, name: 'a', cpuPct: 94.6 })], { labels: { 'pxinv.col.name': 'Machine' } });
+    expect(csv.split('\r\n')[0]).toContain('\ufeffMachine;');
+    expect(csv).toContain(';94,6;'); // décimale à VIRGULE (défaut FR)
+  });
   it('JSON est une liste hiérarchique (+ hostname)', () => {
     const parsed = JSON.parse(invToJson(vms));
     expect(Array.isArray(parsed)).toBe(true);
