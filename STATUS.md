@@ -4146,6 +4146,48 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — S3 : briques `shared` vm-ref / node-ref / placement (socle Phase 1, livré 2026-12-17)
+
+> Troisième chantier de la Phase 1 (`.opencode/plan/plan/01c-socle-s3-detail.md`).
+> **Bibliothèques pures — zéro consommateur migré, zéro changement de
+> comportement.** 4 commits sur `master` : `850b6d6`, `0d4d6b3`, `9016821`, `0989402`.
+
+### S3.1 (D5) — `850b6d6` : `vm-ref.ts`
+
+- `vmKey(ep, vmid)` → `"endpoint/vmid"` (format canonique, aligné sur les clés
+  de criticité What-if) ; `parseVmRef` STRICT (null, jamais throw — refuse le
+  vmid seul : c'est le bug V1) ; `vmLink(ref)` = seul générateur de liens VM.
+
+### S3.2 (§3) — `0d4d6b3` : `node-ref.ts`
+
+- `NodeRef {cluster, node}`, `nodeKey`/`parseNodeRef`, `matchNodeRef(host,
+  known[])` — résolution hôte Telegraf ↔ nœud **par cluster**, correspondance
+  exacte uniquement, ambigu/inconnu → `null` (jamais de devinette).
+
+### S3.3 (D3) — `9016821` : `placement.ts` (extraction PRA)
+
+- `nodeAllocations` + `freeCapacityElsewhere` extraites de `computePra`, qui
+  les **consomme** (plus de duplication). Nom `placement.ts` et non
+  `capacity.ts` (déjà pris par le forecast GitHub #43 — écart documenté).
+- **PRA prouvé inchangé** : les 18 tests `pra.test.ts` existants passent sans
+  modification + 9 nouveaux tests placement (plancher 0, exclusions, champs
+  absents).
+
+### S3.4 — `0989402` : exports + collision résolue
+
+- Exports `index.ts` shared ; **collision détectée au build** : global-search
+  exportait déjà `vmLink` (ancien format tree-scoped) → renommé `searchVmLink`
+  (href inchangés — la bascule est le job de VMS-A).
+
+### Vérification
+
+- **879 tests shared verts** (+21 : 5 vm-ref + 7 node-ref + 9 placement),
+  **894 serveur verts**, builds shared/server/web OK.
+- Débloque : VMS-A/B1 (liens VM + correctif V1), WIF-C/E (placement), OVW-C,
+  INF-B4 (node-ref), ALM-B2 (`vmKey`).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
