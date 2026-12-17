@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { InvColumnDef, InvComplianceResult, InvFilter, InvGroup, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
-import { INV_COLUMNS, fmtSize, invTotalDiskMb, invWorstSeverity, osDisplay } from '@prox4u/shared';
-import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
+import { INV_COLUMNS, fmtSize, invTotalDiskMb, invWorstSeverity, osDisplay, vmLink } from '@prox4u/shared';
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, DatabaseBackup, ExternalLink, Network } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Input, Select } from '../../../components/ui/input';
 import { SortableHead } from '../../../components/ui/sortable-head';
@@ -64,6 +65,32 @@ export type InvDisplayRow =
 
 function na(t: (k: string) => string): string {
   return t('pxinv.na');
+}
+
+/**
+ * Liens inter-modules d'une VM (INV-F7.1) — colonne ÉCRAN en FIN, **hors
+ * `INV_COLUMNS`** (exports strictement inchangés). Vue VM via `vmLink` (SEUL
+ * générateur canonique, S9) ; topologie `?view=<endpoint>&q=<première IP>` ;
+ * backups `?ep=<endpoint>&q=<vmid>` (deep-link F7.2).
+ */
+function vmLinks(v: InvVm, t: (k: string) => string): JSX.Element {
+  // IP sans masque CIDR pour la recherche topologie (`q` texte libre).
+  const ip = v.ips[0]?.split('/')[0];
+  const topo = `/topology?view=${encodeURIComponent(v.host)}${ip ? `&q=${encodeURIComponent(ip)}` : ''}`;
+  const cls = 'text-muted-foreground hover:text-primary';
+  return (
+    <div className="flex items-center gap-1.5">
+      <Link to={vmLink({ endpointId: v.host, vmid: v.vmid })} aria-label={t('pxinv.link.vm')} title={t('pxinv.link.vm')} className={cls}>
+        <ExternalLink className="h-3.5 w-3.5" />
+      </Link>
+      <Link to={topo} aria-label={t('pxinv.link.topo')} title={t('pxinv.link.topo')} className={cls}>
+        <Network className="h-3.5 w-3.5" />
+      </Link>
+      <Link to={`/backups?ep=${encodeURIComponent(v.host)}&q=${v.vmid}`} aria-label={t('pxinv.link.backups')} title={t('pxinv.link.backups')} className={cls}>
+        <DatabaseBackup className="h-3.5 w-3.5" />
+      </Link>
+    </div>
+  );
 }
 
 /**
@@ -328,6 +355,8 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
               </TableHead>
             );
           })}
+          {/* Colonne ÉCRAN « Liens » (INV-F7.1) — hors INV_COLUMNS (jamais exportée). */}
+          <TableHead key="links" className="w-px">{t('pxinv.col.links')}</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -340,6 +369,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
                   {cell(v, c)}
                 </TableCell>
               ))}
+              <TableCell>{vmLinks(v, t)}</TableCell>
             </TableRow>
           );
           if (r.kind === 'vm') return r.gkey != null && collapsed.has(r.gkey) ? [] : vmRow(r.vm);
@@ -348,7 +378,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
             const isCollapsed = collapsed.has(r.group.key);
             return (
               <TableRow key={`g:${r.group.key}`} className="bg-muted/40">
-                <TableCell colSpan={cols.length} className="p-0">
+                <TableCell colSpan={cols.length + 1} className="p-0">
                   <button
                     type="button"
                     aria-expanded={!isCollapsed}
@@ -378,7 +408,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
           if (collapsed.has(r.group.key)) return [];
           return (
             <TableRow key={`st:${r.group.key}`} className="bg-muted/20">
-              <TableCell colSpan={cols.length} className="py-1 text-right text-xs font-medium tabular-nums text-muted-foreground">
+              <TableCell colSpan={cols.length + 1} className="py-1 text-right text-xs font-medium tabular-nums text-muted-foreground">
                 {t('pxinv.subtotal')} · {t('pxinv.group.summary', {
                   running: r.group.totals.running,
                   ram: fmtSize(r.group.totals.ramAllocMb),
@@ -391,7 +421,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
         })}
         {body.length === 0 && (
           <TableRow>
-            <TableCell colSpan={COLS.length} className="py-8 text-center text-muted-foreground">
+            <TableCell colSpan={COLS.length + 1} className="py-8 text-center text-muted-foreground">
               {t('pxinv.empty')}
             </TableCell>
           </TableRow>
