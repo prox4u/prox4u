@@ -221,6 +221,18 @@ describe('exports', () => {
     expect(col('Uptime (s)')).toBe('');
     expect(col('Disques')).toBe('N/A');
   });
+  it('CSV E4 : colonne Agent (actif/inactif/N/A) + nom d\'endpoint', () => {
+    const csv = invToCsv(
+      [inv({ vmid: 1, name: 'a', agentActive: true }), inv({ vmid: 2, name: 'b', agentActive: false }), inv({ vmid: 3, name: 'c', agentActive: null })],
+      { endpointNames: { ep1: 'Mon Parc' } },
+    );
+    const lines = csv.split('\r\n');
+    expect(lines[0]).toContain('État;Agent;OS');
+    expect(lines[1]).toContain(';Mon Parc;');
+    expect(lines[1]).toContain('running;actif;');
+    expect(lines[2]).toContain('running;inactif;');
+    expect(lines[3]).toContain('running;N/A;');
+  });
   it('JSON est une liste hiérarchique (+ hostname)', () => {
     const parsed = JSON.parse(invToJson(vms));
     expect(Array.isArray(parsed)).toBe(true);

@@ -353,16 +353,25 @@ export function invToTxt(vms: InvVm[]): string {
   return L.join('\n');
 }
 
+/** Options d'export (INV-A E4 — lot 1) : la colonne « Host » affiche le NOM d'endpoint. */
+export interface InvExportOpts {
+  /** endpoint id → nom d'endpoint (depuis `ProxmoxInventoryEndpoint.endpointName`). */
+  endpointNames?: Record<string, string>;
+}
+
 /** CSV : séparateur `;`, UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4),
- *  nombres Excel FR : virgule décimale + cellule vide si null (INV-A E2 — lot 1). */
-export function invToCsv(vms: InvVm[]): string {
-  const header = ['Nom', "Nom d'hôte", 'VMID', 'Host', 'Nœud', 'Type', 'État', 'OS', 'Noyau', 'Arch', 'CPU (cœurs)', 'CPU (%)',
+ *  nombres Excel FR : virgule décimale + cellule vide si null (INV-A E2 — lot 1).
+ *  Colonne « Agent » + nom d'endpoint (INV-A E4 — lot 1). */
+export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
+  const header = ['Nom', "Nom d'hôte", 'VMID', 'Host', 'Nœud', 'Type', 'État', 'Agent', 'OS', 'Noyau', 'Arch', 'CPU (cœurs)', 'CPU (%)',
     'RAM all. (Mo)', 'RAM used (Mo)', 'RAM (%)', 'Uptime (s)', 'Disques', 'Interfaces', 'IPs',
     'Tags', 'Notes', 'Template'];
   const lines = [header.map(csvCell).join(';')];
   for (const v of vms) {
     lines.push([
-      v.name, v.hostname, v.vmid, v.host, v.node, v.type, v.status, osDisplay(v), v.osKernel, v.osArch,
+      v.name, v.hostname, v.vmid, opts.endpointNames?.[v.host] ?? v.host, v.node, v.type, v.status,
+      v.agentActive == null ? NA : v.agentActive ? 'actif' : 'inactif',
+      osDisplay(v), v.osKernel, v.osArch,
       v.cpuCores, numCell(v.cpuPct), numCell(v.ramAllocMb), numCell(v.ramUsedMb), numCell(v.ramUsedPct),
       v.uptimeS == null ? '' : numCell(Math.round(v.uptimeS)),
       v.disks.map(diskStr).join('|') || NA,
@@ -390,8 +399,8 @@ export function invToJson(vms: InvVm[]): string {
   return JSON.stringify(out, null, 2);
 }
 
-export function invToFormat(fmt: 'txt' | 'csv' | 'json', vms: InvVm[]): string {
-  if (fmt === 'csv') return invToCsv(vms);
+export function invToFormat(fmt: 'txt' | 'csv' | 'json', vms: InvVm[], opts: InvExportOpts = {}): string {
+  if (fmt === 'csv') return invToCsv(vms, opts);
   if (fmt === 'json') return invToJson(vms);
   return invToTxt(vms);
 }

@@ -71,6 +71,13 @@ export function ProxmoxInventoryPage() {
     [allVms, filterWithSearch, sort],
   );
 
+  // Endpoint id → nom : la colonne « Host » des exports affiche le NOM (INV-A E4).
+  const endpointNames = useMemo(() => {
+    const m: Record<string, string> = {};
+    for (const ep of data?.endpoints ?? []) m[ep.endpointId] = ep.endpointName;
+    return m;
+  }, [data]);
+
   const summary = useMemo(() => invSummary(allVms), [allVms]);
   const shown = rows.length;
 
@@ -114,7 +121,7 @@ export function ProxmoxInventoryPage() {
           <Button
             variant="default"
             size="md"
-            onClick={() => download(invToFormat(fmt, rows), fmt)}
+            onClick={() => download(invToFormat(fmt, rows, { endpointNames }), fmt)}
             disabled={rows.length === 0}
           >
             <Download className="h-3.5 w-3.5" />

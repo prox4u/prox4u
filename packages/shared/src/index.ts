@@ -97,7 +97,7 @@ export type { VmTreeNode, VmViewFilter, VmSortKey, VmSortDir } from './vm-view.j
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
 export { DEFAULT_INV_FILTER, filterInvRows, sortInvRows, invSummary, invTotalDiskMb, fmtSize, invToTxt, invToCsv, invToJson, invToFormat, osFamilyFromId, ostypeFamily, osPrettyFromOstype, osDisplay, archLabel } from './proxmox-inventory.js';
-export type { InvDisk, InvInterface, InvVm, ProxmoxInventoryEndpoint, ProxmoxInventoryResponse, InvFilter, InvSortKey, InvSortDir, InvSummary } from './proxmox-inventory.js';
+export type { InvDisk, InvInterface, InvVm, ProxmoxInventoryEndpoint, ProxmoxInventoryResponse, InvFilter, InvSortKey, InvSortDir, InvSummary, InvExportOpts } from './proxmox-inventory.js';
 export {
   authorizedModuleIds,
   authorizedModuleEntries,
