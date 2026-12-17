@@ -2065,7 +2065,8 @@ export function influxAlerts(influx: InfluxClient): Alert[] {
  * Occupation disque RÉELLE par VM (V6) — source unique partagée entre le snapshot
  * (`vmSummaries`) et InfluxDB (`writeInflux`) pour que les deux vues ne divergent jamais.
  *
- * - LXC : champ `disk` de /cluster/resources (rootfs utilisé) / `maxdisk` (alloué) — réels.
+ * - LXC : champ `disk` de /cluster/resources (rootfs utilisé) / `maxdisk` (alloué) —
+ *   réels EN MARCHE uniquement ; arrêtée / en pause → PVE renvoie disk=0 → inconnu.
  * - QEMU : le RRD `disk` vaut TOUJOURS 0 côté PVE → seule la source fiable est le cache
  *   agent invité (`cachedFsUsage`, chauffé en background par `refreshAgentData`) — lecture
  *   SEULE, aucun fetch ici. Sans agent / cache froid / VM arrêtée → inconnu (`null`, jamais 0).
@@ -2085,8 +2086,10 @@ export function vmDiskUsage(
   diskSource: 'agent' | 'pve' | 'none';
 } {
   if (v.type !== 'qemu') {
-    // LXC : un seul filesystem rootfs (pas d'agent).
-    const usedRaw = v.disk != null ? Math.round(v.disk) : null;
+    // LXC : un seul filesystem rootfs (pas d'agent). VM arrêtée / en pause → PVE
+    // renvoie disk=0 → inconnu (« — »), jamais un 0 trompeur (V6bis). En marche,
+    // `disk` / `maxdisk` sont réels.
+    const usedRaw = v.status === 'running' && v.disk != null ? Math.round(v.disk) : null;
     const allocRaw = v.maxdisk ?? 0;
     const hasAlloc = allocRaw > 0;
     // Un usage à 0 n'a de sens que si l'allocation est connue ; sinon → inconnu.

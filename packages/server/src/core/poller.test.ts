@@ -318,4 +318,15 @@ describe('vmDiskUsage (V6 — occupation disque réelle QEMU, correctif « 0 o �
     expect(u.alloc).toBeNull();
     expect(u.fs).toBeNull();
   });
+
+  it('LXC arrêtée → inconnu (« — »), pas le 0 de PVE (V6bis)', () => {
+    const u = vmDiskUsage(
+      { ...vm(104, 'n1', 2, 4), type: 'lxc', status: 'stopped', disk: 0, maxdisk: 50 * GB },
+      srcWith(undefined),
+    );
+    expect(u.used).toBeNull();
+    expect(u.diskSource).toBe('pve');
+    expect(u.fs).toBeNull();
+    expect(u.alloc).toBe(50 * GB);
+  });
 });

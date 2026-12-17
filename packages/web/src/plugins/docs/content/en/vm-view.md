@@ -89,7 +89,7 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 ## Known limitations
 
 - **Read-only**: no power actions (start/stop/reboot), no VM creation / migration / deletion — dedicated iteration to come.
-- **QEMU disk usage**: the PVE RRD returns `disk=0` for QEMU → the real value comes from the **guest agent** (mandatory). Without an agent, the table displays "—" (unknown) instead of a misleading 0; the Disk column tooltip indicates the source (`guest agent` or `guest agent required`). LXC keep the PVE value (rootfs).
+- **QEMU disk usage**: the PVE RRD returns `disk=0` for QEMU → the real value comes from the **guest agent** (mandatory). Without an agent, the table displays "—" (unknown) instead of a misleading 0; the Disk column tooltip indicates the source (`guest agent` or `guest agent required`). LXC keep the PVE value (rootfs) **while running**; a stopped/paused LXC displays "—" (PVE returns 0).
 - **Web console**: disabled in demo mode (endpoint without a PVE URL) — explanatory tooltip.
 - **Renaming a node**: the node's layouts (Summary and Monitor) are reset (the node name is the persistence key).
 - **Per-card network of the VM**: if the VM is stopped or on SDN (card without a host `tap`), the chart stays empty — never an invented value.

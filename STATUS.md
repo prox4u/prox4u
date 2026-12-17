@@ -4019,7 +4019,15 @@ l'en-tête, légende non masquée, clic d'échelle fonctionnel, slider de zoom p
 
 - 5 nouveaux tests unitaires `vmDiskUsage` (QEMU+agent, cache froid, arrêtée, LXC, LXC 0 sans
   allocation) — **846 tests serveur + 858 shared verts**, build web OK.
-- E2E à faire sur le cluster réel : VM avec agent → valeur réelle ≠ 0 ; VM sans agent → « — ».
+- E2E à faire sur le cluster réel : VM avec agent → valeur réelle, VM sans agent → « — ».
+
+### V6bis (même journée, après E2E cluster réel)
+
+- **LXC arrêtée / en pause → « — »** au lieu de « 0 o » : PVE ne mesure le rootfs qu'en marche
+  (renvoie 0 sinon). `vmDiskUsage` : LXC → `used` seulement si `status='running'`.
+- **Info-bulle explicite** pour ce cas : `vm.disk.tooltipStoppedLxc` (« LXC arrêtée ou en pause
+  — occupation disque inconnue »), FR/EN, tableau + Résumé v4.
+- Test unitaire ajouté (LXC arrêtée) ; docs FR/EN mises à jour.
 
 ### Compatibilité Kubernetes
 

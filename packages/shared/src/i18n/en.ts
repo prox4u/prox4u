@@ -622,6 +622,7 @@ export const en: Record<string, string> = {
   'vm.col.disk': 'Disk',
   'vm.disk.tooltipAgent': 'allocated: {{alloc}} — source: guest agent',
   'vm.disk.tooltipNone': 'guest agent required for disk usage',
+  'vm.disk.tooltipStoppedLxc': 'stopped or paused LXC — disk usage unknown (PVE only measures it while running)',
   'vm.stats': '{{running}} running · {{stopped}} stopped · {{total}} total',
   'vm.empty': 'No VM matches the search',
   'vm.status.running': 'Running',

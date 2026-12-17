@@ -89,7 +89,7 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 ## Limites connues
 
 - **Lecture seule** : pas d'actions power (start/stop/reboot), pas de création / migration / suppression de VM — itération dédiée à venir.
-- **Occupation disque QEMU** : le RRD PVE renvoie `disk=0` pour les QEMU → la valeur réelle passe par **l'agent invité** (obligatoire). Sans agent, le tableau affiche « — » (inconnu) au lieu d'un 0 trompeur ; l'info-bulle de la colonne Disque indique la source (`agent invité` ou `agent invité requis`). Les LXC conservent la valeur PVE (rootfs).
+- **Occupation disque QEMU** : le RRD PVE renvoie `disk=0` pour les QEMU → la valeur réelle passe par **l'agent invité** (obligatoire). Sans agent, le tableau affiche « — » (inconnu) au lieu d'un 0 trompeur ; l'info-bulle de la colonne Disque indique la source (`agent invité` ou `agent invité requis`). Les LXC conservent la valeur PVE (rootfs) **quand elles sont en marche** ; une LXC arrêtée / en pause affiche « — » (PVE renvoie 0).
 - **Console web** : désactivée en mode démo (endpoint sans URL PVE) — tooltip explicatif.
 - **Renommage de nœud** : les layouts du nœud (Résumé et Monitor) sont remis à zéro (le nom du nœud est la clé de persistance).
 - **Réseau par carte de la VM** : si la VM est arrêtée ou sur SDN (carte sans `tap` hôte), le graphique reste vide — jamais de valeur inventée.

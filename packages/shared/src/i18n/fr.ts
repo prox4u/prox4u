@@ -621,6 +621,7 @@ export const fr: Record<string, string> = {
   'vm.col.disk': 'Disque',
   'vm.disk.tooltipAgent': 'alloué : {{alloc}} — source : agent invité',
   'vm.disk.tooltipNone': 'agent invité requis pour l’occupation disque',
+  'vm.disk.tooltipStoppedLxc': 'LXC arrêtée ou en pause — occupation disque inconnue (PVE ne la mesure qu’en marche)',
   'vm.stats': '{{running}} en marche · {{stopped}} arrêtées · {{total}} au total',
   'vm.empty': 'Aucune VM ne correspond à la recherche',
   'vm.status.running': 'En marche',

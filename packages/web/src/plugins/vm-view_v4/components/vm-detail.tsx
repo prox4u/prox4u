@@ -341,7 +341,9 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
                       ? t('vm.disk.tooltipAgent', { alloc: vm?.maxdiskBytes != null ? formatBytes(vm.maxdiskBytes) : '—' })
                       : vm?.diskSource === 'none'
                         ? t('vm.disk.tooltipNone')
-                        : undefined
+                        : vm?.diskSource === 'pve' && vm?.status !== 'running'
+                          ? t('vm.disk.tooltipStoppedLxc')
+                          : undefined
                   }
                 >
                   {vm?.diskBytes != null ? formatBytes(vm.diskBytes) : '—'} /{' '}

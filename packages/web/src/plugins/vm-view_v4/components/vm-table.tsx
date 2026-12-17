@@ -190,13 +190,16 @@ export function VmTable(props: Props) {
                     </TableCell>
                     <TableCell
                       className="text-right tabular-nums"
-                      // V6 : info-bulle sur la source de l'occupation (agent invité vs inconnu).
+                      // V6 : info-bulle sur la source de l'occupation (agent invité vs inconnu
+                      // vs LXC arrêtée — PVE ne mesure le rootfs qu'en marche).
                       title={
                         v.diskSource === 'agent'
                           ? t('vm.disk.tooltipAgent', { alloc: v.maxdiskBytes != null ? formatBytes(v.maxdiskBytes) : '—' })
                           : v.diskSource === 'none'
                             ? t('vm.disk.tooltipNone')
-                            : undefined
+                            : v.diskSource === 'pve' && v.status !== 'running'
+                              ? t('vm.disk.tooltipStoppedLxc')
+                              : undefined
                       }
                     >
                       {v.diskBytes != null ? formatBytes(v.diskBytes) : '—'}
