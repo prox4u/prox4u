@@ -1,8 +1,8 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { InvColumnDef, InvComplianceResult, InvFilter, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
+import type { InvColumnDef, InvComplianceResult, InvFilter, InvGroup, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
 import { INV_COLUMNS, fmtSize, invTotalDiskMb, invWorstSeverity, osDisplay } from '@prox4u/shared';
-import { AlertCircle, AlertTriangle } from 'lucide-react';
+import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Input, Select } from '../../../components/ui/input';
 import { SortableHead } from '../../../components/ui/sortable-head';
@@ -11,6 +11,12 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 export interface InvTableProps {
   /** lignes affichées (déjà filtrées + triées par la page) */
   vms: InvVm[];
+  /**
+   * Lignes D'AFFICHAGE groupées (INV-F4.2) : en-têtes de groupe, VMs, sous-totaux —
+   * déjà découpées par la pagination de la page. Posé → la table rend ce tableau
+   * (remplace le mode « une VM par ligne ») ; absent = mode plat historique.
+   */
+  display?: InvDisplayRow[];
   /** inventaire COMPLET — alimente les listes de valeurs des filtres énumérés (INV-B F1) */
   optionVms: InvVm[];
   /** findings de conformité par VM (INV-F3) — badges dans la cellule Nom */
@@ -46,6 +52,16 @@ const COLS: InvColumnDef[] = INV_COLUMNS.filter((c) => RENDERED_KEYS.has(c.key))
  */
 export const INV_SCREEN_COLUMNS: InvColumnDef[] = COLS;
 
+/**
+ * Ligne d'affichage de la table en mode groupé (INV-F4.2) : un en-tête de groupe
+ * (repliable), une machine, ou une ligne de sous-total (totaux du GROUPE COMPLET —
+ * pas de la page, discipline parc complet dès INV-F3).
+ */
+export type InvDisplayRow =
+  | { kind: 'group'; group: InvGroup }
+  | { kind: 'vm'; vm: InvVm; /** clé du groupe parent — masquée si le groupe est replié */ gkey?: string }
+  | { kind: 'subtotal'; group: InvGroup };
+
 function na(t: (k: string) => string): string {
   return t('pxinv.na');
 }
@@ -68,7 +84,7 @@ function diskBadge(d: InvVm['disks'][number]): { head: string; sub: string; tone
  * colonne (sélecteurs énumérés + plages numériques), tri par en-tête. La
  * recherche globale est gérée par la page (champ dédié).
  */
-export function ProxmoxInventoryTable({ vms, optionVms, compliance, columns, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
+export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, columns, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
   const { t } = useTranslation();
 
   // INV-F1.1 : sous-ensemble de colonnes choisi (ordre INV_COLUMNS conservé).
@@ -76,6 +92,23 @@ export function ProxmoxInventoryTable({ vms, optionVms, compliance, columns, fil
     () => (columns ? COLS.filter((c) => columns.includes(c.key)) : COLS),
     [columns],
   );
+
+  // INV-F4.2 : mode groupé = la table rend les lignes display de la page (en-têtes
+  // de groupe repliables + VMs + sous-totaux). Sans `display` : mode plat historique.
+  const body = useMemo<InvDisplayRow[]>(
+    () => display ?? vms.map((vm): InvDisplayRow => ({ kind: 'vm', vm })),
+    [display, vms],
+  );
+  // Clés de groupes repliés — EN SESSION (le choix durable existe via les vues F1.2).
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const toggleGroup = (key: string): void => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   // Valeurs distinctes pour les sélecteurs énumérés (nœud/type/état) — calculées sur
   // l'inventaire COMPLET (INV-B F1) : sinon les listes se vident après chaque sélection
@@ -298,16 +331,65 @@ export function ProxmoxInventoryTable({ vms, optionVms, compliance, columns, fil
         </TableRow>
       </TableHeader>
       <TableBody>
-        {vms.map((v) => (
-          <TableRow key={`${v.host}/${v.vmid}`}>
-            {cols.map((c) => (
-              <TableCell key={c.key} className={c.kind === 'num' ? 'text-right tabular-nums' : undefined}>
-                {cell(v, c)}
+        {body.flatMap((r) => {
+          // VM plate (mode plat ou groupe déplié)
+          const vmRow = (v: InvVm): JSX.Element => (
+            <TableRow key={`${v.host}/${v.vmid}`}>
+              {cols.map((c) => (
+                <TableCell key={c.key} className={c.kind === 'num' ? 'text-right tabular-nums' : undefined}>
+                  {cell(v, c)}
+                </TableCell>
+              ))}
+            </TableRow>
+          );
+          if (r.kind === 'vm') return r.gkey != null && collapsed.has(r.gkey) ? [] : vmRow(r.vm);
+          // En-tête de groupe : bouton repliable (aria-expanded) + sous-totaux compacts
+          if (r.kind === 'group') {
+            const isCollapsed = collapsed.has(r.group.key);
+            return (
+              <TableRow key={`g:${r.group.key}`} className="bg-muted/40">
+                <TableCell colSpan={cols.length} className="p-0">
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggleGroup(r.group.key)}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-semibold hover:bg-accent/50"
+                    title={r.group.key === '' ? t('pxinv.group.untaggedHint') : undefined}
+                  >
+                    {isCollapsed
+                      ? <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                      : <ChevronDown className="h-3.5 w-3.5 shrink-0" />}
+                    <span>{r.group.key === '' ? t('pxinv.group.untagged') : r.group.label}</span>
+                    <Badge tone="default">{r.group.totals.count}</Badge>
+                    <span className="font-normal text-muted-foreground">
+                      {t('pxinv.group.summary', {
+                        running: r.group.totals.running,
+                        ram: fmtSize(r.group.totals.ramAllocMb),
+                        cores: r.group.totals.cpuCores,
+                        disk: fmtSize(r.group.totals.diskMb),
+                      })}
+                    </span>
+                  </button>
+                </TableCell>
+              </TableRow>
+            );
+          }
+          // Sous-total — groupe replié → VMs et sous-total masqués
+          if (collapsed.has(r.group.key)) return [];
+          return (
+            <TableRow key={`st:${r.group.key}`} className="bg-muted/20">
+              <TableCell colSpan={cols.length} className="py-1 text-right text-xs font-medium tabular-nums text-muted-foreground">
+                {t('pxinv.subtotal')} · {t('pxinv.group.summary', {
+                  running: r.group.totals.running,
+                  ram: fmtSize(r.group.totals.ramAllocMb),
+                  cores: r.group.totals.cpuCores,
+                  disk: fmtSize(r.group.totals.diskMb),
+                })}
               </TableCell>
-            ))}
-          </TableRow>
-        ))}
-        {vms.length === 0 && (
+            </TableRow>
+          );
+        })}
+        {body.length === 0 && (
           <TableRow>
             <TableCell colSpan={COLS.length} className="py-8 text-center text-muted-foreground">
               {t('pxinv.empty')}

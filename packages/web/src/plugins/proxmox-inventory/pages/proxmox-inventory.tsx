@@ -1,8 +1,8 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { InvFilter, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
-import { INV_COLUMNS, filterInvRows, fmtSize, invCompliance, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
+import type { InvFilter, InvGroup, InvGroupBy, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
+import { INV_COLUMNS, filterInvRows, fmtSize, groupInvRows, invCompliance, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
 import { fetchProxmoxInventory } from '../../../core/api/apiClient';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -10,7 +10,7 @@ import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { VersionBadge } from '../../../components/ui/version-badge';
 import { Bookmark, Columns3, Download, RefreshCw, Search, ShieldAlert } from 'lucide-react';
-import { INV_SCREEN_COLUMNS, ProxmoxInventoryTable } from '../components/proxmox-inventory-table';
+import { INV_SCREEN_COLUMNS, ProxmoxInventoryTable, type InvDisplayRow } from '../components/proxmox-inventory-table';
 import { datedFilename, downloadText } from '../../../lib/download';
 
 type ExportFmt = 'txt' | 'csv' | 'json';
@@ -78,6 +78,17 @@ function sortFromParams(p: URLSearchParams): { key: InvSortKey; dir: InvSortDir 
     }
   }
   return { key: 'vmid', dir: 'asc' };
+}
+
+const GROUP_KEYS = new Set<string>(['endpoint', 'node', 'os', 'tag']);
+
+/**
+ * URL → dimension de regroupement (INV-F4.2, même discipline tolérante que C1 :
+ * valeur inconnue/absente → `undefined` = vue plate).
+ */
+function groupFromParams(p: URLSearchParams): InvGroupBy | undefined {
+  const v = p.get('group');
+  return v != null && GROUP_KEYS.has(v) ? (v as InvGroupBy) : undefined;
 }
 
 /**
@@ -298,24 +309,63 @@ export function ProxmoxInventoryPage() {
     return sortInvRows(filterInvRows(base, deferredFilter, searchIndex), sort.key, sort.dir);
   }, [allVms, issuesOnly, compliance, deferredFilter, searchIndex, sort]);
 
-  // Pagination (INV-C C2) : découpe d'AFFICHAGE SEULEMENT — le tri et le filtrage
-  // restent globaux ; l'export suit `rows` (vue filtrée complète, pas la page).
-  const [pageSize, setPageSize] = useState<number | 'all'>(250);
-  const [page, setPage] = useState(1);
-  useEffect(() => { setPage(1); }, [deferredFilter, sort.key]);
-  const pageCount = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(rows.length / pageSize));
-  const safePage = Math.min(page, pageCount);
-  const visibleRows = useMemo<InvVm[]>(
-    () => (pageSize === 'all' ? rows : rows.slice((safePage - 1) * pageSize, safePage * pageSize)),
-    [rows, pageSize, safePage],
-  );
-
-  // Endpoint id → nom : la colonne « Host » des exports affiche le NOM (INV-A E4).
+  // Endpoint id → nom : la colonne « Host » des exports affiche le NOM (INV-A E4) ;
+  // réutilisé par les libellés de groupement (INV-F4.2).
   const endpointNames = useMemo(() => {
     const m: Record<string, string> = {};
     for (const ep of data?.endpoints ?? []) m[ep.endpointId] = ep.endpointName;
     return m;
   }, [data]);
+
+  // Regroupement (INV-F4.2) : deep-link `group=endpoint|node|os|tag` (valeurs
+  // inconnues ignorées → vue plate). Les sous-totaux portent sur le groupe COMPLET
+  // (pas la page affichée — discipline parc complet dès INV-F3).
+  const group = useMemo(() => groupFromParams(searchParams), [searchParams]);
+  const onGroupChange = useCallback((v: string) => {
+    setSearchParams((p) => {
+      if (v) p.set('group', v);
+      else p.delete('group');
+      return p;
+    });
+  }, [setSearchParams]);
+  const groups = useMemo<InvGroup[] | undefined>(
+    () => (group ? groupInvRows(rows, group, { endpointNames }) : undefined),
+    [group, rows, endpointNames],
+  );
+  // Aplati pour l'affichage : en-tête + VMs + sous-total par groupe. Un groupe
+  // traversant une page réaffiche son en-tête (il fait partie du tableau aplati) ;
+  // son sous-total n'apparaît qu'à la fin du groupe.
+  const displayRows = useMemo<InvDisplayRow[]>(() => {
+    if (!groups) return [];
+    const out: InvDisplayRow[] = [];
+    for (const g of groups) {
+      out.push({ kind: 'group', group: g });
+      for (const vm of g.rows) out.push({ kind: 'vm', vm, gkey: g.key });
+      out.push({ kind: 'subtotal', group: g });
+    }
+    return out;
+  }, [groups]);
+
+  // Pagination (INV-C C2) : découpe d'AFFICHAGE SEULEMENT — le tri et le filtrage
+  // restent globaux ; l'export suit `rows` (vue filtrée complète, pas la page).
+  // INV-F4.2 : en mode groupé, la pagination porte sur les lignes DISPLAY
+  // (en-têtes + VMs + sous-totaux) — le compteur « N machines » reste le compte VMs.
+  const [pageSize, setPageSize] = useState<number | 'all'>(250);
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [deferredFilter, sort.key, group]);
+  const totalDisplay = groups ? displayRows.length : rows.length;
+  const pageCount = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(totalDisplay / pageSize));
+  const safePage = Math.min(page, pageCount);
+  const visibleRows = useMemo<InvVm[]>(
+    () => (pageSize === 'all' ? rows : rows.slice((safePage - 1) * pageSize, safePage * pageSize)),
+    [rows, pageSize, safePage],
+  );
+  const visibleDisplay = useMemo<InvDisplayRow[] | undefined>(
+    () => (groups
+      ? (pageSize === 'all' ? displayRows : displayRows.slice((safePage - 1) * pageSize, safePage * pageSize))
+      : undefined),
+    [groups, displayRows, pageSize, safePage],
+  );
 
   // Locale + libellés i18n des exports CSV (INV-A E7) : fr = « ; » + virgule décimale,
   // en = « , » + point ; les en-têtes viennent de t() (repli : libellés inline shared).
@@ -458,6 +508,20 @@ export function ProxmoxInventoryPage() {
               </div>
             )}
           </div>
+          {/* Regroupement (INV-F4.2) — deep-link `group=` (push : l'historique suit
+              les changements de vue, cohérent avec les autres filtres C1). */}
+          <select
+            value={group ?? ''}
+            onChange={(e) => onGroupChange(e.target.value)}
+            className="h-8 rounded-lg border bg-background px-2 text-xs"
+            aria-label={t('pxinv.group')}
+          >
+            <option value="">{t('pxinv.group.flat')}</option>
+            <option value="endpoint">{t('pxinv.group.endpoint')}</option>
+            <option value="node">{t('pxinv.group.node')}</option>
+            <option value="os">{t('pxinv.group.os')}</option>
+            <option value="tag">{t('pxinv.group.tag')}</option>
+          </select>
           {/* Filtre « Problèmes » (INV-F3) — deep-link `issues=1` : la vue des
               machines à écarts de conformité est partageable (cohérent INV-C C1). */}
           <Button
@@ -574,6 +638,7 @@ export function ProxmoxInventoryPage() {
         <div className="rounded-xl border bg-card">
           <ProxmoxInventoryTable
             vms={visibleRows}
+            display={visibleDisplay}
             optionVms={allVms}
             compliance={compliance}
             columns={colKeys}
