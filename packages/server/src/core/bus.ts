@@ -24,6 +24,13 @@ export interface EventBus {
 export const BUS_CHANNEL_MODULES_CHANGED = 'modules-changed';
 
 /**
+ * Canal « task-update » (S2.2, K3/K5) : progression ou transition d'une tâche
+ * système (TaskRunner → store). Payload : `{ id, kind, status, progress }`.
+ * Le hub WS peut relayer ; consommateur front prévu (page « Tâches système »).
+ */
+export const BUS_CHANNEL_TASK_UPDATE = 'task-update';
+
+/**
  * Bus en mémoire — implémentation mono-instance. Erreurs d'un abonné ISOLÉES
  * (un handler défaillant ne bloque ni les autres abonnés ni le producteur).
  */

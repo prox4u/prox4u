@@ -3,6 +3,7 @@ import type { Poller } from './poller.js';
 import type { AppContext } from './poller.js';
 import type { InfluxConsolidator } from './influx-consolidator.js';
 import type { InfluxArchiver } from './influx-archiver.js';
+import type { TaskRunner } from './task-runner.js';
 
 /**
  * Rôle du processus (règle **K2**, `01-chevauchements-transverses.md` §1).
@@ -18,6 +19,12 @@ export interface WorkerServices {
   poller: Poller;
   consolidator: InfluxConsolidator;
   archiver: InfluxArchiver;
+  /**
+   * Exécuteur de tâches système (S2.2, K3) — optionnel (mocks de tests).
+   * `start()` n'est appelé qu'ici : en rôle `edge`, le runner ne démarre
+   * jamais et `submit` lève (K2).
+   */
+  runner?: TaskRunner;
 }
 
 /**
@@ -49,4 +56,6 @@ export function startWorkerServices(ctx: AppContext, services: WorkerServices): 
   services.poller.start();
   services.consolidator.start();
   services.archiver.start();
+  // Exécuteur de tâches système (S2.2) : seul le worker exécute (K2).
+  services.runner?.start();
 }

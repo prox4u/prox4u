@@ -156,7 +156,8 @@ export class JsonTaskStore implements TaskStore {
     const task: SystemTask = { id: randomUUID(), kind, status: 'queued', createdAt: now, params, actor };
     this.tasks.set(task.id, task);
     this.persist(task);
-    return task;
+    // Snapshot : l'appelant voit « queued » même si run() mutate l'objet en mémoire.
+    return { ...task };
   }
 
   get(id: string): SystemTask | null {
