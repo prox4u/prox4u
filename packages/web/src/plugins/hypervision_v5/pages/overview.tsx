@@ -35,8 +35,16 @@ import { useUserConfig } from '../../../store/user-config';
 import { WidgetGridLayout } from '../../../core/widgets/widget-grid';
 import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
-import { RangeSelectorInline } from '../../../core/widgets/range-selector';
+import { RangeSelectorInline, TIME_RANGES } from '../../../core/widgets/range-selector';
+import { useWidgetSetting } from '../../../core/widgets/use-widget-setting';
 import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
+
+/**
+ * S6.3 (G.3) — au-delà de 6 clusters, les cartes endpoint `ep-<id>` passent en
+ * BIBLIOTHÈQUE par défaut (la grille d'accueil reste lisible ; la carte de
+ * chaleur C3 les remplacera plus tard — ré-ajoutables une par une).
+ */
+const MAX_GRID_CLUSTERS = 6;
 
 /**
  * Vue d'ensemble v3 — grilles personnalisables par utilisateur :
@@ -493,10 +501,6 @@ export function OverviewPage() {
   const clearPage = useUserConfig((s) => s.clearPage);
   const [libraryOpen, setLibraryOpen] = useState(false);
 
-  // Échelles de temps des 3 graphiques ressource (UNE par métrique — sélecteur
-  // dans l'en-tête du widget, à la hauteur de la valeur courante).
-  const [resTfs, setResTfs] = useState<Record<'cpu' | 'ram' | 'storage', MetricsTimeframe>>({ cpu: 'week', ram: 'week', storage: 'week' });
-
   const eps = multi?.endpoints ?? [];
   // Clés stables pour les memo (pas l'identité des tableaux — les pushes WS
   // reconstruisent les arrays à chaque seconde).
@@ -508,15 +512,26 @@ export function OverviewPage() {
   const agg = useMemo(() => aggregateKpis(eps), [eps]);
   const kpis = agg.kpis;
 
-  // Sélecteur de cluster des graphes 7 j : 'all' = agrégat (moyenne pondérée),
-  // sinon l'endpoint choisi. Fallback auto si l'endpoint disparaît (find → null
-  // → le select redébarque sur 'all' au prochain rendu).
-  const [resEndpointId, setResEndpointId] = useState('all');
-  const resEp = resEndpointId === 'all' ? null : (eps.find((e) => e.id === resEndpointId) ?? null);
-  // KPIs du cluster sélectionné (valeur courante + ligne d'allocation des
-  // graphes) — null si l'endpoint n'a pas de snapshot (jamais de valeur
-  // inventée) ; agrégat pour 'all'.
-  const resKpis = resEp ? (resEp.snapshot?.kpis ?? null) : kpis;
+  // S6.3 (OVW-G) — réglages PAR graphe, indépendants et PERSISTÉS
+  // (PageConfig.settings, schéma 2 — clés 'endpoint' / 'timeframe' par widget) :
+  // chaque graphique ressource a son sélecteur de cluster + son échelle de temps
+  // (auparavant : useState non persistés — perdus au rechargement). Fallback si
+  // un endpoint disparaît : id non résoluble → agrégat affiché ('all') jusqu'au
+  // prochain changement utilisateur (la valeur persistée n'est pas écrasée).
+  const [cpuEp, setCpuEp] = useWidgetSetting<string>('overview', 'res-cpu', 'endpoint', 'all');
+  const [ramEp, setRamEp] = useWidgetSetting<string>('overview', 'res-ram', 'endpoint', 'all');
+  const [storageEp, setStorageEp] = useWidgetSetting<string>('overview', 'res-storage', 'endpoint', 'all');
+  const [cpuTf, setCpuTf] = useWidgetSetting<string>('overview', 'res-cpu', 'timeframe', 'week');
+  const [ramTf, setRamTf] = useWidgetSetting<string>('overview', 'res-ram', 'timeframe', 'week');
+  const [storageTf, setStorageTf] = useWidgetSetting<string>('overview', 'res-storage', 'timeframe', 'week');
+  const resEpIds: Record<'cpu' | 'ram' | 'storage', string> = { cpu: cpuEp, ram: ramEp, storage: storageEp };
+  const resSetEp: Record<'cpu' | 'ram' | 'storage', (v: string) => void> = { cpu: setCpuEp, ram: setRamEp, storage: setStorageEp };
+  const resSetTf: Record<'cpu' | 'ram' | 'storage', (v: string) => void> = { cpu: setCpuTf, ram: setRamTf, storage: setStorageTf };
+  /** Échelle de temps validée (donnée corrompue / schéma futur → 'week'). */
+  const resTfOf = (metric: 'cpu' | 'ram' | 'storage'): MetricsTimeframe => {
+    const v = { cpu: cpuTf, ram: ramTf, storage: storageTf }[metric];
+    return (TIME_RANGES as readonly string[]).includes(v) ? (v as MetricsTimeframe) : 'week';
+  };
 
   // Catalogue de widgets (statiques + ep-<id> dynamiques) — les closures de
   // rendu capturent les données courantes ; l'IDENTITÉ du catalogue change à
@@ -525,9 +540,16 @@ export function OverviewPage() {
     const defs: CoreWidgetDef[] = [];
     const metricLabel = (m: 'cpu' | 'ram' | 'storage') => t(`metrics.${m === 'storage' ? 'disk' : m}`);
     for (const metric of ['cpu', 'ram', 'storage'] as const) {
+      const epId = resEpIds[metric];
+      const resEp = epId === 'all' ? null : (eps.find((e) => e.id === epId) ?? null);
+      // KPIs du cluster choisi (valeur courante + ligne d'allocation) — null si
+      // l'endpoint n'a pas de snapshot (jamais de valeur inventée) ; agrégat pour 'all'.
+      const resKpis = resEp ? (resEp.snapshot?.kpis ?? null) : kpis;
+      const tf = resTfOf(metric);
       defs.push({
         id: `res-${metric}`,
         title: `${metricLabel(metric)}`,
+        family: 'ressources',
         default: { w: 4, h: 3 },
         minW: 3,
         minH: 2,
@@ -544,26 +566,42 @@ export function OverviewPage() {
           }
           return (
             <>
-              <RangeSelectorInline value={resTfs[metric]} onChange={(r) => setResTfs((s) => ({ ...s, [metric]: r }))} />
+              {/* S6.3 — sélecteur de cluster PAR graphique (persisté, clé 'endpoint') */}
+              <Select
+                value={resEp ? resEp.id : 'all'}
+                onChange={(e) => resSetEp[metric](e.target.value)}
+                className="w-32 text-xs"
+                title={t('overview.cluster')}
+                aria-label={t('overview.cluster')}
+              >
+                <option value="all">{t('overview.allClusters')}</option>
+                {eps.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.name}
+                  </option>
+                ))}
+              </Select>
+              <RangeSelectorInline value={tf} onChange={(r) => resSetTf[metric](r)} />
               {valueEl}
             </>
           );
         },
         render: () => (
-          <ResourceChartBody metric={metric} endpointId={resEp?.id} kpis={resKpis} timeframe={resTfs[metric]} />
+          <ResourceChartBody metric={metric} endpointId={resEp?.id} kpis={resKpis} timeframe={tf} />
         ),
       });
     }
     defs.push(
-      { id: 'kpi-nodes', title: t('kpi.nodes'), default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiNodesBody kpis={kpis} /> },
-      { id: 'kpi-cpu', title: t('kpi.cpuRam'), default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiCpuRamBody kpis={kpis} spark={[]} /> },
-      { id: 'kpi-storage', title: t('kpi.storage'), default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiStorageBody kpis={kpis} spark={[]} /> },
-      { id: 'kpi-vms', title: t('kpi.vms'), default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiVmsBody kpis={kpis} spark={[]} /> },
+      { id: 'kpi-nodes', title: t('kpi.nodes'), family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiNodesBody kpis={kpis} /> },
+      { id: 'kpi-cpu', title: t('kpi.cpuRam'), family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiCpuRamBody kpis={kpis} spark={[]} /> },
+      { id: 'kpi-storage', title: t('kpi.storage'), family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiStorageBody kpis={kpis} spark={[]} /> },
+      { id: 'kpi-vms', title: t('kpi.vms'), family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiVmsBody kpis={kpis} spark={[]} /> },
       // v4 : matrice nœuds tous clusters (snapshot WS — zéro API supplémentaire).
       {
         id: 'nodes-matrix',
         title: t('overview.nodesMatrix'),
         subtitle: t('overview.nodesMatrix.hint'),
+        family: 'noeuds',
         default: { w: 12, h: 4 },
         minW: 6,
         minH: 3,
@@ -572,6 +610,7 @@ export function OverviewPage() {
       {
         id: 'sys-nodes',
         title: t('overview.system'),
+        family: 'noeuds',
         default: { w: 12, h: 5 },
         minW: 6,
         minH: 3,
@@ -581,6 +620,7 @@ export function OverviewPage() {
       {
         id: 'temp-nodes',
         title: t('overview.tempNodes'),
+        family: 'noeuds',
         default: { w: 12, h: 4 },
         minW: 6,
         minH: 3,
@@ -593,6 +633,7 @@ export function OverviewPage() {
         id: 'pra-global',
         title: t('pra.globalTitle'),
         subtitle: t('pra.globalHint'),
+        family: 'pra',
         default: { w: 12, h: 4 },
         minW: 6,
         minH: 3,
@@ -619,6 +660,7 @@ export function OverviewPage() {
         id: 'sites-map',
         title: t('overview.sitesMap'),
         subtitle: t('overview.sitesMap.hint'),
+        family: 'pra',
         default: { w: 12, h: 4 },
         minW: 6,
         minH: 3,
@@ -637,6 +679,7 @@ export function OverviewPage() {
         id: 'influxdb',
         title: t('influxdb.title'),
         subtitle: t('influxdb.charts.title'),
+        family: 'modules',
         default: { w: 6, h: 4 },
         minW: 4,
         minH: 3,
@@ -654,6 +697,11 @@ export function OverviewPage() {
       defs.push({
         id: `ep-${ep.id}`,
         title: ep.name,
+        family: 'endpoints',
+        // S6.3 (G.3) — au-delà de 6 clusters, les cartes endpoint passent en
+        // bibliothèque par défaut (grille d'accueil lisible ; mergePageConfig les
+        // y place — ré-ajoutables une par une).
+        defaultInLibrary: eps.length > MAX_GRID_CLUSTERS ? true : undefined,
         default: { w: 4, h: 3 },
         minW: 3,
         minH: 2,
@@ -668,15 +716,15 @@ export function OverviewPage() {
     }
     defs.push(
       // Tâches PVE (C2, GitHub #53) — vignettes du task center (fenêtre 24 h).
-      { id: 'recent-tasks', title: t('overview.recentTasks'), default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <RecentTasksBody data={tasksData} loading={tasksLoading} /> },
-      { id: 'last-migrations', title: t('overview.lastMigrations'), default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <LastMigrationsBody data={tasksData} loading={tasksLoading} /> },
+      { id: 'recent-tasks', title: t('overview.recentTasks'), family: 'modules', default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <RecentTasksBody data={tasksData} loading={tasksLoading} /> },
+      { id: 'last-migrations', title: t('overview.lastMigrations'), family: 'modules', default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <LastMigrationsBody data={tasksData} loading={tasksLoading} /> },
       // CVE par nœud via debsecan (F2, GitHub #56) — comptages par urgence.
-      { id: 'cve-nodes', title: t('overview.cveNodes'), default: { w: 12, h: 3 }, minW: 6, minH: 2, render: () => <CveNodesBody endpointIds={eps.map((e) => e.id)} /> },
-      { id: 'alerts', title: t('overview.alerts'), default: { w: 5, h: 3 }, minW: 4, minH: 2, render: () => <OverviewAlertsBody eps={eps} /> },
-      { id: 'table', title: t('overview.endpoints'), default: { w: 7, h: 3 }, minW: 6, minH: 2, render: () => <EndpointsTableBody eps={eps} /> },
+      { id: 'cve-nodes', title: t('overview.cveNodes'), family: 'securite', default: { w: 12, h: 3 }, minW: 6, minH: 2, render: () => <CveNodesBody endpointIds={eps.map((e) => e.id)} /> },
+      { id: 'alerts', title: t('overview.alerts'), family: 'securite', default: { w: 5, h: 3 }, minW: 4, minH: 2, render: () => <OverviewAlertsBody eps={eps} /> },
+      { id: 'table', title: t('overview.endpoints'), family: 'endpoints', default: { w: 7, h: 3 }, minW: 6, minH: 2, render: () => <EndpointsTableBody eps={eps} /> },
     );
     return defs;
-  }, [eps, kpis, resEndpointId, resTfs, sysRows, sysLoading, sensorsData, sensorsLoading, tasksData, tasksLoading, t, config, multi]);
+  }, [eps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRows, sysLoading, sensorsData, sensorsLoading, tasksData, tasksLoading, t, config, multi]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = useMemo(() => overviewDefaultLayout(epIdsKey ? eps : []), [epIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -734,23 +782,8 @@ export function OverviewPage() {
           <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-muted-foreground/80">{t('widgets.customize.hint')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/* Sélecteur de cluster des graphes 7 j (res-cpu / res-ram / res-storage). */}
-          <label className="text-xs text-muted-foreground" htmlFor="overview-cluster-select">
-            {t('overview.cluster')}
-          </label>
-          <Select
-            id="overview-cluster-select"
-            value={resEp ? resEp.id : 'all'}
-            onChange={(e) => setResEndpointId(e.target.value)}
-            className="w-44"
-          >
-            <option value="all">{t('overview.allClusters')}</option>
-            {eps.map((ep) => (
-              <option key={ep.id} value={ep.id}>
-                {ep.name}
-              </option>
-            ))}
-          </Select>
+          {/* S6.3 — le sélecteur de cluster vit dans l'en-tête de CHAQUE graphique
+              ressource (réglage par carte persisté — plus de sélecteur partagé). */}
           <WidgetToolbar
             libraryOpen={libraryOpen}
             onToggleLibrary={() => setLibraryOpen((o) => !o)}

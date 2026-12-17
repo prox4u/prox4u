@@ -261,7 +261,13 @@ export function mergePageConfig(
   catalog: WidgetDef[],
   defaultLayout: WidgetItem[],
 ): PageConfig {
-  if (!stored) {
+  // S6.3 — config « settings-seule » : ni layout ni bibliothèque (useWidgetSetting
+  // écrit ses réglages AVANT toute personnalisation de la grille). Le layout
+  // retombe sur les défauts design — sinon la grille deviendrait une pile
+  // verticale (étape 3 : tous les widgets « manquants »). Une grille volontairement
+  // vidée par l'utilisateur a toujours une bibliothèque NON vide → non concernée.
+  const settingsOnly = stored != null && stored.layout.length === 0 && (stored.library ?? []).length === 0;
+  if (!stored || settingsOnly) {
     // (flèche : `Array.map` passe l'index en 2ᵉ arg — ne pas l'interpréter comme `cols`)
     // S6.2 — les defs `defaultInLibrary` du layout par défaut partent en
     // BIBLIOTHÈQUE (la grille reste lisible ; comportement historique sinon).
@@ -271,6 +277,10 @@ export function mergePageConfig(
     for (const it of defaultLayout.map((it) => clampWidgetItem(it))) {
       if (advanced.has(it.widgetId)) library.push(it.widgetId);
       else layout.push(it);
+    }
+    if (settingsOnly) {
+      const settings = filterSettings(stored.settings, new Set(layout.map((i) => i.widgetId)), new Set(library));
+      return settings ? { layout, library, settings } : { layout, library };
     }
     return { layout, library };
   }

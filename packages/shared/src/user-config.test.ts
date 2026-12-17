@@ -891,6 +891,24 @@ describe('mergePageConfig — settings bibliothèque + defaultInLibrary (S6.2)',
     expect(out.library).toEqual(['alerts']);
   });
 
+  it('S6.3 — config « settings-seule » (layout+bibliothèque vides) : layout par défaut, settings conservés', () => {
+    // useWidgetSetting écrit ses réglages AVANT toute personnalisation de grille :
+    // la grille ne doit PAS devenir une pile verticale (étape 3).
+    const stored: PageConfig = { layout: [], library: [], settings: { 'res-cpu': { timeframe: 'day' } } };
+    const out = mergePageConfig(stored, CATALOG, DEFAULT_LAYOUT);
+    expect(out.layout.map((i) => i.widgetId)).toEqual(['res-cpu', 'res-ram', 'alerts']);
+    expect(out.library).toEqual([]);
+    expect(out.settings).toEqual({ 'res-cpu': { timeframe: 'day' } });
+  });
+
+  it('S6.3 — grille volontairement vidée (bibliothèque non vide) : INCHANGÉE (pas de défauts réinjected)', () => {
+    const stored: PageConfig = { layout: [], library: ['res-cpu', 'res-ram', 'alerts'], settings: { alerts: { f: 1 } } };
+    const out = mergePageConfig(stored, CATALOG, DEFAULT_LAYOUT);
+    expect(out.layout).toEqual([]); // l'utilisateur a tout retiré → grille vide respectée
+    expect(out.library).toEqual(['res-cpu', 'res-ram', 'alerts']);
+    expect(out.settings).toEqual({ alerts: { f: 1 } });
+  });
+
   it('sans defaultInLibrary : comportement strictement inchangé (D6)', () => {
     const out = mergePageConfig(null, CATALOG, DEFAULT_LAYOUT);
     expect(out).toEqual({ layout: DEFAULT_LAYOUT, library: [] });
