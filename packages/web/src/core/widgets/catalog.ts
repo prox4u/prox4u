@@ -1,0 +1,110 @@
+/**
+ * Catalogue UNIQUE des cartes de la Vue d'ensemble (socle **S6.4**, plan 15 —
+ * exigence `01-chevauchements` §3) : source unique des **ids / familles /
+ * tailles par défaut / minW / minH / defaultInLibrary**.
+ *
+ * Les RENDUS (closures React) restent dans `hypervision_v5/pages/overview.tsx`
+ * (indexés par id) — ce module ne dépend d'aucun composant (données pures,
+ * testées par `catalog.test.ts` : garde « ids/tailles identiques avant/après
+ * extraction » du catalogue en ligne de la v4).
+ *
+ * Les plans futurs (OVW-B backup…, nouvelles cartes) AJOUTENT leur spec ici →
+ * « catalogue unique » : famille (regroupement bibliothèque OVW-G) + taille +
+ * placement par défaut (defaultInLibrary) au même endroit.
+ *
+ * NB : `hypervision_v4` reste GELÉE (son catalogue en ligne est inchangé).
+ */
+
+/** Spec de carte — données statiques/dynamiques (rendu porté par la page). */
+export interface WidgetSpec {
+  id: string;
+  /** Clé i18n du titre (cartes statiques) — ignorée si `title` est porté. */
+  titleKey?: string;
+  /** Titre littéral (cartes dynamiques — ex. nom d'endpoint) — prime sur titleKey. */
+  title?: string;
+  /** Clé i18n du sous-titre de carte. */
+  subtitleKey?: string;
+  /** Famille fonctionnelle (regroupement de la bibliothèque — OVW-G). */
+  family?: string;
+  /** Taille appliquée à l'ajout du widget / à sa première apparition. */
+  default: { w: number; h: number };
+  minW?: number;
+  minH?: number;
+  /** Carte « avancée » → bibliothèque par défaut (mergePageConfig, G.2/G.3). */
+  defaultInLibrary?: boolean;
+}
+
+/** Endpoint minimal pour les specs dynamiques `ep-<id>` (Snapshot WS). */
+export interface OverviewEndpointRef {
+  id: string;
+  name: string;
+}
+
+/**
+ * S6.3 (G.3) — au-delà de 6 clusters, les cartes endpoint `ep-<id>` passent en
+ * bibliothèque par défaut (la carte de chaleur C3 les remplacera plus tard).
+ */
+export const MAX_GRID_CLUSTERS = 6;
+
+/**
+ * Specs STATIQUES de la Vue d'ensemble — ordre = ordre du catalogue historique
+ * (v4/v5) : les specs dynamiques `ep-<id>` sont insérées après `influxdb`
+ * (voir overviewSpecs).
+ */
+export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
+  // Ressources (graphiques 7 j — réglages cluster/timeframe persistés par carte, S6.3)
+  { id: 'res-cpu', titleKey: 'metrics.cpu', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2 },
+  { id: 'res-ram', titleKey: 'metrics.ram', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2 },
+  { id: 'res-storage', titleKey: 'metrics.disk', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2 },
+  // KPIs
+  { id: 'kpi-nodes', titleKey: 'kpi.nodes', family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2 },
+  { id: 'kpi-cpu', titleKey: 'kpi.cpuRam', family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2 },
+  { id: 'kpi-storage', titleKey: 'kpi.storage', family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2 },
+  { id: 'kpi-vms', titleKey: 'kpi.vms', family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2 },
+  // Nœuds
+  { id: 'nodes-matrix', titleKey: 'overview.nodesMatrix', subtitleKey: 'overview.nodesMatrix.hint', family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  { id: 'sys-nodes', titleKey: 'overview.system', family: 'noeuds', default: { w: 12, h: 5 }, minW: 6, minH: 3 },
+  { id: 'temp-nodes', titleKey: 'overview.tempNodes', family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  // PRA
+  { id: 'pra-global', titleKey: 'pra.globalTitle', subtitleKey: 'pra.globalHint', family: 'pra', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  { id: 'sites-map', titleKey: 'overview.sitesMap', subtitleKey: 'overview.sitesMap.hint', family: 'pra', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  // Modules (cartes d'autres plugins)
+  { id: 'influxdb', titleKey: 'influxdb.title', subtitleKey: 'influxdb.charts.title', family: 'modules', default: { w: 6, h: 4 }, minW: 4, minH: 3 },
+  { id: 'recent-tasks', titleKey: 'overview.recentTasks', family: 'modules', default: { w: 6, h: 3 }, minW: 4, minH: 2 },
+  { id: 'last-migrations', titleKey: 'overview.lastMigrations', family: 'modules', default: { w: 6, h: 3 }, minW: 4, minH: 2 },
+  // Sécurité
+  { id: 'cve-nodes', titleKey: 'overview.cveNodes', family: 'securite', default: { w: 12, h: 3 }, minW: 6, minH: 2 },
+  { id: 'alerts', titleKey: 'overview.alerts', family: 'securite', default: { w: 5, h: 3 }, minW: 4, minH: 2 },
+  // Endpoints
+  { id: 'table', titleKey: 'overview.endpoints', family: 'endpoints', default: { w: 7, h: 3 }, minW: 6, minH: 2 },
+];
+
+/** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */
+export function overviewDynamicSpecs(eps: OverviewEndpointRef[]): WidgetSpec[] {
+  return eps.map((ep) => ({
+    id: `ep-${ep.id}`,
+    title: ep.name,
+    family: 'endpoints',
+    // Au-delà de 6 clusters : bibliothèque par défaut (ré-ajoutables une par une).
+    defaultInLibrary: eps.length > MAX_GRID_CLUSTERS ? true : undefined,
+    default: { w: 4, h: 3 },
+    minW: 3,
+    minH: 2,
+  }));
+}
+
+/** Id de la spec statique après laquelle les specs `ep-<id>` sont insérées. */
+const EP_SPECS_AFTER = 'influxdb';
+
+/**
+ * Catalogue COMPLET (stats + dynamiques) dans l'ordre historique du catalogue
+ * en ligne v4/v5 : `ep-<id>` entre `influxdb` et `recent-tasks`.
+ */
+export function overviewSpecs(eps: OverviewEndpointRef[]): WidgetSpec[] {
+  const out: WidgetSpec[] = [];
+  for (const spec of OVERVIEW_WIDGET_SPECS) {
+    out.push(spec);
+    if (spec.id === EP_SPECS_AFTER) out.push(...overviewDynamicSpecs(eps));
+  }
+  return out;
+}

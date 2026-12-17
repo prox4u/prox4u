@@ -37,14 +37,8 @@ import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
 import { RangeSelectorInline, TIME_RANGES } from '../../../core/widgets/range-selector';
 import { useWidgetSetting } from '../../../core/widgets/use-widget-setting';
+import { overviewSpecs } from '../../../core/widgets/catalog';
 import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
-
-/**
- * S6.3 (G.3) — au-delà de 6 clusters, les cartes endpoint `ep-<id>` passent en
- * BIBLIOTHÈQUE par défaut (la grille d'accueil reste lisible ; la carte de
- * chaleur C3 les remplacera plus tard — ré-ajoutables une par une).
- */
-const MAX_GRID_CLUSTERS = 6;
 
 /**
  * Vue d'ensemble v3 — grilles personnalisables par utilisateur :
@@ -533,12 +527,14 @@ export function OverviewPage() {
     return (TIME_RANGES as readonly string[]).includes(v) ? (v as MetricsTimeframe) : 'week';
   };
 
-  // Catalogue de widgets (statiques + ep-<id> dynamiques) — les closures de
-  // rendu capturent les données courantes ; l'IDENTITÉ du catalogue change à
-  // chaque push, d'où la clé (ids) pour les memo de merge / de grille.
+  // Catalogue de widgets — S6.4 : CATALOGUE UNIQUE. Les ids / familles / tailles
+  // par défaut / minW / minH / defaultInLibrary viennent de
+  // core/widgets/catalog.ts (OVERVIEW_WIDGET_SPECS + overviewDynamicSpecs —
+  // source unique testée ; les plans futurs OVW-B… ajoutent leur spec là-bas).
+  // Les RENDUS / closures restent ici, indexés par id dans `parts`.
   const catalog = useMemo<CoreWidgetDef[]>(() => {
-    const defs: CoreWidgetDef[] = [];
-    const metricLabel = (m: 'cpu' | 'ram' | 'storage') => t(`metrics.${m === 'storage' ? 'disk' : m}`);
+    type WidgetParts = { extra?: CoreWidgetDef['extra']; render: CoreWidgetDef['render'] };
+    const parts = new Map<string, WidgetParts>();
     for (const metric of ['cpu', 'ram', 'storage'] as const) {
       const epId = resEpIds[metric];
       const resEp = epId === 'all' ? null : (eps.find((e) => e.id === epId) ?? null);
@@ -546,13 +542,7 @@ export function OverviewPage() {
       // l'endpoint n'a pas de snapshot (jamais de valeur inventée) ; agrégat pour 'all'.
       const resKpis = resEp ? (resEp.snapshot?.kpis ?? null) : kpis;
       const tf = resTfOf(metric);
-      defs.push({
-        id: `res-${metric}`,
-        title: `${metricLabel(metric)}`,
-        family: 'ressources',
-        default: { w: 4, h: 3 },
-        minW: 3,
-        minH: 2,
+      parts.set(`res-${metric}`, {
         extra: () => {
           let valueEl = <span className="text-sm text-muted-foreground">—</span>;
           if (resKpis) {
@@ -586,125 +576,66 @@ export function OverviewPage() {
             </>
           );
         },
-        render: () => (
-          <ResourceChartBody metric={metric} endpointId={resEp?.id} kpis={resKpis} timeframe={tf} />
-        ),
+        render: () => <ResourceChartBody metric={metric} endpointId={resEp?.id} kpis={resKpis} timeframe={tf} />,
       });
     }
-    defs.push(
-      { id: 'kpi-nodes', title: t('kpi.nodes'), family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiNodesBody kpis={kpis} /> },
-      { id: 'kpi-cpu', title: t('kpi.cpuRam'), family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiCpuRamBody kpis={kpis} spark={[]} /> },
-      { id: 'kpi-storage', title: t('kpi.storage'), family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiStorageBody kpis={kpis} spark={[]} /> },
-      { id: 'kpi-vms', title: t('kpi.vms'), family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2, render: () => <KpiVmsBody kpis={kpis} spark={[]} /> },
-      // v4 : matrice nœuds tous clusters (snapshot WS — zéro API supplémentaire).
-      {
-        id: 'nodes-matrix',
-        title: t('overview.nodesMatrix'),
-        subtitle: t('overview.nodesMatrix.hint'),
-        family: 'noeuds',
-        default: { w: 12, h: 4 },
-        minW: 6,
-        minH: 3,
-        render: () => <NodeMatrixBody eps={eps} />,
+    parts.set('kpi-nodes', { render: () => <KpiNodesBody kpis={kpis} /> });
+    parts.set('kpi-cpu', { render: () => <KpiCpuRamBody kpis={kpis} spark={[]} /> });
+    parts.set('kpi-storage', { render: () => <KpiStorageBody kpis={kpis} spark={[]} /> });
+    parts.set('kpi-vms', { render: () => <KpiVmsBody kpis={kpis} spark={[]} /> });
+    // v4 : matrice nœuds tous clusters (snapshot WS — zéro API supplémentaire).
+    parts.set('nodes-matrix', { render: () => <NodeMatrixBody eps={eps} /> });
+    parts.set('sys-nodes', { render: () => <SystemNodesBody rows={sysRows} loading={sysLoading} /> });
+    // v3 : températures par nœud (live — capteurs + disques SMART).
+    parts.set('temp-nodes', { render: () => <TempNodesBody data={sensorsData} loading={sensorsLoading} /> });
+    // PRA GLOBAL cross-endpoints (niveau 3) : si un bâtiment tombe, les autres
+    // sites de TOUS les clusters peuvent absorber (prérequis stockage iso).
+    // Données du snapshot multi WS (multi.globalPra) — zéro API.
+    parts.set('pra-global', {
+      extra: () => {
+        const g = multi?.globalPra;
+        if (!g || g.globalSeverity === 'na') return null;
+        return (
+          <Badge tone={PRA_SEV_TONE[g.globalSeverity]}>
+            {g.globalSeverity === 'ok' ? t('pra.ok') : t('pra.alert')}
+          </Badge>
+        );
       },
-      {
-        id: 'sys-nodes',
-        title: t('overview.system'),
-        family: 'noeuds',
-        default: { w: 12, h: 5 },
-        minW: 6,
-        minH: 3,
-        render: () => <SystemNodesBody rows={sysRows} loading={sysLoading} />,
+      render: () => {
+        const g = multi?.globalPra;
+        if (!g) return <p className="p-3 text-sm text-muted-foreground">—</p>;
+        return <PraPanelBody pra={g} />;
       },
-      // v3 : températures par nœud (live — capteurs + disques SMART).
-      {
-        id: 'temp-nodes',
-        title: t('overview.tempNodes'),
-        family: 'noeuds',
-        default: { w: 12, h: 4 },
-        minW: 6,
-        minH: 3,
-        render: () => <TempNodesBody data={sensorsData} loading={sensorsLoading} />,
+    });
+    // Carte des sites (G10, GitHub #67 — option a : schématique) : blocs
+    // sites (bâtiments) en grille déterministe, couleur = santé des nœuds,
+    // badge absorption PRA, clic → détail endpoint. Données snapshot WS
+    // (multi.globalPra + multi.endpoints) — zéro API, zéro géolocalisation.
+    parts.set('sites-map', {
+      extra: () => {
+        const s = sitesMapSummary(multi);
+        if (s.total === 0) return null;
+        if (s.crit > 0) return <Badge tone="crit">{t('overview.sitesMap.critSites', { n: s.crit })}</Badge>;
+        if (s.warn > 0) return <Badge tone="warn">{t('overview.sitesMap.warnSites', { n: s.warn })}</Badge>;
+        return <Badge tone="ok">{t('overview.sitesMap.allOk')}</Badge>;
       },
-      // PRA GLOBAL cross-endpoints (niveau 3) : si un bâtiment tombe, les autres
-      // sites de TOUS les clusters peuvent absorber (prérequis stockage iso).
-      // Données du snapshot multi WS (multi.globalPra) — zéro API.
-      {
-        id: 'pra-global',
-        title: t('pra.globalTitle'),
-        subtitle: t('pra.globalHint'),
-        family: 'pra',
-        default: { w: 12, h: 4 },
-        minW: 6,
-        minH: 3,
-        extra: () => {
-          const g = multi?.globalPra;
-          if (!g || g.globalSeverity === 'na') return null;
-          return (
-            <Badge tone={PRA_SEV_TONE[g.globalSeverity]}>
-              {g.globalSeverity === 'ok' ? t('pra.ok') : t('pra.alert')}
-            </Badge>
-          );
-        },
-        render: () => {
-          const g = multi?.globalPra;
-          if (!g) return <p className="p-3 text-sm text-muted-foreground">—</p>;
-          return <PraPanelBody pra={g} />;
-        },
+      render: () => <SitesMapBody multi={multi} />,
+    });
+    // InfluxDB 3 Core (santé de la base de métriques) : live multi.influx (WS)
+    // + mini-graphe 24 h (file + abandons). Clic → page /influxdb.
+    parts.set('influxdb', {
+      extra: () => {
+        const s = multi?.influx;
+        if (!s) return null;
+        const tone = s.ping === null ? 'default' : s.ping ? 'ok' : 'crit';
+        const label = s.ping === null ? '…' : s.ping ? '🟢' : '🔴';
+        return <Badge tone={tone}>{label}</Badge>;
       },
-      // Carte des sites (G10, GitHub #67 — option a : schématique) : blocs
-      // sites (bâtiments) en grille déterministe, couleur = santé des nœuds,
-      // badge absorption PRA, clic → détail endpoint. Données snapshot WS
-      // (multi.globalPra + multi.endpoints) — zéro API, zéro géolocalisation.
-      {
-        id: 'sites-map',
-        title: t('overview.sitesMap'),
-        subtitle: t('overview.sitesMap.hint'),
-        family: 'pra',
-        default: { w: 12, h: 4 },
-        minW: 6,
-        minH: 3,
-        extra: () => {
-          const s = sitesMapSummary(multi);
-          if (s.total === 0) return null;
-          if (s.crit > 0) return <Badge tone="crit">{t('overview.sitesMap.critSites', { n: s.crit })}</Badge>;
-          if (s.warn > 0) return <Badge tone="warn">{t('overview.sitesMap.warnSites', { n: s.warn })}</Badge>;
-          return <Badge tone="ok">{t('overview.sitesMap.allOk')}</Badge>;
-        },
-        render: () => <SitesMapBody multi={multi} />,
-      },
-      // InfluxDB 3 Core (santé de la base de métriques) : live multi.influx (WS)
-      // + mini-graphe 24 h (file + abandons). Clic → page /influxdb.
-      {
-        id: 'influxdb',
-        title: t('influxdb.title'),
-        subtitle: t('influxdb.charts.title'),
-        family: 'modules',
-        default: { w: 6, h: 4 },
-        minW: 4,
-        minH: 3,
-        extra: () => {
-          const s = multi?.influx;
-          if (!s) return null;
-          const tone = s.ping === null ? 'default' : s.ping ? 'ok' : 'crit';
-          const label = s.ping === null ? '…' : s.ping ? '🟢' : '🔴';
-          return <Badge tone={tone}>{label}</Badge>;
-        },
-        render: () => <InfluxDbBody status={multi?.influx ?? null} />,
-      },
-    );
+      render: () => <InfluxDbBody status={multi?.influx ?? null} />,
+    });
+    // Cartes endpoint dynamiques (ep-<id>) — rendu + badge santé par endpoint.
     for (const ep of eps) {
-      defs.push({
-        id: `ep-${ep.id}`,
-        title: ep.name,
-        family: 'endpoints',
-        // S6.3 (G.3) — au-delà de 6 clusters, les cartes endpoint passent en
-        // bibliothèque par défaut (grille d'accueil lisible ; mergePageConfig les
-        // y place — ré-ajoutables une par une).
-        defaultInLibrary: eps.length > MAX_GRID_CLUSTERS ? true : undefined,
-        default: { w: 4, h: 3 },
-        minW: 3,
-        minH: 2,
+      parts.set(`ep-${ep.id}`, {
         extra: () =>
           ep.ok && ep.snapshot ? (
             <Badge tone={healthTone(ep.snapshot.health.label)}>{t(`health.${ep.snapshot.health.label}`)}</Badge>
@@ -714,15 +645,33 @@ export function OverviewPage() {
         render: () => <EndpointHealthBody ep={ep} />,
       });
     }
-    defs.push(
-      // Tâches PVE (C2, GitHub #53) — vignettes du task center (fenêtre 24 h).
-      { id: 'recent-tasks', title: t('overview.recentTasks'), family: 'modules', default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <RecentTasksBody data={tasksData} loading={tasksLoading} /> },
-      { id: 'last-migrations', title: t('overview.lastMigrations'), family: 'modules', default: { w: 6, h: 3 }, minW: 4, minH: 2, render: () => <LastMigrationsBody data={tasksData} loading={tasksLoading} /> },
-      // CVE par nœud via debsecan (F2, GitHub #56) — comptages par urgence.
-      { id: 'cve-nodes', title: t('overview.cveNodes'), family: 'securite', default: { w: 12, h: 3 }, minW: 6, minH: 2, render: () => <CveNodesBody endpointIds={eps.map((e) => e.id)} /> },
-      { id: 'alerts', title: t('overview.alerts'), family: 'securite', default: { w: 5, h: 3 }, minW: 4, minH: 2, render: () => <OverviewAlertsBody eps={eps} /> },
-      { id: 'table', title: t('overview.endpoints'), family: 'endpoints', default: { w: 7, h: 3 }, minW: 6, minH: 2, render: () => <EndpointsTableBody eps={eps} /> },
-    );
+    // Tâches PVE (C2, GitHub #53) — vignettes du task center (fenêtre 24 h).
+    parts.set('recent-tasks', { render: () => <RecentTasksBody data={tasksData} loading={tasksLoading} /> });
+    parts.set('last-migrations', { render: () => <LastMigrationsBody data={tasksData} loading={tasksLoading} /> });
+    // CVE par nœud via debsecan (F2, GitHub #56) — comptages par urgence.
+    parts.set('cve-nodes', { render: () => <CveNodesBody endpointIds={eps.map((e) => e.id)} /> });
+    parts.set('alerts', { render: () => <OverviewAlertsBody eps={eps} /> });
+    parts.set('table', { render: () => <EndpointsTableBody eps={eps} /> });
+
+    // Catalogue = specs (catalogue unique) + rendus — une spec sans rendu est
+    // ignorée (sécurité : jamais de crash si une spec est ajoutée sans corps).
+    const defs: CoreWidgetDef[] = [];
+    for (const spec of overviewSpecs(eps)) {
+      const p = parts.get(spec.id);
+      if (!p) continue;
+      defs.push({
+        id: spec.id,
+        title: spec.title ?? (spec.titleKey ? t(spec.titleKey) : spec.id),
+        subtitle: spec.subtitleKey ? t(spec.subtitleKey) : undefined,
+        family: spec.family,
+        default: spec.default,
+        minW: spec.minW,
+        minH: spec.minH,
+        defaultInLibrary: spec.defaultInLibrary,
+        extra: p.extra,
+        render: p.render,
+      });
+    }
     return defs;
   }, [eps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRows, sysLoading, sensorsData, sensorsLoading, tasksData, tasksLoading, t, config, multi]);
 

@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { MAX_GRID_CLUSTERS, OVERVIEW_WIDGET_SPECS, overviewDynamicSpecs, overviewSpecs } from './catalog';
+
+/**
+ * S6.4 — garde de non-régression du CATALOGUE UNIQUE : les specs doivent
+ * correspondre EXACTEMENT au catalogue en ligne historique de hypervision
+ * v4/v5 (ids, ordre, tailles, familles) extrait en S6.3. Toute évolution de
+ * spec passe par cette liste (décision explicite).
+ */
+
+const EPS_2 = [
+  { id: 'e1', name: 'Cluster A' },
+  { id: 'e2', name: 'Cluster B' },
+];
+
+describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
+  it('18 specs statiques, ids uniques, ordre = catalogue historique v4/v5', () => {
+    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(18);
+    const ids = OVERVIEW_WIDGET_SPECS.map((s) => s.id);
+    expect(new Set(ids).size).toBe(18);
+    expect(ids).toEqual([
+      'res-cpu',
+      'res-ram',
+      'res-storage',
+      'kpi-nodes',
+      'kpi-cpu',
+      'kpi-storage',
+      'kpi-vms',
+      'nodes-matrix',
+      'sys-nodes',
+      'temp-nodes',
+      'pra-global',
+      'sites-map',
+      'influxdb',
+      'recent-tasks',
+      'last-migrations',
+      'cve-nodes',
+      'alerts',
+      'table',
+    ]);
+  });
+
+  it('tailles / familles = catalogue extrait avant l\'extraction (garde S6.3→S6.4)', () => {
+    const byId = Object.fromEntries(OVERVIEW_WIDGET_SPECS.map((s) => [s.id, s]));
+    expect(byId['res-cpu']).toMatchObject({ titleKey: 'metrics.cpu', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2 });
+    expect(byId['res-storage']).toMatchObject({ titleKey: 'metrics.disk', family: 'ressources' });
+    expect(byId['kpi-nodes']).toMatchObject({ family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2 });
+    expect(byId['nodes-matrix']).toMatchObject({ family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3, subtitleKey: 'overview.nodesMatrix.hint' });
+    expect(byId['sys-nodes']).toMatchObject({ default: { w: 12, h: 5 } });
+    expect(byId['temp-nodes']).toMatchObject({ default: { w: 12, h: 4 } });
+    expect(byId['pra-global']).toMatchObject({ family: 'pra', default: { w: 12, h: 4 } });
+    expect(byId['sites-map']).toMatchObject({ family: 'pra' });
+    expect(byId['influxdb']).toMatchObject({ family: 'modules', default: { w: 6, h: 4 }, minW: 4, minH: 3 });
+    expect(byId['recent-tasks']).toMatchObject({ family: 'modules', default: { w: 6, h: 3 } });
+    expect(byId['cve-nodes']).toMatchObject({ family: 'securite', default: { w: 12, h: 3 } });
+    expect(byId['alerts']).toMatchObject({ family: 'securite', default: { w: 5, h: 3 } });
+    expect(byId['table']).toMatchObject({ family: 'endpoints', default: { w: 7, h: 3 }, minW: 6 });
+  });
+
+  it('toutes les specs statiques portent une famille connue du regroupement bibliothèque', () => {
+    const known = new Set(['ressources', 'kpis', 'noeuds', 'pra', 'securite', 'modules', 'endpoints']);
+    for (const s of OVERVIEW_WIDGET_SPECS) {
+      expect(s.family, `spec ${s.id}`).toBeTruthy();
+      expect(known.has(s.family!), `famille inconnue ${s.family} (spec ${s.id})`).toBe(true);
+    }
+  });
+});
+
+describe('overviewDynamicSpecs / overviewSpecs (S6.4)', () => {
+  it('ep-<id> : titre = nom de l\'endpoint, famille endpoints, tailles 4×3 min 3×2', () => {
+    const specs = overviewDynamicSpecs(EPS_2);
+    expect(specs).toHaveLength(2);
+    expect(specs[0]).toMatchObject({ id: 'ep-e1', title: 'Cluster A', family: 'endpoints', default: { w: 4, h: 3 }, minW: 3, minH: 2 });
+  });
+
+  it(`defaultInLibrary : uniquement au-delà de ${MAX_GRID_CLUSTERS} clusters (G.3)`, () => {
+    const six = Array.from({ length: MAX_GRID_CLUSTERS }, (_, i) => ({ id: `e${i}`, name: `E${i}` }));
+    expect(overviewDynamicSpecs(six).every((s) => s.defaultInLibrary === undefined)).toBe(true);
+    const seven = Array.from({ length: MAX_GRID_CLUSTERS + 1 }, (_, i) => ({ id: `e${i}`, name: `E${i}` }));
+    expect(overviewDynamicSpecs(seven).every((s) => s.defaultInLibrary === true)).toBe(true);
+  });
+
+  it('overviewSpecs : ep-<id> insérés après influxdb (ordre du catalogue historique)', () => {
+    const ids = overviewSpecs(EPS_2).map((s) => s.id);
+    expect(ids).toHaveLength(20);
+    expect(ids.indexOf('ep-e1')).toBe(ids.indexOf('influxdb') + 1);
+    expect(ids.indexOf('recent-tasks')).toBe(ids.indexOf('ep-e2') + 1);
+  });
+
+  it('overviewSpecs sans endpoints : 18 specs statiques', () => {
+    expect(overviewSpecs([])).toHaveLength(18);
+  });
+});
