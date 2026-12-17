@@ -4358,6 +4358,37 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — S9 : liens VM au format canonique D5 (`vmLink()`, livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/01f-socle-s9-detail.md` (validé « go »). Socle transverse
+> S9 du 00-MASTER §5 — règle **D5** (identité des VM / format des liens). 2 commits code +
+> docs, tous poussés. **100 % web — aucun changement shared ni serveur** (`vm-ref.ts`
+> livré en S3 est consommé tel quel).
+
+- **9.1 (`ce095b9`)** — **v4 accepte le format canonique** `?vm=<endpointId>/<vmid>` :
+  résolution EXACTE via `parseVmRef` (fini le `Number("proxmox/100")` → `NaN` → échec
+  silencieux) ; plus d'ambiguïté inter-endpoints (le bug V1). Malformé → pas de détail,
+  pas de crash. **Legacy `?vm=<vmid>` (+ scope `tree`) inchangé** (compat bookmarks +
+  clics internes arborescence/tableau).
+- **9.2 (`da58f3b`)** — **`vmLink()` = seul générateur** : les 4 sites émettant l'ancien
+  format `/vms?tree=<ep>/<nœud>&vm=<vmid>` migrés — topologie (liste VM segment +
+  composant `VmLink`, prop `node` retirée), inventaire réseau (lien par ligne), audit
+  (constat `kind=vm` + garde-fou `vmid`). Diff assumé : les liens perdent le scope `tree`
+  (tableau non pré-filtré sur le nœud) ; le détail s'ouvre sur la bonne VM. Recherche
+  globale (`searchVmLink`) : bascule = job VMS-A (documenté S3).
+- **Validation E2E** (règle « toujours vérifier sur l'app qui tourne ») : 895 shared +
+  913 serveur verts ; Playwright — URL directe `?vm=proxmox/100` → détail ia-u24-01 ;
+  legacy `?tree=proxmox/proxmox&vm=100` → inchangé ; `?vm=proxmox/999`, `?vm=proxmox/abc`,
+  `?vm=a/b/c` → pas de détail, pas de crash ; **audit** : constat « BackupServeur » →
+  `/vms?vm=proxmox/108` → détail #108 ; fermeture → paramètre `vm` retiré ; **topologie** :
+  panneau nœud ia-u24-01 → « Ouvrir dans Vue VM » émet `/vms?vm=proxmox/100` → détail
+  correct ; **inventaire réseau** : hrefs canoniques émis.
+- **Docs** : aucune notice à changer (le format littéral n'y est pas documenté — vérifié) ;
+  01f marqué livré + pointeur 00-MASTER.
+- **Suite** : INV-B (chantier B du plan 04), puis S6–S8/S10 selon l'ordre MASTER.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
