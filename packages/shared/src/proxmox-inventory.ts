@@ -420,7 +420,7 @@ export function invCompliance(vms: InvVm[], opts: { now?: number } = {}): InvCom
         break; // une seule occurrence par VM
       }
     }
-    const macs = new Set(v.interfaces.map((it) => it.mac?.trim().toLowerCase()).filter(Boolean));
+    const macs = new Set(v.interfaces.map((it) => it.mac?.trim().toLowerCase()).filter((m): m is string => Boolean(m)));
     for (const mac of macs) {
       const group = byMac.get(mac);
       const o = group ? others(v, group) : '';

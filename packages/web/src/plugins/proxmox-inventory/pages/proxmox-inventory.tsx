@@ -2,14 +2,14 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { InvFilter, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
-import { INV_COLUMNS, filterInvRows, fmtSize, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
+import { INV_COLUMNS, filterInvRows, fmtSize, invCompliance, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
 import { fetchProxmoxInventory } from '../../../core/api/apiClient';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { VersionBadge } from '../../../components/ui/version-badge';
-import { Download, RefreshCw, Search } from 'lucide-react';
+import { Download, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { ProxmoxInventoryTable } from '../components/proxmox-inventory-table';
 import { datedFilename, downloadText } from '../../../lib/download';
 
@@ -157,6 +157,12 @@ export function ProxmoxInventoryPage() {
     [data],
   );
 
+  // Conformité (INV-F3) : findings par machine — recalculés à chaque chargement
+  // (fonction pure shared ; les badges et le filtre « Problèmes » en dépendent).
+  const compliance = useMemo(() => invCompliance(allVms), [allVms]);
+  /** Filtre « Problèmes » (INV-F3) : deep-link `issues=1` (cohérent INV-C C1). */
+  const issuesOnly = searchParams.get('issues') === '1';
+
   // Vue filtrée + triée (fonctions pures shared — exportées telles quelles).
   // `filter` porte déjà la recherche (`q`) — dérivé de l'URL (INV-C C1).
   // INV-C C2 perf : (1) `useDeferredValue` — la saisie reste fluide, le filtrage
@@ -167,10 +173,12 @@ export function ProxmoxInventoryPage() {
     () => new Map(allVms.map((v) => [v, invSearchHay(v)])),
     [allVms],
   );
-  const rows = useMemo<InvVm[]>(
-    () => sortInvRows(filterInvRows(allVms, deferredFilter, searchIndex), sort.key, sort.dir),
-    [allVms, deferredFilter, searchIndex, sort],
-  );
+  const rows = useMemo<InvVm[]>(() => {
+    // Filtre « Problèmes » : AVANT filtrage/tri — seules les machines avec ≥ 1
+    // finding passent (les templates n'y sont jamais).
+    const base = issuesOnly ? allVms.filter((v) => compliance.has(v)) : allVms;
+    return sortInvRows(filterInvRows(base, deferredFilter, searchIndex), sort.key, sort.dir);
+  }, [allVms, issuesOnly, compliance, deferredFilter, searchIndex, sort]);
 
   // Pagination (INV-C C2) : découpe d'AFFICHAGE SEULEMENT — le tri et le filtrage
   // restent globaux ; l'export suit `rows` (vue filtrée complète, pas la page).
@@ -240,6 +248,21 @@ export function ProxmoxInventoryPage() {
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('pxinv.hint')}</p>
         </div>
         <div className="flex items-center gap-2">
+          {/* Filtre « Problèmes » (INV-F3) — deep-link `issues=1` : la vue des
+              machines à écarts de conformité est partageable (cohérent INV-C C1). */}
+          <Button
+            variant={issuesOnly ? 'default' : 'outline'}
+            size="md"
+            aria-pressed={issuesOnly}
+            onClick={() => setSearchParams((p) => {
+              if (issuesOnly) p.delete('issues');
+              else p.set('issues', '1');
+              return p;
+            }, { replace: true })}
+          >
+            <ShieldAlert className="h-3.5 w-3.5" />
+            {t('pxinv.problems', { n: compliance.size })}
+          </Button>
           <Button variant="outline" size="md" onClick={() => void load(true)} disabled={loading}>
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             {t('pxinv.refresh')}
@@ -337,6 +360,7 @@ export function ProxmoxInventoryPage() {
           <ProxmoxInventoryTable
             vms={visibleRows}
             optionVms={allVms}
+            compliance={compliance}
             filter={filter}
             onFilterChange={onFilterChange}
             sortKey={sort.key}

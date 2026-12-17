@@ -1,7 +1,8 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { InvColumnDef, InvFilter, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
-import { INV_COLUMNS, fmtSize, invTotalDiskMb, osDisplay } from '@prox4u/shared';
+import type { InvColumnDef, InvComplianceResult, InvFilter, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
+import { INV_COLUMNS, fmtSize, invTotalDiskMb, invWorstSeverity, osDisplay } from '@prox4u/shared';
+import { AlertCircle, AlertTriangle } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Input, Select } from '../../../components/ui/input';
 import { SortableHead } from '../../../components/ui/sortable-head';
@@ -12,6 +13,8 @@ export interface InvTableProps {
   vms: InvVm[];
   /** inventaire COMPLET — alimente les listes de valeurs des filtres énumérés (INV-B F1) */
   optionVms: InvVm[];
+  /** findings de conformité par VM (INV-F3) — badges dans la cellule Nom */
+  compliance?: InvComplianceResult;
   filter: InvFilter;
   onFilterChange: (f: InvFilter) => void;
   sortKey: InvSortKey;
@@ -54,7 +57,7 @@ function diskBadge(d: InvVm['disks'][number]): { head: string; sub: string; tone
  * colonne (sélecteurs énumérés + plages numériques), tri par en-tête. La
  * recherche globale est gérée par la page (champ dédié).
  */
-export function ProxmoxInventoryTable({ vms, optionVms, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
+export function ProxmoxInventoryTable({ vms, optionVms, compliance, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
   const { t } = useTranslation();
 
   // Valeurs distinctes pour les sélecteurs énumérés (nœud/type/état) — calculées sur
@@ -81,7 +84,33 @@ export function ProxmoxInventoryTable({ vms, optionVms, filter, onFilterChange, 
 
   const cell = (v: InvVm, c: InvColumnDef): React.ReactNode => {
     switch (c.key) {
-      case 'name': return v.name;
+      case 'name': {
+        // INV-F3 : badges de conformité (pire sévérité + compte) avec le détail
+        // des findings en infobulle — PAS de colonne dédiée (choix de colonnes = F1).
+        const findings = compliance?.get(v);
+        if (!findings?.length) return v.name;
+        const worst = invWorstSeverity(findings);
+        const title = findings
+          .map((f) => {
+            const label = t(`pxinv.finding.${f.code}`);
+            return `${label}${f.detail ? ` — ${f.detail}` : ''}${f.basis === 'assumed' ? ` (${t('pxinv.finding.assumed')})` : ''}`;
+          })
+          .join('\n');
+        return (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="font-medium">{v.name}</span>
+            <span
+              className={`inline-flex items-center gap-0.5 ${worst === 'crit' ? 'text-crit' : 'text-warn'}`}
+              title={title}
+            >
+              {worst === 'crit'
+                ? <AlertTriangle className="h-3 w-3" aria-hidden />
+                : <AlertCircle className="h-3 w-3" aria-hidden />}
+              <span className="tabular-nums">{findings.length}</span>
+            </span>
+          </span>
+        );
+      }
       case 'hostname': return v.hostname ?? na(t);
       case 'vmid': return v.vmid;
       case 'host': return v.host;
