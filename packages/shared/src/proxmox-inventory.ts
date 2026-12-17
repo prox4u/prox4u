@@ -40,7 +40,7 @@ export interface InvVm {
   host: string;
   vmid: number;
   name: string;
-  /** nom d'hôte (config `hostname`) — sans agent invité ; null si absent */
+  /** hostname réel (agent QGA get-host-name — INV-A E12), sinon config PVE (LXC) ; null si absent */
   hostname: string | null;
   node: string;
   type: 'qemu' | 'lxc';

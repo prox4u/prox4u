@@ -427,20 +427,20 @@ export class MockSource implements DataSource {
     return null;
   }
 
-  /** Mock : bundle agent = les méthodes individuelles (fs déterministe, osinfo null, nets simulés). */
+  /** Mock : bundle agent = les méthodes individuelles (fs déterministe, osinfo/hostname null, nets simulés). */
   async getAgentBundle(
     node: string,
     vmid: number,
     type: 'qemu' | 'lxc',
     status: string,
-  ): Promise<{ fs: AgentFsUsage[] | null; osinfo: VmOsInfo | null; nets: VmAgentNetIf[] }> {
+  ): Promise<{ fs: AgentFsUsage[] | null; osinfo: VmOsInfo | null; nets: VmAgentNetIf[]; hostName: string | null }> {
     const running = status === 'running';
     const [fs, osinfo, nets] = await Promise.all([
       type === 'qemu' && running ? this.getAgentFsUsage(node, vmid) : Promise.resolve(null),
       this.getOsInfo(node, vmid),
       type === 'qemu' ? this.getVmAgentNets(node, vmid) : this.getLxcInterfaces(node, vmid),
     ]);
-    return { fs, osinfo, nets };
+    return { fs, osinfo, nets, hostName: null };
   }
 
   /** Mock : pas de cache agent — toujours undefined (le poller n'écrit pas Influx en mode mock). */

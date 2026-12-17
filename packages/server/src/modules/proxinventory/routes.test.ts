@@ -22,7 +22,7 @@ function makeSource(vms: PveVmResource[]) {
     },
     getAgentBundle: async () => {
       bundles += 1;
-      return { fs: null, osinfo: null, nets: [] };
+      return { fs: null, osinfo: null, nets: [], hostName: null };
     },
     cachedFsUsage: () => undefined,
   } as unknown as DataSource;
@@ -71,7 +71,7 @@ describe('registerProxInventory', () => {
       getResources: async () => {
         throw new Error('down');
       },
-      getAgentBundle: async () => ({ fs: null, osinfo: null, nets: [] }),
+      getAgentBundle: async () => ({ fs: null, osinfo: null, nets: [], hostName: null }),
       cachedFsUsage: () => undefined,
     } as unknown as DataSource;
     const ep: EndpointRuntime = { id: 'e2', name: 'E2', url: 'https://x', source, sites: [] };
@@ -124,5 +124,31 @@ describe('registerProxInventory', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('E12 : hostname réel (agent QGA) prioritaire sur la config PVE ; repli config si agent muet', async () => {
+    const vms = [
+      { ...vm(100), hostname: 'cfg-vm-100' },
+      { ...vm(101), hostname: 'cfg-vm-101' },
+    ];
+    const source = {
+      isMock: true,
+      getResources: async () => vms,
+      getAgentBundle: async (_node: string, vmid: number) =>
+        vmid === 100
+          ? { fs: null, osinfo: null, nets: [], hostName: 'vmia-real' }
+          : { fs: null, osinfo: null, nets: [], hostName: null },
+      cachedFsUsage: () => undefined,
+    } as unknown as DataSource;
+    const ep: EndpointRuntime = { id: 'e12', name: 'E12', url: 'https://x', source, sites: [] };
+    const app = Fastify();
+    registerProxInventory(app, makeCtx([ep]), poller);
+
+    const r = await app.inject('/api/proxmox-inventory');
+    const rows = r.json().endpoints[0].vms as Array<{ vmid: number; hostname: string | null }>;
+    const byVmid = new Map(rows.map((row) => [row.vmid, row]));
+    expect(byVmid.get(100)?.hostname).toBe('vmia-real'); // agent d'abord (hostname réel OS)
+    expect(byVmid.get(101)?.hostname).toBe('cfg-vm-101'); // repli config PVE (LXC / agent muet)
+    await app.close();
   });
 });

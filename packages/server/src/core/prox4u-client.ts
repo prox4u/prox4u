@@ -51,6 +51,8 @@ const AGENT_DISK_USAGE_TIMEOUT_MS = 8000;
 const AGENT_OSINFO_TTL_MS = 5 * 60 * 1000;
 /** Borne d'attente de l'agent invité pour le OS (get-osinfo). */
 const AGENT_OSINFO_TIMEOUT_MS = 8000;
+/** TTL du cache hostname réel (get-host-name) : ne change presque jamais — 5 min, comme l'osinfo. */
+const AGENT_HOSTNAME_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache usage disque (get-fsinfo) : l'usage change lentement — 5 min, comme l'osinfo. */
 const AGENT_FSINFO_TTL_MS = 5 * 60 * 1000;
 /**
@@ -179,6 +181,8 @@ export class Prox4uClient implements DataSource {
   private configCache = new Map<string, { at: number; value: VmConfigInfo | null }>();
   private agentNetsCache = new Map<string, { at: number; value: VmAgentNetIf[] }>();
   private osInfoCache = new Map<string, { at: number; value: VmOsInfo | null }>();
+  /** Hostname réel (get-host-name, INV-A E12) — cache 5 min, source unique poller + route. */
+  private hostNameCache = new Map<string, { at: number; value: string | null }>();
   /** Usage disque par filesystem (get-fsinfo) — cache 5 min, source unique poller + route. */
   private fsUsageCache = new Map<string, { at: number; value: AgentFsUsage[] }>();
   /** Latences (ms) des `/nodes/{n}/status` du dernier getNodes() — piste G5, GitHub #55. */
@@ -876,23 +880,24 @@ export class Prox4uClient implements DataSource {
 
   /**
    * Bundle des données agent d'une VM, toutes mises en cache dans le client (fsinfo 5 min,
-   * osinfo 5 min, interfaces 60 s) — source unique partagée entre le poller et la route
-   * proxmox-inventory. `fs`/`osinfo` seulement pour QEMU tournant ; `nets` pour QEMU ou LXC.
-   * `null` / `[]` si VM arrêtée, agent absent, ou PVE sans l'endpoint.
+   * osinfo 5 min, host-name 5 min, interfaces 60 s) — source unique partagée entre le poller
+   * et la route proxmox-inventory. `fs`/`osinfo`/`hostName` seulement pour QEMU tournant ;
+   * `nets` pour QEMU ou LXC. `null` / `[]` si VM arrêtée, agent absent, ou PVE sans l'endpoint.
    */
   async getAgentBundle(
     node: string,
     vmid: number,
     type: 'qemu' | 'lxc',
     status: string,
-  ): Promise<{ fs: AgentFsUsage[] | null; osinfo: VmOsInfo | null; nets: VmAgentNetIf[] }> {
+  ): Promise<{ fs: AgentFsUsage[] | null; osinfo: VmOsInfo | null; nets: VmAgentNetIf[]; hostName: string | null }> {
     const running = status === 'running';
-    const [fs, osinfo, nets] = await Promise.all([
+    const [fs, osinfo, nets, hostName] = await Promise.all([
       type === 'qemu' && running ? this.getAgentFsUsage(node, vmid) : Promise.resolve(null),
       type === 'qemu' && running ? this.getOsInfo(node, vmid) : Promise.resolve(null),
       type === 'qemu' ? this.getVmAgentNets(node, vmid) : this.getLxcInterfaces(node, vmid),
+      type === 'qemu' && running ? this.getHostName(node, vmid) : Promise.resolve(null),
     ]);
-    return { fs, osinfo, nets };
+    return { fs, osinfo, nets, hostName };
   }
 
   /**
@@ -928,6 +933,36 @@ export class Prox4uClient implements DataSource {
         kernelRelease: str(r['kernel-release']) ?? null,
         arch: str(r.machine) ?? null,
       };
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * HOSTNAME RÉEL d'une VM QEMU via l'agent invité — GET /nodes/{n}/qemu/{vmid}/agent/get-host-name
+   * (QGA guest-get-host-name ; validé en live 2026-12-17 : PVE renvoie
+   * `{"result":{"host-name":"…"}}`). Renvoie `null` si VM arrêtée, agent absent, ou PVE
+   * sans l'endpoint — l'appelant replie alors sur la config `hostname` (LXC).
+   * Cache 5 min (le hostname change rarement) ; borne de 8 s pour ne jamais bloquer.
+   */
+  async getHostName(node: string, vmid: number): Promise<string | null> {
+    const k = key(node, vmid);
+    const cached = this.hostNameCache.get(k);
+    if (cached && Date.now() - cached.at < AGENT_HOSTNAME_TTL_MS) return cached.value;
+    const value = await this.fetchHostName(node, vmid);
+    this.hostNameCache.set(k, { at: Date.now(), value });
+    return value;
+  }
+
+  private async fetchHostName(node: string, vmid: number): Promise<string | null> {
+    try {
+      const raw = await this.get<RawHostName | { result?: RawHostName }>(
+        `/nodes/${node}/qemu/${vmid}/agent/get-host-name`,
+        AGENT_OSINFO_TIMEOUT_MS,
+      );
+      const r = raw && !Array.isArray(raw) && 'result' in raw ? raw.result : (raw as RawHostName);
+      // PVE renvoie `host-name` (trait d'union, comme osinfo) ; le QGA brut `hostname`.
+      return str(r?.['host-name']) ?? str(r?.hostname) ?? null;
     } catch {
       return null;
     }
@@ -978,6 +1013,12 @@ interface RawOsInfo {
   'version-id'?: string;
   'kernel-release'?: string;
   machine?: string;
+}
+
+/** Réponse brute QGA guest-get-host-name (GET .../agent/get-host-name) — PVE : `host-name`, QGA brut : `hostname`. */
+interface RawHostName {
+  'host-name'?: string;
+  hostname?: string;
 }
 
 interface RawStorage {

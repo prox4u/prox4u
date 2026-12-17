@@ -61,7 +61,14 @@ function vmOsFamily(v: PveVmResource, osinfo: VmOsInfo | null): string | null {
 }
 
 /** Construit une ligne d'inventaire depuis la ressource PVE + données d'agent. */
-function buildInvVm(ep: EndpointRuntime, v: PveVmResource, fs: AgentFsUsage[] | null, nets: VmAgentNetIf[], osinfo: VmOsInfo | null): InvVm {
+function buildInvVm(
+  ep: EndpointRuntime,
+  v: PveVmResource,
+  fs: AgentFsUsage[] | null,
+  nets: VmAgentNetIf[],
+  osinfo: VmOsInfo | null,
+  hostName: string | null,
+): InvVm {
   const ramAllocMb = v.maxmem ? round1(v.maxmem / MB) : null;
   const ramUsedMb = v.mem ? round1(v.mem / MB) : null;
   const ramUsedPct = v.maxmem && v.mem ? round1((v.mem / v.maxmem) * 100) : null;
@@ -100,7 +107,8 @@ function buildInvVm(ep: EndpointRuntime, v: PveVmResource, fs: AgentFsUsage[] | 
     host: ep.id,
     vmid: v.vmid,
     name: v.name,
-    hostname: v.hostname ?? null,
+    // Hostname RÉEL (agent QGA get-host-name, INV-A E12) — repli sur la config PVE (LXC).
+    hostname: hostName ?? v.hostname ?? null,
     node: v.node,
     type: v.type,
     status: v.status,
@@ -130,7 +138,7 @@ function buildInvVm(ep: EndpointRuntime, v: PveVmResource, fs: AgentFsUsage[] | 
 
 /**
  * Inventaire d'un endpoint : ressources + données agent via le bundle mis en cache dans le
- * client (fsinfo/osinfo 5 min, interfaces 60 s — source unique partagée avec le poller).
+ * client (fsinfo/osinfo/host-name 5 min, interfaces 60 s — source unique partagée avec le poller).
  * Concurrence bornée à AGENT_CONCURRENCY : à 1000 VMs, une vague d'appels agent n'épuise pas
  * le pool undici, et un guest lent (timeout 8 s) retient au plus AGENT_CONCURRENCY appels, pas
  * N. En régime établi (le poller a chauffé les caches en background), ce sont des lectures de
@@ -140,8 +148,8 @@ async function computeInventory(ep: EndpointRuntime): Promise<ProxmoxInventoryEn
   const vms = await ep.source.getResources();
   const out: InvVm[] = [];
   await mapLimit(vms, AGENT_CONCURRENCY, async (v) => {
-    const { fs, nets, osinfo } = await ep.source.getAgentBundle(v.node, v.vmid, v.type, v.status);
-    out.push(buildInvVm(ep, v, fs, nets, osinfo));
+    const { fs, nets, osinfo, hostName } = await ep.source.getAgentBundle(v.node, v.vmid, v.type, v.status);
+    out.push(buildInvVm(ep, v, fs, nets, osinfo, hostName));
   });
   out.sort((a, b) => a.vmid - b.vmid);
   return { endpointId: ep.id, endpointName: ep.name, vms: out };
