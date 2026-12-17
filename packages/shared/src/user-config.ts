@@ -18,8 +18,10 @@
  *    nouveau disque, nouvelle interface…) → ajouté en fin de layout à sa taille
  *    par défaut ;
  *  - doublon (même id dans layout ET bibliothèque) → le layout prime ;
- *  - schemaVersion obsolète → le serveur refuse la config (400), le client la
- *    jette (retour aux défauts).
+ *  - schemaVersion 1 → ACCEPTÉE (migration tolérante S6.2, `settings` absent =
+ *    défauts — les dispositions existantes ne sont jamais perdues) ; toute autre
+ *    version → le serveur refuse la config (400), le client la jette (retour aux
+ *    défauts).
  *
  * Scopes : `overview` = un seul layout ; `vmView` / `nodeView` = un layout par
  * scope (VM = « endpoint/vmid » — le vmid est stable au renommage ; nœud =
@@ -36,8 +38,16 @@
 
 import type { VmTreeNode } from './vm-view.js';
 
-/** Version du schéma de config — à incrémenter à chaque changement incompatible. */
-export const USER_CONFIG_SCHEMA_VERSION = 1;
+/**
+ * Version du schéma de config — à incrémenter à chaque changement incompatible.
+ *
+ * **Schéma 2 (socle S6.2, plan 15)** : ajoute `PageConfig.settings` (réglages
+ * par carte — OVW-G) et `WidgetDef.defaultInLibrary`/`family`. Migration
+ * TOLÉRANTE 1→2 : `parseUserConfig` accepte 1 ET 2 (les configs existantes ne
+ * sont JAMAIS perdues — `settings` absent = défauts) et écrit TOUJOURS en 2 :
+ * le prochain PUT migre le fichier sur disque. D6 : ajout-only côté serveur.
+ */
+export const USER_CONFIG_SCHEMA_VERSION = 2;
 
 /** Nombre de colonnes de la grille (breakpoint lg) — borne du clamp géométrie. */
 export const USER_CONFIG_GRID_COLS = 12;
@@ -65,12 +75,22 @@ export interface WidgetItem {
   h: number;
 }
 
+/** Valeur scalaire d'un réglage de carte (S6.2) — bornée (voir parseWidgetSettings). */
+export type WidgetSettingValue = string | number | boolean;
+
 /** État d'une page (ou d'un scope vmView/nodeView). */
 export interface PageConfig {
   /** Widgets affichés sur la grille (position + taille). */
   layout: WidgetItem[];
   /** Widgets retirés (bibliothèque, en attente de réajout). */
   library: string[];
+  /**
+   * S6.2 (OVW-G) — Réglages par carte : clé = widgetId, valeurs scalaires
+   * bornées (32 clés/widget, chaînes ≤ 128 car.). Absent = tous aux défauts.
+   * Les settings des widgets de la BIBLIOTHÈQUE sont conservés par
+   * mergePageConfig (G.1 : un widget retiré revient tel qu'il était).
+   */
+  settings?: Record<string, Record<string, WidgetSettingValue>>;
 }
 
 /**
@@ -157,6 +177,18 @@ export interface WidgetDef {
   default: { w: number; h: number };
   minW?: number;
   minH?: number;
+  /**
+   * S6.2 (OVW-G) — Famille fonctionnelle du widget (regroupement de la
+   * bibliothèque). Optionnel — les catalogues existants (v4, vm-view,
+   * storage…) ne le portent pas (aucun changement de comportement).
+   */
+  family?: string;
+  /**
+   * S6.2 (OVW-G) — Widget « avancé » : mergePageConfig le place en
+   * BIBLIOTHÈQUE (et non en bas de grille) dès sa première apparition —
+   * l'utilisateur l'ajoute s'il le souhaite. Défaut : false (historique).
+   */
+  defaultInLibrary?: boolean;
 }
 
 /** Bornes de taille / de complexité (validation serveur + clamp défensif). */
@@ -171,6 +203,10 @@ export const MAX_MENU_ITEMS = 100;
 export const MAX_MENU_ID_LEN = 128;
 /** #61 — borne du nombre de favoris (par user). */
 export const MAX_FAVORITES_ITEMS = 200;
+/** S6.2 — borne du nombre de réglages par widget (au-delà : clés en sus ignorées). */
+export const MAX_SETTINGS_KEYS_PER_WIDGET = 32;
+/** S6.2 — borne (en caractères) d'une valeur de réglage de type string. */
+export const MAX_SETTING_VALUE_LEN = 128;
 
 function clampInt(v: unknown, min: number, max: number, dflt: number): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : dflt;
@@ -227,7 +263,16 @@ export function mergePageConfig(
 ): PageConfig {
   if (!stored) {
     // (flèche : `Array.map` passe l'index en 2ᵉ arg — ne pas l'interpréter comme `cols`)
-    return { layout: defaultLayout.map((it) => clampWidgetItem(it)), library: [] };
+    // S6.2 — les defs `defaultInLibrary` du layout par défaut partent en
+    // BIBLIOTHÈQUE (la grille reste lisible ; comportement historique sinon).
+    const advanced = new Set(catalog.filter((d) => d.defaultInLibrary).map((d) => d.id));
+    const layout: WidgetItem[] = [];
+    const library: string[] = [];
+    for (const it of defaultLayout.map((it) => clampWidgetItem(it))) {
+      if (advanced.has(it.widgetId)) library.push(it.widgetId);
+      else layout.push(it);
+    }
+    return { layout, library };
   }
   const catalogIds = new Set(catalog.map((d) => d.id));
 
@@ -265,11 +310,18 @@ export function mergePageConfig(
 
   // 3) Widgets du catalogue absents de layout ∪ bibliothèque → ajoutés en fin
   //    de grille à leur taille par défaut (nouveau widget du code, nouveau
-  //    disque / interface / endpoint).
+  //    disque / interface / endpoint). S6.2 — sauf les defs
+  //    `defaultInLibrary` : ils vont en BIBLIOTHÈQUE (widgets « avancés »,
+  //    ep-<id> au-delà de 6 clusters…).
   const missing = catalog.filter((d) => !seen.has(d.id) && !libSeen.has(d.id));
   if (missing.length > 0) {
     let bottom = kept.reduce((m, i) => Math.max(m, i.y + i.h), 0);
     for (const def of missing) {
+      if (def.defaultInLibrary) {
+        libSeen.add(def.id); // survit au merge → ses settings sont conservés
+        library.push(def.id);
+        continue;
+      }
       const w = clampInt(def.default.w, 1, USER_CONFIG_GRID_COLS, 4);
       const h = clampInt(def.default.h, 1, MAX_H, 3);
       kept.push({ widgetId: def.id, x: 0, y: bottom, w, h });
@@ -277,29 +329,57 @@ export function mergePageConfig(
     }
   }
 
-  return { layout: kept, library };
+  // S6.2 (G.1) — Réglages par carte : conservés pour les ids SURVIVANTS
+  // (layout ∪ bibliothèque — un widget retiré revient tel qu'il était) ; les
+  // orphelins (disparus du catalogue ET de la bibliothèque) sont écartés.
+  const settings = filterSettings(stored.settings, seen, libSeen);
+
+  return settings ? { layout: kept, library, settings } : { layout: kept, library };
 }
 
-/** Retire un widget de la grille → bibliothèque (retour aux défauts de la page). */
+/** S6.2 — ne conserve que les settings dont le widgetId survit au merge. */
+function filterSettings(
+  settings: Record<string, Record<string, WidgetSettingValue>> | undefined,
+  layoutIds: Set<string>,
+  libraryIds: Set<string>,
+): Record<string, Record<string, WidgetSettingValue>> | undefined {
+  if (!settings) return undefined;
+  const out: Record<string, Record<string, WidgetSettingValue>> = {};
+  for (const [widgetId, vals] of Object.entries(settings)) {
+    if (layoutIds.has(widgetId) || libraryIds.has(widgetId)) out[widgetId] = vals;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+/**
+ * Retire un widget de la grille → bibliothèque (retour aux défauts de la page).
+ * S6.2 — les réglages sont CONSERVÉS (G.1 : le widget revient tel qu'il était).
+ */
 export function removeWidget(page: PageConfig, widgetId: string): PageConfig {
-  return {
+  const next: PageConfig = {
     layout: page.layout.filter((i) => i.widgetId !== widgetId),
     library: page.library.includes(widgetId) ? page.library : [...page.library, widgetId],
   };
+  if (page.settings) next.settings = page.settings;
+  return next;
 }
 
 /** Réinsère un widget depuis la bibliothèque → fin de grille, taille par défaut. */
 export function addWidget(page: PageConfig, def: WidgetDef): PageConfig {
   if (page.layout.some((i) => i.widgetId === def.id)) {
-    return { layout: page.layout, library: page.library.filter((id) => id !== def.id) };
+    const next: PageConfig = { layout: page.layout, library: page.library.filter((id) => id !== def.id) };
+    if (page.settings) next.settings = page.settings;
+    return next;
   }
   const bottom = page.layout.reduce((m, i) => Math.max(m, i.y + i.h), 0);
   const w = clampInt(def.default.w, 1, USER_CONFIG_GRID_COLS, 4);
   const h = clampInt(def.default.h, 1, MAX_H, 3);
-  return {
+  const next: PageConfig = {
     layout: [...page.layout, { widgetId: def.id, x: 0, y: bottom, w, h }],
     library: page.library.filter((id) => id !== def.id),
   };
+  if (page.settings) next.settings = page.settings;
+  return next;
 }
 
 /** PageConfig d'une page / d'un scope dans la config (null = absent du fichier). */
@@ -503,6 +583,37 @@ function parseFavoriteRef(raw: unknown): FavoriteRef | null {
   return { kind: 'node', endpoint: r.endpoint, node: r.node };
 }
 
+/**
+ * S6.2 — Valide les réglages par carte d'une PageConfig (tolérants : une clé
+ * mauvaise n'invalide JAMAIS la page). Renvoie `undefined` si rien de valide :
+ * - clé widget invalide (vide / > MAX_WIDGET_ID_LEN) ou valeur non-objet → ignorée ;
+ * - au-delà de MAX_SETTINGS_KEYS_PER_WIDGET clés brutes par widget → le surplus
+ *   est ignoré ;
+ * - string > MAX_SETTING_VALUE_LEN → CLAMPÉE (tronquée) ; nombre non fini,
+ *   autre type → clé ignorée (le reste du widget est conservé).
+ */
+export function parseWidgetSettings(raw: unknown): Record<string, Record<string, WidgetSettingValue>> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const out: Record<string, Record<string, WidgetSettingValue>> = {};
+  for (const [widgetId, rawVals] of Object.entries(raw as Record<string, unknown>)) {
+    if (widgetId.length === 0 || widgetId.length > MAX_WIDGET_ID_LEN) continue;
+    if (typeof rawVals !== 'object' || rawVals === null || Array.isArray(rawVals)) continue;
+    const vals: Record<string, WidgetSettingValue> = {};
+    let rawCount = 0;
+    for (const [k, v] of Object.entries(rawVals as Record<string, unknown>)) {
+      if (rawCount >= MAX_SETTINGS_KEYS_PER_WIDGET) break; // au-delà → clés en sus ignorées
+      rawCount += 1;
+      if (k.length === 0 || k.length > MAX_WIDGET_ID_LEN) continue;
+      if (typeof v === 'string') vals[k] = v.length > MAX_SETTING_VALUE_LEN ? v.slice(0, MAX_SETTING_VALUE_LEN) : v;
+      else if (typeof v === 'number' && Number.isFinite(v)) vals[k] = v;
+      else if (typeof v === 'boolean') vals[k] = v;
+      // autre type (null, objet, tableau…) → clé ignorée
+    }
+    if (Object.keys(vals).length > 0) out[widgetId] = vals;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function parsePageConfig(raw: unknown): PageConfig | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -528,7 +639,10 @@ function parsePageConfig(raw: unknown): PageConfig | null {
       library.push(id);
     }
   }
-  return { layout, library };
+  // S6.2 — réglages par carte : préservés + clampés (jamais null sur une seule
+  // clé mauvaise — parseWidgetSettings est tolérant par clé).
+  const settings = parseWidgetSettings(r.settings);
+  return settings ? { layout, library, settings } : { layout, library };
 }
 
 /**
@@ -539,7 +653,11 @@ function parsePageConfig(raw: unknown): PageConfig | null {
 export function parseUserConfig(raw: unknown): UserConfig | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
-  if (r.schemaVersion !== USER_CONFIG_SCHEMA_VERSION) return null;
+  // S6.2 — migration TOLÉRANTE : les fichiers schéma 1 (avant l'upgrade) sont
+  // acceptés — `settings` absent = défauts, JAMAIS de perte de disposition.
+  // La sortie porte TOUJOURS la version courante : le prochain PUT migre le
+  // fichier sur disque en schéma 2.
+  if (r.schemaVersion !== 1 && r.schemaVersion !== USER_CONFIG_SCHEMA_VERSION) return null;
   if (typeof r.pages !== 'object' || r.pages === null || Array.isArray(r.pages)) return null;
   const p = r.pages as Record<string, unknown>;
   const out: UserConfig = { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };

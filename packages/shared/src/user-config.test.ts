@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   USER_CONFIG_SCHEMA_VERSION,
+  MAX_SETTINGS_KEYS_PER_WIDGET,
+  MAX_SETTING_VALUE_LEN,
   addWidget,
   applyMenuOrder,
   clearScopePage,
@@ -9,6 +11,7 @@ import {
   getScopePage,
   mergePageConfig,
   parseUserConfig,
+  parseWidgetSettings,
   removeWidget,
   resolveFavorites,
   setMenuOrder,
@@ -749,5 +752,181 @@ describe('resolveFavorites — page ignorée (GitHub #64)', () => {
     const tree = { id: 'dc', kind: 'datacenter', children: [] } as unknown as VmTreeNode;
     const out = resolveFavorites([{ kind: 'page', page: 'timeline:timeline' }], tree);
     expect(out).toEqual([]);
+  });
+});
+
+// ———————————————————————————————————————————————————————————————————————————
+// S6.2 (plan 15) — réglages par carte (settings), defaultInLibrary, schéma 2.
+// ———————————————————————————————————————————————————————————————————————————
+
+describe('parseWidgetSettings (S6.2)', () => {
+  it('round-trip : scalaires conservés tels quels', () => {
+    const raw = { 'res-cpu': { timeframe: 'week', dense: true, factor: 1.5 } };
+    expect(parseWidgetSettings(raw)).toEqual(raw);
+  });
+
+  it('borne 32 clés/widget : le surplus est ignoré (pas les valeurs valides)', () => {
+    const raw: Record<string, unknown> = {};
+    for (let i = 0; i < MAX_SETTINGS_KEYS_PER_WIDGET + 10; i += 1) raw[`k${i}`] = i;
+    const out = parseWidgetSettings({ w: raw })!['w'];
+    expect(Object.keys(out)).toHaveLength(MAX_SETTINGS_KEYS_PER_WIDGET);
+    expect(out['k0']).toBe(0);
+    expect(out[`k${MAX_SETTINGS_KEYS_PER_WIDGET + 9}`]).toBeUndefined();
+  });
+
+  it('string > 128 car. → CLAMPÉE ; nombre non fini / autre type → clé ignorée', () => {
+    const out = parseWidgetSettings({
+      w: {
+        big: 'x'.repeat(MAX_SETTING_VALUE_LEN + 50),
+        nan: Number.NaN,
+        inf: Number.POSITIVE_INFINITY,
+        nul: null,
+        obj: { a: 1 },
+        ok: 'court',
+      },
+    })!['w'];
+    expect(out.big).toHaveLength(MAX_SETTING_VALUE_LEN);
+    expect(out.ok).toBe('court');
+    expect('nan' in out).toBe(false);
+    expect('inf' in out).toBe(false);
+    expect('nul' in out).toBe(false);
+    expect('obj' in out).toBe(false);
+  });
+
+  it('tolérant par clé : widget invalide ignoré, les autres conservés — jamais undefined global', () => {
+    const out = parseWidgetSettings({ '': { a: 1 }, bad: ['x'], good: { a: 1 } });
+    expect(out).toEqual({ good: { a: 1 } });
+    expect(parseWidgetSettings('nope')).toBeUndefined();
+    expect(parseWidgetSettings({})).toBeUndefined();
+    expect(parseWidgetSettings(undefined)).toBeUndefined();
+  });
+});
+
+describe('parseUserConfig — settings + migration schéma 2 (S6.2)', () => {
+  it('round-trip settings à travers parseUserConfig (clamp inclus)', () => {
+    const cfg = parseUserConfig({
+      schemaVersion: USER_CONFIG_SCHEMA_VERSION,
+      pages: {
+        overview: {
+          layout: [item('res-cpu')],
+          library: ['alerts'],
+          settings: { 'res-cpu': { timeframe: 'day', long: 'y'.repeat(200) } },
+        },
+      },
+    })!;
+    const pc = cfg.pages.overview!;
+    expect(pc.settings!['res-cpu'].timeframe).toBe('day');
+    expect(pc.settings!['res-cpu'].long).toHaveLength(MAX_SETTING_VALUE_LEN);
+  });
+
+  it('migration tolérante 1→2 : config schéma 1 ACCEPTÉE, sortie en 2, settings absents = défauts', () => {
+    const cfg = parseUserConfig({
+      schemaVersion: 1,
+      menu: ['a:b'],
+      pages: { overview: { layout: [item('res-cpu')], library: [] } },
+    });
+    expect(cfg).not.toBeNull();
+    expect(cfg!.schemaVersion).toBe(2);
+    expect(cfg!.pages.overview!.layout).toHaveLength(1);
+    expect(cfg!.pages.overview!.settings).toBeUndefined();
+  });
+
+  it('schéma 3 (futur) → toujours refusé (null)', () => {
+    expect(parseUserConfig({ schemaVersion: 3, pages: {} })).toBeNull();
+  });
+
+  it('settings invalide (forme) → page conservée sans settings (jamais null)', () => {
+    const cfg = parseUserConfig({
+      schemaVersion: USER_CONFIG_SCHEMA_VERSION,
+      pages: { overview: { layout: [item('res-cpu')], library: [], settings: 'nope' } },
+    });
+    expect(cfg).not.toBeNull();
+    expect(cfg!.pages.overview!.settings).toBeUndefined();
+    expect(cfg!.pages.overview!.layout).toHaveLength(1);
+  });
+});
+
+describe('mergePageConfig — settings bibliothèque + defaultInLibrary (S6.2)', () => {
+  it('G.1 : un widget retiré (en bibliothèque) CONSERVE ses settings', () => {
+    const stored: PageConfig = {
+      layout: [item('res-cpu')],
+      library: ['alerts'],
+      settings: { 'res-cpu': { tf: 'week' }, alerts: { filter: 'crit' } },
+    };
+    const out = mergePageConfig(stored, CATALOG, DEFAULT_LAYOUT);
+    // res-ram (manquant de la config) est ajouté en bas de grille (historique) ;
+    // res-cpu (layout) + alerts (bibliothèque) gardent leurs settings.
+    expect(out.layout.map((i) => i.widgetId)).toEqual(['res-cpu', 'res-ram']);
+    expect(out.library).toEqual(['alerts']);
+    expect(out.settings).toEqual({ 'res-cpu': { tf: 'week' }, alerts: { filter: 'crit' } });
+  });
+
+  it('settings orphelins (ni layout, ni bibliothèque, ni catalogue) → écartés', () => {
+    const stored: PageConfig = {
+      layout: [item('res-cpu')],
+      library: [],
+      settings: { 'res-cpu': { tf: 'week' }, 'disque-supprime': { tf: 'day' } },
+    };
+    const out = mergePageConfig(stored, CATALOG, DEFAULT_LAYOUT);
+    expect(out.settings).toEqual({ 'res-cpu': { tf: 'week' } });
+  });
+
+  it('defaultInLibrary : def absent de la config → BIBLIOTHÈQUE (pas en bas de grille)', () => {
+    const catalog: WidgetDef[] = [...CATALOG, { id: 'advanced', title: 'Avancé', default: { w: 4, h: 3 }, defaultInLibrary: true }];
+    const stored: PageConfig = { layout: [item('res-cpu')], library: [] };
+    const out = mergePageConfig(stored, catalog, DEFAULT_LAYOUT);
+    expect(out.layout.map((i) => i.widgetId)).not.toContain('advanced');
+    expect(out.library).toContain('advanced');
+    // les autres manquants restent en bas de grille (comportement historique)
+    expect(out.layout.map((i) => i.widgetId)).toEqual(['res-cpu', 'res-ram', 'alerts']);
+  });
+
+  it('defaultInLibrary + config absente → layout par défaut filtré, avancés en bibliothèque', () => {
+    const catalog: WidgetDef[] = [
+      { id: 'res-cpu', title: 'CPU', default: { w: 4, h: 3 } },
+      { id: 'alerts', title: 'Alertes', default: { w: 5, h: 3 }, defaultInLibrary: true },
+    ];
+    const out = mergePageConfig(null, catalog, DEFAULT_LAYOUT);
+    expect(out.layout.map((i) => i.widgetId)).toEqual(['res-cpu', 'res-ram']);
+    expect(out.library).toEqual(['alerts']);
+  });
+
+  it('sans defaultInLibrary : comportement strictement inchangé (D6)', () => {
+    const out = mergePageConfig(null, CATALOG, DEFAULT_LAYOUT);
+    expect(out).toEqual({ layout: DEFAULT_LAYOUT, library: [] });
+    const stored: PageConfig = { layout: [item('res-cpu')], library: [] };
+    const out2 = mergePageConfig(stored, CATALOG, DEFAULT_LAYOUT);
+    expect(out2.layout.map((i) => i.widgetId)).toEqual(['res-cpu', 'res-ram', 'alerts']);
+    expect(out2.library).toEqual([]);
+    expect(out2.settings).toBeUndefined();
+  });
+});
+
+describe('removeWidget / addWidget — settings conservés (S6.2, G.1)', () => {
+  const page: PageConfig = {
+    layout: [item('res-cpu')],
+    library: [],
+    settings: { 'res-cpu': { tf: 'week' } },
+  };
+
+  it('removeWidget : le widget retiré garde ses settings (il revient tel qu’il était)', () => {
+    const out = removeWidget(page, 'res-cpu');
+    expect(out.layout).toEqual([]);
+    expect(out.library).toEqual(['res-cpu']);
+    expect(out.settings).toEqual({ 'res-cpu': { tf: 'week' } });
+  });
+
+  it('addWidget : les settings existants survivent au ré-ajout', () => {
+    const inLib: PageConfig = { layout: [], library: ['res-cpu'], settings: { 'res-cpu': { tf: 'day' } } };
+    const out = addWidget(inLib, { id: 'res-cpu', title: 'CPU', default: { w: 4, h: 3 } });
+    expect(out.layout.map((i) => i.widgetId)).toEqual(['res-cpu']);
+    expect(out.library).toEqual([]);
+    expect(out.settings).toEqual({ 'res-cpu': { tf: 'day' } });
+  });
+
+  it('sans settings : sorties identiques à l’historique (D6)', () => {
+    const plain: PageConfig = { layout: [item('res-cpu')], library: [] };
+    expect(removeWidget(plain, 'res-cpu')).toEqual({ layout: [], library: ['res-cpu'] });
+    expect(addWidget(plain, { id: 'res-ram', title: 'RAM', default: { w: 4, h: 3 } }).settings).toBeUndefined();
   });
 });
