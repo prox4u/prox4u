@@ -9,6 +9,7 @@ import { registerConfigDriftModule } from './configdrift/index.js';
 import { registerCostsModule } from './costs/index.js';
 import { registerWhatIfModule } from './whatif/index.js';
 import { registerTaskCenterModule } from './taskcenter/index.js';
+import { registerJobsModule } from './jobs/index.js';
 import { registerApiLatencyModule } from './apilatency/index.js';
 import { registerNodeCveModule } from './cve/index.js';
 import { registerNodeTrendsModule } from './nodetrends/index.js';
@@ -52,6 +53,8 @@ import { registerPromExportModule } from './promexport/index.js';
  *   E5 GitHub #52, outcomes typés par VM + affirmations)
  * - taskcenter : GET /api/tasks (task center PVE — tâches récentes/échouées/
  *   migrations, C2 GitHub #53, source cache poller 60 s d'A3)
+ * - jobs : GET /api/jobs + /api/jobs/:id(/artifact) + GET /api/artifacts
+ *   (lecture des tâches SYSTÈME Prox4u et de leurs artefacts — S2, K3/K4)
  * - apilatency : GET /api/api-latency (latences PVE mesurées par le poller —
  *   table Influx pve_api_latency, G5 GitHub #55)
  * - nodecves : GET /api/node-cves (CVE par nœud via debsecan — tables Telegraf
@@ -96,6 +99,7 @@ export const modules: Module[] = [
   { name: 'costs', register: registerCostsModule },
   { name: 'whatif', register: registerWhatIfModule },
   { name: 'taskcenter', register: registerTaskCenterModule },
+  { name: 'jobs', register: registerJobsModule },
   { name: 'apilatency', register: registerApiLatencyModule },
   { name: 'nodecves', register: registerNodeCveModule },
   { name: 'nodetrends', register: registerNodeTrendsModule },

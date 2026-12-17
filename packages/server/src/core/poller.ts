@@ -58,6 +58,9 @@ import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './
 import type { CollectedData } from './collected-data.js';
 import type { EventBus } from './bus.js';
 import type { WorkerRole } from './worker-services.js';
+import type { TaskStore } from './task-store.js';
+import type { TaskRunner } from './task-runner.js';
+import type { ArtifactStore } from './artifact-store.js';
 import { createPbsClients } from './pbs-client.js';
 import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
@@ -208,6 +211,24 @@ export interface AppContext {
    * module `whatif`. Optionnel (mocks).
    */
   whatifCriticality?: WhatIfCriticalityStore;
+  /**
+   * Store de tâches système (K3 — S2) : data/tasks/ (un document par tâche,
+   * verrou « une tâche active à la fois », K10 au boot). Consommé en lecture
+   * par le module `jobs` (GET /api/jobs) ; alimenté par le TaskRunner.
+   * Optionnel (mocks de tests).
+   */
+  tasks?: TaskStore;
+  /**
+   * Exécuteur de tâches système (S2.2) — démarré uniquement par
+   * startWorkerServices (jamais en rôle edge, K2). Optionnel (mocks).
+   */
+  tasksRunner?: TaskRunner;
+  /**
+   * Store d'artefacts (K4 — S2) : data/artifacts/ (fichiers produits par les
+   * tâches — ZIP, exports, rapports). Lu par GET /api/jobs/:id/artifact et
+   * GET /api/artifacts. Optionnel (mocks de tests).
+   */
+  artifacts?: ArtifactStore;
 }
 
 const DAY_MS = 86_400_000;
