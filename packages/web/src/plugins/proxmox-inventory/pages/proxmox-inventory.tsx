@@ -137,6 +137,7 @@ export function ProxmoxInventoryPage() {
               generatedAt: data?.generatedAt,
               filters: filterWithSearch,
               scope: { shown: rows.length, total: allVms.length },
+              sort,
             }), fmt)}
             disabled={rows.length === 0}
           >

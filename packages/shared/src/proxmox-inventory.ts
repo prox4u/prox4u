@@ -523,6 +523,8 @@ export interface InvExportOpts {
   filters?: InvFilter;
   /** portée : lignes exportées / total inventaire — tête TXT + écho JSON. */
   scope?: { shown: number; total: number };
+  /** tri appliqué à la vue exportée — écho JSON (INV-A E8 lot 2). */
+  sort?: { key: InvSortKey; dir: InvSortDir };
 }
 
 /** CSV : UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4).
@@ -547,11 +549,19 @@ export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
   return '\ufeff' + lines.join('\r\n');
 }
 
-/** JSON : structure hiérarchique (objets imbriqués disques/interfaces/IPs). */
-export function invToJson(vms: InvVm[]): string {
-  const out = vms.map((v) => ({
-    name: v.name, hostname: v.hostname, vmid: v.vmid, host: v.host, node: v.node, type: v.type,
-    status: v.status, template: v.template,
+/**
+ * JSON : **enveloppe auditable** (INV-A E8 lot 2) —
+ * `{ generatedAt?, locale, filters, sort?, count, endpoints: [{id,name}], rows }`.
+ * Les `rows` gardent les **clés existantes** (objets imbriqués os/cpu/ram, uptime_s…)
+ * pour la compat, **+ `agentActive` et `endpointName`** par ligne.
+ */
+export function invToJson(vms: InvVm[], opts: InvExportOpts = {}): string {
+  const ctx: InvExportCtx = { endpointNames: opts.endpointNames };
+  const rows = vms.map((v) => ({
+    name: v.name, hostname: v.hostname, vmid: v.vmid, host: v.host,
+    endpointName: ctx.endpointNames?.[v.host] ?? v.host,
+    node: v.node, type: v.type, status: v.status, template: v.template,
+    agentActive: v.agentActive,
     os: { family: v.osType, name: v.osPretty, kernel: v.osKernel, arch: v.osArch },
     cpu: { cores: v.cpuCores, usage_pct: v.cpuPct },
     ram: { allocated_mb: v.ramAllocMb, used_mb: v.ramUsedMb, used_pct: v.ramUsedPct },
@@ -560,7 +570,15 @@ export function invToJson(vms: InvVm[]): string {
     interfaces: v.interfaces.map((i) => ({ name: i.name, mac: i.mac, ipv4: i.ipv4, ipv6: i.ipv6, ips: i.ips })),
     ips: v.ips, tags: v.tags, notes: v.notes,
   }));
-  return JSON.stringify(out, null, 2);
+  const env: Record<string, unknown> = {};
+  if (opts.generatedAt != null) env.generatedAt = new Date(opts.generatedAt).toISOString();
+  env.locale = opts.locale ?? 'fr';
+  env.filters = opts.filters ?? null;
+  if (opts.sort) env.sort = opts.sort;
+  env.count = rows.length;
+  env.endpoints = [...new Set(vms.map((v) => v.host))].map((id) => ({ id, name: ctx.endpointNames?.[id] ?? id }));
+  env.rows = rows;
+  return JSON.stringify(env, null, 2);
 }
 
 export function invToFormat(fmt: 'txt' | 'csv' | 'json', vms: InvVm[], opts: InvExportOpts = {}): string {

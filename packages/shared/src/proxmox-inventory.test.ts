@@ -294,13 +294,41 @@ describe('exports', () => {
     expect(csv.split('\r\n')[0]).toContain('\ufeffMachine;');
     expect(csv).toContain(';94,6;'); // décimale à VIRGULE (défaut FR)
   });
-  it('JSON est une liste hiérarchique (+ hostname)', () => {
+  it('JSON est une enveloppe + lignes hiérarchiques (+ hostname)', () => {
     const parsed = JSON.parse(invToJson(vms));
-    expect(Array.isArray(parsed)).toBe(true);
-    expect(parsed[0].cpu.cores).toBe(4);
-    expect(parsed[0].tags).toEqual(['prod']);
-    expect(parsed[0].hostname).toBe('web-01');
-    expect(parsed[0].os.name).toBe('Ubuntu 24.04 LTS');
+    expect(Array.isArray(parsed.rows)).toBe(true);
+    expect(parsed.rows[0].cpu.cores).toBe(4);
+    expect(parsed.rows[0].tags).toEqual(['prod']);
+    expect(parsed.rows[0].hostname).toBe('web-01');
+    expect(parsed.rows[0].os.name).toBe('Ubuntu 24.04 LTS');
+  });
+  it('JSON E8 lot 2 : enveloppe auditable (generatedAt, locale, filters, sort, count, endpoints)', () => {
+    const env = JSON.parse(invToJson(vms, {
+      generatedAt: Date.UTC(2026, 11, 17, 12, 30),
+      locale: 'en',
+      filters: { ...DEFAULT_INV_FILTER, node: 'n1' },
+      sort: { key: 'vmid', dir: 'asc' },
+      endpointNames: { ep1: 'Mon Parc' },
+    }));
+    expect(env.generatedAt).toBe(new Date(Date.UTC(2026, 11, 17, 12, 30)).toISOString());
+    expect(env.locale).toBe('en');
+    expect(env.filters.node).toBe('n1');
+    expect(env.sort).toEqual({ key: 'vmid', dir: 'asc' });
+    expect(env.count).toBe(env.rows.length);
+    expect(env.endpoints).toEqual([{ id: 'ep1', name: 'Mon Parc' }]);
+  });
+  it('JSON E8 lot 2 : lignes += agentActive + endpointName ; clés existantes conservées (compat)', () => {
+    const env = JSON.parse(invToJson([inv({ vmid: 1, name: 'a', host: 'ep1', agentActive: true })], { endpointNames: { ep1: 'Mon Parc' } }));
+    const r = env.rows[0];
+    expect(r.agentActive).toBe(true);
+    expect(r.endpointName).toBe('Mon Parc');
+    expect(r.os.name).toBe('Ubuntu 24.04 LTS');
+    expect(r.cpu.cores).toBe(4);
+    expect(r.ram.used_pct).toBe(50);
+    expect(r.uptime_s).toBe(1000);
+    expect(r.hostname).toBeNull();
+    expect(r.disks).toEqual([]);
+    expect(r.interfaces).toEqual([]);
   });
   it('TXT E5 lot 2 : ordre reçu respecté (pas de retri) + alignement + troncature', () => {
     const long = 'x'.repeat(60);
