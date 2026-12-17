@@ -8,6 +8,7 @@ import {
   SitePra,
   THRESHOLDS,
 } from './types.js';
+import { freeCapacityElsewhere, nodeAllocations } from './placement.js';
 
 /**
  * PRA / bascule N-1 multi-bâtiment.
@@ -39,18 +40,11 @@ export function computePra(
 ): PraReport {
   const praWarn = thresholds?.praWarn ?? THRESHOLDS.praWarn;
   const praCrit = thresholds?.praCrit ?? THRESHOLDS.praCrit;
-  const nodeBySite = new Map<string, string>(); // nodeId -> siteId
-  for (const s of sites) for (const n of s.nodes) nodeBySite.set(n, s.id);
 
   const nodesById = new Map(nodes.map((n) => [n.node, n]));
 
-  // Allocation par nœud (toutes VMs, running + stopped)
-  const allocCpu = new Map<string, number>();
-  const allocRam = new Map<string, number>();
-  for (const vm of vms) {
-    allocCpu.set(vm.node, (allocCpu.get(vm.node) ?? 0) + cpuAllocOf(vm));
-    allocRam.set(vm.node, (allocRam.get(vm.node) ?? 0) + (vm.maxmem ?? 0));
-  }
+  // Allocation par nœud (toutes VMs, running + stopped) — moteur D3 (placement.ts).
+  const alloc = nodeAllocations(vms);
 
   // Le PRA ne s'applique que si les nœuds sont RÉPARTIS sur ≥ 2 sites ayant au
   // moins un nœud présent (mono-nœud, ou tous les nœuds sur le même site → na).
@@ -68,19 +62,15 @@ export function computePra(
     let demandCpu = 0;
     let demandRamBytes = 0;
     for (const nodeId of siteNodes) {
-      demandCpu += allocCpu.get(nodeId) ?? 0;
-      demandRamBytes += allocRam.get(nodeId) ?? 0;
+      const a = alloc.get(nodeId);
+      demandCpu += a?.cpu ?? 0;
+      demandRamBytes += a?.ramBytes ?? 0;
     }
 
-    let capCpu = 0;
-    let capRam = 0;
-    for (const n of nodes) {
-      if (nodeBySite.get(n.node) === site.id) continue;
-      const cpus = n.cpus ?? 0;
-      const memTotal = n.memTotal ?? 0;
-      capCpu += Math.max(0, cpus - (allocCpu.get(n.node) ?? 0));
-      capRam += Math.max(0, memTotal - (allocRam.get(n.node) ?? 0));
-    }
+    // Capacité LIBRE des autres sites (moteur D3 — plancher 0 par nœud).
+    const free = freeCapacityElsewhere(nodes, alloc, new Set(site.nodes));
+    const capCpu = free.cpu;
+    const capRam = free.ramBytes;
 
     let absorptionPct: number | null = null;
     if (multiSite) {
