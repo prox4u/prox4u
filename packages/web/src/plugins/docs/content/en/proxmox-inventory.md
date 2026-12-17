@@ -27,12 +27,14 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
    - **PVE agent** : fixed values **active** / **inactive** / **N/A** ;
    - **CPU** : min / max range in **%** ; **RAM** and **Disk** : min / max ranges in **GB** ;
    - a machine whose value is **unknown** (stopped, silent agent…) is **excluded as soon as a min/max bound is set** on that column.
-3. **Sort** by clicking a column header (name, VMID, node, type, status, agent, CPU, RAM, uptime, disks…).
+3. **Sort** by clicking a column header (name, VMID, node, type, status, agent, CPU, RAM, uptime, disks…) — sorting also works by **keyboard** (Tab to the header, then Enter).
+4. **The URL is shareable (deep-link)**: the search, filters, ranges and sort live in the address (`?q=…&type=qemu&sort=vmid:desc&cpuMin=…`). Copy/paste the URL (or share it): the view is restored exactly. Unknown values in a hand-edited URL are ignored (back to the default view).
+5. **Pagination**: beyond the chosen page size (**100**, **250** by default or **All**), the view paginates (Previous / page X/Y / Next). Sorting and filtering stay **global** — pagination only splits the display, and the export carries the **complete** filtered view.
 
 ### 3. Exporting (CSV / TXT / JSON)
 
 1. Choose the **format** : **CSV**, **TXT** or **JSON**.
-2. Choose the **scope** : **Filtered view** (only the rows displayed after search and filters — default) or **Whole inventory** (the file named `…-complet-…` ignores the search and the filters).
+2. Choose the **scope** : **Filtered view** (the whole view after search and filters, **all pages included** — default) or **Whole inventory** (the file named `…-complet-…` ignores the search and the filters).
 3. Click **Export**.
 4. The **CSV** follows the **UI language** : in French, `;` separator and **comma decimal numbers** (`94,6`) for French Excel ; in English, `,` separator and dot decimals (`94.6`). Localized values too (agent **actif/inactif** ↔ **active/inactive**, template **oui/non** ↔ **yes/no**). Plain-text "PVE agent" and human-readable "Uptime" columns (`12 d 07 h 20 m`), and "Host" = the endpoint **name**. Unknown numeric cells are **empty** (no `N/A`) so the columns stay summable.
 5. The **TXT** contains a summary table (same order as the screen, aligned columns) followed by a **detail block per machine** (OS, uptime, disks, networks, tags, notes), with the **generation date**, the scope (`8/11 VM(s)`) and the **active filters** in the header — an auditable file.

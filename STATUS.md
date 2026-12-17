@@ -4439,6 +4439,47 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — INV-C : URL partageable, perf, accessibilité (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/04d-inventaire-url-perf-a11y.md` (validé « go »).
+> Chantier **C** du plan 04. 3 commits code + docs, tous poussés. Un seul ajout
+> **shared rétro-compatible** (`invSearchHay` + paramètre optionnel `index` —
+> `filterInvRows` sans index : comportement et tests inchangés).
+
+- **C1 (`c950f87`)** — **deep-link URL** (pattern storage) : `q`, `sort=<key>:<dir>`,
+  `node/type/status/agent`, bornes `cpuMin/cpuMax/ramMin/ramMax/diskMin/diskMax`
+  (**en Mo — contrat interne** ; saisie Go = conversion d'affichage).
+  `replace: true`, défaut = paramètre supprimé ; **valeurs malformées ignorées**
+  (tri inconnu → vmid asc, borne non numérique/négative → null) — jamais de crash.
+  `fmt`/`scope` restent locaux.
+- **C2 (`33c4f89`)** — **perf** : shared `invSearchHay(v)` (chaîne de recherche extraite)
+  + `filterInvRows(vms, f, index?)` — hachage VM→hay **optionnel** (898 shared +2 :
+  champs couverts, index = résultat identique) ; page : `useDeferredValue` sur le filtre,
+  index mémoïsé sur `allVms` (une reconstruction par chargement au lieu d'une par
+  frappe), **pagination [100, 250, Tout]** défaut 250 + Précédent/page X/Y/Suivant
+  (affichée seulement si `rows > pageSize` ; découpe d'**affichage** seulement —
+  l'export suit la vue filtrée complète — diff assumé). i18n `pxinv.pageSize`/
+  `page.all`/`pageOf`/`pagePrev`/`pageNext` fr+en.
+- **C3 (`9c39b6f`)** — **accessibilité** : `SortableHead` (socle S5, premier
+  consommateur) += prop `children` (additive — le filtre par colonne sous le
+  libellé) + bouton `flex w-full` (clic sur tout l'en-tête) ; en-têtes triables de la
+  table migrés → **`aria-sort`** + **tri au clavier** (Tab+Entrée) ; `aria-label` de
+  chaque filtre (`pxinv.filter.ariaAll/ariaMin/ariaMax` fr+en) ; compteur
+  « X / Y VM affichées » en `role="status" aria-live="polite"`.
+- **Validation E2E (tout vu de mes yeux)** : 898 shared + 916 serveur verts, typecheck
+  serveur = baseline, builds OK ; Playwright — C1 : saisie+filtre+tri →
+  `?q=ia&sort=vmid%3Adesc&type=qemu&cpuMin=10`, navigation directe sur l'URL →
+  vue restaurée (1 ligne), URL malformée `?sort=inexistant&cpuMin=abc&diskMax=-5`
+  → défaut 11 lignes sans crash ; C2 : select pagination défaut 250 (options
+  100/250/Tout ; 11 VMs labo → pas de Prev/Next, seuil non déclenché comme prévu) ;
+  C3 : 13 en-têtes `aria-sort` (VMID ascending au repos), clic → descending + URL,
+  2ᵉ clic → param supprimé, **Entrée sur « Name »** → `?sort=name:asc`, aria-label
+  sur selects/inputs, compteur polite, libellés d'en-têtes inchangés.
+- **Docs** : notice module FR/EN (URL partageable, pagination), STATUS.md, plans.
+- **Suite** : INV-F3 (conformité) puis S6–S8/S10 selon l'ordre MASTER.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

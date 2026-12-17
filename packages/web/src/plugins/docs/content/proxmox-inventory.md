@@ -27,12 +27,14 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
    - **Agent PVE** : valeurs fixes **actif** / **inactif** / **n-a** ;
    - **CPU** : plage min / max en **%** ; **RAM** et **Disque** : plages min / max en **Go** ;
    - une machine dont la valeur est **inconnue** (arrêtée, agent muet…) est **exclue dès qu'une borne min/max est posée** sur cette colonne.
-3. **Triez** en cliquant sur un en-tête de colonne (nom, VMID, nœud, type, statut, agent, CPU, RAM, uptime, disques…).
+3. **Triez** en cliquant sur un en-tête de colonne (nom, VMID, nœud, type, statut, agent, CPU, RAM, uptime, disques…) — le tri fonctionne aussi au **clavier** (Tab jusqu'à l'en-tête, puis Entrée).
+4. **L'URL est partageable (deep-link)** : la recherche, les filtres, les plages et le tri sont portés dans l'adresse (`?q=…&type=qemu&sort=vmid:desc&cpuMin=…`). Copiez-collez l'URL (ou signalez-la) : la vue est restaurée à l'identique. Les valeurs inconnues dans une URL modifiée à la main sont ignorées (retour à la vue par défaut).
+5. **Pagination** : au-delà de la taille de page choisie (**100**, **250** par défaut ou **Tout**), la vue se pagine (Précédent / page X/Y / Suivant). Le tri et le filtrage restent **globaux** — la pagination ne découpe que l'affichage, et l'export porte la vue filtrée **complète**.
 
 ### 3. Exporter (CSV / TXT / JSON)
 
 1. Choisissez le **format** : **CSV**, **TXT** ou **JSON**.
-2. Choisissez la **portée** : **Vue filtrée** (seules les lignes affichées après recherche et filtres — défaut) ou **Tout l'inventaire** (le fichier nommé `…-complet-…` ignore la recherche et les filtres).
+2. Choisissez la **portée** : **Vue filtrée** (toute la vue après recherche et filtres, **toutes pages confondues** — défaut) ou **Tout l'inventaire** (le fichier nommé `…-complet-…` ignore la recherche et les filtres).
 3. Cliquez sur **Exporter**.
 4. Le **CSV** suit la **langue de l'interface** : en français, séparateur `;` et **nombres à virgule décimale** (`94,6`) pour Excel FR ; en anglais, séparateur `,` et nombres à point (`94.6`). Les valeurs localisées aussi (agent **actif/inactif** ↔ **active/inactive**, template **oui/non** ↔ **yes/no**). Colonnes texte « Agent PVE » et « Uptime » lisible (`12 j 07 h 20 m`), et « Host » = **nom** de l'endpoint. Les cellules numériques inconnues sont **vides** (pas de `N/A`) pour rester sommables.
 5. Le **TXT** contient un tableau récapitulatif (même ordre que l'écran, colonnes alignées) suivi d'un **bloc détail par machine** (OS, uptime, disques, réseaux, tags, notes), avec en tête la **date de génération**, la portée (`8/11 VM(s)`) et les **filtres actifs** — fichier auditable.
