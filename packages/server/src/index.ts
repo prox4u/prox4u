@@ -29,6 +29,7 @@ import { UserConfigStore } from './modules/userconfig/store.js';
 import { SensorThresholdStore } from './modules/nodesensors/thresholds.js';
 import { AuditAckStore } from './modules/audit/acks.js';
 import { TimelineEventStore } from './core/timeline-store.js';
+import { TimelineCountersStore } from './core/timeline-counters.js';
 import { ConfigDriftStore } from './core/config-drift-store.js';
 import { ChargebackConfigStore } from './core/chargeback-config.js';
 import { WhatIfCriticalityStore } from './core/whatif-criticality.js';
@@ -185,7 +186,18 @@ async function main(): Promise<void> {
   auditAcks.init();
   // Timeline unifiée (piste C1, GitHub #49) — store JSONL borné des flips
   // nœuds (poller) et transitions d'alarmes (engine) ; relu par GET /api/timeline.
-  const timeline = new TimelineEventStore(path.join(path.dirname(config.authFile), 'timeline-events.jsonl'), logger);
+  // Compteurs journaliers (D8/S8.2) : agrégats écrits À L'APPEND (un document
+  // par jour, rétention 30 j purgée à l'ouverture) — lus par GET /api/timeline
+  // (champ optionnel `daily`, la v1 les ignore).
+  const timelineCounters = new TimelineCountersStore(path.dirname(config.authFile), logger);
+  timelineCounters.purgeOlderThan(30 * 24 * 3_600_000);
+  const timeline = new TimelineEventStore(
+    path.join(path.dirname(config.authFile), 'timeline-events.jsonl'),
+    logger,
+    undefined,
+    undefined,
+    timelineCounters,
+  );
   timeline.init();
   // Dérive de configuration (piste D1, GitHub #50) — snapshots 6 h vs baseline
   // admin (data/config-drift/<endpoint>.json) ; relu par GET /api/config-drift
@@ -268,6 +280,7 @@ async function main(): Promise<void> {
     notifier,
     statusPage,
     timeline,
+    timelineCounters,
     configDrift,
     chargebackConfig,
     whatifCriticality,

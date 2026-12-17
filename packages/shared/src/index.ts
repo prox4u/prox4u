@@ -226,7 +226,7 @@ export {
   timelineSortDesc,
   timelineNearby,
 } from './timeline.js';
-export type { TimelineKind, TimelineEvent, TimelineStoredEvent, TimelineFilter, TimelineResponse } from './timeline.js';
+export type { TimelineKind, TimelineEvent, TimelineStoredEvent, TimelineFilter, TimelineResponse, TimelineDailyCounters } from './timeline.js';
 export {
   STATUS_INCIDENT_WINDOW_MS,
   STATUS_INCIDENT_MAX,

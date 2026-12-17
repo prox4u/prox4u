@@ -6,6 +6,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { TimelineResponse } from '@prox4u/shared';
 import type { AppContext, Poller } from '../../core/poller.js';
 import { TimelineEventStore } from '../../core/timeline-store.js';
+import type { TimelineCountersStore } from '../../core/timeline-counters.js';
 import { registerTimeline } from './routes.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -166,6 +167,23 @@ describe('GET /api/timeline', () => {
     const res = await app.inject({ method: 'GET', url: '/api/timeline?endpoint=inexistant' });
     expect(res.statusCode).toBe(200);
     expect((res.json() as TimelineResponse).total).toBe(0);
+    await app.close();
+  });
+
+  // --- S8.2 : champ optionnel `daily` (D6 — ajouts seulement) ----------------
+
+  it('compteurs branchés → champ `daily` (compteurs du jour)', async () => {
+    const stub = { today: () => ({ alarmFire: 2, alarmClear: 1, nodeUp: 0, nodeDown: 0 }) } as unknown as TimelineCountersStore;
+    const app = await buildApp('user', { timelineCounters: stub });
+    const r = (await app.inject({ method: 'GET', url: '/api/timeline' })).json() as TimelineResponse;
+    expect(r.daily).toEqual({ alarmFire: 2, alarmClear: 1, nodeUp: 0, nodeDown: 0 });
+    await app.close();
+  });
+
+  it('compteurs absents (mocks v1) → champ `daily` ABSENT (contrat v1 inchangé)', async () => {
+    const app = await buildApp('user');
+    const r = (await app.inject({ method: 'GET', url: '/api/timeline' })).json() as TimelineResponse;
+    expect('daily' in r).toBe(false);
     await app.close();
   });
 });

@@ -196,6 +196,19 @@ export function timelineNearby(
   return events.map((e, i) => ({ ...e, nearby: counts[i] ?? 0 }));
 }
 
+/**
+ * Compteurs journaliers (D8 / socle S8.2) — écrits **À L'APPEND** du store
+ * persisté (jamais relus en agrégat dans la timeline) : transitions du jour,
+ * pour les KPI futurs (page de statut, ALM-C). Optionnel dans
+ * `TimelineResponse` (D6 : ajouts seulement — la v1 les ignore).
+ */
+export interface TimelineDailyCounters {
+  alarmFire: number;
+  alarmClear: number;
+  nodeUp: number;
+  nodeDown: number;
+}
+
 /** Réponse de GET /api/timeline. */
 export interface TimelineResponse {
   /** page courante (tri desc, `nearby` renseigné). */
@@ -208,4 +221,6 @@ export interface TimelineResponse {
   adminVisible: boolean;
   /** instant du calcul (ms). */
   fetchedAt: number;
+  /** compteurs DU JOUR (D8/S8.2) — absent si le store de compteurs n'est pas branché. */
+  daily?: TimelineDailyCounters;
 }

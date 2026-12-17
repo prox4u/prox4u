@@ -1,6 +1,7 @@
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { TimelineStoredEvent } from '@prox4u/shared';
+import type { TimelineCountersStore } from './timeline-counters.js';
 
 /**
  * Store JSONL des événements de timeline PERSISTÉS (piste C1, GitHub #49) —
@@ -43,6 +44,11 @@ export class TimelineEventStore {
     maxLines: number | TimelineCategoryLimits = DEFAULT_TIMELINE_LIMITS,
     /** Âge maximum des lignes conservées (défaut 30 j). */
     private maxAgeMs: number = 30 * 24 * 3_600_000,
+    /**
+     * Compteurs journaliers (D8/S8.2) : incrémentés À CHAQUE append réussi
+     * (point unique). Optionnel — absent des mocks de tests.
+     */
+    private counters: TimelineCountersStore | null = null,
   ) {
     this.limits = typeof maxLines === 'number' ? { alarm: maxLines, node: maxLines } : maxLines;
   }
@@ -69,6 +75,9 @@ export class TimelineEventStore {
   append(event: TimelineStoredEvent): void {
     try {
       appendFileSync(this.filePath, JSON.stringify(event) + '\n', { mode: 0o600 });
+      // Compteurs journaliers (D8/S8.2) — APRÈS l'append réussi (si l'écriture
+      // échoue, le compteur n'est pas touché). Fire-and-forget : n'élève jamais.
+      this.counters?.increment(event);
       this.appendsSinceCompact++;
       if (this.appendsSinceCompact >= 500) {
         this.appendsSinceCompact = 0;

@@ -111,6 +111,9 @@ export function registerTimeline(app: FastifyInstance, ctx: AppContext, collecte
       offset,
       adminVisible,
       fetchedAt: now,
+      // Compteurs du jour (D8/S8.2) — champ OPTIONNEL (D6 : la v1 les ignore) ;
+      // absent si le store de compteurs n'est pas branché (mocks de tests).
+      ...(ctx.timelineCounters ? { daily: ctx.timelineCounters.today() } : {}),
     };
     reply.send(body);
   });

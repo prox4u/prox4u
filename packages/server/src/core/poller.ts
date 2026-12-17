@@ -84,6 +84,7 @@ import type { AuditAckStore } from '../modules/audit/acks.js';
 import type { AuditWeightsStore } from '../modules/audit/weights.js';
 import type { AnnouncementStore } from '../modules/announcements/store.js';
 import type { MaintenanceWindowStore } from '../modules/maintenance/store.js';
+import type { TimelineCountersStore } from './timeline-counters.js';
 import type { NotifyChannelStore } from '../modules/notify/store.js';
 import type { Notifier } from '../modules/notify/index.js';
 import type { NscaStore } from '../modules/centreonnsca/store.js';
@@ -197,6 +198,12 @@ export interface AppContext {
    * (mocks de tests → aucun archivage, comportement classique).
    */
   timeline?: TimelineEventStore;
+  /**
+   * Compteurs journaliers de la timeline (D8/S8.2 — data/timeline-YYYY-MM-DD.json) :
+   * incrémentés à chaque append du store ci-dessus, lus par GET /api/timeline
+   * (champ optionnel `daily`). Optionnel (mocks de tests → champ absent).
+   */
+  timelineCounters?: TimelineCountersStore;
   /**
    * Store de la status page publique (data/status-page.json — piste H3,
    * GitHub #58) : le poller y accumule les ticks par endpoint (up/down) à

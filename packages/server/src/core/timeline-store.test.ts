@@ -4,6 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TimelineStoredEvent } from '@prox4u/shared';
 import { TimelineEventStore, DEFAULT_TIMELINE_LIMITS } from './timeline-store.js';
+import { TimelineCountersStore } from './timeline-counters.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 // Horloge RÉELLE : le store clampe la lecture à maxAgeMs (30 j) — un NOW figé
@@ -128,5 +129,25 @@ describe('TimelineEventStore', () => {
     const kinds = lines.map((l) => (JSON.parse(l) as TimelineStoredEvent).kind);
     expect(kinds.filter((k) => k === 'node')).toHaveLength(2);
     expect(kinds.filter((k) => k === 'alarm')).toHaveLength(10);
+  });
+
+  // --- S8.2 : compteurs journaliers écrits à l'append (D8) --------------------
+
+  it('append incrémente les compteurs journaliers (fire/clear/up/down) — point unique', () => {
+    const counters = new TimelineCountersStore(dir, logger);
+    const store = new TimelineEventStore(file, logger, undefined, undefined, counters);
+    store.init();
+    store.append(alarm({ t: NOW_MS, to: 'warn' }));
+    store.append(alarm({ t: NOW_MS, from: 'warn', to: 'ok' }));
+    store.append({ t: NOW_MS, kind: 'node', endpointId: 'e1', node: 'pve1', online: true });
+    store.append({ t: NOW_MS, kind: 'node', endpointId: 'e1', node: 'pve1', online: false });
+    expect(counters.today()).toEqual({ alarmFire: 1, alarmClear: 1, nodeUp: 1, nodeDown: 1 });
+  });
+
+  it('sans compteurs branchés (mocks de tests) : append inchangé, aucun throw', () => {
+    const store = new TimelineEventStore(file, logger);
+    store.init();
+    expect(() => store.append(alarm())).not.toThrow();
+    expect(store.list(0)).toHaveLength(1);
   });
 });
