@@ -2,6 +2,7 @@ import { hypervisionPlugin } from '../../plugins/hypervision';
 import { hypervisionPluginV2 } from '../../plugins/hypervision_v2';
 import { hypervisionPluginV3 } from '../../plugins/hypervision_v3';
 import { hypervisionPluginV4 } from '../../plugins/hypervision_v4';
+import { hypervisionPluginV5 } from '../../plugins/hypervision_v5';
 import { networkPlugin } from '../../plugins/network';
 import { storagePlugin } from '../../plugins/storage';
 import { vmViewPlugin } from '../../plugins/vm-view';
@@ -35,8 +36,12 @@ import type { Plugin } from './types';
 export const PLUGINS: Plugin[] = [
   // Famille hypervision : v1 (rollback) + v2 (vue d'ensemble personnalisable par user)
   // + v3 (bibliothèque complétée : widget températures par nœud, référence ProxMenux)
-  // + v4 (bibliothèque sur TOUTES les pages : cluster + nœud — grille unifiée).
-  ...(FEATURES.USE_PLUGIN_HYPERVISION ? [hypervisionPlugin, hypervisionPluginV2, hypervisionPluginV3, hypervisionPluginV4] : []),
+  // + v4 (bibliothèque sur TOUTES les pages : cluster + nœud — grille unifiée)
+  // + v5 (socle S6 : OVW-A bugs corrigés + OVW-G réglages par carte persistés —
+  //   v4 GELÉE en rollback, même clé user-config → continuité des dispositions).
+  ...(FEATURES.USE_PLUGIN_HYPERVISION
+    ? [hypervisionPlugin, hypervisionPluginV2, hypervisionPluginV3, hypervisionPluginV4, hypervisionPluginV5]
+    : []),
   ...(FEATURES.USE_PLUGIN_NETWORK ? [networkPlugin] : []),
   ...(FEATURES.USE_PLUGIN_STORAGE ? [storagePlugin] : []),
   // Famille vm-view : v1 (rollback) + v2 (console web PVE) + v3 (monitors personnalisables par user)
