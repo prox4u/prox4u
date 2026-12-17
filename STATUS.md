@@ -4480,6 +4480,46 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — INV-F3 : contrôles de conformité du parc (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/04e-inventaire-conformite.md` (validé « go »).
+> Fonctionnalité **F3** du plan 04 (« meilleur rapport valeur/effort »). 3 commits
+> code + docs, tous poussés. **D6 non concerné** : 100 % shared pur + web.
+
+- **F3.1 (`8a8e687`)** — moteur shared pur :
+  - `os-eol.ts` : table **versionnée et documentée** (Ubuntu LTS + intermédiaires,
+    Debian 10-13 par numéro/codename, CentOS/Rocky/Alma, Windows Server 2012-2022)
+    + `osEolInfo(osPretty, now)` → `eol` / `soon` (< 6 mois) / `ok` / `unknown`.
+    Maintenance assumée : revue annuelle, sources canoniques en en-tête. **OS hors
+    table = `unknown` → aucun finding** (jamais de faux positif).
+  - `invCompliance(vms, { now? })` → `Map<InvVm, InvFinding[]>` — **7 codes** :
+    `os-eol` (crit) / `os-eol-soon` (warn) / `agent-down` (crit, QEMU running +
+    QGA KO) / `ip-dup` + `mac-dup` (warn, **O(n)** par Map, intra + inter-endpoints,
+    évaluées contre les AUTRES machines) / `unowned` (warn, sans tag ni note) /
+    `disk-full` (warn, > 90 %). **Templates exclus** ; `basis` `known` (agent) /
+    `assumed` (config PVE) ; `invWorstSeverity`. 914 shared verts (+16).
+- **F3.2 (`5060f2d`)** — UI : toggle **« Problèmes (n) »** (deep-link `issues=1`,
+  cohérent INV-C C1) — filtrage avant tri ; **badges** dans la cellule Nom (pire
+  sévérité + compte, détail en infobulle avec « déduit » si `assumed`) ; PAS de
+  colonne dédiée (choix de colonnes = F1) ; i18n `pxinv.problems` + `finding.*` fr/en.
+- **F3.3 (`7bac670`)** — exports auditables : `InvExportCtx.compliance?` (calculée
+  sur le **parc complet** par l'appelant — les doublures restent évaluées si
+  l'export porte un sous-ensemble) ; `INV_COLUMNS` += colonne `compliance` **en FIN**
+  (25ᵉ — rétro-compat, hors table) ; CSV codes joints `; ` (propre = vide), JSON
+  `rows[i].findings` toujours présent, TXT ligne « Conformité : ⚠ … ». 915 shared (+1).
+- **Validation E2E (tout vu de mes yeux, données réelles)** : « Problems (10) » sur
+  11 VMs ; badges avec **doublure IP réelle** (« Duplicate IP — AMD-IA ») + disk-full
+  (« / 93% ») + unowned ; clic → `?issues=1` (10 lignes) ; rechargement direct →
+  filtre restauré ; **exports réels capturés** : CSV `…Template,Problems` + cellule
+  `unowned` ; JSON 10/11 findings typés + `[]` sur la propre ; TXT 10 lignes
+  « Conformité : ⚠ disk-full (/ 93%), ip-dup (…) ».
+- **Docs** : notice module FR/EN (7 codes + sévérités, filtre partageable, exports,
+  maintenance EOL), STATUS.md, plans.
+- **Suite** : chantier Inventaire terminé (INV-A/B/C + F3). Reste F1/F4/F7 (plan 04)
+  et S6–S8/S10 (socle).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

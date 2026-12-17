@@ -41,6 +41,21 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 6. Le **JSON** est une **enveloppe auditable** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — les filtres et le tri de la vue exportée sont tracés dans le fichier.
 7. Le bouton **Rafraîchir** force un **recompute côté serveur** (au-delà du cache de 5 min ; un anti-abus limite les refresh forcés à un tous les 30 s par endpoint). En pied de page, la mention **« Données du … »** indique l'âge **réel** des données (le plus ancien calcul parmi les endpoints), pas l'heure de la réponse. Un endpoint indisponible n'est plus silencieux : un **bandeau** l'indique et la dernière valeur connue est servie si elle existe.
 
+### 4. Contrôles de conformité (Problèmes)
+
+Le bouton **« Problèmes (n) »** (en-tête) liste les machines présentant au moins un écart ; la vue est **partageable** (`?issues=1`). Chaque ligne concernée porte un badge (🔴 critique / 🟠 avertissement + compte) dont l'infobulle détaille les écarts :
+
+| Code | Sévérité | Signification |
+|---|---|---|
+| `os-eol` | 🔴 | OS en **fin de support** (table versionnée : Ubuntu, Debian, CentOS/Rocky/Alma, Windows Server) |
+| `os-eol-soon` | 🟠 | OS arrivant en fin de support **sous moins de 6 mois** |
+| `agent-down` | 🔴 | **Agent invité absent** sur une QEMU démarrée |
+| `ip-dup` / `mac-dup` | 🟠 | **IP / MAC en double** (au sein du parc, tous endpoints confondus) |
+| `unowned` | 🟠 | **Sans tag ni note** — propriétaire non identifié |
+| `disk-full` | 🟠 | Un filesystem utilisé à **plus de 90 %** |
+
+Un écart déduit de la configuration (plutôt que de l'agent) est marqué « déduit ». Les **templates sont exclus** des contrôles, et un OS inconnu de la table ne génère **jamais** de finding (pas de faux positif). Les **exports** tracent la conformité : colonne **« Problèmes »** en fin de CSV, champ `findings` par ligne en JSON, ligne « Conformité » dans le bloc détail du TXT.
+
 ---
 
 ## Ce qui se passe en fond

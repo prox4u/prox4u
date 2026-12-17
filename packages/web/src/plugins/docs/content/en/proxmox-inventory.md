@@ -41,6 +41,21 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 6. The **JSON** is an **auditable envelope** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — the filters and the sort applied to the exported view are recorded in the file.
 7. The **Refresh** button forces a **server-side recompute** (beyond the 5-minute cache ; an anti-abus guard limits forced refreshes to one per 30 s per endpoint). At the bottom of the page, **"Data as of …"** shows the **real** age of the data (the oldest computation across endpoints), not the response time. An unavailable endpoint is no longer silent : a **banner** reports it and the last known value is served if available.
 
+### 4. Compliance checks (Problems)
+
+The **"Problems (n)"** button (header) lists the machines with at least one deviation ; the view is **shareable** (`?issues=1`). Each affected row carries a badge (🔴 critical / 🟠 warning + count) whose tooltip details the deviations :
+
+| Code | Severity | Meaning |
+|---|---|---|
+| `os-eol` | 🔴 | OS **past end of support** (versioned table : Ubuntu, Debian, CentOS/Rocky/Alma, Windows Server) |
+| `os-eol-soon` | 🟠 | OS reaching end of support **within 6 months** |
+| `agent-down` | 🔴 | **Guest agent missing** on a running QEMU |
+| `ip-dup` / `mac-dup` | 🟠 | **Duplicate IP / MAC** (across the whole fleet, all endpoints) |
+| `unowned` | 🟠 | **No tag and no note** — unknown owner |
+| `disk-full` | 🟠 | A filesystem used **over 90%** |
+
+A deviation inferred from the configuration (rather than the agent) is marked "inferred". **Templates are excluded** from the checks, and an OS unknown to the table **never** produces a finding (no false positives). **Exports** record compliance : a trailing **"Problems"** column in the CSV, a `findings` field per row in the JSON, a "Conformité" line in the TXT detail block.
+
 ---
 
 ## What happens in the background
