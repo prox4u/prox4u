@@ -18,7 +18,7 @@ import {
   type VmMapping,
   type ZfsStatus,
 } from '@prox4u/shared';
-import type { Poller } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 import type { AuthContext } from '../auth/runtime.js';
 import { CLUSTER_METRICS, NODE_METRICS, VM_METRICS } from './metrics.js';
 import { sendNsca } from './nsca.js';
@@ -114,8 +114,8 @@ function canManageRules(
  * sert au provisioning REST à créer l'hôte Centreon s'il est absent. `undefined`
  * si inconnue (snapshot absent, cible cluster, VM sans IP rapportée).
  */
-function hostAddressFor(rule: AlarmRule, poller: Poller): string | undefined {
-  const multi = poller.getMulti();
+function hostAddressFor(rule: AlarmRule, collected: CollectedData): string | undefined {
+  const multi = collected.getMulti();
   const snap = multi?.endpoints.find((e) => e.id === rule.target.endpointId)?.snapshot;
   if (!snap) return undefined;
   if (rule.target.kind === 'vm' && rule.target.vmid != null) {
@@ -131,7 +131,7 @@ export function registerAlarmRoutes(
   app: FastifyInstance,
   store: NscaStore,
   dataDir: string,
-  _poller: Poller,
+  collected: CollectedData,
   auth: AuthContext,
   /** Données capteurs (GitHub #4) — cibles des règles capteurs (sélecteurs du formulaire). Optionnel (mocks). */
   sensorData?: () => Promise<SensorAlarmData | null>,
@@ -158,7 +158,7 @@ export function registerAlarmRoutes(
    * pools ZFS — source InfluxDB raw, cache 60 s ; `null` si indisponible).
    */
   app.get('/api/alarms/targets', async () => {
-    const multi = _poller.getMulti();
+    const multi = collected.getMulti();
     const vms: Array<{ endpointId: string; vmid: number; name: string; node: string }> = [];
     const nodes: Array<{ endpointId: string; node: string; online: boolean }> = [];
     const clusters: Array<{ endpointId: string; name: string }> = [];
@@ -284,7 +284,7 @@ export function registerAlarmRoutes(
     // Provisionnement (ne bloque pas la création : échec → statut erreur).
     // hostAddress = IP de la cible (snapshot) → le REST peut créer l'hôte absent.
     const cfg = store.getConfig();
-    const prov = await provisionService(cfg, rule.centreonHost, rule.centreonService, poller, hostAddressFor(rule, _poller));
+    const prov = await provisionService(cfg, rule.centreonHost, rule.centreonService, poller, hostAddressFor(rule, collected));
     // Orphelin (GitHub #21) : si Prox4u a CRÉÉ l'hôte → on le tracke (éligible
     // à la suppression automatique). Hôte préexistant (admin) → pas tracké.
     if (prov.ok && prov.hostCreated) store.addManagedHost(rule.centreonHost, pollerId);
@@ -421,7 +421,7 @@ export function registerAlarmRoutes(
     const poller = store.pollerById(rule.pollerId);
     if (!poller) return reply.code(400).send({ error: 'poller-inconnu' });
     store.updateRule(id, { provisionStatus: 'pending', provisionMessage: 're-provisionnement en cours…' });
-    const prov = await provisionService(store.getConfig(), rule.centreonHost, rule.centreonService, poller, hostAddressFor(rule, _poller));
+    const prov = await provisionService(store.getConfig(), rule.centreonHost, rule.centreonService, poller, hostAddressFor(rule, collected));
     // Orphelin (GitHub #21) : si Prox4u a CRÉÉ l'hôte au re-provisionnement →
     // on le tracke (hôte préexistant → pas tracké).
     if (prov.ok && prov.hostCreated) store.addManagedHost(rule.centreonHost, rule.pollerId);

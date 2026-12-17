@@ -222,7 +222,7 @@ describe('buildWhatIfTopology', () => {
   it('cache 5 min par endpoint (2ᵉ appel sans re-fetch)', async () => {
     const getStorage = vi.fn(mockSource().getStorage.bind(mockSource()));
     const source = mockSource({ getStorage });
-    const args = { endpointId: 'e-cache', source, poller: mockPoller(), vms: VMS as never };
+    const args = { endpointId: 'e-cache', source, collected: mockPoller(), vms: VMS as never };
     await buildWhatIfTopology(args);
     await buildWhatIfTopology(args);
     expect(getStorage).toHaveBeenCalledTimes(1);
@@ -230,7 +230,7 @@ describe('buildWhatIfTopology', () => {
 
   it('getStorage en échec → [] sans bloquer (posture robuste)', async () => {
     const source = mockSource({ getStorage: async () => { throw new Error('boom'); } });
-    const topo = await buildWhatIfTopology({ endpointId: 'e-err', source, poller: mockPoller(), vms: VMS as never });
+    const topo = await buildWhatIfTopology({ endpointId: 'e-err', source, collected: mockPoller(), vms: VMS as never });
     expect(topo.storages).toEqual([]);
     expect(topo.vms).toHaveLength(3);
   });

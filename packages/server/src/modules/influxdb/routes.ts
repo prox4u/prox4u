@@ -3,7 +3,8 @@ import path from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
 import { computeInfluxSizing } from '@prox4u/shared';
-import type { AppContext, Poller } from '../../core/poller.js';
+import type { AppContext } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
 
 /**
@@ -199,7 +200,7 @@ function fillHistoryGaps(points: InfluxHistoryPoint[], bucketSec: number): Influ
   return out;
 }
 
-export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, poller?: Poller): void {
+export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, collected?: CollectedData): void {
   const historyCache = new Map<string, { at: number; value: InfluxHistoryResponse }>();
   const tablesCache = new Map<string, { at: number; value: string[] }>();
 
@@ -317,8 +318,8 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, po
    * avertissements si la config actuelle est sous-dimensionnée. Lecture seule.
    */
   app.get('/api/influxdb/sizing', async (_req, reply) => {
-    if (!poller) return reply.code(503).send({ error: 'unavailable', code: 'poller-missing' });
-    const input = poller.getSizingInput();
+    if (!collected) return reply.code(503).send({ error: 'unavailable', code: 'poller-missing' });
+    const input = collected.getSizingInput();
     const sizing = computeInfluxSizing({
       ...input,
       current: {

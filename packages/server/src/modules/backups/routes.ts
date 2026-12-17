@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { BackupGuestState, BackupSummary, BackupsEndpointData, BackupsResponse } from '@prox4u/shared';
-import type { AppContext, Poller } from '../../core/poller.js';
+import type { AppContext } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 
 /**
  * Résumé de couverture backup d'un endpoint (templates exclus) — pur, testé.
@@ -27,14 +28,14 @@ export function backupSummary(states: BackupGuestState[], nowMs: number): Backup
  * Lecture seule ; les alertes (backup_age/backup_coverage) passent par le
  * moteur d'alarmes existant (métriques événementielles).
  */
-export function registerBackups(app: FastifyInstance, ctx: AppContext, poller: Poller): void {
+export function registerBackups(app: FastifyInstance, ctx: AppContext, collected: CollectedData): void {
   app.get('/api/backups', async (req, reply) => {
     // `?refresh=1` (bouton « Rafraîchir ») : court-circuite le cache 15 min —
     // une sauvegarde faite juste avant doit être visible immédiatement.
     const force = (req.query as { refresh?: string } | undefined)?.refresh === '1';
     const endpoints = await Promise.all(
       ctx.endpoints.map(async (ep): Promise<BackupsEndpointData> => {
-        const data = await poller.getEndpointBackups(ep.id, force);
+        const data = await collected.getEndpointBackups(ep.id, force);
         if (!data) {
           return {
             endpointId: ep.id,

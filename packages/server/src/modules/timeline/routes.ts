@@ -15,7 +15,8 @@ import {
   type TimelineKind,
   type TimelineResponse,
 } from '@prox4u/shared';
-import type { AppContext, Poller } from '../../core/poller.js';
+import type { AppContext } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 
 const VALID_KINDS: TimelineKind[] = ['task', 'alarm', 'node', 'admin'];
 
@@ -47,7 +48,7 @@ function parseInt0(raw: unknown, fallback: number, max: number): number {
  * max 30 j). Tri desc + pagination (défaut 200, max 1000) + corrélation
  * « peu avant » ±10 min (plafond 120) calculée sur l'ENSEMBLE filtré.
  */
-export function registerTimeline(app: FastifyInstance, ctx: AppContext, poller: Poller): void {
+export function registerTimeline(app: FastifyInstance, ctx: AppContext, collected: CollectedData): void {
   app.get('/api/timeline', async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
     const now = Date.now();
@@ -70,7 +71,7 @@ export function registerTimeline(app: FastifyInstance, ctx: AppContext, poller: 
     const events: TimelineEvent[] = [];
 
     // 1. Tâches PVE — fetch live (cache poller 60 s), en parallèle par endpoint.
-    const taskLists = await Promise.all(endpoints.map((ep) => poller.getEndpointTasks(ep.id).catch(() => [])));
+    const taskLists = await Promise.all(endpoints.map((ep) => collected.getEndpointTasks(ep.id).catch(() => [])));
     for (let i = 0; i < endpoints.length; i++) {
       for (const task of taskLists[i]!) events.push(timelineTaskEvent(task, endpoints[i]!.id));
     }

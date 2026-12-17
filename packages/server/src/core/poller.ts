@@ -55,6 +55,7 @@ import {
   type VmPressure,
 } from '@prox4u/shared';
 import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
+import type { CollectedData } from './collected-data.js';
 import { createPbsClients } from './pbs-client.js';
 import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
@@ -308,7 +309,7 @@ export interface EndpointBackups {
  * Maintient aussi un tampon d'échantillons journaliers par endpoint (30 j)
  * servant à la prévision de saturation du stockage (KPI + capacity planning).
  */
-export class Poller {
+export class Poller implements CollectedData {
   private states = new Map<string, EndpointState>();
   private multi: MultiDashboardSnapshot | null = null;
   private timer: NodeJS.Timeout | null = null;

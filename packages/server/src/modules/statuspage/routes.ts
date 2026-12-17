@@ -7,7 +7,8 @@ import {
   STATUS_INCIDENT_WINDOW_MS,
   type StatusPayload,
 } from '@prox4u/shared';
-import type { AppContext, Poller } from '../../core/poller.js';
+import type { AppContext } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 import type { StatusPageStore } from './store.js';
 
 /**
@@ -50,7 +51,7 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ba, bb);
 }
 
-export function registerStatusPageRoutes(app: FastifyInstance, ctx: AppContext, poller: Poller, store: StatusPageStore): void {
+export function registerStatusPageRoutes(app: FastifyInstance, ctx: AppContext, collected: CollectedData, store: StatusPageStore): void {
   // --- Admin ---------------------------------------------------------------------
   app.get('/api/admin/status-page', async () => store.adminView());
 
@@ -82,7 +83,7 @@ export function registerStatusPageRoutes(app: FastifyInstance, ctx: AppContext, 
     if (!cfg.enabled || cfg.key == null || cfg.key === '' || !safeEqual(key, cfg.key)) {
       return reply.code(404).send({ error: 'not found' });
     }
-    const multi = poller.getMulti();
+    const multi = collected.getMulti();
     if (!multi) return reply.code(503).send({ error: 'snapshot not ready' });
 
     const now = Date.now();

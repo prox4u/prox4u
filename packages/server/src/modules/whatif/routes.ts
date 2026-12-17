@@ -6,7 +6,8 @@ import {
   type WhatIfElement,
   type WhatIfScenario,
 } from '@prox4u/shared';
-import type { AppContext, Poller } from '../../core/poller.js';
+import type { AppContext } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 import type { WhatIfCriticalityStore } from '../../core/whatif-criticality.js';
 import { buildWhatIfTopology, type WhatIfTopology } from './collect.js';
 
@@ -28,18 +29,18 @@ function parseScenario(raw: unknown): WhatIfScenario {
  * Topologie assemblée + cachée 5 min (collect.ts) ; réemploi du cache
  * réplication du poller et des règles d'alarme actives (seuils).
  */
-export function registerWhatIf(app: FastifyInstance, ctx: AppContext, poller: Poller, config: WhatIfCriticalityStore): void {
+export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected: CollectedData, config: WhatIfCriticalityStore): void {
   /** Topologie d'un endpoint (snapshot courant + collecteur caché). null si endpoint inconnu. */
   async function topologyFor(endpointId: string): Promise<{ ep: (typeof ctx.endpoints)[number]; topo: WhatIfTopology } | null> {
     const ep = ctx.endpoints.find((e) => e.id === endpointId);
     if (!ep) return null;
-    const multi = poller.getMulti();
+    const multi = collected.getMulti();
     const snap = multi?.endpoints.find((e) => e.id === endpointId)?.snapshot ?? null;
     const vms = snap?.vms ?? [];
     const topo = await buildWhatIfTopology({
       endpointId,
       source: ep.source,
-      poller,
+      collected,
       nsca: ctx.nsca,
       vms,
     });

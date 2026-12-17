@@ -2,7 +2,8 @@ import { timingSafeEqual } from 'node:crypto';
 import { z } from 'zod';
 import type { FastifyInstance } from 'fastify';
 import { buildPrometheusPayload } from '@prox4u/shared';
-import type { AppContext, Poller } from '../../core/poller.js';
+import type { AppContext } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 import type { PromExportStore } from './store.js';
 
 /**
@@ -30,7 +31,7 @@ export function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(ba, bb);
 }
 
-export function registerPromExportRoutes(app: FastifyInstance, ctx: AppContext, poller: Poller, store: PromExportStore): void {
+export function registerPromExportRoutes(app: FastifyInstance, ctx: AppContext, collected: CollectedData, store: PromExportStore): void {
   // --- Admin -------------------------------------------------------------------
   app.get('/api/admin/prom-export', async () => store.adminView());
 
@@ -64,7 +65,7 @@ export function registerPromExportRoutes(app: FastifyInstance, ctx: AppContext, 
     if (!cfg.enabled || cfg.key == null || cfg.key === '' || !safeEqual(token, cfg.key)) {
       return reply.code(404).send({ error: 'not found' });
     }
-    const multi = poller.getMulti();
+    const multi = collected.getMulti();
     if (!multi) return reply.code(503).send({ error: 'snapshot not ready' });
     reply.header('Content-Type', 'application/openmetrics-text; version=1.0.0; charset=utf-8');
     return reply.send(buildPrometheusPayload(multi, ctx.config.overcommit));

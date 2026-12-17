@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { auditAckKey, type AuditAck, type AuditAllResponse, type AuditConfig, type AuditScore, type AuditWeightsResponse } from '@prox4u/shared';
-import type { Poller } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 import type { AuditAckStore } from './acks.js';
 import { parseAuditWeightsPayload, type AuditWeightsStore } from './weights.js';
 
@@ -39,7 +39,7 @@ export interface AuditRoutesDeps {
   auditConfig: () => AuditConfig;
 }
 
-export function registerAuditRoutes(app: FastifyInstance, poller: Poller, deps: AuditRoutesDeps): void {
+export function registerAuditRoutes(app: FastifyInstance, collected: CollectedData, deps: AuditRoutesDeps): void {
   const { acks, weights, auditConfig } = deps;
 
   /** Réponse GET/PUT/DELETE des poids : poids personnalisés + pénalités effectives. */
@@ -48,7 +48,7 @@ export function registerAuditRoutes(app: FastifyInstance, poller: Poller, deps: 
     penalties: auditConfig().penalties,
   });
   app.get('/api/audit', async (req, reply) => {
-    const multi = poller.getMulti();
+    const multi = collected.getMulti();
     const q = req.query as { endpoint?: string };
 
     // Un endpoint précis.
@@ -84,7 +84,7 @@ export function registerAuditRoutes(app: FastifyInstance, poller: Poller, deps: 
 
     // La clé doit correspondre à un constat ACTIF courant (tous endpoints) —
     // on ne peut acker que ce qui est visible dans la liste.
-    const found = (poller.getMulti()?.endpoints ?? []).some((ep) =>
+    const found = (collected.getMulti()?.endpoints ?? []).some((ep) =>
       (ep.snapshot?.audit?.findings ?? []).some((f) => auditAckKey(f) === key),
     );
     if (!found) return reply.code(404).send({ error: 'finding not found', code: 'no-active-finding' });

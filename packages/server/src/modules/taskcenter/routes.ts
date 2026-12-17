@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { failedTaskCount, type PveTaskInfo } from '@prox4u/shared';
-import type { AppContext, Poller } from '../../core/poller.js';
+import type { AppContext } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 
 /**
  * Module Task center (piste C2, GitHub #53) :
@@ -54,7 +55,7 @@ export function isMigration(type: string): boolean {
   return type.includes('migrate');
 }
 
-export function registerTaskCenter(app: FastifyInstance, ctx: AppContext, poller: Poller): void {
+export function registerTaskCenter(app: FastifyInstance, ctx: AppContext, collected: CollectedData): void {
   app.get('/api/tasks', async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
     const endpointFilter = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
@@ -62,7 +63,7 @@ export function registerTaskCenter(app: FastifyInstance, ctx: AppContext, poller
     const targets = endpointFilter ? ctx.endpoints.filter((e) => e.id === endpointFilter) : ctx.endpoints;
     if (endpointFilter && targets.length === 0) return reply.code(404).send({ error: 'endpoint-inconnu' });
 
-    const multi = poller.getMulti();
+    const multi = collected.getMulti();
     // vmid → nom (jointure snapshot, tous endpoints confondus).
     const vmNames = new Map<number, string>();
     for (const ep of multi?.endpoints ?? []) {
@@ -75,7 +76,7 @@ export function registerTaskCenter(app: FastifyInstance, ctx: AppContext, poller
     let running = 0;
     const perEndpoint: Array<{ endpointId: string; tasks: PveTaskInfo[] }> = [];
     for (const ep of targets) {
-      const tasks = await poller.getEndpointTasks(ep.id);
+      const tasks = await collected.getEndpointTasks(ep.id);
       perEndpoint.push({ endpointId: ep.id, tasks });
       for (const t of tasks) {
         if (t.starttime < sinceSec) continue; // hors fenêtre (instant = début)

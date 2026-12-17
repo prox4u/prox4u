@@ -1,7 +1,8 @@
 import type { FastifyInstance } from 'fastify';
 import type { DebsecanUrgency, NodeCvesNode, NodeCvesResponse, NodeCvePackage, NodeCveSummary } from '@prox4u/shared';
 import { influxTsToUnix } from '../../core/influx.js';
-import type { AppContext, Poller } from '../../core/poller.js';
+import type { AppContext } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 
 /**
  * Module CVE par nœud (piste F2, GitHub #56) — `GET /api/node-cves?endpoint=`.
@@ -147,7 +148,7 @@ function resolveEndpoint(
   return ep;
 }
 
-export function registerNodeCveRoutes(app: FastifyInstance, ctx: AppContext, poller: Poller): void {
+export function registerNodeCveRoutes(app: FastifyInstance, ctx: AppContext, collected: CollectedData): void {
   const cache = new Map<string, { at: number; value: NodeCvesResponse }>();
 
   app.get('/api/node-cves', async (req, reply) => {
@@ -161,7 +162,7 @@ export function registerNodeCveRoutes(app: FastifyInstance, ctx: AppContext, pol
     }
     // Nœuds du snapshot poller (endpoint down → pas de liste → vide ; posture
     // conservatrice comme le check audit security_updates).
-    const snap = poller.getMulti()?.endpoints.find((e) => e.id === ep.id)?.snapshot;
+    const snap = collected.getMulti()?.endpoints.find((e) => e.id === ep.id)?.snapshot;
     const nodeNames = (snap?.nodes ?? []).map((n) => n.node).filter(Boolean);
     let nodes: NodeCvesNode[] = [];
     const influx = ctx.influx;

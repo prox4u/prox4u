@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify';
 import { pbsSummary, type PbsResponse } from '@prox4u/shared';
-import type { Poller } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 
 /**
  * Module PBS (Proxmox Backup Server) — piste B2, GitHub #70.
@@ -12,10 +12,10 @@ import type { Poller } from '../../core/poller.js';
  * PBS fait juste avant est visible immédiatement.
  * Alimente la section « PBS » de la page /backups.
  */
-export function registerPbs(app: FastifyInstance, poller: Poller): void {
+export function registerPbs(app: FastifyInstance, collected: CollectedData): void {
   app.get('/api/pbs', async (req, reply) => {
     const force = (req.query as { refresh?: string } | undefined)?.refresh === '1';
-    const servers = await poller.getPbsServers(force);
+    const servers = await collected.getPbsServers(force);
     const body: PbsResponse = {
       servers: servers.map((s) => ({ ...s, summary: pbsSummary(s, s.fetchedAtSec) })),
     };

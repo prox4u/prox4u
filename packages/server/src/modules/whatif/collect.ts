@@ -7,7 +7,7 @@ import type {
 } from '@prox4u/shared';
 import type { VmConfigInfo } from '@prox4u/shared';
 import type { DataSource } from '../../core/data-source.js';
-import type { Poller } from '../../core/poller.js';
+import type { CollectedData } from '../../core/collected-data.js';
 import type { NscaStore } from '../centreonnsca/store.js';
 
 /**
@@ -74,12 +74,12 @@ export function activeThresholds(rules: Array<{ metric: string; threshold: numbe
 export async function buildWhatIfTopology(args: {
   endpointId: string;
   source: DataSource;
-  poller: Poller;
+  collected: CollectedData;
   nsca?: NscaStore;
   vms: VmSummary[];
   force?: boolean;
 }): Promise<WhatIfTopology> {
-  const { endpointId, source, poller, nsca, vms, force } = args;
+  const { endpointId, source, collected, nsca, vms, force } = args;
   if (!force) {
     const cached = cache.get(endpointId);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
@@ -88,7 +88,7 @@ export async function buildWhatIfTopology(args: {
   const [storagesRaw, haRaw, replications] = await Promise.all([
     source.getStorage().catch(() => [] as PveStorage[]),
     source.getPveJson('/cluster/ha/resources').catch(() => null),
-    poller.getEndpointReplications(endpointId).catch(() => []),
+    collected.getEndpointReplications(endpointId).catch(() => []),
   ]);
 
   const storages: WhatIfStorage[] = storagesRaw.map((s) => ({
