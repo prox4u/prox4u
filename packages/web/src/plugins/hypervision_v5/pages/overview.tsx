@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowRight, CheckCircle2, Info, Loader2, OctagonAlert } from 'lucide-react';
 import type {
   EndpointSnapshot,
-  KpiSummary,
   MetricsTimeframe,
+  StaleEndpointRef,
   NodeSensorsResponse,
   NodeSystemRow,
   OvercommitConfig,
@@ -14,7 +14,7 @@ import type {
   SeverityOrNa,
   WidgetItem,
 } from '@prox4u/shared';
-import { addWidget, computeOvercommit, mergePageConfig, removeWidget, usageSeverity } from '@prox4u/shared';
+import { addWidget, aggregateKpis, computeOvercommit, mergePageConfig, removeWidget, usageSeverity } from '@prox4u/shared';
 import { useMulti, useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { useDashboard } from '../../../core/data/dashboard';
 import { fetchNodeSensors, fetchNodeSystem, fetchTasks, type TasksResponse } from '../../../core/api/apiClient';
@@ -139,36 +139,28 @@ function overallRisk(sevs: SeverityOrNa[]): SeverityOrNa {
   return 'ok';
 }
 
-/** Agrège les KPIs de tous les endpoints (pondération par capacité). */
-function aggregateKpis(eps: EndpointSnapshot[]): KpiSummary {
-  const snaps = eps.filter((e) => e.snapshot).map((e) => e.snapshot!.kpis);
-  const sum = (f: (k: KpiSummary) => number) => snaps.reduce((s, k) => s + f(k), 0);
-  const cpuTotal = sum((k) => k.cpuTotalCores);
-  const ramTotal = sum((k) => k.ramTotalBytes);
-  const diskTotal = sum((k) => k.storageTotalBytes);
-  const days = snaps.map((k) => k.storageDaysToFull).filter((d): d is number => d !== null);
-    return {
-    nodes: { online: sum((k) => k.nodes.online), total: sum((k) => k.nodes.total) },
-    cpuTotalCores: cpuTotal,
-    cpuUsedCores: sum((k) => k.cpuUsedCores),
-    cpuPct: cpuTotal ? Math.round((sum((k) => k.cpuUsedCores) / cpuTotal) * 1000) / 10 : 0,
-    cpuAllocatedCores: sum((k) => k.cpuAllocatedCores),
-    ramUsedBytes: sum((k) => k.ramUsedBytes),
-    ramTotalBytes: ramTotal,
-    ramPct: ramTotal ? Math.round((sum((k) => k.ramUsedBytes) / ramTotal) * 1000) / 10 : 0,
-    ramAllocatedBytes: sum((k) => k.ramAllocatedBytes),
-    diskAllocatedBytes: sum((k) => k.diskAllocatedBytes),
-    diskThinAllocatedBytes: sum((k) => k.diskThinAllocatedBytes),
-    diskThinTotalBytes: sum((k) => k.diskThinTotalBytes),
-    storageUsedBytes: sum((k) => k.storageUsedBytes),
-    storageTotalBytes: diskTotal,
-    storagePct: diskTotal ? Math.round((sum((k) => k.storageUsedBytes) / diskTotal) * 1000) / 10 : 0,
-    storageDaysToFull: days.length ? Math.min(...days) : null,
-    vmsRunning: sum((k) => k.vmsRunning),
-    vmsStopped: sum((k) => k.vmsStopped),
-    vmsTotal: sum((k) => k.vmsTotal),
-    vmsAgentDown: sum((k) => k.vmsAgentDown ?? 0),
-  };
+/**
+ * Bandeau « données datées » (OVW-A2) : quand au moins un endpoint est en
+ * erreur ou au snapshot périmé, les KPIs globaux mélangent des valeurs datées —
+ * on le DIT (nombre + heure du plus ancien snapshot périmé + détail par nom).
+ * L'exclusion des agrégats reste une option V2 (opt-in) — pas de chiffres
+ * changés en silence.
+ */
+function StaleBanner({ stale }: { stale: StaleEndpointRef[] }) {
+  const { t } = useTranslation();
+  const dated = stale.filter((s) => s.generatedAt > 0);
+  const oldest = dated.length ? Math.min(...dated.map((s) => s.generatedAt)) : null;
+  const time = oldest == null ? '—' : new Date(oldest).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const names = stale.map((s) => `${s.name} (${s.generatedAt > 0 ? new Date(s.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—'})`).join(', ');
+  return (
+    <div className="mb-3 flex items-start gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-sm text-warn" role="status">
+      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+      <div>
+        <p>{t('overview.staleBanner', { count: stale.length, time })}</p>
+        <p className="text-xs opacity-80">{t('overview.staleDetail', { names })}</p>
+      </div>
+    </div>
+  );
 }
 
 function healthTone(label: 'nominal' | 'degraded' | 'critical'): 'ok' | 'warn' | 'crit' {
@@ -269,8 +261,13 @@ function ratioCell(metric: OvercommitMetric) {
   return <span className={`tabular-nums ${color}`}>×{metric.ratio.toFixed(1)}</span>;
 }
 
-/** Cellule de risque dynamique (pire cas p95 7 j) — la sévérité la plus forte gagne. */
-function riskCell(r: OvercommitRiskResponse | undefined) {
+/**
+ * Cellule de risque dynamique (pire cas p95 7 j) — la sévérité la plus forte
+ * gagne. **COMPOSANT** (et non fonction appelée par ligne) : `useTranslation()`
+ * dans une fonction appelée par ligne fait varier le nombre de hooks avec le
+ * nombre d'endpoints (« Rendered more/fewer hooks » — bug OVW-A1, plan 02).
+ */
+function RiskCell({ r }: { r: OvercommitRiskResponse | undefined }) {
   const { t } = useTranslation();
   if (!r) return <span className="text-muted-foreground">—</span>;
   const sev = overallRisk([r.cpu.severity, r.ram.severity, r.storage.severity]);
@@ -335,7 +332,7 @@ function EndpointsTableBody({ eps }: { eps: EndpointSnapshot[] }) {
                 <TableCell>{report ? ratioCell(report.cpu) : '—'}</TableCell>
                 <TableCell>{report ? ratioCell(report.ram) : '—'}</TableCell>
                 <TableCell>{report ? ratioCell(report.disk) : '—'}</TableCell>
-                <TableCell>{riskCell(risk[ep.id])}</TableCell>
+                <TableCell><RiskCell r={risk[ep.id]} /></TableCell>
                 <TableCell className="tabular-nums">{ep.snapshot ? Math.round(ep.snapshot.health.score) : '—'}</TableCell>
                 <TableCell>{auditScoreCell(ep.snapshot?.audit?.score ?? null)}</TableCell>
               </tr>
@@ -507,7 +504,9 @@ export function OverviewPage() {
 
   // KPIs agrégés : recalculés à chaque push WS (référence eps) — le set d'ids
   // seul (epIdsKey) laisserait des valeurs figées tant que les endpoints ne changent pas.
-  const kpis = useMemo(() => aggregateKpis(eps), [eps]);
+  // `agg.staleEndpoints` alimente le bandeau « données datées » (OVW-A2).
+  const agg = useMemo(() => aggregateKpis(eps), [eps]);
+  const kpis = agg.kpis;
 
   // Sélecteur de cluster des graphes 7 j : 'all' = agrégat (moyenne pondérée),
   // sinon l'endpoint choisi. Fallback auto si l'endpoint disparaît (find → null
@@ -760,6 +759,10 @@ export function OverviewPage() {
           />
         </div>
       </div>
+
+      {/* OVW-A2 — si un endpoint est en erreur ou au snapshot périmé, on affiche
+          l'âge des données (les agrégats ne changent pas — exclusion = option V2). */}
+      {agg.staleEndpoints.length > 0 && <StaleBanner stale={agg.staleEndpoints} />}
 
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">

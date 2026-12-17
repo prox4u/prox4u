@@ -181,6 +181,8 @@ export const fr: Record<string, string> = {
   'overview.nodesMatrix.hint': 'Usage courant par nœud (API Proxmox, live) — teintes selon les seuils d’usage d’overcommit.json. Tendance 7 j : CPU à gauche, RAM à droite (agent hôte). Clic sur un nœud : page du nœud.',
   'overview.nodesMatrix.trend': 'Tendance 7 j',
   'overview.nodesMatrix.none': 'Aucun nœud connu (snapshots en attente ?).',
+  'overview.staleBanner': '{{count}} cluster(s) en erreur ou aux données périmées — les KPIs globaux restent agrégés (données du {{time}})',
+  'overview.staleDetail': 'Détail : {{names}}',
 
   'endpoint.noData': 'Aucune donnée pour ce serveur Proxmox',
   // CVE par nœud via debsecan (piste F2, GitHub #56) — urgence Debian (pas la sévérité CVE).

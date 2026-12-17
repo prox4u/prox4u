@@ -229,6 +229,9 @@ export {
   TIMELINE_BURST_WINDOW_MS,
 } from './timeline.js';
 export type { TimelineKind, TimelineEvent, TimelineStoredEvent, TimelineFilter, TimelineResponse, TimelineDailyCounters } from './timeline.js';
+// Agrégation KPIs vue d'ensemble (socle S6.1 / OVW-A2 — fonction pure + périmètres).
+export { aggregateKpis } from './overview-kpis.js';
+export type { AggregateKpisResult, AggregateKpisOptions, StaleEndpointRef } from './overview-kpis.js';
 export {
   STATUS_INCIDENT_WINDOW_MS,
   STATUS_INCIDENT_MAX,

@@ -182,6 +182,8 @@ export const en: Record<string, string> = {
   'overview.nodesMatrix.hint': 'Current usage per node (Proxmox API, live) — coloring by overcommit.json usage thresholds. 7-day trend: CPU left, RAM right (node agent). Click a node: node page.',
   'overview.nodesMatrix.trend': '7-day trend',
   'overview.nodesMatrix.none': 'No known node (snapshots pending?).',
+  'overview.staleBanner': '{{count}} cluster(s) failed or with stale data — global KPIs stay aggregated (data from {{time}})',
+  'overview.staleDetail': 'Detail: {{names}}',
 
   'endpoint.noData': 'No data for this Proxmox server',
   // CVE per node via debsecan (F2 track, GitHub #56) — Debian urgency (not CVE severity).

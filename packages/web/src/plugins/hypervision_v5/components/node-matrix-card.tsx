@@ -87,7 +87,10 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
 
   const rows = useMemo<MatrixRow[]>(() => {
     const out: MatrixRow[] = [];
-    let lastCluster = '';
+    let lastClusterId: string | null = null;
+    // Regroupement par IDENTIFIANT d'endpoint (OVW-A3) — deux clusters peuvent
+    // porter le même nom (renommage, duplication) : comparer les noms fusionnait
+    // à tort deux groupes (l'en-tête « premier du cluster » manquait ou doublonnait).
     for (const ep of [...eps].sort((a, b) => a.name.localeCompare(b.name))) {
       const snap = ep.snapshot;
       if (!snap) continue;
@@ -98,9 +101,9 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
           node,
           vmsRunning: vms.filter((v) => v.status === 'running').length,
           vmsTotal: vms.length,
-          firstOfCluster: ep.name !== lastCluster,
+          firstOfCluster: ep.id !== lastClusterId,
         });
-        lastCluster = ep.name;
+        lastClusterId = ep.id;
       }
     }
     return out;
