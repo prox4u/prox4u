@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { TimelineStoredEvent } from '@prox4u/shared';
-import { TimelineEventStore } from './timeline-store.js';
+import { TimelineEventStore, DEFAULT_TIMELINE_LIMITS } from './timeline-store.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 // Horloge RÉELLE : le store clampe la lecture à maxAgeMs (30 j) — un NOW figé
@@ -84,5 +84,49 @@ describe('TimelineEventStore', () => {
   it("append n'a jamais d'exception (fichier illisible)", () => {
     const store = new TimelineEventStore(dir, logger); // dossier au lieu d'un fichier → échec
     expect(() => store.append(alarm())).not.toThrow();
+  });
+
+  // --- S8.1 : plafonds PAR catégorie (D8) ------------------------------------
+
+  it('défauts 30 k alarmes / 5 k nœuds ; un nombre = appliqué à chaque catégorie (rétrocompat)', () => {
+    expect(DEFAULT_TIMELINE_LIMITS).toEqual({ alarm: 30_000, node: 5_000 });
+    // nombre → chaque catégorie a ce cap (test « rotation par LIGNES » ci-dessus)
+    const store = new TimelineEventStore(file, logger, 4);
+    store.init();
+    for (let i = 0; i < 10; i++) store.append(alarm({ t: NOW_MS + i * 1000 }));
+    for (let i = 0; i < 10; i++) store.append({ t: NOW_MS + i * 1000, kind: 'node', endpointId: 'e1', node: 'pve1', online: true });
+    const kept = store.list(0);
+    expect(kept.filter((e) => e.kind === 'alarm')).toHaveLength(4);
+    expect(kept.filter((e) => e.kind === 'node')).toHaveLength(4);
+  });
+
+  it('tempête d’alarmes : les flips nœuds SURVIVENT (cap par catégorie au list)', () => {
+    const store = new TimelineEventStore(file, logger, { alarm: 5, node: 3 });
+    store.init();
+    for (let i = 0; i < 20; i++) store.append(alarm({ t: NOW_MS + i * 1000 }));
+    for (let i = 0; i < 5; i++) {
+      store.append({ t: NOW_MS + i * 1000, kind: 'node', endpointId: 'e1', node: 'pve1', online: i % 2 === 0 });
+    }
+    const kept = store.list(0);
+    expect(kept).toHaveLength(8); // 5 alarmes + 3 nœuds — les nœuds ne sont pas chassés
+    expect(kept.filter((e) => e.kind === 'node')).toHaveLength(3);
+    expect(kept.map((e) => e.t)).toEqual([...kept.map((e) => e.t)].sort((a, b) => a - b)); // ASC global
+  });
+
+  it('compaction : plafonds par catégorie appliqués au fichier (2ᵉ compaction mélangée)', () => {
+    const store = new TimelineEventStore(file, logger, { alarm: 10, node: 2 });
+    store.init();
+    for (let i = 0; i < 500; i++) store.append(alarm({ t: NOW_MS + i * 1000 })); // compaction au 500ᵉ
+    let lines = readFileSync(file, 'utf8').split('\n').filter((l) => l.length > 0);
+    expect(lines).toHaveLength(10); // 10 alarmes seulement (aucun nœud alors)
+    for (let i = 0; i < 100; i++) {
+      store.append({ t: NOW_MS + 500_000 + i * 1000, kind: 'node', endpointId: 'e1', node: 'pve1', online: true });
+    }
+    for (let i = 0; i < 400; i++) store.append(alarm({ t: NOW_MS + 600_000 + i * 1000 })); // 500ᵉ append depuis → compaction
+    lines = readFileSync(file, 'utf8').split('\n').filter((l) => l.length > 0);
+    expect(lines).toHaveLength(12); // 10 alarmes + 2 nœuds — caps par catégorie
+    const kinds = lines.map((l) => (JSON.parse(l) as TimelineStoredEvent).kind);
+    expect(kinds.filter((k) => k === 'node')).toHaveLength(2);
+    expect(kinds.filter((k) => k === 'alarm')).toHaveLength(10);
   });
 });

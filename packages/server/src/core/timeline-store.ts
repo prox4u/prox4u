@@ -12,22 +12,46 @@ import type { TimelineStoredEvent } from '@prox4u/shared';
  * Les tâches PVE et l'audit admin sont relu EN LIVE à la demande (cache poller /
  * JSONL HMAC) — zéro duplication ici.
  *
- * **Rotation bornée** (double cap — décision utilisateur 2026-12-11) :
- * - `maxLines` (défaut 50 000) — au-delà, réécriture en gardant les plus récents ;
+ * **Rotation bornée PAR CATÉGORIE** (D8, socle S8.1 — décision utilisateur
+ * 2026-12-11 révisée) :
+ * - plafonds séparés `{ alarm: 30 000, node: 5 000 }` (défauts
+ *   `DEFAULT_TIMELINE_LIMITS`, injectables) — une tempête d'alarmes ne chasse
+ *   plus les flips nœuds ; un NOMBRE au constructeur s'applique à chaque
+ *   catégorie (rétrocompat) ;
  * - `maxAgeMs` (défaut 30 j) — purgé à la compaction ET au filter en lecture.
  *
  * Robuste : une erreur d'écriture ne lève JAMAIS (le store alimenté par le
  * poller et l'engine ne doit pas casser la collecte ni les alarmes) — warning.
  */
+
+/** Plafonds de lignes par catégorie d'événement (D8 / S8.1). */
+export interface TimelineCategoryLimits {
+  alarm: number;
+  node: number;
+}
+
+/** Défauts : 30 k alarmes + 5 k flips nœuds (total 35 k < l'ancien cap global 50 k). */
+export const DEFAULT_TIMELINE_LIMITS: TimelineCategoryLimits = { alarm: 30_000, node: 5_000 };
+
 export class TimelineEventStore {
+  private readonly limits: TimelineCategoryLimits;
+
   constructor(
     private filePath: string,
     private logger: Pick<Console, 'info' | 'warn' | 'error'>,
-    /** Plafond de lignes (défaut 50 000) — injectable pour les tests. */
-    private maxLines: number = 50_000,
+    /** Plafond PAR catégorie, ou un nombre appliqué à chaque catégorie (rétrocompat). */
+    maxLines: number | TimelineCategoryLimits = DEFAULT_TIMELINE_LIMITS,
     /** Âge maximum des lignes conservées (défaut 30 j). */
     private maxAgeMs: number = 30 * 24 * 3_600_000,
-  ) {}
+  ) {
+    this.limits = typeof maxLines === 'number' ? { alarm: maxLines, node: maxLines } : maxLines;
+  }
+
+  /** Plafond d'une catégorie — kind inattendu (donnée anomal) → cap alarme (le plus large). */
+  private capFor(kind: string): number {
+    const caps: Record<string, number> = { alarm: this.limits.alarm, node: this.limits.node };
+    return caps[kind] ?? this.limits.alarm;
+  }
 
   /** Crée le fichier vide (chmod 600) s'il n'existe pas. Idempotent. */
   init(): void {
@@ -59,22 +83,31 @@ export class TimelineEventStore {
 
   /**
    * Événements dans [sinceMs, ∞) — lignes corrompues ignorées (défensif).
-   * Trie ASC par instant. La purge par ÂGE est aussi appliquée ici (sans
-   * réécriture) : la timeline ne remonte jamais au-delà de maxAgeMs.
+   * Cap PAR catégorie (les plus récentes de chaque kind), puis tri ASC GLOBAL
+   * par instant. La purge par ÂGE est aussi appliquée ici (sans réécriture) :
+   * la timeline ne remonte jamais au-delà de maxAgeMs.
    */
   list(sinceMs: number): TimelineStoredEvent[] {
     const cutoff = Math.max(sinceMs, Date.now() - this.maxAgeMs);
     if (!existsSync(this.filePath)) return [];
-    const out: TimelineStoredEvent[] = [];
+    const byKind = new Map<string, TimelineStoredEvent[]>();
     for (const raw of this.readLines()) {
       try {
         const e = JSON.parse(raw) as TimelineStoredEvent;
-        if (typeof e.t === 'number' && e.t >= cutoff) out.push(e);
+        if (typeof e.t !== 'number' || e.t < cutoff) continue;
+        const arr = byKind.get(e.kind);
+        if (arr) arr.push(e);
+        else byKind.set(e.kind, [e]);
       } catch {
         // ligne corrompue (coupure d'écriture) → ignorée
       }
     }
-    return out.sort((a, b) => a.t - b.t).slice(-this.maxLines);
+    const out: TimelineStoredEvent[] = [];
+    for (const [kind, events] of byKind) {
+      const cap = this.capFor(kind);
+      out.push(...(events.length > cap ? events.slice(-cap) : events));
+    }
+    return out.sort((a, b) => a.t - b.t);
   }
 
   private readLines(): string[] {
@@ -88,30 +121,39 @@ export class TimelineEventStore {
   }
 
   /**
-   * Compaction : conserve les `maxLines` lignes les plus récentes ET dans
-   * `maxAgeMs`. Écriture ATOMIQUE (fichier temporaire + rename). Silencieuse
-   * si rien à purger (pas de relecture inutile au quotidien — appelée tous les
+   * Compaction : conserve par catégorie les `capFor(kind)` lignes les plus
+   * récentes, dans `maxAgeMs`, et purge les lignes corrompues. Écriture
+   * ATOMIQUE (fichier temporaire + rename), retri ASC global. Silencieuse si
+   * rien à purger (pas de relecture inutile au quotidien — appelée tous les
    * 500 appends seulement).
    */
   private compact(): void {
     try {
       const lines = this.readLines();
       const cutoff = Date.now() - this.maxAgeMs;
-      let kept = lines;
-      if (lines.length > this.maxLines) kept = lines.slice(-this.maxLines);
-      kept = kept.filter((raw) => {
+      const byKind = new Map<string, Array<{ raw: string; t: number }>>();
+      for (const raw of lines) {
         try {
           const e = JSON.parse(raw) as TimelineStoredEvent;
-          return typeof e.t === 'number' && e.t >= cutoff;
+          if (typeof e.t !== 'number' || e.t < cutoff) continue; // périmée
+          const arr = byKind.get(e.kind);
+          if (arr) arr.push({ raw, t: e.t });
+          else byKind.set(e.kind, [{ raw, t: e.t }]);
         } catch {
-          return false; // corrompue → purgée
+          // corrompue → purgée
         }
-      });
+      }
+      const kept: Array<{ raw: string; t: number }> = [];
+      for (const [kind, arr] of byKind) {
+        const cap = this.capFor(kind);
+        kept.push(...(arr.length > cap ? arr.slice(-cap) : arr));
+      }
       if (kept.length === lines.length) return;
+      kept.sort((a, b) => a.t - b.t);
       const tmp = this.filePath + '.tmp';
-      writeFileSync(tmp, kept.length > 0 ? kept.join('\n') + '\n' : '', { mode: 0o600 });
+      writeFileSync(tmp, kept.length > 0 ? kept.map((k) => k.raw).join('\n') + '\n' : '', { mode: 0o600 });
       renameSync(tmp, this.filePath);
-      this.logger.info(`timeline : compaction ${lines.length} → ${kept.length} lignes`);
+      this.logger.info(`timeline : compaction ${lines.length} → ${kept.length} lignes (plafonds par catégorie)`);
     } catch (err) {
       this.logger.warn(`timeline : compaction impossible — ${(err as Error).message}`);
     }
