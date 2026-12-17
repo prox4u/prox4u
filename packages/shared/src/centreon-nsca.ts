@@ -337,6 +337,41 @@ export interface AlarmRule {
   updatedAt: string;
 }
 
+/**
+ * R3 (ALM-A.3, plan 16) — ÉTAT D'EXÉCUTION d'une règle, séparé de sa
+ * définition : écrit par LE MOTEUR SEUL (règle K7) dans
+ * data/alarm-runtime.json (UNE écriture par passage, async) — la définition
+ * (centreon-nsca.json) n'est réécrite que par les actions utilisateur
+ * (routes). Les champs d'état restent acceptés en LECTURE sur AlarmRule
+ * (migration tolérante — le store fusionne définition + état).
+ */
+export interface AlarmRuntimeState {
+  currentState: AlarmRule['currentState'];
+  lastAlarmAt: number | null;
+  lastOkSendAt: number | null;
+  lastOutput: string;
+  lastSendState: NscaSendState | null;
+  lastSendMessage: string;
+  pendingResend: PendingResend | null;
+}
+
+/** Fichier data/alarm-runtime.json (chmod 600, gitignoré) — état par règle. */
+export interface AlarmRuntimeFile {
+  version: 1;
+  states: Record<string, AlarmRuntimeState>;
+}
+
+/** Champs d'état d'AlarmRule (R3) — séparés de la définition par le store. */
+export const ALARM_RUNTIME_KEYS = [
+  'currentState',
+  'lastAlarmAt',
+  'lastOkSendAt',
+  'lastOutput',
+  'lastSendState',
+  'lastSendMessage',
+  'pendingResend',
+] as const;
+
 /** Fichier data/centreon-nsca.json (gitignoré, chmod 600). */
 export interface CentreonNscaFile {
   version: 1;

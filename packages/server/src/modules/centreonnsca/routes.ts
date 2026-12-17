@@ -288,11 +288,13 @@ export function registerAlarmRoutes(
     // Orphelin (GitHub #21) : si Prox4u a CRÉÉ l'hôte → on le tracke (éligible
     // à la suppression automatique). Hôte préexistant (admin) → pas tracké.
     if (prov.ok && prov.hostCreated) store.addManagedHost(rule.centreonHost, pollerId);
-    store.updateRule(rule.id, {
+    // R3 (ALM-A.3) : updateRule renvoie la règle FUSIONNÉE (définition+état) —
+    // on répond avec la version post-provisionnement, pas la copie initiale.
+    const created = store.updateRule(rule.id, {
       provisionStatus: prov.ok ? 'ok' : 'error',
       provisionMessage: prov.message,
     });
-    return reply.code(201).send({ rule, provision: prov });
+    return reply.code(201).send({ rule: created, provision: prov });
   });
 
   /** Édition d'une règle (y compris le toggle actif/inactif). */

@@ -226,6 +226,10 @@ export class AlarmEngine {
   stop(): void {
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    // R3 (ALM-A.3) : flush de l'état en cours au shutdown propre (pas de
+    // perte du dernier passage). Best-effort : le tick suivant re-annoncera
+    // de toute façon l'état réel.
+    void this.store.flushRuntime().catch(() => undefined);
   }
 
   /** Un tick complet (public pour les tests — le timer interne l'appelle aussi). */
@@ -276,6 +280,13 @@ export class AlarmEngine {
       this.logger.error(`alarm-engine : tick en échec : ${(err as Error).message}`);
     } finally {
       this.ticking = false;
+      // R3 (ALM-A.3) : UNE écriture asynchrone de l'état d'exécution par
+      // passage (quel que soit le chemin du tick — early return compris).
+      try {
+        await this.store.flushRuntime();
+      } catch (err) {
+        this.logger.error(`alarm-engine : flush alarm-runtime.json impossible : ${(err as Error).message}`);
+      }
     }
   }
 

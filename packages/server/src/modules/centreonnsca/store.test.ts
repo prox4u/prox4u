@@ -1,11 +1,31 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFile as fspWriteFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_POLLERS } from '@prox4u/shared';
 import { NscaStore, seedNscaFile } from './store.js';
 
+// R3 (ALM-A.3) — comptage des écritures ASYNCHRONES du runtime store
+// (implémentations réelles conservées — seules les invocations sont comptées).
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, writeFile: vi.fn(actual.writeFile) };
+});
+
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+/**
+ * Writes async ciblant alarm-runtime.json (flush du runtime store). `dir` :
+ * filtre par répertoire de test — les flushs FLOTTANTS de tests précédents
+ * (createRule/deleteRule) ne polluent pas le compteur d'un autre test.
+ */
+function runtimeWrites(dir?: string): number {
+  return vi.mocked(fspWriteFile).mock.calls.filter((c) => {
+    const p = String(c[0]);
+    return p.includes('alarm-runtime.json.tmp') && (!dir || p.startsWith(dir));
+  }).length;
+}
 
 function rule(over: Partial<Parameters<NscaStore['createRule']>[0]> = {}) {
   return {
@@ -292,5 +312,180 @@ describe('NscaStore', () => {
     expect(s2.getConfig().orphanSweepMinutes).toBe(15); // persisté
     s2.setConfig({ orphanSweepMinutes: 0 }); // 0 = off
     expect(s2.getConfig().orphanSweepMinutes).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R3 (ALM-A.3, plan 16) — séparation définition / état :
+// data/alarm-runtime.json (état, écrit par le moteur, 1 écriture/passages),
+// migration tolérante depuis les fichiers historiques à état inline, purge au
+// démarrage, API publique inchangée (AlarmRule fusionnés).
+// ---------------------------------------------------------------------------
+
+describe('NscaStore — R3 séparation définition / état (ALM-A.3)', () => {
+  let dir: string;
+  let file: string;
+
+  beforeEach(() => {
+    vi.mocked(fspWriteFile).mockClear();
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-runtime-'));
+    file = path.join(dir, 'centreon-nsca.json');
+  });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  function fresh(): NscaStore {
+    const s = new NscaStore(file, logger);
+    s.init();
+    return s;
+  }
+
+  /** Fichier HISTORIQUE : règles avec état inline, pas d'alarm-runtime.json. */
+  function seedLegacy(rules: unknown[]): void {
+    const f = seedNscaFile();
+    f.config.enabled = true;
+    f.rules = rules as ReturnType<typeof seedNscaFile>['rules'];
+    writeFileSync(file, JSON.stringify(f, null, 2));
+  }
+
+  it('1000 règles × 1 passage = UNE écriture runtime (aucune réécriture des définitions)', async () => {
+    // Fichier pré-peuplé (1000 règles minimales) — évite 1000 createRule persistés.
+    const rules = Array.from({ length: 1000 }, (_, i) => ({
+      id: `rule_${String(i).padStart(4, '0')}`,
+      createdAt: '2026-12-17T00:00:00.000Z',
+      updatedAt: '2026-12-17T00:00:00.000Z',
+      name: `r${i}`,
+      target: { kind: 'vm', endpointId: 'e1', vmid: i, label: `vm-${i}` },
+      metric: 'cpu_pct',
+      operator: '>',
+      threshold: 90,
+      confirmSeconds: 0,
+      severity: 'crit',
+      pollerId: 'linux',
+      centreonHost: `vm-${i}`,
+      centreonService: `Svc-${i}`,
+      messageTemplate: 'x',
+      active: true,
+      recoveryThreshold: null,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+    }));
+    seedLegacy(rules);
+    const s = fresh();
+    expect(s.listRules()).toHaveLength(1000);
+    // Passage : 1000 mises à jour d'état (transitions/heartbeats du moteur).
+    vi.mocked(fspWriteFile).mockClear();
+    const writesAvant = 0;
+    for (const r of s.listRules()) {
+      s.updateRule(r.id, { currentState: 'crit', lastOutput: `alarme r${r.id}` });
+    }
+    expect(writesAvant).toBe(0);
+    expect(runtimeWrites(dir)).toBe(0); // RIEN n'est écrit avant le flush
+    await s.flushRuntime();
+    expect(runtimeWrites(dir)).toBe(1); // UNE écriture pour tout le passage
+    // L'état est bien persisté (reload = états restaurés).
+    const s2 = fresh();
+    expect(s2.listRules().every((r) => r.currentState === 'crit')).toBe(true);
+    expect(s2.listRules().every((r) => r.lastOutput.startsWith('alarme '))).toBe(true);
+  });
+
+  it('les champs de DÉFINITION restent écrits immédiatement (actions utilisateur)', async () => {
+    const s = fresh();
+    const r = s.createRule(rule());
+    vi.mocked(fspWriteFile).mockClear();
+    // Ack (définition) → persisté immédiatement (lecture disque directe).
+    s.updateRule(r.id, { acknowledgedAt: 123, acknowledgedBy: 'admin' });
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    expect(raw.rules[0].acknowledgedBy).toBe('admin');
+    // …mais l'état n'est PAS dans les définitions après flush.
+    s.updateRule(r.id, { currentState: 'warn' });
+    await s.flushRuntime();
+    const raw2 = JSON.parse(readFileSync(file, 'utf8'));
+    expect(raw2.rules[0].currentState).toBeUndefined();
+    expect(raw2.rules[0].acknowledgedBy).toBe('admin'); // définition conservée
+    const rt = JSON.parse(readFileSync(path.join(dir, 'alarm-runtime.json'), 'utf8'));
+    expect(rt.states[r.id].currentState).toBe('warn');
+  });
+
+  it('redémarrage → états restaurés depuis alarm-runtime.json (currentState, lastOkSendAt, pendingResend)', async () => {
+    const s1 = fresh();
+    const r = s1.createRule(rule());
+    s1.updateRule(r.id, {
+      currentState: 'crit',
+      lastAlarmAt: 111,
+      lastOkSendAt: 222,
+      pendingResend: { frame: 'h\tsvc\t2\tout\n', attempts: 2, nextAt: 333 },
+    });
+    await s1.flushRuntime();
+    const s2 = fresh();
+    const r2 = s2.ruleById(r.id)!;
+    expect(r2.currentState).toBe('crit');
+    expect(r2.lastAlarmAt).toBe(111);
+    expect(r2.lastOkSendAt).toBe(222);
+    expect(r2.pendingResend).toEqual({ frame: 'h\tsvc\t2\tout\n', attempts: 2, nextAt: 333 });
+  });
+
+  it('migration tolérante : état inline historique → extrait dans le runtime, définitions allégées', () => {
+    seedLegacy([
+      {
+        id: 'rule_legacy1',
+        createdAt: '2026-12-17T00:00:00.000Z',
+        updatedAt: '2026-12-17T00:00:00.000Z',
+        name: 'legacy',
+        target: { kind: 'vm', endpointId: 'e1', vmid: 1, label: 'vm-1' },
+        metric: 'cpu_pct', operator: '>', threshold: 90, confirmSeconds: 0,
+        severity: 'crit', pollerId: 'linux', centreonHost: 'vm-1', centreonService: 'S',
+        messageTemplate: 'x', active: true, recoveryThreshold: null, suppressSeconds: 0,
+        acknowledgedAt: null, acknowledgedBy: null, provisionStatus: 'ok', provisionMessage: '',
+        // État inline (fichier pré-R3) :
+        currentState: 'crit', lastAlarmAt: 999, lastOkSendAt: null,
+        lastOutput: 'boom', lastSendState: 'ok', lastSendMessage: '', pendingResend: null,
+      },
+    ]);
+    const s = fresh();
+    const r = s.listRules()[0];
+    expect(r.currentState).toBe('crit'); // l'état est LU (fusion)
+    expect(r.lastAlarmAt).toBe(999);
+    // Le runtime a été écrit, les définitions réécrites SANS l'état.
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    expect(raw.rules[0].currentState).toBeUndefined();
+    expect(raw.rules[0].lastAlarmAt).toBeUndefined();
+    const rt = JSON.parse(readFileSync(path.join(dir, 'alarm-runtime.json'), 'utf8'));
+    expect(rt.states[r.id].currentState).toBe('crit');
+    expect(rt.states[r.id].lastAlarmAt).toBe(999);
+    // Round-trip : un nouveau store relit exactement le même état.
+    const s2 = fresh();
+    expect(s2.listRules()[0]).toEqual(r);
+  });
+
+  it('démarrage : les ids de règles disparues sont purgés du runtime ; runtime corrompu → réextraction', () => {
+    const s1 = fresh();
+    const r1 = s1.createRule(rule());
+    const r2 = s1.createRule(rule({ name: 'r2' }));
+    s1.deleteRule(r2.id);
+    // État orphelin injecté dans le runtime (règle supprimée sans purge).
+    const rt = JSON.parse(readFileSync(path.join(dir, 'alarm-runtime.json'), 'utf8'));
+    rt.states['rule_disparue'] = { currentState: 'crit', lastAlarmAt: 1, lastOkSendAt: null, lastOutput: 'x', lastSendState: null, lastSendMessage: '', pendingResend: null };
+    writeFileSync(path.join(dir, 'alarm-runtime.json'), JSON.stringify(rt));
+    const s2 = fresh();
+    expect(s2.ruleById(r1.id)).toBeDefined();
+    const rt2 = JSON.parse(readFileSync(path.join(dir, 'alarm-runtime.json'), 'utf8'));
+    expect(rt2.states['rule_disparue']).toBeUndefined(); // purgé
+    // Runtime corrompu → warn + réextraction des définitions (pas de throw).
+    writeFileSync(path.join(dir, 'alarm-runtime.json'), '{oops');
+    const s3 = fresh();
+    expect(s3.listRules()[0].id).toBe(r1.id); // état par défaut (définitions allégées)
+    expect(s3.listRules()[0].currentState).toBe('ok');
+  });
+
+  it('flushRuntime est idempotent (rien à flush → aucune écriture)', async () => {
+    const s = fresh();
+    s.createRule(rule());
+    await s.flushRuntime(); // flush du createRule éventuel
+    vi.mocked(fspWriteFile).mockClear();
+    await s.flushRuntime();
+    expect(runtimeWrites(dir)).toBe(0);
   });
 });

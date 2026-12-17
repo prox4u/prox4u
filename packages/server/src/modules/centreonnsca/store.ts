@@ -1,10 +1,14 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdir as fspMkdir, rename as fspRename, writeFile as fspWriteFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import {
+  ALARM_RUNTIME_KEYS,
   DEFAULT_POLLERS,
   defaultCenteronConfig,
   type AlarmRule,
+  type AlarmRuntimeFile,
+  type AlarmRuntimeState,
   type AlarmStats,
   type CentreonConfig,
   type CentreonNscaFile,
@@ -50,14 +54,41 @@ export interface CentreonEnvSecrets {
   clapiPassword: string;
 }
 
+/** État d'exécution par défaut d'une règle (R3 — ALM-A.3). */
+function defaultRuntimeState(): AlarmRuntimeState {
+  return {
+    currentState: 'ok',
+    lastAlarmAt: null,
+    lastOkSendAt: null,
+    lastOutput: '',
+    lastSendState: null,
+    lastSendMessage: '',
+    pendingResend: null,
+  };
+}
+
 export class NscaStore {
   private file: CentreonNscaFile | null = null;
+  /**
+   * R3 (ALM-A.3) — état d'exécution des règles (data/alarm-runtime.json) :
+   * écrit par le moteur SEUL (K7), UNE écriture par passage (marqueur « sale »
+   * + flushRuntime async) — la définition (centreon-nsca.json) n'est réécrite
+   * que par les actions utilisateur. L'API publique renvoie des AlarmRule
+   * FUSIONNÉS (définition + état) — callants inchangés.
+   */
+  private runtime = new Map<string, AlarmRuntimeState>();
+  private runtimeDirty = false;
 
   constructor(
     private filePath: string,
     private logger: Pick<Console, 'info' | 'warn' | 'error'>,
     private envSecrets: CentreonEnvSecrets = { restToken: '', nscaPassword: '', clapiPassword: '' },
   ) {}
+
+  /** Fichier de l'état d'exécution (même répertoire que la définition). */
+  private get runtimePath(): string {
+    return path.join(path.dirname(this.filePath), 'alarm-runtime.json');
+  }
 
   /** Charge (ou crée) le fichier. Fail-fast si corrompu. */
   init(): void {
@@ -100,6 +131,7 @@ export class NscaStore {
       if (!Array.isArray(f.managedHosts)) { f.managedHosts = []; migrated = true; }
       this.file = f;
       if (migrated) this.persist();
+      this.loadRuntime();
       this.logger.info(`nsca : ${f.rules.length} règle(s), ${f.pollers.length} poller(s) chargés depuis data/centreon-nsca.json`);
       return;
     }
@@ -107,7 +139,102 @@ export class NscaStore {
     mkdirSync(path.dirname(this.filePath), { recursive: true });
     this.file = seeded;
     this.persist();
+    this.loadRuntime();
     this.logger.info('nsca : data/centreon-nsca.json créé (module désactivé, pollers par défaut, aucune règle)');
+  }
+
+  /**
+   * R3 (ALM-A.3) — charge l'état d'exécution (data/alarm-runtime.json).
+   * Migration TOLÉRANTE (pattern S6.2) : fichier absent/corrompu → l'état est
+   * EXTRAIT des champs inline des définitions (fichiers historiques), le
+   * runtime est écrit, les définitions sont réécrites SANS les champs d'état
+   * (jamais de perte — les champs restent lus tant que la migration n'a pas
+   * eu lieu). Les ids de règles disparues sont purgés au démarrage.
+   */
+  private loadRuntime(): void {
+    const rules = this.data.rules;
+    let states: Record<string, AlarmRuntimeState> | null = null;
+    if (existsSync(this.runtimePath)) {
+      try {
+        const parsed = JSON.parse(readFileSync(this.runtimePath, 'utf8')) as AlarmRuntimeFile;
+        if (parsed.version === 1 && parsed.states && typeof parsed.states === 'object') states = parsed.states;
+        else this.logger.warn('nsca : alarm-runtime.json structure inattendue — état réextrait des définitions');
+      } catch (err) {
+        this.logger.warn(`nsca : alarm-runtime.json illisible (${(err as Error).message}) — état réextrait des définitions`);
+      }
+    }
+    let migratedFromDefs = false;
+    if (!states) {
+      states = {};
+      for (const r of rules) {
+        const st = defaultRuntimeState();
+        let hadInline = false;
+        for (const k of ALARM_RUNTIME_KEYS) {
+          const v = (r as unknown as Record<string, unknown>)[k];
+          if (v !== undefined) {
+            (st as unknown as Record<string, unknown>)[k] = v;
+            delete (r as unknown as Record<string, unknown>)[k];
+            hadInline = true;
+          }
+        }
+        states[r.id] = st;
+        if (hadInline) migratedFromDefs = true;
+      }
+      // Écriture SYNCHRONE à l'init (une fois) puis définitions allégées.
+      this.writeRuntimeFileSync(states);
+      if (migratedFromDefs) this.persist();
+      if (migratedFromDefs) this.logger.info('nsca : migration R3 — état d\'exécution extrait des définitions vers data/alarm-runtime.json');
+    } else {
+      // Purge : les ids de règles disparues ne survivent pas au redémarrage.
+      const alive = new Set(rules.map((r) => r.id));
+      let purged = false;
+      for (const id of Object.keys(states)) {
+        if (!alive.has(id)) { delete states[id]; purged = true; }
+      }
+      if (purged) { this.writeRuntimeFileSync(states); this.logger.info('nsca : alarm-runtime.json purgé (règles disparues)'); }
+    }
+    this.runtime = new Map(Object.entries(states));
+  }
+
+  /** Écriture synchrone du runtime (init/migration uniquement — chmod 600). */
+  private writeRuntimeFileSync(states: Record<string, AlarmRuntimeState>): void {
+    const payload: AlarmRuntimeFile = { version: 1, states };
+    const tmp = `${this.runtimePath}.tmp`;
+    writeFileSync(tmp, JSON.stringify(payload, null, 2));
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, this.runtimePath);
+  }
+
+  /**
+   * R3 (ALM-A.3) — flush ASYNCHRONE de l'état sale : UNE écriture atomique
+   * (tmp → rename, chmod 600) pour tout ce qui a été modifié depuis le
+   * dernier flush (l'engine l'appelle UNE fois par passage). Les flushs sont
+   * SÉRIALISÉS (chaîne de promesses — pas d'entrelacement tmp/rename) ; une
+   * modification pendant l'écriture re-déclenche un passage (pas de perte).
+   */
+  private runtimeWriteChain: Promise<void> = Promise.resolve();
+
+  flushRuntime(): Promise<void> {
+    const run = this.runtimeWriteChain.then(async () => {
+      while (this.runtimeDirty) {
+        this.runtimeDirty = false;
+        const states: Record<string, AlarmRuntimeState> = {};
+        for (const [id, st] of this.runtime) states[id] = st;
+        const payload: AlarmRuntimeFile = { version: 1, states };
+        const tmp = `${this.runtimePath}.tmp`;
+        await fspMkdir(path.dirname(this.runtimePath), { recursive: true });
+        await fspWriteFile(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
+        await fspRename(tmp, this.runtimePath);
+      }
+    });
+    this.runtimeWriteChain = run.catch(() => undefined); // la chaîne survit à l'erreur
+    return run; // l'appelant peut journaliser l'échec
+  }
+
+  /** Fusion définition + état (API publique — callants inchangés). */
+  private mergeRule(def: AlarmRule): AlarmRule {
+    const st = this.runtime.get(def.id);
+    return st ? { ...def, ...st } : { ...def };
   }
 
   get data(): CentreonNscaFile {
@@ -279,34 +406,71 @@ export class NscaStore {
   }
 
   // ---------- Règles ----------
+  // R3 (ALM-A.3) : définitions (ce fichier) + état d'exécution
+  // (alarm-runtime.json). L'API renvoie des AlarmRule FUSIONNÉS ; updateRule
+  // scinde le patch : champs d'état → runtime (flush 1×/passage), champs de
+  // définition → écriture immédiate (actions utilisateur).
 
   listRules(): AlarmRule[] {
-    return this.data.rules.map((r) => ({ ...r }));
+    return this.data.rules.map((r) => this.mergeRule(r));
   }
 
   ruleById(id: string): AlarmRule | undefined {
-    return this.data.rules.find((r) => r.id === id);
+    const def = this.data.rules.find((r) => r.id === id);
+    return def ? this.mergeRule(def) : undefined;
   }
 
-  /** Crée une règle (id généré). Retourne la règle persistée. */
+  /** Crée une règle (id généré). Retourne la règle persistée (fusionnée). */
   createRule(rule: Omit<AlarmRule, 'id' | 'createdAt' | 'updatedAt'>): AlarmRule {
     const ts = nowIso();
-    const created: AlarmRule = { ...rule, id: newId('rule'), createdAt: ts, updatedAt: ts };
+    // R3 : les champs d'état fournis à la création sont dirigés vers le runtime.
+    const st = defaultRuntimeState();
+    const defPatch: Record<string, unknown> = { ...rule };
+    for (const k of ALARM_RUNTIME_KEYS) {
+      const v = defPatch[k];
+      if (v !== undefined) {
+        (st as unknown as Record<string, unknown>)[k] = v;
+        delete defPatch[k];
+      }
+    }
+    const created: AlarmRule = { ...(defPatch as Omit<AlarmRule, 'id' | 'createdAt' | 'updatedAt'>), id: newId('rule'), createdAt: ts, updatedAt: ts };
     this.data.rules.push(created);
     this.persist();
-    return created;
+    this.runtime.set(created.id, st);
+    this.runtimeDirty = true;
+    void this.flushRuntime().catch((err) => this.logger.error(`nsca : flush alarm-runtime.json impossible : ${(err as Error).message}`));
+    return this.ruleById(created.id)!;
   }
 
-  /** Met à jour une règle (champs omis conservés). */
+  /**
+   * Met à jour une règle (champs omis conservés). Patch scindé (R3) :
+   * champs d'état → runtime (marqué sale, flush 1×/passage), champs de
+   * définition → écriture immédiate. Retourne la règle FUSIONNÉE.
+   */
   updateRule(id: string, patch: Partial<Omit<AlarmRule, 'id' | 'createdAt'>>): AlarmRule {
-    const rule = this.ruleById(id);
-    if (!rule) throw new Error('rule-not-found');
+    const def = this.data.rules.find((r) => r.id === id);
+    if (!def) throw new Error('rule-not-found');
+    const runtimeKeys = new Set<string>(ALARM_RUNTIME_KEYS);
+    let defTouched = false;
+    let runtimeTouched = false;
     for (const [k, v] of Object.entries(patch)) {
-      if (v !== undefined) (rule as unknown as Record<string, unknown>)[k] = v;
+      if (v === undefined) continue;
+      if (runtimeKeys.has(k)) {
+        const st = this.runtime.get(id) ?? defaultRuntimeState();
+        (st as unknown as Record<string, unknown>)[k] = v;
+        this.runtime.set(id, st);
+        runtimeTouched = true;
+      } else {
+        (def as unknown as Record<string, unknown>)[k] = v;
+        defTouched = true;
+      }
     }
-    rule.updatedAt = nowIso();
-    this.persist();
-    return rule;
+    if (defTouched) {
+      def.updatedAt = nowIso();
+      this.persist();
+    }
+    if (runtimeTouched) this.runtimeDirty = true;
+    return this.mergeRule(def);
   }
 
   deleteRule(id: string): void {
@@ -314,6 +478,11 @@ export class NscaStore {
     this.data.rules = this.data.rules.filter((r) => r.id !== id);
     if (this.data.rules.length === before) throw new Error('rule-not-found');
     this.persist();
+    // R3 : l'état de la règle supprimée est retiré (purgé aussi au démarrage).
+    if (this.runtime.delete(id)) {
+      this.runtimeDirty = true;
+      void this.flushRuntime().catch((err) => this.logger.error(`nsca : flush alarm-runtime.json impossible : ${(err as Error).message}`));
+    }
   }
 
   /**
@@ -344,7 +513,7 @@ export class NscaStore {
 
   /** Règles en « suppression en attente » (pour le réessai automatique). */
   listPendingDeletions(): AlarmRule[] {
-    return this.data.rules.filter((r) => r.pendingDeletion === true).map((r) => ({ ...r }));
+    return this.data.rules.filter((r) => r.pendingDeletion === true).map((r) => this.mergeRule(r));
   }
 
   /** Statistiques d'indicateurs (Page 2). */
@@ -359,7 +528,7 @@ export class NscaStore {
       provisionError: 0,
       provisionPending: 0,
     };
-    for (const r of this.data.rules) {
+    for (const r of this.listRules()) {
       if (r.active) s.activeRules += 1;
       else s.inactiveRules += 1;
       if (r.lastAlarmAt !== null && now - r.lastAlarmAt <= dayMs) s.alarms24h += 1;
