@@ -204,6 +204,23 @@ describe('exports', () => {
     expect(csv).toContain("'+danger");
     expect(csv).toContain("'@x");
   });
+  it('CSV E2 : décimales FR (virgule) + cellules numériques vides si null', () => {
+    const csv = invToCsv([inv({ vmid: 1, name: 'a', cpuPct: 94.6, ramUsedMb: 7749.5, uptimeS: 1063236 })]);
+    expect(csv).toContain(';94,6;');
+    expect(csv).toContain(';7749,5;');
+    expect(csv).toContain(';1063236;');
+    // colonnes numériques null → VIDE (plus de N/A) ; texte → N/A préservé
+    const nullCsv = invToCsv([inv({ vmid: 2, name: 'b', cpuPct: null, ramAllocMb: null, ramUsedMb: null, ramUsedPct: null, uptimeS: null })]);
+    const header = nullCsv.split('\r\n')[0].split(';');
+    const row = nullCsv.split('\r\n')[1].split(';');
+    const col = (name: string): string => row[header.indexOf(name)];
+    expect(col('CPU (%)')).toBe('');
+    expect(col('RAM all. (Mo)')).toBe('');
+    expect(col('RAM used (Mo)')).toBe('');
+    expect(col('RAM (%)')).toBe('');
+    expect(col('Uptime (s)')).toBe('');
+    expect(col('Disques')).toBe('N/A');
+  });
   it('JSON est une liste hiérarchique (+ hostname)', () => {
     const parsed = JSON.parse(invToJson(vms));
     expect(Array.isArray(parsed)).toBe(true);

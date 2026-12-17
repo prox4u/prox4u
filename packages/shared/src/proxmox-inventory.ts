@@ -311,6 +311,16 @@ function ifaceStr(i: InvInterface): string {
   return `${i.name} ${i.mac ?? ''} ${(i.ips.join(', ') || '')}`.replace(/\s+/g, ' ').trim();
 }
 
+/**
+ * Cellule numérique pour Excel FR (INV-A E2 — lot 1) : virgule décimale, cellule
+ * **vide** si null (plus de `N/A` dans les colonnes numériques — Excel FR : séparateur
+ * `;`, décimale `,`). Les valeurs arrivent déjà `round1` du serveur (≤ 1 décimale).
+ */
+function numCell(v: number | null | undefined): string {
+  if (v == null || !Number.isFinite(v)) return '';
+  return String(v).replace('.', ',');
+}
+
 /** TXT : tableau aligné + bloc détail par VM. */
 export function invToTxt(vms: InvVm[]): string {
   const L: string[] = [];
@@ -343,7 +353,8 @@ export function invToTxt(vms: InvVm[]): string {
   return L.join('\n');
 }
 
-/** CSV : séparateur `;`, UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4). */
+/** CSV : séparateur `;`, UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4),
+ *  nombres Excel FR : virgule décimale + cellule vide si null (INV-A E2 — lot 1). */
 export function invToCsv(vms: InvVm[]): string {
   const header = ['Nom', "Nom d'hôte", 'VMID', 'Host', 'Nœud', 'Type', 'État', 'OS', 'Noyau', 'Arch', 'CPU (cœurs)', 'CPU (%)',
     'RAM all. (Mo)', 'RAM used (Mo)', 'RAM (%)', 'Uptime (s)', 'Disques', 'Interfaces', 'IPs',
@@ -352,7 +363,8 @@ export function invToCsv(vms: InvVm[]): string {
   for (const v of vms) {
     lines.push([
       v.name, v.hostname, v.vmid, v.host, v.node, v.type, v.status, osDisplay(v), v.osKernel, v.osArch,
-      v.cpuCores, v.cpuPct, v.ramAllocMb, v.ramUsedMb, v.ramUsedPct, v.uptimeS,
+      v.cpuCores, numCell(v.cpuPct), numCell(v.ramAllocMb), numCell(v.ramUsedMb), numCell(v.ramUsedPct),
+      v.uptimeS == null ? '' : numCell(Math.round(v.uptimeS)),
       v.disks.map(diskStr).join('|') || NA,
       v.interfaces.map(ifaceStr).join('|') || NA,
       v.ips.join('|') || NA,
