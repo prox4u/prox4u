@@ -998,6 +998,7 @@ export const fr: Record<string, string> = {
   'pxinv.group.summary': 'dont {{running}} en marche · RAM {{ram}} · {{cores}} cœurs · disque {{disk}}',
   'pxinv.subtotal': 'Sous-total',
   'pxinv.col.links': 'Liens',
+  'pxinv.col.lastBackup': 'Dernier backup',
   'pxinv.link.vm': 'Ouvrir dans la Vue VM',
   'pxinv.link.topo': 'Ouvrir dans la topologie réseau',
   'pxinv.link.backups': 'Voir les backups',

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { InvColumnDef, InvComplianceResult, InvFilter, InvGroup, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
+import type { BackupGuestState, InvColumnDef, InvComplianceResult, InvFilter, InvGroup, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
 import { INV_COLUMNS, fmtSize, invTotalDiskMb, invWorstSeverity, osDisplay, vmLink } from '@prox4u/shared';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, DatabaseBackup, ExternalLink, Network } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
@@ -25,8 +25,12 @@ export interface InvTableProps {
   /**
    * Clés des colonnes écran affichées (INV-F1.1) — sous-ensemble de
    * `INV_SCREEN_COLUMNS` ; absent = toutes. « Nom » est garanti par la page.
+   * Les clés extras (`INV_EXTRA_COLUMNS` : `lastBackup`, `links`) sont comprises
+   * dans le même choix (INV-F7.3).
    */
   columns?: readonly string[];
+  /** état de backup par `host/vmid` (INV-F7.3) — absent/échec = colonne « — » */
+  backups?: Map<string, BackupGuestState>;
   filter: InvFilter;
   onFilterChange: (f: InvFilter) => void;
   sortKey: InvSortKey;
@@ -54,6 +58,16 @@ const COLS: InvColumnDef[] = INV_COLUMNS.filter((c) => RENDERED_KEYS.has(c.key))
 export const INV_SCREEN_COLUMNS: InvColumnDef[] = COLS;
 
 /**
+ * Colonnes ÉCRAN « extras » (INV-F7) — hors `INV_COLUMNS` (**jamais exportées**,
+ * contrat « 25 colonnes » intact) mais cochables dans le panneau « Colonnes »
+ * (mêmes clés persistées dans `prox4u.inv.columns`). Défaut = toutes cochées.
+ */
+export const INV_EXTRA_COLUMNS: Array<{ key: string; labelKey: string }> = [
+  { key: 'lastBackup', labelKey: 'pxinv.col.lastBackup' },
+  { key: 'links', labelKey: 'pxinv.col.links' },
+];
+
+/**
  * Ligne d'affichage de la table en mode groupé (INV-F4.2) : un en-tête de groupe
  * (repliable), une machine, ou une ligne de sous-total (totaux du GROUPE COMPLET —
  * pas de la page, discipline parc complet dès INV-F3).
@@ -65,6 +79,36 @@ export type InvDisplayRow =
 
 function na(t: (k: string) => string): string {
   return t('pxinv.na');
+}
+
+/**
+ * Cellule « Dernier backup » (INV-F7.3) — croise l'état de backup du module
+ * backups (`BackupGuestState`, cache poller 15 min). Règles alignées sur le
+ * module : templates exclus (« — »), jamais backupé → « Jamais » (warn), âge
+ * ≥ 48 h en warn (même seuil que la carte « oldest » de /backups). `title` =
+ * date + taille du dernier fichier (`lastBackupSize` est en OCTETS).
+ */
+function lastBackupCell(
+  v: InvVm,
+  backups: Map<string, BackupGuestState> | undefined,
+  t: (k: string, o?: Record<string, unknown>) => string,
+): JSX.Element {
+  const dash = <span className="text-muted-foreground">—</span>;
+  const s = backups?.get(`${v.host}/${v.vmid}`);
+  if (!s || v.template) return dash;
+  if (s.lastBackupAtSec == null) {
+    return <span className="font-medium text-warn">{t('backups.age.never')}</span>;
+  }
+  const h = Math.max(0, (Date.now() / 1000 - s.lastBackupAtSec) / 3600);
+  const label = h < 1
+    ? t('backups.age.min', { n: Math.round(h * 60) })
+    : h < 48
+      ? t('backups.age.hours', { n: Math.round(h) })
+      : t('backups.age.days', { n: Math.round(h / 24) });
+  const title = s.lastBackupSize != null
+    ? `${new Date(s.lastBackupAtSec * 1000).toLocaleString()} — ${fmtSize(s.lastBackupSize / 1024 / 1024)}`
+    : new Date(s.lastBackupAtSec * 1000).toLocaleString();
+  return <span className={h >= 48 ? 'font-medium text-warn' : undefined} title={title}>{label}</span>;
 }
 
 /**
@@ -111,7 +155,7 @@ function diskBadge(d: InvVm['disks'][number]): { head: string; sub: string; tone
  * colonne (sélecteurs énumérés + plages numériques), tri par en-tête. La
  * recherche globale est gérée par la page (champ dédié).
  */
-export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, columns, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
+export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, columns, backups, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
   const { t } = useTranslation();
 
   // INV-F1.1 : sous-ensemble de colonnes choisi (ordre INV_COLUMNS conservé).
@@ -119,6 +163,14 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
     () => (columns ? COLS.filter((c) => columns.includes(c.key)) : COLS),
     [columns],
   );
+
+  // INV-F7.3 : extras écran (Dernier backup, Liens) — ordre fixe, cochables dans
+  // le panneau « Colonnes » ; absent = tous (défaut page = toutes cochées).
+  const extras = useMemo(
+    () => INV_EXTRA_COLUMNS.filter((e) => !columns || columns.includes(e.key)),
+    [columns],
+  );
+  const span = cols.length + extras.length;
 
   // INV-F4.2 : mode groupé = la table rend les lignes display de la page (en-têtes
   // de groupe repliables + VMs + sous-totaux). Sans `display` : mode plat historique.
@@ -355,8 +407,10 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
               </TableHead>
             );
           })}
-          {/* Colonne ÉCRAN « Liens » (INV-F7.1) — hors INV_COLUMNS (jamais exportée). */}
-          <TableHead key="links" className="w-px">{t('pxinv.col.links')}</TableHead>
+          {/* Colonnes ÉCRAN extras (INV-F7) — hors INV_COLUMNS (jamais exportées). */}
+          {extras.map((e) => (
+            <TableHead key={e.key} className={e.key === 'links' ? 'w-px' : undefined}>{t(e.labelKey)}</TableHead>
+          ))}
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -369,7 +423,11 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
                   {cell(v, c)}
                 </TableCell>
               ))}
-              <TableCell>{vmLinks(v, t)}</TableCell>
+              {extras.map((e) => (
+                <TableCell key={e.key}>
+                  {e.key === 'lastBackup' ? lastBackupCell(v, backups, t) : vmLinks(v, t)}
+                </TableCell>
+              ))}
             </TableRow>
           );
           if (r.kind === 'vm') return r.gkey != null && collapsed.has(r.gkey) ? [] : vmRow(r.vm);
@@ -378,7 +436,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
             const isCollapsed = collapsed.has(r.group.key);
             return (
               <TableRow key={`g:${r.group.key}`} className="bg-muted/40">
-                <TableCell colSpan={cols.length + 1} className="p-0">
+                <TableCell colSpan={span} className="p-0">
                   <button
                     type="button"
                     aria-expanded={!isCollapsed}
@@ -408,7 +466,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
           if (collapsed.has(r.group.key)) return [];
           return (
             <TableRow key={`st:${r.group.key}`} className="bg-muted/20">
-              <TableCell colSpan={cols.length + 1} className="py-1 text-right text-xs font-medium tabular-nums text-muted-foreground">
+              <TableCell colSpan={span} className="py-1 text-right text-xs font-medium tabular-nums text-muted-foreground">
                 {t('pxinv.subtotal')} · {t('pxinv.group.summary', {
                   running: r.group.totals.running,
                   ram: fmtSize(r.group.totals.ramAllocMb),
@@ -421,7 +479,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
         })}
         {body.length === 0 && (
           <TableRow>
-            <TableCell colSpan={COLS.length + 1} className="py-8 text-center text-muted-foreground">
+            <TableCell colSpan={span} className="py-8 text-center text-muted-foreground">
               {t('pxinv.empty')}
             </TableCell>
           </TableRow>

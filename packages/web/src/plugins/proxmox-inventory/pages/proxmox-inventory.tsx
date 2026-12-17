@@ -1,16 +1,16 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { InvFilter, InvGroup, InvGroupBy, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
+import type { BackupGuestState, BackupsEndpointData, InvFilter, InvGroup, InvGroupBy, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
 import { INV_COLUMNS, filterInvRows, fmtSize, groupInvRows, invCompliance, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
-import { fetchProxmoxInventory } from '../../../core/api/apiClient';
+import { fetchBackups, fetchProxmoxInventory } from '../../../core/api/apiClient';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { VersionBadge } from '../../../components/ui/version-badge';
 import { Bookmark, Columns3, Download, RefreshCw, Search, ShieldAlert } from 'lucide-react';
-import { INV_SCREEN_COLUMNS, ProxmoxInventoryTable, type InvDisplayRow } from '../components/proxmox-inventory-table';
+import { INV_EXTRA_COLUMNS, INV_SCREEN_COLUMNS, ProxmoxInventoryTable, type InvDisplayRow } from '../components/proxmox-inventory-table';
 import { datedFilename, downloadText } from '../../../lib/download';
 
 type ExportFmt = 'txt' | 'csv' | 'json';
@@ -105,14 +105,28 @@ function download(content: string, fmt: ExportFmt, base = 'proxmox-inventory') {
 }
 
 // --- Choix des colonnes (INV-F1.1) : localStorage + validation ---------------------------
-// Clés validées contre INV_SCREEN_COLUMNS au chargement (clés inconnues ignorées —
+// Clés validées contre INV_ALL_KEYS au chargement (clés inconnues ignorées —
 // même discipline que les deep-links C1). « Nom » jamais masquable (identité de ligne).
+// INV-F7.3 : les clés extras écran (`lastBackup`, `links` — hors INV_COLUMNS,
+// jamais exportées) joins aux 21 colonnes pour la validation et le panneau.
 
 const INV_COLUMNS_KEY = 'prox4u.inv.columns';
 
+const INV_ALL_KEYS: string[] = [...INV_SCREEN_COLUMNS.map((c) => c.key), ...INV_EXTRA_COLUMNS.map((e) => e.key)];
+
 /** Défaut = TOUTES les colonnes écran (aucune valeur persistée). */
 function allInvColumns(): string[] {
-  return INV_SCREEN_COLUMNS.map((c) => c.key);
+  return [...INV_ALL_KEYS];
+}
+
+/**
+ * Migration INV-F7.3 : une liste contenant TOUTES les 21 colonnes écran (défaut
+ * historique, antérieur aux extras) les reçoit (`lastBackup`, `links`) ; une
+ * sélection partielle explicite ne les ajoute pas (activables via le panneau).
+ */
+function migrateInvColumnKeys(keys: string[]): string[] {
+  const full = INV_SCREEN_COLUMNS.every((c) => keys.includes(c.key));
+  return full ? [...keys, ...INV_EXTRA_COLUMNS.map((e) => e.key)] : keys;
 }
 
 function loadInvColumns(): string[] {
@@ -121,9 +135,9 @@ function loadInvColumns(): string[] {
     if (!raw) return allInvColumns();
     const arr: unknown = JSON.parse(raw);
     if (!Array.isArray(arr)) return allInvColumns();
-    const valid = arr.filter((k): k is string => typeof k === 'string' && INV_SCREEN_COLUMNS.some((c) => c.key === k));
+    const valid = arr.filter((k): k is string => typeof k === 'string' && INV_ALL_KEYS.includes(k));
     if (valid.length === 0) return allInvColumns(); // stockage vide/invalide → défaut
-    return valid.includes('name') ? valid : ['name', ...valid];
+    return migrateInvColumnKeys(valid.includes('name') ? valid : ['name', ...valid]);
   } catch {
     return allInvColumns();
   }
@@ -166,7 +180,7 @@ function loadInvViews(): InvSavedView[] {
       const v = x as Record<string, unknown>;
       if (typeof v.name !== 'string' || !v.name.trim()) return [];
       const columns = Array.isArray(v.columns)
-        ? v.columns.filter((k): k is string => typeof k === 'string' && INV_SCREEN_COLUMNS.some((c) => c.key === k))
+        ? v.columns.filter((k): k is string => typeof k === 'string' && INV_ALL_KEYS.includes(k))
         : [];
       return [{ name: v.name.trim(), params: typeof v.params === 'string' ? v.params : '', columns }];
     }).slice(0, INV_VIEWS_MAX);
@@ -225,6 +239,8 @@ export function ProxmoxInventoryPage() {
   const [fmt, setFmt] = useState<ExportFmt>('csv');
   /** Portée de l'export (INV-A E10 lot 2) : vue filtrée (défaut) ou tout l'inventaire. */
   const [scope, setScope] = useState<'view' | 'all'>('view');
+  /** État de backup par endpoint (INV-F7.3) — null = pas encore chargé / échec silencieux. */
+  const [backupStates, setBackupStates] = useState<BackupsEndpointData[] | null>(null);
 
   // Choix des colonnes (INV-F1.1) — persisté localStorage, « Nom » toujours présent.
   const [colKeys, setColKeys] = useState<string[]>(() => loadInvColumns());
@@ -242,7 +258,7 @@ export function ProxmoxInventoryPage() {
 
   const applyView = useCallback((v: InvSavedView): void => {
     setSearchParams(new URLSearchParams(v.params), { replace: true });
-    const valid = v.columns.filter((k) => INV_SCREEN_COLUMNS.some((c) => c.key === k));
+    const valid = migrateInvColumnKeys(v.columns.filter((k) => INV_ALL_KEYS.includes(k)));
     setCols(valid.length ? valid : allInvColumns());
   }, [setSearchParams, setCols]);
 
@@ -268,6 +284,11 @@ export function ProxmoxInventoryPage() {
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
     setError(null);
+    // Colonne « Dernier backup » (INV-F7.3) : état des backups du module backups
+    // (GET /api/backups — cache poller 15 min) en PARALLÈLE. Échec = silencieux :
+    // colonne « — », la page n'est jamais bloquée. `refresh` ne force PAS les
+    // backups (hors périmètre — plan 04h).
+    const backupsPromise = fetchBackups().catch(() => null);
     try {
       // refresh=true → ?refresh=1 : recompute serveur forcé (INV-B F2, throttle 30 s).
       setData(await fetchProxmoxInventory(refresh));
@@ -276,6 +297,8 @@ export function ProxmoxInventoryPage() {
     } finally {
       setLoading(false);
     }
+    const backupsRes = await backupsPromise;
+    setBackupStates(backupsRes?.endpoints ?? []);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
@@ -316,6 +339,15 @@ export function ProxmoxInventoryPage() {
     for (const ep of data?.endpoints ?? []) m[ep.endpointId] = ep.endpointName;
     return m;
   }, [data]);
+
+  // `host/vmid` → état de backup (INV-F7.3) — vmid unique PAR endpoint, jamais seul.
+  const backupMap = useMemo(() => {
+    const m = new Map<string, BackupGuestState>();
+    for (const ep of backupStates ?? []) {
+      for (const s of ep.vms ?? []) m.set(`${ep.endpointId}/${s.vmid}`, s);
+    }
+    return m;
+  }, [backupStates]);
 
   // Regroupement (INV-F4.2) : deep-link `group=endpoint|node|os|tag` (valeurs
   // inconnues ignorées → vue plate). Les sous-totaux portent sur le groupe COMPLET
@@ -485,7 +517,7 @@ export function ProxmoxInventoryPage() {
             {colPanel && (
               <div className="absolute right-0 z-20 mt-1 w-60 rounded-xl border bg-card p-2 shadow-lg">
                 <div className="mb-1 flex items-center gap-2 border-b px-1 pb-1">
-                  <button type="button" className="text-xs text-primary hover:underline" onClick={() => setCols(INV_SCREEN_COLUMNS.map((c) => c.key))}>
+                  <button type="button" className="text-xs text-primary hover:underline" onClick={() => setCols(allInvColumns())}>
                     {t('pxinv.columns.all')}
                   </button>
                   <button type="button" className="text-xs text-muted-foreground hover:underline" title={t('pxinv.columns.noneHint')} onClick={() => setCols(['name'])}>
@@ -493,17 +525,24 @@ export function ProxmoxInventoryPage() {
                   </button>
                 </div>
                 <div className="max-h-72 space-y-0.5 overflow-auto pr-1">
-                  {INV_SCREEN_COLUMNS.map((c) => (
-                    <label key={c.key} className="flex items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-accent">
-                      <input
-                        type="checkbox"
-                        checked={colKeys.includes(c.key)}
-                        disabled={c.key === 'name'}
-                        onChange={(e) => setCols(e.target.checked ? [...colKeys, c.key] : colKeys.filter((k) => k !== c.key))}
-                      />
-                      {t(c.labelKey)}
-                    </label>
-                  ))}
+                  {/* 21 colonnes INV_COLUMNS + les 2 extras écran (INV-F7.3 —
+                      « Dernier backup » et « Liens », jamais exportées). */}
+                  {INV_ALL_KEYS.map((key) => {
+                    const labelKey = INV_SCREEN_COLUMNS.find((c) => c.key === key)?.labelKey
+                      ?? INV_EXTRA_COLUMNS.find((e) => e.key === key)?.labelKey
+                      ?? key;
+                    return (
+                      <label key={key} className="flex items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-accent">
+                        <input
+                          type="checkbox"
+                          checked={colKeys.includes(key)}
+                          disabled={key === 'name'}
+                          onChange={(e) => setCols(e.target.checked ? [...colKeys, key] : colKeys.filter((k) => k !== key))}
+                        />
+                        {t(labelKey)}
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
             )}
@@ -645,6 +684,7 @@ export function ProxmoxInventoryPage() {
             optionVms={allVms}
             compliance={compliance}
             columns={colKeys}
+            backups={backupMap}
             filter={filter}
             onFilterChange={onFilterChange}
             sortKey={sort.key}

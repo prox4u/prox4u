@@ -999,6 +999,7 @@ export const en: Record<string, string> = {
   'pxinv.group.summary': '{{running}} running · RAM {{ram}} · {{cores}} cores · disk {{disk}}',
   'pxinv.subtotal': 'Subtotal',
   'pxinv.col.links': 'Links',
+  'pxinv.col.lastBackup': 'Last backup',
   'pxinv.link.vm': 'Open in VM view',
   'pxinv.link.topo': 'Open in network topology',
   'pxinv.link.backups': 'See backups',
