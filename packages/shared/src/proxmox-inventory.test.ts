@@ -369,9 +369,11 @@ describe('exports', () => {
     const txt = invToTxt([inv({ vmid: 1, name: 'a', uptimeS: 1063236 })]);
     expect(txt).toContain('Uptime   : 12 j 07 h 20 m');
   });
-  it('INV_COLUMNS (E4 lot 2) : 24 colonnes, ordre figé, colonnes export-seules', () => {
+  it('INV_COLUMNS (E4 lot 2 + INV-F3.3) : 25 colonnes, ordre figé, conformité en FIN', () => {
     const keys = INV_COLUMNS.map((c) => c.key);
-    expect(keys).toHaveLength(24);
+    expect(keys).toHaveLength(25);
+    // INV-F3.3 : conformité AJOUTÉE EN FIN (rétro-compat — aucune colonne déplacée).
+    expect(keys[keys.length - 1]).toBe('compliance');
     expect(keys.slice(0, 9)).toEqual(['name', 'hostname', 'vmid', 'host', 'node', 'type', 'status', 'agentActive', 'osType']);
     expect(keys).toContain('osKernel');
     expect(keys).toContain('osArch');
@@ -404,7 +406,8 @@ describe('exports', () => {
     expect(header).toContain('CPU (cores)');
     expect(row).toContain(',94.6,'); // décimale à POINT
     expect(row).toContain(',active,'); // agent localisé
-    expect(row.endsWith(',yes')).toBe(true); // template localisé
+    // template localisé, suivi de la colonne conformité (FIN) — vide sans ctx.compliance
+    expect(row.endsWith(',yes,')).toBe(true);
     expect(row).not.toContain(';'); // séparateur exclusif « , »
   });
   it('CSV E7 lot 2 : locale par défaut FR + labels i18n prioritaires', () => {
@@ -419,6 +422,29 @@ describe('exports', () => {
     expect(parsed.rows[0].tags).toEqual(['prod']);
     expect(parsed.rows[0].hostname).toBe('web-01');
     expect(parsed.rows[0].os.name).toBe('Ubuntu 24.04 LTS');
+  });
+  it('INV-F3.3 : exports portent les findings (CSV colonne FIN, JSON findings, TXT ligne)', () => {
+    const a = inv({ vmid: 1, name: 'a', osPretty: 'Ubuntu 20.04 LTS', tags: ['x'] });
+    const b = inv({ vmid: 2, name: 'b', osPretty: 'Ubuntu 24.04 LTS', tags: ['x'] });
+    const NOW = Date.parse('2026-12-17T12:00:00Z');
+    const compliance = invCompliance([a, b], { now: NOW });
+    // CSV : en-tête « Problèmes » en FIN + cellule codes (détail entre parenthèses).
+    const csv = invToCsv([a, b], { compliance });
+    const [header, rowA, rowB] = csv.split('\r\n');
+    expect(header.endsWith('Problèmes')).toBe(true);
+    expect(rowA).toContain('os-eol (2025-04-30)'); // Ubuntu 20.04 → EOL 2025-04-30
+    expect(rowB.endsWith(';')).toBe(true); // machine propre → cellule FIN vide
+    // JSON : findings par ligne (code/severity/basis), [] si propre.
+    const rows = JSON.parse(invToJson([a, b], { compliance })).rows;
+    expect(rows[0].findings).toEqual([expect.objectContaining({ code: 'os-eol', severity: 'crit' })]);
+    expect(rows[1].findings).toEqual([]);
+    // TXT : ligne « Conformité : ⚠ … » uniquement pour la machine concernée.
+    const txt = invToTxt([a, b], { compliance });
+    expect(txt).toContain('Conformité : ⚠ os-eol (2025-04-30)');
+    // Sans compliance (appel hérité) : CSV colonne FIN vide / JSON findings [] — inchangé.
+    const csvLegacy = invToCsv([a]);
+    expect(csvLegacy.split('\r\n')[1].endsWith(';')).toBe(true);
+    expect(JSON.parse(invToJson([a])).rows[0].findings).toEqual([]);
   });
   it('JSON E8 lot 2 : enveloppe auditable (generatedAt, locale, filters, sort, count, endpoints)', () => {
     const env = JSON.parse(invToJson(vms, {

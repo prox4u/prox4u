@@ -521,6 +521,12 @@ export function fmtUptime(s: number | null | undefined): string {
 /** Contexte d'export : endpoint id → nom (la colonne « Host » affiche le NOM). */
 export interface InvExportCtx {
   endpointNames?: Record<string, string>;
+  /**
+   * Findings de conformité par VM (INV-F3.3) — calculés sur le PARC COMPLET par
+   * l'appelant (`invCompliance(allVms)`) : l'export peut porter un sous-ensemble
+   * filtré, les doublures IP/MAC doivent rester évaluées sur tout le parc.
+   */
+  compliance?: InvComplianceResult;
 }
 
 /**
@@ -549,8 +555,9 @@ export interface InvColumnDef {
 }
 
 /**
- * Les 24 colonnes — même ordre que l'export CSV : 21 colonnes écran + 3 colonnes
- * export-seules (noyau, arch, uptime texte). Ordre figé = contrat des exports.
+ * Les 25 colonnes — même ordre que l'export CSV : 21 colonnes écran + 3 colonnes
+ * export-seules (noyau, arch, uptime texte) + conformité (FIN, INV-F3.3).
+ * Ordre figé = contrat des exports (ajouts en FIN seulement).
  */
 export const INV_COLUMNS: InvColumnDef[] = [
   { key: 'name', labelKey: 'pxinv.col.name', label: { fr: 'Nom', en: 'Name' }, kind: 'text', sortKey: 'name', get: (v) => v.name },
@@ -582,6 +589,14 @@ export const INV_COLUMNS: InvColumnDef[] = [
   { key: 'tags', labelKey: 'pxinv.col.tags', label: { fr: 'Tags', en: 'Tags' }, kind: 'multi', get: (v) => v.tags, csv: (v) => v.tags.join('|') || NA },
   { key: 'notes', labelKey: 'pxinv.col.notes', label: { fr: 'Notes', en: 'Notes' }, kind: 'text', get: (v) => v.notes },
   { key: 'template', labelKey: 'pxinv.col.template', label: { fr: 'Template', en: 'Template' }, kind: 'bool', get: (v) => v.template, csv: (v, _ctx, locale) => (v.template ? (locale === 'en' ? 'yes' : 'oui') : locale === 'en' ? 'no' : 'non') },
+  // Conformité (INV-F3.3) — colonne AJOUTÉE EN FIN (rétro-compat : aucune colonne
+  // existante déplacée) ; hors RENDERED_KEYS → pas de colonne table (badges Nom).
+  // Machine propre → cellule vide. Sans `ctx.compliance` (appel hérité) → vide aussi.
+  {
+    key: 'compliance', labelKey: 'pxinv.col.compliance', label: { fr: 'Problèmes', en: 'Problems' }, kind: 'multi',
+    get: (v, ctx) => (ctx.compliance?.get(v) ?? []).map((f) => (f.detail ? `${f.code} (${f.detail})` : f.code)).join('; ') || null,
+    csv: (v, ctx) => (ctx.compliance?.get(v) ?? []).map((f) => (f.detail ? `${f.code} (${f.detail})` : f.code)).join('; '),
+  },
 ];
 
 /** Largeur maximale d'une colonne TXT (le dépassement est troncature `…` — INV-A E5 lot 2). */
@@ -637,6 +652,7 @@ export function invToTxt(vms: InvVm[], opts: InvExportOpts = {}): string {
   /** Ligne de tableau : chaque cellule tronquée puis padée → toutes les lignes font `tableWidth`. */
   const tableLine = (cells: string[]): string => cells.map((c, i) => truncCell(c, widths[i]).padEnd(widths[i])).join('  ');
 
+  const tctx: InvExportCtx = { endpointNames: opts.endpointNames, compliance: opts.compliance };
   const L: string[] = [];
   L.push(`INVENTAIRE PROXMOX — ${vms.length} VM(s)`);
   const head: string[] = [];
@@ -654,6 +670,11 @@ export function invToTxt(vms: InvVm[], opts: InvExportOpts = {}): string {
   for (const v of vms) {
     L.push(`[${v.vmid}] ${v.name || v.vmid} — ${v.node} (${v.type}, ${v.status || '?'})`);
     if (v.hostname) L.push(`    Hôte     : ${v.hostname}`);
+    // Conformité (INV-F3.3) : uniquement si des écarts (ligne absente = machine propre).
+    const findings = tctx.compliance?.get(v);
+    if (findings?.length) {
+      L.push(`    Conformité : ⚠ ${findings.map((f) => (f.detail ? `${f.code} (${f.detail})` : f.code)).join(', ')}`);
+    }
     L.push(`    OS       : ${osDisplay(v)}${v.osArch ? `  [${v.osArch}]` : ''}${v.osKernel ? `  [noyau ${v.osKernel}]` : ''}`);
     if (v.uptimeS != null) L.push(`    Uptime   : ${fmtUptime(v.uptimeS)}`);
     if (v.disks.length) {
@@ -695,6 +716,8 @@ export interface InvExportOpts {
   scope?: { shown: number; total: number };
   /** tri appliqué à la vue exportée — écho JSON (INV-A E8 lot 2). */
   sort?: { key: InvSortKey; dir: InvSortDir };
+  /** findings par VM (INV-F3.3) — calculés sur le parc COMPLET par l'appelant. */
+  compliance?: InvComplianceResult;
 }
 
 /** CSV : UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4).
@@ -705,7 +728,7 @@ export interface InvExportOpts {
 export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
   const locale: InvLocale = opts.locale ?? 'fr';
   const sep = locale === 'en' ? ',' : ';';
-  const ctx: InvExportCtx = { endpointNames: opts.endpointNames };
+  const ctx: InvExportCtx = { endpointNames: opts.endpointNames, compliance: opts.compliance };
   const header = INV_COLUMNS.map((c) => opts.labels?.[c.labelKey] ?? c.label[locale]);
   const lines = [header.map(csvCell).join(sep)];
   for (const v of vms) {
@@ -726,12 +749,14 @@ export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
  * pour la compat, **+ `agentActive` et `endpointName`** par ligne.
  */
 export function invToJson(vms: InvVm[], opts: InvExportOpts = {}): string {
-  const ctx: InvExportCtx = { endpointNames: opts.endpointNames };
+  const ctx: InvExportCtx = { endpointNames: opts.endpointNames, compliance: opts.compliance };
   const rows = vms.map((v) => ({
     name: v.name, hostname: v.hostname, vmid: v.vmid, host: v.host,
     endpointName: ctx.endpointNames?.[v.host] ?? v.host,
     node: v.node, type: v.type, status: v.status, template: v.template,
     agentActive: v.agentActive,
+    // Conformité (INV-F3.3) — toujours présente : [] = machine propre (auditable).
+    findings: (ctx.compliance?.get(v) ?? []).map((f) => ({ code: f.code, severity: f.severity, basis: f.basis })),
     os: { family: v.osType, name: v.osPretty, kernel: v.osKernel, arch: v.osArch },
     cpu: { cores: v.cpuCores, usage_pct: v.cpuPct },
     ram: { allocated_mb: v.ramAllocMb, used_mb: v.ramUsedMb, used_pct: v.ramUsedPct },

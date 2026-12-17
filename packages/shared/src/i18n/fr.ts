@@ -981,6 +981,7 @@ export const fr: Record<string, string> = {
   'pxinv.na': 'N/A',
   'pxinv.filter.all': '(tous)',
   'pxinv.filter.min': 'min',
+  'pxinv.col.compliance': 'Problèmes',
   'pxinv.problems': 'Problèmes ({{n}})',
   'pxinv.finding.os-eol': 'OS en fin de support',
   'pxinv.finding.os-eol-soon': 'OS bientôt en fin de support',

@@ -297,6 +297,9 @@ export function ProxmoxInventoryPage() {
               filters: scope === 'view' ? filter : undefined,
               scope: { shown: exportVms.length, total: allVms.length },
               sort,
+              // Conformité (INV-F3.3) — findings calculés sur le parc COMPLET
+              // (doublures évaluées intra + inter-endpoints même hors sous-ensemble exporté).
+              compliance,
             }), fmt, scope === 'all' ? 'proxmox-inventory-complet' : 'proxmox-inventory')}
             disabled={exportVms.length === 0}
           >
