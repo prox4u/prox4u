@@ -4644,6 +4644,64 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — Socle S7/S8/S10 : fenêtres de maintenance, timeline bornée, contrat cibles (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/14-socle-s7-s8-s10-detail.md` (validé « go »).
+> Reste du socle Phase 1 (**S6** = plan 15 à rédiger). 6 commits code + docs, tous poussés.
+> **D6 respecté** : serveur en ajouts seulement (nouvelles routes, champ optionnel
+> `daily`) ; pages v1 inchangées.
+
+- **S10.1 (`81ecea6`)** — contrat `target.kind` (conception + types, **engine inchangé**) :
+  `shared/alarm-target.ts` — `AlarmTargetKindV2` (vm/node/cluster **live** + pbs/influx/group
+  **planned** contractuels), table `TARGET_KIND_SPECS` (propriétaire des données K5/K6,
+  branche `hostCheckState`, identité D5, exemple, statut), `isKnownTargetKind` strict,
+  `assertTargetKindHandled` — garde ALM-A : sorte planned/inconnue → **UNKNOWN explicite**,
+  jamais la branche quorum par défaut (D2). `TargetKind` existant INTACT.
+- **S7.1 (`f811e05`)** — shared `maintenance.ts` : `MaintenanceWindow` (schéma D4 : scope
+  cluster/node/vm/tag/rule, `endpointId` TOUJOURS requis D5, start/end, motif obligatoire,
+  ticket, auteur, effets figés alarms/drift/statusPage), `parseMaintenanceWindow` STRICTE
+  (cohérence scope/champs, null sur malformé — jamais de throw) ; prédiscats purs
+  `activeWindows` (début inclus/fin exclue), `windowCoversTarget`, `isAlarmMuted`,
+  `driftStateFor` — **livrés testés mais NON BRANCHÉS** (consommateurs : ALM-C, DRF-E2,
+  page de statut — pattern `CollapsibleSection` S5).
+- **S7.2 (`604b1da`)** — serveur : `MaintenanceWindowStore` (**K1** `JsonDocStore`, document
+  unique `maintenance-windows`, purge 30 j à la liste, lecture défensive) + routes
+  `GET /api/maintenance` (toutes sessions) + `POST/PUT/DELETE /api/admin/maintenance`
+  (guard admin auto, audit HMAC `maintenance.create/update/delete`, `author` = user
+  connecté, 400/404/204). **Pas d'UI** (plan 14 — l'UI viendra avec ALM-C/DRF-E2).
+- **S8.1 (`ee76da3`)** — timeline : plafonds **par catégorie** `{ alarm: 30 000, node: 5 000 }`
+  (`DEFAULT_TIMELINE_LIMITS` exporté, injectable ; un NOMBRE au constructeur = rétrocompat
+  appliqué à chaque catégorie) — une tempête d'alarmes ne chasse plus les flips nœuds ;
+  `list()`/`compact()` tranchent par catégorie puis tri ASC global ; kind inattendu → cap alarme.
+- **S8.2 (`31e3971`)** — compteurs journaliers (**D8** : agrégats à l'écriture) :
+  `TimelineCountersStore` (K1, un document par jour `timeline-YYYY-MM-DD` =
+  `{alarmFire, alarmClear, nodeUp, nodeDown}`), incrément **à l'append** (point unique,
+  après append réussi, fire-and-forget), par journée de l'événement (backfill → bonne clé),
+  purge 30 j à l'ouverture (clé inattendue jamais touchée) ; shared `TimelineDailyCounters`
+  + `TimelineResponse.daily?` (**D6 add-only** — v1 les ignore ; champ ABSENT si non branché).
+- **S8.3 (`4f7a95f`)** — `timelineGroupBursts` pur (**non branché**, sémantique future ALM-F
+  « 12 VMs en alarme ») : alarmes consécutives de même identité (ruleId+metric+endpointId)
+  dont la portée ≤ `windowMs` (défaut 60 s) → UN groupe `{count, grouped: true}` (from/t au
+  plus ancien, to/value au plus récent ; vmid/label retirés) ; ordre d'entrée préservé ;
+  `TimelineEvent.count?/grouped?` optionnels.
+- **Validation E2E (tout vu de mes yeux, données réelles)** :
+  - maintenance : POST → 201 (uuid serveur, `author: test-admin`, effets figés, ticket) →
+    GET la fenêtre → PUT décalage `end` → 200 motif conservé → POST malformé → 400
+    `bad-maintenance-window` → DELETE → 204 → GET vide ; audit HMAC
+    `maintenance.create/update/delete` tracé (visible aussi dans /timeline) ;
+    **sans session → 401 · non-admin → 403 `admin-required` · user → lecture 200** ;
+    `data/maintenance-windows.json` écrit.
+  - timeline : `GET /api/timeline` → champ `daily` présent (`{0,0,0,0}` — documents de
+    compteurs créés au premier flip/transition réel) ; clés v1 intactes ; page /timeline
+    visuellement inchangée (20 événements).
+- **Régression** : 945 shared + 943 serveur verts, typecheck serveur = baseline (30),
+  build web OK.
+- **Docs** : STATUS.md + plans 00-MASTER/14 (livré). Pas de notice module (pas d'UI ; la
+  notice timeline est utilisateur et ne décrit pas les champs API).
+- **Suite** : rédiger et faire valider le plan **15** (S6 `hypervision_v5` + OVW-A/OVW-G).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
