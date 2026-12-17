@@ -4426,6 +4426,13 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
   lxc+qemu ; F2/F3 : « data as of 17/12/2026 14:59:49 » affiché, `?refresh=1` →
   `computedAt` avance, 2ᵉ refresh immédiat → throttle (inchangés) ; F5 : RAM min = 4 (Go)
   → 2 VMs ≥ 4 Go (en Mo : les 11 seraient passées).
+- **Complément de validation « tout vu de mes yeux »** (2026-12-17) : clic **réel** sur le
+  bouton Rafraîchir → fetch capturé = `/api/proxmox-inventory?refresh=1` ; filtre **disque**
+  en Go : min = 1 → 8 lignes (3 VMs sans data disque exclues — F6 vue à l'écran), min = 100
+  → 4 VMs ≥ 100 Go ; **bandeau d'erreur vérifié sur un vrai endpoint injoignable**
+  (endpoint fantôme `192.168.254.99` ajouté temporairement à clusters.json, puis
+  configuration restaurée à l'identique) : « Endpoint Endpoint-Panne-Test in error:
+  fetch failed », les 11 VMs saines toujours affichées, bandeau absent après restauration.
 - **Docs** : notice module FR/EN (filtres Go + sémantique bornes, Rafraîchir forcé +
   anti-abus 30 s, « Données du … », bandeau endpoint) + FAQ fraîcheur mise à jour.
 - **Suite** : S6–S8/S10 selon l'ordre MASTER ; INV-C ensuite (plan 04).
