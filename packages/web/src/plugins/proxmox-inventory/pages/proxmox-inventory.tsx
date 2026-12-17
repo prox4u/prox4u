@@ -9,7 +9,7 @@ import { Card, CardContent } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { VersionBadge } from '../../../components/ui/version-badge';
-import { Columns3, Download, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { Bookmark, Columns3, Download, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { INV_SCREEN_COLUMNS, ProxmoxInventoryTable } from '../components/proxmox-inventory-table';
 import { datedFilename, downloadText } from '../../../lib/download';
 
@@ -126,6 +126,52 @@ function saveInvColumns(keys: string[]): void {
   }
 }
 
+// --- Vues nommées (INV-F1.2) : localStorage, max 20, nom unique --------------------------
+// Une vue = l'état de vue COMPLET : params URL (la vérité — deep-link C1) + colonnes.
+// Appliquer une vue = écrire ses params dans l'URL + ses colonnes → la vue redevient
+// partageable par construction. Validation à la lecture : entrée malformée ignorée
+// (même discipline que C1 — jamais de crash sur un stockage corrompu).
+
+const INV_VIEWS_KEY = 'prox4u.inv.views';
+const INV_VIEWS_MAX = 20;
+
+interface InvSavedView {
+  /** nom unique (insensible à la casse, trim) */
+  name: string;
+  /** query string de l'URL au moment de l'enregistrement (sans le « ? ») */
+  params: string;
+  /** clés de colonnes choisies */
+  columns: string[];
+}
+
+function loadInvViews(): InvSavedView[] {
+  try {
+    const raw = localStorage.getItem(INV_VIEWS_KEY);
+    if (!raw) return [];
+    const arr: unknown = JSON.parse(raw);
+    if (!Array.isArray(arr)) return [];
+    return arr.flatMap((x): InvSavedView[] => {
+      if (typeof x !== 'object' || x === null) return [];
+      const v = x as Record<string, unknown>;
+      if (typeof v.name !== 'string' || !v.name.trim()) return [];
+      const columns = Array.isArray(v.columns)
+        ? v.columns.filter((k): k is string => typeof k === 'string' && INV_SCREEN_COLUMNS.some((c) => c.key === k))
+        : [];
+      return [{ name: v.name.trim(), params: typeof v.params === 'string' ? v.params : '', columns }];
+    }).slice(0, INV_VIEWS_MAX);
+  } catch {
+    return [];
+  }
+}
+
+function saveInvViews(views: InvSavedView[]): void {
+  try {
+    localStorage.setItem(INV_VIEWS_KEY, JSON.stringify(views.slice(-INV_VIEWS_MAX)));
+  } catch {
+    // mode privé / quota — les vues restent en mémoire pour la session
+  }
+}
+
 /**
  * Inventaire Proxmox consolidé — une machine par ligne (QEMU + LXC), multi-endpoints.
  * Données servies par GET /api/proxmox-inventory (cache serveur 5 min). Recherche
@@ -177,6 +223,36 @@ export function ProxmoxInventoryPage() {
     setColKeys(next);
     saveInvColumns(next);
   }, []);
+
+  // Vues nommées (INV-F1.2) — état de vue complet (params URL + colonnes).
+  const [views, setViews] = useState<InvSavedView[]>(() => loadInvViews());
+  const [viewPanel, setViewPanel] = useState(false);
+  const [viewName, setViewName] = useState('');
+
+  const applyView = useCallback((v: InvSavedView): void => {
+    setSearchParams(new URLSearchParams(v.params), { replace: true });
+    const valid = v.columns.filter((k) => INV_SCREEN_COLUMNS.some((c) => c.key === k));
+    setCols(valid.length ? valid : allInvColumns());
+  }, [setSearchParams, setCols]);
+
+  const saveCurrentView = useCallback((): void => {
+    const name = viewName.trim();
+    if (!name) return;
+    const key = name.toLowerCase();
+    // nom existant → REMPLACÉ (sémantique « enregistrer sous… »), max 20 (les plus
+    // anciennes tombent).
+    const entry: InvSavedView = { name, params: window.location.search.replace(/^\?/, ''), columns: colKeys };
+    const next = [...views.filter((v) => v.name.toLowerCase() !== key), entry].slice(-INV_VIEWS_MAX);
+    setViews(next);
+    saveInvViews(next);
+    setViewName('');
+  }, [viewName, colKeys, views]);
+
+  const deleteView = useCallback((name: string): void => {
+    const next = views.filter((v) => v.name !== name);
+    setViews(next);
+    saveInvViews(next);
+  }, [views]);
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
@@ -290,6 +366,60 @@ export function ProxmoxInventoryPage() {
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('pxinv.hint')}</p>
         </div>
         <div className="flex items-center gap-2">
+          {/* Vues nommées (INV-F1.2) — appliquer = params URL + colonnes restaurés ;
+              enregistrer = état courant (deep-link + choix de colonnes). */}
+          <div className="relative">
+            <Button
+              variant={viewPanel ? 'default' : 'outline'}
+              size="md"
+              aria-expanded={viewPanel}
+              onClick={() => setViewPanel((o) => !o)}
+            >
+              <Bookmark className="h-3.5 w-3.5" />
+              {t('pxinv.views')}
+              {views.length > 0 && <span className="tabular-nums">({views.length})</span>}
+            </Button>
+            {viewPanel && (
+              <div className="absolute right-0 z-20 mt-1 w-72 rounded-xl border bg-card p-2 shadow-lg">
+                {views.length === 0 && (
+                  <p className="px-1 py-2 text-xs text-muted-foreground">{t('pxinv.view.empty')}</p>
+                )}
+                {views.map((v) => (
+                  <div key={v.name} className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-accent">
+                    <button
+                      type="button"
+                      className="flex-1 truncate text-left text-xs"
+                      title={v.params ? `?${v.params}` : undefined}
+                      onClick={() => applyView(v)}
+                    >
+                      {v.name}
+                    </button>
+                    <button
+                      type="button"
+                      className="text-muted-foreground hover:text-crit"
+                      aria-label={t('pxinv.view.delete')}
+                      onClick={() => deleteView(v.name)}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+                <div className="mt-1 flex items-center gap-1 border-t pt-1">
+                  <input
+                    value={viewName}
+                    onChange={(e) => setViewName(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') saveCurrentView(); }}
+                    placeholder={t('pxinv.view.save')}
+                    aria-label={t('pxinv.view.save')}
+                    className="h-7 flex-1 rounded-lg border bg-background px-2 text-xs"
+                  />
+                  <Button variant="outline" size="sm" disabled={!viewName.trim()} onClick={saveCurrentView}>
+                    {t('pxinv.view.saveBtn')}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
           {/* Choix des colonnes (INV-F1.1) — panneau à cases, persisté localStorage ;
               « Nom » non masquable ; l'export CSV suit le choix. */}
           <div className="relative">
