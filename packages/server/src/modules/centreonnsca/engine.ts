@@ -127,19 +127,19 @@ function resendDelayMs(attempts: number): number {
 }
 
 /**
- * R2 (ALM-A.2, plan 16) — paramètres de l'envoi groupé :
- * - un processus `send_nsca` par LOT (jusqu'à NSCA_BATCH_MAX trames) et par
- *   destination ;
- * - disjoncteur PAR DESTINATION : NSCA_BREAKER_FAILURES lots consécutifs en
+ * R2 (ALM-A.2, plan 16) — paramètres de l'envoi :
+ * - UNE trame par invocation `send_nsca` (correctif E2E 2026-12-17 : le
+ *   multi-trames stdin est refusé par nsca-ng-client 1.6 du labo — la trame 1
+ *   avale les suivantes ; repli documenté du plan 16 « lot de 1 ») ;
+ * - disjoncteur PAR DESTINATION : NSCA_BREAKER_FAILURES envois consécutifs en
  *   échec → destination suspendue NSCA_BREAKER_SUSPEND_MS (pendant ce délai,
  *   ses trames vont directement en renvoi différé R1 — pas de processus
  *   lancé, pas de timeout subi) ;
- * - NSCA_FLUSH_CONCURRENCY destinations envoyées en parallèle (borné).
+ * - NSCA_FLUSH_CONCURRENCY envois en parallèle borné (trames ET destinations).
  */
-const NSCA_BATCH_MAX = 200;
 const NSCA_BREAKER_FAILURES = 3;
 const NSCA_BREAKER_SUSPEND_MS = 60_000;
-const NSCA_FLUSH_CONCURRENCY = 4;
+const NSCA_FLUSH_CONCURRENCY = 8;
 
 /** Trame produit par la phase (a) du tick — envoi groupé en phase (b). */
 interface OutboxFrame {
@@ -236,6 +236,7 @@ export class AlarmEngine {
   async tick(): Promise<void> {
     if (this.ticking) return;
     this.ticking = true;
+    const t0 = Date.now(); // R2 (ALM-A.2) : mesure du tick — le tick ne doit jamais se dénier lui-même.
     try {
       const cfg = this.store.getConfig();
       // Suppressions en attente (GitHub #20) — réessayées même module
@@ -271,15 +272,21 @@ export class AlarmEngine {
       }
       // Check hôte (PROCESS_HOST_CHECK_RESULT) — indépendant des règles.
       if (multi) this.collectHostCheckFrames(cfg, multi, now, outbox);
-      // ── PHASE (b) — ENVOI GROUPÉ (R2) ─────────────────────────────────────
-      // Un processus send_nsca par lot (200 trames max) et par destination,
-      // parallélisme borné entre destinations — plus N processus sériés avec
-      // 20 s de timeout chacun (le tick s'auto-dénielait).
+      // ── PHASE (b) — ENVOI (R2) ────────────────────────────────────────────
+      // UNE trame par invocation send_nsca (multi-trames stdin refusé par
+      // nsca-ng-client 1.6 — correctif E2E 2026-12-17), parallélisme borné
+      // entre trames et destinations + disjoncteur par destination — plus
+      // N processus sériés avec 20 s de timeout chacun (le tick s'auto-dénielait).
       await this.flushOutbox(cfg, outbox, now);
     } catch (err) {
       this.logger.error(`alarm-engine : tick en échec : ${(err as Error).message}`);
     } finally {
       this.ticking = false;
+      // R2 (ALM-A.2) — garde-fou : un tick doit rester < 15 s (l'intervalle
+      // du timer). Au-delà de 10 s → warn explicite (cause : destination
+      // injoignable sans disjoncteur, InfluxDB lent, …).
+      const dur = Date.now() - t0;
+      if (dur > 10_000) this.logger.warn(`alarm-engine : TICK LENT (${dur} ms) — intervalle 15 s menacé`);
       // R3 (ALM-A.3) : UNE écriture asynchrone de l'état d'exécution par
       // passage (quel que soit le chemin du tick — early return compris).
       try {
@@ -847,69 +854,72 @@ export class AlarmEngine {
   }
 
   /**
-   * PHASE (b) — ENVOI GROUPÉ (R2, ALM-A.2) : les trames de l'outbox sont
-   * regroupées par destination, découpées en lots de NSCA_BATCH_MAX trames,
-   * et envoyées par UN processus send_nsca par lot (timeout borné
-   * `nsca.timeoutSeconds`). Les destinations sont traitées en parallèle borné
-   * (NSCA_FLUSH_CONCURRENCY). Disjoncteur par destination : NSCA_BREAKER_FAILURES
-   * lots consécutifs en échec → suspendue NSCA_BREAKER_SUSPEND_MS ; pendant la
-   * suspension, aucune invocation send_nsca — toutes les trames de la
-   * destination partent en renvoi différé (R1, backoff 15 s → 5 min) jusqu'à
-   * levée. Aucun envoi ne se perd : transition consommée + trame en attente.
+   * PHASE (b) — ENVOI (R2, ALM-A.2 + correctif E2E 2026-12-17) : UNE trame
+   * par invocation `send_nsca` (timeout borné `nsca.timeoutSeconds`),
+   * parallélisme borné NSCA_FLUSH_CONCURRENCY entre trames et destinations.
+   *
+   * ⚠ POURQUOI UN LOT DE 1 (repli documenté du plan 16 §A1.2) : le multi-
+   * trames stdin (`sendNscaFrames`) est REFUSÉ par le client du labo —
+   * nsca-ng-client 1.6 (Debian) envoie TOUT le stdin dans un SEUL résultat :
+   * la trame 1ʳᵉ voit son output avaler les trames suivantes (vérifié E2E
+   * 2026-12-17 sur le central 26.10 réel : output corrompu + trames perdues,
+   * séparateur ETB testé, même résultat). Un serveur NSCA compatible
+   * (nsca-ng serveur complet) accepterait le multi-trames, mais sur le parc
+   * réel on ne peut pas le garantir → 1 trame/invocation, en parallèle borné
+   * (le tick reste ≪ 15 s : ~30 ms/trame LAN ÷ parallélisme).
+   *
+   * Disjoncteur par destination : NSCA_BREAKER_FAILURES envois consécutifs en
+   * échec → suspendue NSCA_BREAKER_SUSPEND_MS ; pendant la suspension, aucune
+   * invocation send_nsca — les trames partent en renvoi différé (R1, backoff
+   * 15 s → 5 min) jusqu'à levée. Aucun envoi ne se perd : transition
+   * consommée + trame en attente.
    */
   private async flushOutbox(cfg: CentreonConfig, outbox: OutboxFrame[], now: number): Promise<void> {
     if (outbox.length === 0) return;
     const timeoutMs = nscaTimeoutMs(cfg.nsca);
-    // Regroupement par destination → lots ≤ NSCA_BATCH_MAX.
-    const byDest = new Map<string, OutboxFrame[]>();
+    // Destinations déjà suspendues au démarrage du flush → renvoi différé
+    // immédiat (pas d'invocation). Les suspensions OUVERTES en cours de flush
+    // sont vérifiées trame à trame (les workers(mapLimit) lisent l'état live).
+    const pending: OutboxFrame[] = [];
     for (const f of outbox) {
-      const arr = byDest.get(f.destination) ?? [];
-      arr.push(f);
-      byDest.set(f.destination, arr);
+      const until = this.destSuspendUntil.get(f.destination) ?? 0;
+      if (now < until) this.deferSuspendedFrame(f);
+      else pending.push(f);
     }
-    // Destinations suspendues par le disjoncteur → renvoi différé immédiat.
-    const suspended = new Map<string, OutboxFrame[]>();
-    for (const [dest, frames] of byDest) {
-      const until = this.destSuspendUntil.get(dest) ?? 0;
-      if (now < until) suspended.set(dest, frames);
-    }
-    if (suspended.size > 0) {
-      for (const [dest, frames] of suspended) {
-        for (const f of frames) {
-          // Pas d'invocation send_nsca : la trame est posée en renvoi différé
-          // R1 (l'onResult de chaque trame gère pendingResend / hostCheck).
-          this.deferSuspendedFrame(f);
-        }
-        this.logger.warn(`alarm : destination ${dest} SUSPENDUE (disjoncteur, ${Math.round(((this.destSuspendUntil.get(dest) ?? 0) - now) / 1000)} s restants) — ${frames.length} trame(s) en renvoi différé`);
+    if (pending.length < outbox.length) {
+      const byDest = new Map<string, number>();
+      for (const f of outbox) {
+        if (now < (this.destSuspendUntil.get(f.destination) ?? 0)) byDest.set(f.destination, (byDest.get(f.destination) ?? 0) + 1);
       }
-      for (const dest of suspended.keys()) byDest.delete(dest);
+      for (const [dest, n] of byDest) {
+        this.logger.warn(`alarm : destination ${dest} SUSPENDUE (disjoncteur, ${Math.round(((this.destSuspendUntil.get(dest) ?? 0) - now) / 1000)} s restants) — ${n} trame(s) en renvoi différé`);
+      }
     }
-    // Envoi par destination, parallélisme borné.
-    await mapLimit([...byDest.entries()], NSCA_FLUSH_CONCURRENCY, async ([dest, frames]) => {
-      const batches: OutboxFrame[][] = [];
-      for (let i = 0; i < frames.length; i += NSCA_BATCH_MAX) batches.push(frames.slice(i, i + NSCA_BATCH_MAX));
-      for (const batch of batches) {
-        let send: NscaSendResult;
-        try {
-          send = await sendNscaFrames({ ...cfg.nsca, server: dest }, batch.map((f) => f.frame), path.join(this.dataDir, 'nsca'), timeoutMs);
-        } catch (err) {
-          send = { ok: false, code: null, message: (err as Error).message };
+    // UNE trame par invocation, parallélisme borné (trames ET destinations).
+    await mapLimit(pending, NSCA_FLUSH_CONCURRENCY, async (f) => {
+      // Suspension ouverte pendant le flush (disjoncteur d'une trame précédente)
+      // → les trames restantes de la destination basculent en renvoi différé.
+      const until = this.destSuspendUntil.get(f.destination) ?? 0;
+      if (until > now) { this.deferSuspendedFrame(f); return; }
+      let send: NscaSendResult;
+      try {
+        send = await sendNscaFrames({ ...cfg.nsca, server: f.destination }, [f.frame], path.join(this.dataDir, 'nsca'), timeoutMs);
+      } catch (err) {
+        send = { ok: false, code: null, message: (err as Error).message };
+      }
+      if (send.ok) {
+        this.destFailures.delete(f.destination);
+        this.destSuspendUntil.delete(f.destination);
+        f.onResult(send);
+      } else {
+        const fails = (this.destFailures.get(f.destination) ?? 0) + 1;
+        this.destFailures.set(f.destination, fails);
+        if (fails >= NSCA_BREAKER_FAILURES) {
+          this.destSuspendUntil.set(f.destination, now + NSCA_BREAKER_SUSPEND_MS);
+          this.logger.error(`alarm : disjoncteur OUVERT pour ${f.destination} (${fails} envois en échec consécutifs : ${send.message}) — suspendu ${NSCA_BREAKER_SUSPEND_MS / 1000} s`);
         }
-        if (send.ok) {
-          this.destFailures.delete(dest);
-          this.destSuspendUntil.delete(dest);
-          for (const f of batch) f.onResult(send);
-        } else {
-          const fails = (this.destFailures.get(dest) ?? 0) + 1;
-          this.destFailures.set(dest, fails);
-          if (fails >= NSCA_BREAKER_FAILURES) {
-            this.destSuspendUntil.set(dest, now + NSCA_BREAKER_SUSPEND_MS);
-            this.logger.error(`alarm : disjoncteur OUVERT pour ${dest} (${fails} lots en échec consécutifs : ${send.message}) — suspendu ${NSCA_BREAKER_SUSPEND_MS / 1000} s`);
-          }
-          // Échec du lot : TOUTES les trames du lot reçoivent le résultat —
-          // leurs onResult posent pendingResend (R1) ou réarment le check hôte.
-          for (const f of batch) f.onResult(send);
-        }
+        // Échec : l'onResult pose pendingResend (R1) ou réarme le check hôte.
+        f.onResult(send);
       }
     });
   }

@@ -131,6 +131,13 @@ export function nscaTimeoutMs(cfg: NscaConfig, explicitMs?: number): number {
  * client : « send_nsca < fichier multi-lignes »). Le return code est celui du
  * processus (0 = lot accepté en bloc par le daemon).
  *
+ * ⚠ **CORRECTIF E2E 2026-12-17 (plan 16 §A1.4)** : le multi-trames stdin est
+ * REFUSÉ par nsca-ng-client 1.6 (Debian) face au central du labo — TOUT le
+ * stdin part dans un SEUL résultat (la trame 1 avale les suivantes, séparateur
+ * ETB testé sans effet). L'engine n'appelle donc cette fonction qu'avec UNE
+ * trame (`[frame]`) ; le multi-trames reste disponible pour un daemon nsca-ng
+ * serveur complet qui le supporterait.
+ *
  * `timeoutMs` : délai au-delà duquel le processus est tué (SIGKILL) — défaut
  * `cfg.timeoutSeconds` (10 s, borné 1–120).
  */
