@@ -62,8 +62,13 @@ export function normalizeSearch(s: string): string {
  * - datastore : `/storage?sel=<ep>/<datastore>` (surbrillance + scroll côté page) ;
  * - pont : `/topology?view=<ep>&net=<pont>:n` — sélection du segment natif du pont
  *   (encodeNetSel), la vue endpoint étant requise par le param `net` de la topologie.
+ *
+ * NB (S3, D5) : `searchVmLink` (ex-`vmLink`) émet l'ANCIEN format tree-scoped —
+ * le générateur canonique des liens VM est désormais `vmLink` de `vm-ref.ts`
+ * (`/vms?vm=<ep>/<vmid>`). La bascule des href de la recherche globale est le
+ * job de VMS-A (double lecture v4/v5), pas S3.
  */
-export function vmLink(epId: string, node: string, vmid: number): string {
+export function searchVmLink(epId: string, node: string, vmid: number): string {
   return `/vms?tree=${encodeURIComponent(`${epId}/${node}`)}&vm=${vmid}`;
 }
 export function nodeLink(epId: string, node: string): string {
@@ -124,7 +129,7 @@ export function buildSearchIndex(
         category: 'vm',
         title: v.name,
         subtitle: `#${v.vmid} · ${v.node} · ${v.type === 'lxc' ? 'LXC' : 'VM'}`,
-        href: vmLink(ep.id, v.node, v.vmid),
+        href: searchVmLink(ep.id, v.node, v.vmid),
         state: v.status,
         haystack: normalizeSearch(`${v.name} ${v.vmid} ${v.node} ${v.ipAddresses.join(' ')}`),
       });

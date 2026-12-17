@@ -6,6 +6,15 @@ export type { InfluxSizingInput, InfluxSizingResult } from './influx-sizing.js';
 export { deriveQuorumState, deriveQdeviceState, qdeviceStateFromCorosync } from './quorum.js';
 export { extractNodeHaStates, extractHaProbe, isNodeInMaintenance, resolveNodeHa, HA_PROBE_UNAVAILABLE } from './node-ha.js';
 export { computePra, sitesFromTopology } from './pra.js';
+// S3 — briques shared (plan 01c) : identité VM (D5), nœud par cluster (§3),
+// moteur placement N-1 extrait de computePra (D3 — « capacity.ts » étant déjà
+// pris par le forecast ci-dessus).
+export { vmKey, parseVmRef, vmLink } from './vm-ref.js';
+export type { VmRef } from './vm-ref.js';
+export { nodeKey, parseNodeRef, matchNodeRef } from './node-ref.js';
+export type { NodeRef } from './node-ref.js';
+export { nodeAllocations, freeCapacityElsewhere } from './placement.js';
+export type { NodeAllocation, FreeCapacity } from './placement.js';
 export { buildSitesMap } from './sites-map.js';
 export type { SitesMapHealth, SitesMapNode, SitesMapSite, SitesMapModel } from './sites-map.js';
 export { buildPrometheusPayload, escapePromLabelValue } from './prometheus.js';
@@ -359,7 +368,8 @@ export {
   isSubsequence,
   buildSearchIndex,
   searchGlobal,
-  vmLink,
+  // ex-`vmLink` (renommé en S3/D5 : le générateur canonique est vm-ref.vmLink)
+  searchVmLink,
   nodeLink,
   clusterLink,
   storageLink,

@@ -12,7 +12,7 @@ import {
   normalizeSearch,
   searchGlobal,
   storageLink,
-  vmLink,
+  searchVmLink,
   type SearchItem,
 } from './global-search.js';
 
@@ -110,7 +110,7 @@ describe('buildSearchIndex', () => {
 
 describe('link builders', () => {
   it('produisent les ancres exactes des pages cibles', () => {
-    expect(vmLink('lab', 'pve 1', 100)).toBe('/vms?tree=lab%2Fpve%201&vm=100');
+    expect(searchVmLink('lab', 'pve 1', 100)).toBe('/vms?tree=lab%2Fpve%201&vm=100');
     expect(nodeLink('lab', 'pve1')).toBe('/e/lab/n/pve1');
     expect(clusterLink('lab')).toBe('/e/lab');
     expect(storageLink('lab', 'local-lvm')).toBe('/storage?sel=lab%2Flocal-lvm');
