@@ -304,8 +304,12 @@ export function invSummary(vms: InvVm[]): InvSummary {
 
 const NA = 'N/A';
 
+/** Disque → chaîne CSV. Taille totale inconnue → `montage N/A` (jamais 0/0Mo — INV-A E6 lot 2). */
 function diskStr(d: InvDisk): string {
-  return `${d.mountpoint} ${Math.round(d.usedMb ?? 0)}/${Math.round(d.totalMb ?? 0)}Mo (${Math.round(d.usedPct ?? 0)}%)`;
+  if (d.totalMb == null) return `${d.mountpoint} ${NA}`;
+  const used = d.usedMb == null ? NA : String(Math.round(d.usedMb));
+  const pct = d.usedPct == null || d.usedMb == null ? NA : `${Math.round(d.usedPct)}%`;
+  return `${d.mountpoint} ${used}/${Math.round(d.totalMb)}Mo (${pct})`;
 }
 function ifaceStr(i: InvInterface): string {
   return `${i.name} ${i.mac ?? ''} ${(i.ips.join(', ') || '')}`.replace(/\s+/g, ' ').trim();
@@ -410,31 +414,93 @@ export const INV_COLUMNS: InvColumnDef[] = [
   { key: 'template', labelKey: 'pxinv.col.template', label: { fr: 'Template', en: 'Template' }, kind: 'bool', get: (v) => v.template, csv: (v, _ctx, locale) => (v.template ? (locale === 'en' ? 'yes' : 'oui') : locale === 'en' ? 'no' : 'non') },
 ];
 
-/** TXT : tableau aligné + bloc détail par VM. */
-export function invToTxt(vms: InvVm[]): string {
+/** Largeur maximale d'une colonne TXT (le dépassement est troncature `…` — INV-A E5 lot 2). */
+const TXT_MAX_W = 48;
+
+function truncCell(s: string, w: number): string {
+  return s.length > w ? `${s.slice(0, w - 1)}…` : s;
+}
+
+/**
+ * Résumé lisible des filtres actifs (INV-A E5 lot 2) — chaîne vide si aucun filtre.
+ * Utilisé en tête du TXT (et écho JSON) pour rendre le fichier auditable.
+ */
+export function invFilterSummary(f: InvFilter): string {
+  const parts: string[] = [];
+  if (f.search) parts.push(`recherche=« ${f.search} »`);
+  if (f.node) parts.push(`nœud=${f.node}`);
+  if (f.type) parts.push(`type=${f.type}`);
+  if (f.status) parts.push(`état=${f.status}`);
+  if (f.agent) parts.push(`agent=${f.agent}`);
+  const range = (label: string, min: number | null, max: number | null): void => {
+    if (min != null || max != null) parts.push(`${label}=[${min ?? '…'}…${max ?? '…'}]`);
+  };
+  range('cpu%', f.cpuMin, f.cpuMax);
+  range('ram Mo', f.ramMin, f.ramMax);
+  range('disque Mo', f.diskMin, f.diskMax);
+  return parts.join(', ');
+}
+
+/**
+ * TXT : tableau récapitulatif + bloc détail par VM (INV-A E5/E6 refondus, lot 2).
+ * - **ordre reçu respecté** (le tri écran est amont — plus de retri nœud/vmid ici) ;
+ * - largeurs de colonnes **calculées** sur les données (max 48, troncature `…`) ;
+ * - tête : nombre + date de génération + portée + filtres actifs (fichiers audatables) ;
+ * - disques à taille inconnue → `N/A` (jamais 0) ;
+ * - bloc détail conservé (Hôte/OS/Uptime/Disques/Réseaux/Tags/Notes).
+ */
+export function invToTxt(vms: InvVm[], opts: InvExportOpts = {}): string {
+  const rows = vms.map((v) => ({
+    vmid: String(v.vmid),
+    node: v.node,
+    type: v.type,
+    status: v.status || '?',
+    agent: v.agentActive == null ? '—' : v.agentActive ? 'actif' : 'inactif',
+    cpu: v.cpuPct != null ? v.cpuPct.toFixed(1) : NA,
+    ram: v.ramAllocMb != null ? `${Math.round(v.ramUsedMb ?? 0)}/${Math.round(v.ramAllocMb)}` : NA,
+    name: v.name || String(v.vmid),
+  }));
+  const headers = ['VMID', 'Nœud', 'Type', 'État', 'Agent', 'CPU %', 'RAM u/a (Mo)', 'Nom'];
+  const keys: Array<keyof (typeof rows)[number]> = ['vmid', 'node', 'type', 'status', 'agent', 'cpu', 'ram', 'name'];
+  const widths = keys.map((k, i) => Math.min(Math.max(headers[i].length, ...rows.map((r) => r[k].length)), TXT_MAX_W));
+  const tableWidth = widths.reduce((s, w) => s + w, 0) + 2 * (widths.length - 1);
+  /** Ligne de tableau : chaque cellule tronquée puis padée → toutes les lignes font `tableWidth`. */
+  const tableLine = (cells: string[]): string => cells.map((c, i) => truncCell(c, widths[i]).padEnd(widths[i])).join('  ');
+
   const L: string[] = [];
   L.push(`INVENTAIRE PROXMOX — ${vms.length} VM(s)`);
-  L.push('='.repeat(78));
-  L.push(' VMID  Nœud         Type  État      CPU%  RAM used/all (Mo)  Nom');
-  L.push('-'.repeat(78));
-  for (const v of [...vms].sort((a, b) => a.node.localeCompare(b.node) || a.vmid - b.vmid)) {
-    const ram = v.ramAllocMb != null ? `${Math.round(v.ramUsedMb ?? 0)}/${Math.round(v.ramAllocMb)}` : NA;
-    const cpu = v.cpuPct != null ? v.cpuPct.toFixed(1) : NA;
-    L.push(`${String(v.vmid).padStart(5)}  ${pad(v.node, 10)} ${pad(v.type, 5)} ${pad(v.status || '?', 8)} ${cpu.padStart(5)} ${ram.padStart(18)}  ${v.name || v.vmid}`);
-  }
+  const head: string[] = [];
+  if (opts.generatedAt != null) head.push(`Généré le ${new Date(opts.generatedAt).toLocaleString('fr-FR')}`);
+  if (opts.scope) head.push(`${opts.scope.shown}/${opts.scope.total} VM(s)`);
+  const filters = opts.filters ? invFilterSummary(opts.filters) : '';
+  if (filters) head.push(`Filtres : ${filters}`);
+  if (head.length) L.push(head.join(' · '));
+  const rule = '='.repeat(Math.max(40, tableWidth));
+  L.push(rule);
+  L.push(tableLine(headers));
+  L.push('-'.repeat(rule.length));
+  for (const r of rows) L.push(tableLine(keys.map((k) => r[k])));
   L.push('');
-  for (const v of [...vms].sort((a, b) => a.node.localeCompare(b.node) || a.vmid - b.vmid)) {
+  for (const v of vms) {
     L.push(`[${v.vmid}] ${v.name || v.vmid} — ${v.node} (${v.type}, ${v.status || '?'})`);
     if (v.hostname) L.push(`    Hôte     : ${v.hostname}`);
     L.push(`    OS       : ${osDisplay(v)}${v.osArch ? `  [${v.osArch}]` : ''}${v.osKernel ? `  [noyau ${v.osKernel}]` : ''}`);
     if (v.uptimeS != null) L.push(`    Uptime   : ${fmtUptime(v.uptimeS)}`);
     if (v.disks.length) {
       L.push('    Disques  :');
-      for (const d of v.disks) L.push(`       ${pad(d.mountpoint, 12)} ${fmtSize(d.usedMb ?? 0)} / ${fmtSize(d.totalMb ?? 0)} (${Math.round(d.usedPct ?? 0)}%)  ${d.dev ?? ''}`);
+      for (const d of v.disks) {
+        if (d.totalMb == null) {
+          L.push(`       ${pad(d.mountpoint, 12)} ${NA}  ${d.dev ?? ''}`);
+          continue;
+        }
+        const used = d.usedMb == null ? NA : fmtSize(d.usedMb);
+        const pct = d.usedPct == null || d.usedMb == null ? NA : `${Math.round(d.usedPct)}%`;
+        L.push(`       ${pad(d.mountpoint, 12)} ${used} / ${fmtSize(d.totalMb)} (${pct})  ${d.dev ?? ''}`);
+      }
     }
     if (v.interfaces.length) {
       L.push('    Réseaux  :');
-      for (const i of v.interfaces) L.push(`       ${pad(i.name, 8)} ${pad(i.mac ?? '?', 14)} ${pad('', 5)} ${i.ips.join(', ') || NA}`);
+      for (const i of v.interfaces) L.push(`       ${pad(i.name, 8)} ${pad(i.mac ?? '?', 14)} ${i.ips.join(', ') || NA}`);
     }
     if (v.tags.length) L.push(`    Tags     : ${v.tags.join(', ')}`);
     if (v.notes) L.push(`    Notes    : ${v.notes}`);
@@ -451,6 +517,12 @@ export interface InvExportOpts {
   locale?: InvLocale;
   /** labelKey → libellé traduit (le web passe les `t()` ; repli = `INV_COLUMNS.label[locale]`). */
   labels?: Record<string, string>;
+  /** horodatage de génération (ms epoch) — tête TXT + enveloppe JSON (INV-A E5/E8 lot 2). */
+  generatedAt?: number;
+  /** filtres actifs de la vue exportée — résumé TXT + écho JSON. */
+  filters?: InvFilter;
+  /** portée : lignes exportées / total inventaire — tête TXT + écho JSON. */
+  scope?: { shown: number; total: number };
 }
 
 /** CSV : UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4).
@@ -494,7 +566,7 @@ export function invToJson(vms: InvVm[]): string {
 export function invToFormat(fmt: 'txt' | 'csv' | 'json', vms: InvVm[], opts: InvExportOpts = {}): string {
   if (fmt === 'csv') return invToCsv(vms, opts);
   if (fmt === 'json') return invToJson(vms);
-  return invToTxt(vms);
+  return invToTxt(vms, opts);
 }
 
 // --- Helpers internes --------------------------------------------------------------------

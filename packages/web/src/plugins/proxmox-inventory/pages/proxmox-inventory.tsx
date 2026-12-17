@@ -130,7 +130,14 @@ export function ProxmoxInventoryPage() {
           <Button
             variant="default"
             size="md"
-            onClick={() => download(invToFormat(fmt, rows, { endpointNames, locale, labels: exportLabels }), fmt)}
+            onClick={() => download(invToFormat(fmt, rows, {
+              endpointNames,
+              locale,
+              labels: exportLabels,
+              generatedAt: data?.generatedAt,
+              filters: filterWithSearch,
+              scope: { shown: rows.length, total: allVms.length },
+            }), fmt)}
             disabled={rows.length === 0}
           >
             <Download className="h-3.5 w-3.5" />

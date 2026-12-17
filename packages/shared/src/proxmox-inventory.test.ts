@@ -5,6 +5,7 @@ import {
   filterInvRows,
   fmtSize,
   fmtUptime,
+  invFilterSummary,
   INV_COLUMNS,
   invSummary,
   invToCsv,
@@ -300,6 +301,54 @@ describe('exports', () => {
     expect(parsed[0].tags).toEqual(['prod']);
     expect(parsed[0].hostname).toBe('web-01');
     expect(parsed[0].os.name).toBe('Ubuntu 24.04 LTS');
+  });
+  it('TXT E5 lot 2 : ordre reçu respecté (pas de retri) + alignement + troncature', () => {
+    const long = 'x'.repeat(60);
+    const txt = invToTxt([
+      inv({ vmid: 200, name: long, node: 'zz', type: 'lxc', status: 'stopped' }),
+      inv({ vmid: 100, name: 'aa', node: 'aa', type: 'qemu', status: 'running' }),
+    ]);
+    const lines = txt.split('\n');
+    // ordre reçu : vmid 200 AVANT vmid 100 (le tri écran est amont)
+    const i200 = lines.findIndex((l) => l.includes('200'));
+    const i100 = lines.findIndex((l) => l.includes('100'));
+    expect(i200).toBeGreaterThan(-1);
+    expect(i200).toBeLessThan(i100);
+    // toutes les lignes du tableau récap font la même longueur (padEnd, pas de trim)
+    const rule = lines.find((l) => l.startsWith('===='))!;
+    const dash = lines.find((l) => l.startsWith('----'))!;
+    const di = lines.indexOf(dash);
+    const tableRows = [lines[di - 1], lines[di + 1], lines[di + 2]]; // en-tête + 2 lignes de données
+    expect(new Set(tableRows.map((l) => l.length)).size).toBe(1);
+    expect(tableRows[0].length).toBe(rule.length);
+    // troncature au-delà de 48 dans la TABLE récap (le bloc détail garde le nom entier)
+    const row200 = lines[di + 1];
+    expect(row200).toContain('…');
+    expect(row200).not.toContain(long);
+    expect(txt).toContain(long); // détail complet conservé
+  });
+  it('TXT E5 lot 2 : tête = date + portée + filtres ; invFilterSummary', () => {
+    const txt = invToTxt([inv({ vmid: 1, name: 'a' })], {
+      generatedAt: Date.UTC(2026, 11, 17, 12, 30),
+      scope: { shown: 3, total: 11 },
+      filters: { ...DEFAULT_INV_FILTER, node: 'n1', type: 'qemu', search: 'foo' },
+    });
+    expect(txt.split('\n')[1]).toContain('Généré le');
+    expect(txt.split('\n')[1]).toContain('3/11 VM(s)');
+    expect(txt.split('\n')[1]).toContain('recherche=« foo »');
+    expect(txt.split('\n')[1]).toContain('nœud=n1');
+    expect(txt.split('\n')[1]).toContain('type=qemu');
+    expect(invFilterSummary(DEFAULT_INV_FILTER)).toBe('');
+    expect(invFilterSummary({ ...DEFAULT_INV_FILTER, cpuMin: 5, cpuMax: 50 })).toBe('cpu%=[5…50]');
+  });
+  it('TXT/CSV E6 lot 2 : disque à taille inconnue → N/A (jamais 0/0Mo)', () => {
+    const v = inv({ vmid: 1, name: 'a', disks: [{ mountpoint: '/', dev: null, totalMb: null, usedMb: null, freeMb: null, usedPct: null }] });
+    const csv = invToCsv([v]);
+    expect(csv).toContain('/ N/A'); // colonne Disques = « / N/A » au lieu de « / 0/0Mo (0%) »
+    expect(csv).not.toContain('0/0Mo');
+    const txt = invToTxt([v]);
+    expect(txt).toMatch(/^ {7}\/ {12}N\/A/m); // bloc détail : « / » paddé 12 + « N/A »
+    expect(txt).not.toContain('0 Mo / 0 Mo');
   });
   it('TXT a un en-tête + bloc par VM (+ hôte)', () => {
     const txt = invToTxt(vms);
