@@ -933,13 +933,16 @@ export const fr: Record<string, string> = {
 
   // --- Inventaire Proxmox consolidé (plugin proxmox-inventory) ---
   'pxinv.title': 'Inventaire Proxmox',
-  'pxinv.hint': 'Vue consolidée d’une machine par ligne (QEMU + LXC), multi-endpoints. Disques par filesystem (agent invité), interfaces et IPs, tags, notes. Export TXT / CSV / JSON de la vue filtrée.',
+  'pxinv.hint': 'Vue consolidée d’une machine par ligne (QEMU + LXC), multi-endpoints. Disques par filesystem (agent invité), interfaces et IPs, tags, notes. Export TXT / CSV / JSON de la vue filtrée ou de tout l’inventaire.',
   'pxinv.search': 'Recherche (nom, OS, IP, note, tag, nœud…)',
   'pxinv.refresh': 'Rafraîchir',
   'pxinv.export': 'Exporter',
   'pxinv.export.csv': 'CSV',
   'pxinv.export.txt': 'TXT',
   'pxinv.export.json': 'JSON',
+  'pxinv.export.scope': 'Portée',
+  'pxinv.export.scope.view': 'Vue filtrée',
+  'pxinv.export.scope.all': 'Tout l’inventaire',
   'pxinv.summary.total': 'Total',
   'pxinv.summary.shown': 'Affichées',
   'pxinv.summary.running': 'Running',

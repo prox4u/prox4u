@@ -19,10 +19,12 @@ type ExportFmt = 'txt' | 'csv' | 'json';
  * S5.5 : migré vers lib/download.ts (socle S5) — corrige E1 (revoke
  * différé, téléchargement fiable Firefox/Safari) et E9 (nom daté, pas
  * d'écrasements). Les autres modules migrent via leurs pistes (INV-A).
+ * `base` : nom de base du fichier — `-complet` pour la portée « tout l'inventaire »
+ * (INV-A E10 lot 2).
  */
-function download(content: string, fmt: ExportFmt) {
+function download(content: string, fmt: ExportFmt, base = 'proxmox-inventory') {
   const mime = fmt === 'json' ? 'application/json' : fmt === 'csv' ? 'text/csv' : 'text/plain';
-  downloadText(content, datedFilename('proxmox-inventory', fmt), `${mime};charset=utf-8`);
+  downloadText(content, datedFilename(base, fmt), `${mime};charset=utf-8`);
 }
 
 /**
@@ -40,6 +42,8 @@ export function ProxmoxInventoryPage() {
   const [filter, setFilter] = useState<InvFilter>(DEFAULT_INV_FILTER);
   const [sort, setSort] = useState<{ key: InvSortKey; dir: InvSortDir }>({ key: 'vmid', dir: 'asc' });
   const [fmt, setFmt] = useState<ExportFmt>('csv');
+  /** Portée de l'export (INV-A E10 lot 2) : vue filtrée (défaut) ou tout l'inventaire. */
+  const [scope, setScope] = useState<'view' | 'all'>('view');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -87,6 +91,12 @@ export function ProxmoxInventoryPage() {
     return m;
   }, [t]);
 
+  // VMs exportées selon la portée : vue filtrée (défaut) ou tout l'inventaire trié.
+  const exportVms = useMemo<InvVm[]>(
+    () => (scope === 'all' ? sortInvRows(allVms, sort.key, sort.dir) : rows),
+    [scope, allVms, rows, sort.key, sort.dir],
+  );
+
   const summary = useMemo(() => invSummary(allVms), [allVms]);
   const shown = rows.length;
 
@@ -127,19 +137,28 @@ export function ProxmoxInventoryPage() {
             <option value="txt">{t('pxinv.export.txt')}</option>
             <option value="json">{t('pxinv.export.json')}</option>
           </select>
+          <select
+            value={scope}
+            onChange={(e) => setScope(e.target.value as 'view' | 'all')}
+            className="h-8 rounded-lg border bg-background px-2 text-xs"
+            aria-label={t('pxinv.export.scope')}
+          >
+            <option value="view">{t('pxinv.export.scope.view')}</option>
+            <option value="all">{t('pxinv.export.scope.all')}</option>
+          </select>
           <Button
             variant="default"
             size="md"
-            onClick={() => download(invToFormat(fmt, rows, {
+            onClick={() => download(invToFormat(fmt, exportVms, {
               endpointNames,
               locale,
               labels: exportLabels,
               generatedAt: data?.generatedAt,
-              filters: filterWithSearch,
-              scope: { shown: rows.length, total: allVms.length },
+              filters: scope === 'view' ? filterWithSearch : undefined,
+              scope: { shown: exportVms.length, total: allVms.length },
               sort,
-            }), fmt)}
-            disabled={rows.length === 0}
+            }), fmt, scope === 'all' ? 'proxmox-inventory-complet' : 'proxmox-inventory')}
+            disabled={exportVms.length === 0}
           >
             <Download className="h-3.5 w-3.5" />
             {t('pxinv.export')}
