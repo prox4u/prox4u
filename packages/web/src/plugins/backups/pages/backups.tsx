@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { BackupGuestState, BackupsEndpointData, PbsServerData, PbsSummary } from '@prox4u/shared';
-import { fmtSize } from '@prox4u/shared';
+import { csvCell, fmtSize } from '@prox4u/shared';
 import { fetchBackups, fetchPbs } from '../../../core/api/apiClient';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -29,11 +29,6 @@ function fmtAge(h: number, t: (k: string, o?: Record<string, unknown>) => string
   return t('backups.age.days', { n: Math.round(h / 24) });
 }
 
-/** CSV de la vue filtrée (`;` — Excel FR), échappement guillemets. */
-function csvEscape(v: string): string {
-  return /[";\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-}
-
 function toCsv(rows: BackupGuestState[], nowMs: number, t: (k: string, o?: Record<string, unknown>) => string): string {
   const header = [t('backups.col.vmid'), t('backups.col.name'), t('backups.col.type'), t('backups.col.node'), t('backups.col.jobs'), t('backups.col.lastBackup'), t('backups.col.age'), t('backups.col.attempt'), t('backups.col.size'), t('backups.col.pbsRuns')];
   const lines = [header.join(';')];
@@ -51,7 +46,7 @@ function toCsv(rows: BackupGuestState[], nowMs: number, t: (k: string, o?: Recor
         s.lastBackupSize != null ? String(Math.round(s.lastBackupSize / 1024 / 1024)) + ' Mo' : '',
         s.pbsRuns30d != null ? `${s.pbsRuns30d.ok}✓/${s.pbsRuns30d.warn}⚠/${s.pbsRuns30d.error}✗/${s.pbsRuns30d.running}⟳` : '',
       ]
-        .map(csvEscape)
+        .map(csvCell)
         .join(';'),
     );
   }

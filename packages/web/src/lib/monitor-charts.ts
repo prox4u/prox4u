@@ -1,5 +1,6 @@
 import type { EChartsOption } from 'echarts';
 import type { MetricsTimeframe } from '@prox4u/shared';
+import { csvCell } from '@prox4u/shared';
 import type { ChartTheme } from './chart-theme';
 import { formatBps } from './utils';
 
@@ -252,10 +253,9 @@ export function rateOption(
   };
 }
 
-/** Téléchargement CSV — BOM UTF-8 + échappement des séparateurs (« " ; nouvelle ligne). */
+/** Téléchargement CSV — BOM UTF-8 + cellules anti-injection/quoting (csvCell — S5.4). */
 export function downloadCsvFile(filename: string, header: string[], rows: string[][]): void {
-  const esc = (s: string) => (/[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-  const csv = [header, ...rows].map((l) => l.map(esc).join(',')).join('\n');
+  const csv = [header, ...rows].map((l) => l.map(csvCell).join(',')).join('\n');
   const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
   const a = document.createElement('a');
   a.href = url;

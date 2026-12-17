@@ -193,8 +193,16 @@ describe('exports', () => {
     const csv = invToCsv(vms);
     expect(csv.charCodeAt(0)).toBe(0xfeff);
     expect(csv).toContain('Nom;Nom d\'hôte;VMID;Host');
-    expect(csv).toContain('"web";"web-01";"100";');
-    expect(csv).toContain('"prod";');
+    // S5.4 : cellules via csvCell — quoting UNIQUEMENT si nécessaire (fin de
+    // l'encadlement systématique) ; contenu identique, + neutralisation formules.
+    expect(csv).toContain('web;web-01;100;');
+    expect(csv).toContain(';prod;');
+  });
+  it('CSV S5.4 : neutralisation des formules (INV-A E3)', () => {
+    const csv = invToCsv([inv({ vmid: 101, name: '=cmd|A', notes: '+danger', tags: ['@x'] })]);
+    expect(csv).toContain("'=cmd|A");
+    expect(csv).toContain("'+danger");
+    expect(csv).toContain("'@x");
   });
   it('JSON est une liste hiérarchique (+ hostname)', () => {
     const parsed = JSON.parse(invToJson(vms));

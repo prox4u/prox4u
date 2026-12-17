@@ -281,13 +281,16 @@ function round2(n: number): number {
 }
 
 /**
- * Export CSV anti-injection : les cellules commençant par `= + - @` (formules
- * Excel/Sheets) sont préfixées d'une apostrophe. Séparateur `;` (pattern B1).
+ * Export CSV anti-injection (règle OWASP, INV-A E3 — socle S5) : les cellules
+ * commençant par `= + - @` (formules Excel/Sheets) OU par `\t`/`\r` (exécute
+ * aussi des formules / cassent la ligne) sont préfixées d'une apostrophe.
+ * Quoting : guillemets uniquement si nécessaire (`" ; \n`). Séparateur `;`.
+ * Utilisée par `buildCsv` (costs) et tous les exports CSV des modules (S5.4).
  */
 export function csvCell(value: string | number): string {
   let s = String(value);
-  if (/^[=+\-@]/.test(s)) s = `'${s}`;
-  if (/[";\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  if (/[";\n\r]/.test(s)) s = `"${s.replace(/"/g, '""')}"`;
   return s;
 }
 

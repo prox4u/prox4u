@@ -1,3 +1,5 @@
+import { csvCell } from './chargeback.js';
+
 /**
  * Inventaire Proxmox consolidé (plugin proxmox-inventory) — types + builders purs.
  *
@@ -341,13 +343,12 @@ export function invToTxt(vms: InvVm[]): string {
   return L.join('\n');
 }
 
-/** CSV : séparateur `;`, UTF-8 BOM (Excel), multi-valeurs `|`. */
+/** CSV : séparateur `;`, UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4). */
 export function invToCsv(vms: InvVm[]): string {
   const header = ['Nom', "Nom d'hôte", 'VMID', 'Host', 'Nœud', 'Type', 'État', 'OS', 'Noyau', 'Arch', 'CPU (cœurs)', 'CPU (%)',
     'RAM all. (Mo)', 'RAM used (Mo)', 'RAM (%)', 'Uptime (s)', 'Disques', 'Interfaces', 'IPs',
     'Tags', 'Notes', 'Template'];
-  const esc = (x: unknown) => `"${String(x ?? NA).replace(/"/g, '""')}"`;
-  const lines = [header.join(';')];
+  const lines = [header.map(csvCell).join(';')];
   for (const v of vms) {
     lines.push([
       v.name, v.hostname, v.vmid, v.host, v.node, v.type, v.status, osDisplay(v), v.osKernel, v.osArch,
@@ -356,7 +357,7 @@ export function invToCsv(vms: InvVm[]): string {
       v.interfaces.map(ifaceStr).join('|') || NA,
       v.ips.join('|') || NA,
       v.tags.join('|') || NA, v.notes, v.template ? 'oui' : 'non',
-    ].map(esc).join(';'));
+    ].map((x) => csvCell(x ?? NA)).join(';'));
   }
   return '\ufeff' + lines.join('\r\n');
 }

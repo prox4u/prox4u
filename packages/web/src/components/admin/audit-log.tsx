@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ChevronLeft, ChevronRight, Download, ScrollText, ShieldCheck } from 'lucide-react';
-import { ADMIN_AUDIT_ACTIONS, type AdminAuditEntry, type AdminAuditVerifyReport } from '@prox4u/shared';
+import { ADMIN_AUDIT_ACTIONS, csvCell, type AdminAuditEntry, type AdminAuditVerifyReport } from '@prox4u/shared';
 import { adminApi } from '../../lib/auth-api';
 import { Button } from '../ui/button';
 import { Input, Select } from '../ui/input';
@@ -64,7 +64,7 @@ export function AuditLog() {
       const header = ['date', 'actor', 'action', 'target', 'details'];
       const rows = all.entries.map((e) => [e.t, e.actor.username, e.action, e.target ?? '', JSON.stringify(e.details ?? {})]);
       const csv = [header, ...rows]
-        .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(','))
+        .map((r) => r.map((c) => csvCell(c)).join(','))
         .join('\n');
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);

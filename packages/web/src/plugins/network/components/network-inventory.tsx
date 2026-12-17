@@ -8,6 +8,7 @@ import {
   decodeNetSel,
   encodeNetSel,
   filterNetworkRows,
+  csvCell,
   type NetworkRowAll,
   type NetworkSeverity,
   type NetworkTopology,
@@ -104,8 +105,7 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
         ]);
       }
     }
-    const esc = (s: string) => (/[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
-    const csv = [header, ...lines].map((l) => l.map(esc).join(',')).join('\n');
+    const csv = [header, ...lines].map((l) => l.map(csvCell).join(',')).join('\n');
     const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     a.href = url;

@@ -199,6 +199,17 @@ describe('csvCell / buildCsv (anti-injection)', () => {
     expect(csvCell('a"b')).toBe('"a""b"');
   });
 
+  it('S5.4 (INV-A E3) : tab/CR en tête = formules → préfixe ; CR au milieu → quoting', () => {
+    expect(csvCell('\t=cmd')).toBe("'\t=cmd");
+    // CR en tête : préfixe formule + quoting (le \r figure dans la règle de quoting).
+    expect(csvCell('\rrm -rf')).toBe(`"'\rrm -rf"`);
+    // CR en milieu de cellule : quoted (sinon les parseurs cassent la ligne).
+    expect(csvCell('a\rb')).toBe('"a\rb"');
+    // Formules INV-A citées au plan : -2+3, @SUM.
+    expect(csvCell('-2+3')).toBe("'-2+3");
+    expect(csvCell('@SUM(1;2)')).toBe(`"'@SUM(1;2)"`); // ; → quoting en plus du préfixe
+  });
+
   it('buildCsv : séparateur ; + newline final', () => {
     expect(buildCsv([['a', 1], ['b', 2]])).toBe('a;1\nb;2\n');
   });
