@@ -4188,6 +4188,47 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — S4 : limiteurs PVE + InfluxDB D7 (socle Phase 1, livré 2026-12-17)
+
+> Quatrième chantier de la Phase 1 (`.opencode/plan/plan/01d-socle-s4-detail.md`).
+> **Zéro changement visible** : primitives testées posées sur `ctx` + 1 pilote.
+> 4 commits sur `master` : `19db961`, `b4114ed`, `00cd99c`, `1f684c6`.
+
+### S4.1 — `19db961` : `core/gate.ts` (PrioritySemaphore)
+
+- `run(priority, fn)` — files FIFO par priorité, **priorité stricte** au
+  relâchement (interactif devant fond — D7), slot toujours libéré
+  (try/finally), compteurs observables. Famine du fond non garantie
+  (documenté — age-limit seulement si mesure).
+
+### S4.2 — `b4114ed` : `core/pve-limiter.ts` (`ctx.pveLimiter`)
+
+- Une `PrioritySemaphore` **par endpointId** (concurrence globale défaut 16,
+  constante exportée) — `run(epId, fn)` + `map(epId, items, fn, concurrency)`
+  (batch borné par appel ⊕ budget global partagé). D7 : les modules cessent
+  d'empiler leurs `mapLimit` locaux sur la même API PVE.
+
+### S4.3 — `00cd99c` : `core/influx-gate.ts` (`ctx.influxQueryGate`)
+
+- Concurrence max défaut 6, `interactive(fn)` (routes) vs `background(fn)`
+  (fond) au-dessus de `PrioritySemaphore`. Les tâches lourdes restent hors
+  gate (file K3). Branchement runtime de `InfluxClient.querySql` = INF-B.
+
+### S4.4 — `1f684c6` : pilote supervision
+
+- Chaque `getRrddata` du fan-out historique datastore passe par
+  `ctx.pveLimiter.run(ep.id, …)` (fallback direct si absent). Le bornage local
+  (5 par vague) est conservé : 5 ≤ 16 → zéro changement visible.
+
+### Vérification
+
+- **912 tests serveur verts** (+18 : 7 gate + 7 pve-limiter + 4 influx-gate) ;
+  typecheck identique à la baseline ; builds server/web OK ; smoke test réel OK.
+- Débloque : INV, DRF, WIF, ALM-F/G, VMS graphiques, INF-B (brancheront leurs
+  mapLimit/query sur ces limiteurs).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
