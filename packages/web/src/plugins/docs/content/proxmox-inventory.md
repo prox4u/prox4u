@@ -32,7 +32,8 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 
 1. Choisissez le format : **CSV**, **TXT** ou **JSON**.
 2. Cliquez sur **Exporter** : le fichier téléchargé ne contient que **les lignes actuellement affichées** (après recherche et filtres), pas tout l'inventaire.
-3. Utilisez **Rafraîchir** pour forcer le rafraîchissement des données.
+3. Le **CSV** est pensé pour Excel en français : séparateur `;`, **nombres à virgule décimale** (`94,6`), colonnes texte « Agent » et « Uptime » lisible (`12 j 07 h 20 m`), et « Host » = **nom** de l'endpoint. Les cellules numériques inconnues sont **vides** (pas de `N/A`) pour rester sommables.
+4. Utilisez **Rafraîchir** pour forcer le rafraîchissement des données.
 
 ---
 
@@ -41,8 +42,8 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 Prox4u croise, pour chaque machine, trois sources :
 
 - les **ressources en direct** (statut, CPU, RAM, uptime) ;
-- l'**agent invité** (QGA) : OS réel, disques par filesystem, interfaces et IPs ;
-- la **configuration Proxmox** : tags, notes, type d'OS (repli quand l'agent est indisponible).
+- l'**agent invité** (QGA) : OS réel, **nom d'hôte réel**, disques par filesystem, interfaces et IPs ;
+- la **configuration Proxmox** : tags, notes, type d'OS (repli quand l'agent est indisponible), hostname (LXC).
 
 | Événement | Quand | Détail |
 |---|---|---|
@@ -72,6 +73,7 @@ Prox4u croise, pour chaque machine, trois sources :
 ## Limites connues
 
 - **OS réel** : lu via l'agent invité ; pour les VMs arrêtées ou sans agent, c'est la configuration Proxmox qui sert de repli (moins précis).
+- **Nom d'hôte** : pour les QEMU, c'est le **hostname réel de l'OS** (agent invité) ; les VMs arrêtées ou sans agent n'ont pas de hostname QEMU — la colonne reste vide (le repli « hostname » de la configuration Proxmox ne concerne que les conteneurs LXC).
 - **Agent PVE « n-a »** : les conteneurs LXC, les VMs arrêtées et les templates n'ont pas d'agent invité — c'est normal, pas une panne.
 - **Export de la vue filtrée uniquement** : le fichier exporté contient les lignes affichées, pas l'inventaire complet.
 - **Démarrage à froid** : au premier chargement après un redémarrage du serveur, la page peut prendre quelques secondes (les caches agent ne sont pas encore chauds).
@@ -88,6 +90,9 @@ Normal pour les conteneurs LXC, les VMs arrêtées et les templates : ils n'ont 
 
 **Pourquoi les disques ou les IPs sont-ils vides sur certaines VMs ?**
 L'agent invité ne répond pas (VM arrêtée, agent non installé). La ligne reste affichée avec les données disponibles (statut, CPU, RAM, tags…).
+
+**Pourquoi la colonne « Nom d'hôte » est-elle vide sur certaines VMs ?**
+Pour les machines QEMU, cette colonne affiche le **hostname réel de l'OS**, lu via l'agent invité : les VMs arrêtées ou sans agent n'ont pas cette information (la configuration Proxmox ne fournit de hostname que pour les conteneurs LXC).
 
 **Mon export ne contient pas toutes mes VMs ?**
 L'export n'exporte que la **vue filtrée**. Videz la recherche et les filtres de colonnes, puis exportez à nouveau.

@@ -32,7 +32,8 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 
 1. Choose the format : **CSV**, **TXT** or **JSON**.
 2. Click **Export** : the downloaded file contains only **the rows currently displayed** (after search and filters), not the whole inventory.
-3. Use **Refresh** to force a refresh of the data.
+3. The **CSV** is tuned for French Excel : `;` separator, **comma decimal numbers** (`94,6`), plain-text "Agent" and human-readable "Uptime" columns (`12 d 07 h 20 m`), and "Host" = the endpoint **name**. Unknown numeric cells are **empty** (no `N/A`) so the columns stay summable.
+4. Use **Refresh** to force a refresh of the data.
 
 ---
 
@@ -41,8 +42,8 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 For each machine, Prox4u cross-references three sources :
 
 - **live resources** (status, CPU, RAM, uptime) ;
-- the **guest agent** (QGA) : real OS, disks per filesystem, interfaces and IPs ;
-- the **Proxmox configuration** : tags, notes, OS type (fallback when the agent is unavailable).
+- the **guest agent** (QGA) : real OS, **real hostname**, disks per filesystem, interfaces and IPs ;
+- the **Proxmox configuration** : tags, notes, OS type (fallback when the agent is unavailable), hostname (LXC).
 
 | Event | When | Detail |
 |---|---|---|
@@ -72,6 +73,7 @@ For each machine, Prox4u cross-references three sources :
 ## Known limitations
 
 - **Real OS** : read via the guest agent ; for stopped VMs or VMs without an agent, the Proxmox configuration is used as a fallback (less precise).
+- **Hostname** : for QEMU machines this is the **real OS hostname** (guest agent) ; stopped VMs or VMs without an agent have no QEMU hostname — the column stays empty (the Proxmox configuration "hostname" fallback only applies to LXC containers).
 - **PVE agent "N/A"** : LXC containers, stopped VMs and templates have no guest agent — this is normal, not a failure.
 - **Export of the filtered view only** : the exported file contains the displayed rows, not the full inventory.
 - **Cold start** : on the first load after a server restart, the page may take a few seconds (the agent caches are not warm yet).
@@ -88,6 +90,9 @@ Normal for LXC containers, stopped VMs and templates : they have no guest agent.
 
 **Why are the disks or IPs empty on some VMs?**
 The guest agent is not responding (stopped VM, agent not installed). The row is still displayed with the available data (status, CPU, RAM, tags…).
+
+**Why is the "Hostname" column empty on some VMs?**
+For QEMU machines this column shows the **real OS hostname**, read via the guest agent : stopped VMs or VMs without an agent have no such information (the Proxmox configuration only provides a hostname for LXC containers).
 
 **My export does not contain all my VMs?**
 The export only exports the **filtered view**. Clear the search and the column filters, then export again.

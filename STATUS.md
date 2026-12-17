@@ -4283,6 +4283,38 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — INV-A lot 1 : exports Inventaire Proxmox exploitables (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/04a-exports-inventaire-detail.md` (validé « les deux » :
+> lot 1 hotfix + lot 2 refonte, avant S9). Déclencheur : export CSV réel (174 VMs)
+> jugé « pas bon ». 4 commits sur `master`, tous poussés.
+
+- **1.1 E2 (`d3b8442`)** — nombres Excel FR : `numCell` (virgule décimale `94,6`,
+  cellule **vide** si null — plus de `N/A` dans CPU %, RAM, uptime) dans `invToCsv` ;
+  colonnes texte inchangées.
+- **1.2 E4 (`1c0efb3`)** — colonne **« Agent »** (`actif`/`inactif`/`N/A`, ordre du
+  tableau) + « Host » → **nom** d'endpoint via `InvExportOpts.endpointNames` (page web :
+  `useMemo` depuis `data.endpoints`).
+- **1.3 E10 (`1c452d7`)** — `fmtUptime` exporté (`12 j 07 h 20 m`) : colonne texte
+  « Uptime » en plus de « Uptime (s) » (secondes conservées pour calculs) + ligne TXT.
+- **1.4 E12 (`8de5bf3`)** — **hostname QEMU réel via l'agent invité** : `getHostName`
+  (`GET …/agent/get-host-name`, clé PVE `host-name`, validé live 2026-12-17 : VM 100 →
+  `VMIA`), cache 5 min + timeout 8 s, 4ᵉ champ du `getAgentBundle`
+  (rétro-compatible — poller déstructure `{ fs }`) ; `hostname: agent ?? config ?? null`
+  (QEMU = hostname réel OS, LXC = repli config) → colonne enfin renseignée sur le
+  parc QEMU (avant : 174/174 N/A, cause structurelle `c.hostname` inexistant en QEMU).
+- **Validation** : 885 shared + 913 serveur verts (+4 tests) ; typecheck serveur =
+  baseline (30 erreurs préexistantes, aucune nouvelle) ; builds shared/server/web OK ;
+  app relancée (pid 215137, mode réel) ; vérif live client compilé : 5/6 QEMU tournants
+  avec hostname (VM 108 = agent muet → null, repli config attendu).
+- **Diff de format CSV assumé** (décimales virgule + colonnes Agent/Uptime) : documenté
+  ici + notice module FR/EN ; rechargement d'onglet requis avant re-export (fichiers
+  collés = format pré-S5.4).
+- **Lot 2** (refonte `INV_COLUMNS`, CSV FR/EN i18n, TXT, JSON envelopé, portée
+  d'export) : détaillé au démarrage, après validation utilisateur de l'export lot 1.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
