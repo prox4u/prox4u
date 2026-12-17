@@ -4229,6 +4229,60 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — S5 : composants UI + téléchargement + neutralisation CSV (socle Phase 1, livré 2026-12-17)
+
+> Cinquième chantier de la Phase 1 (`.opencode/plan/plan/01e-socle-s5-detail.md`).
+> **Pièces réutilisables livrées (non appliquées) + tous les exports CSV
+> existants neutralisés.** 5 commits sur `master` : `d5a05b0`, `dd44a5c`, `d9fef3c`,
+> `27bd5e6`, + docs.
+
+### S5.1 — `d5a05b0` : `web/src/lib/download.ts`
+
+- `downloadBlob`/`downloadText` — lien attaché au DOM + `revokeObjectURL`
+  **différé** (corrige le bug E1 : téléchargement vide Firefox/Safari) ;
+  `datedFilename` (E9 — nom daté).
+
+### S5.2 — `dd44a5c` : `components/ui/sortable-head.tsx`
+
+- `<th aria-sort>` triable accessible (clavier Tab→Entrée) + helper pur
+  `toggleSort`. **Sans migration** — l'application aux tables = BKP-D.
+
+### S5.3 — `d9fef3c` : `components/ui/collapsible-section.tsx`
+
+- Props BKP-E (`title`, `count?`, `defaultOpen?`, `badge?`), `aria-expanded`,
+  chevron animé, `COLLAPSE_THRESHOLD = 20`. **Sans application** — BKP-E.
+
+### S5.4 — `27bd5e6` : neutralisation CSV appliquée à TOUS les exports existants
+
+- `csvCell` (shared) étendue OWASP : formules `= + - @` **+ `\t`/`\r`**, CR au
+  milieu = quoting ; tests shared.
+- `invToCsv` → `csvCell` (quoting uniquement si nécessaire — diff de format
+  assumé, contenu identique) ; les 5 sites front (network, storage,
+  monitor-charts, audit-log, backups) passent à `csvCell` — duplicates supprimés.
+- Costs déjà neutralisé (`buildCsv`) — rien à faire.
+
+### S5.5 — pilote Inventaire
+
+- `proxmox-inventory.tsx` → `downloadText` + `datedFilename` (corrige E1+E9
+  sur cette page). Les 7 autres sites de téléchargement migrent via les pistes.
+
+### Vérification des risques (demandée par l'utilisateur)
+
+- **D6 (serveur = ajouts seulement)** : aucun changement de route côté serveur ;
+  le seul impact serveur = `csvCell` étendue (costs : seules des cellules
+  contenant `\r` changent — quasi inexistant en données coûts) ; 912 tests
+  serveur verts.
+- **Diff de format `invToCsv`** (quoting) : assumé et testé ; INV-A refondra le
+  CSV FR/EN de toute façon ; signalé dans la doc.
+- **Non-régression CSV front** : `csvCell` quoting ≥ l'ancien `esc` (règles
+  supplémentaires `;` et `\r`) — aucun parseur Excel/Sheets cassé ; builds web OK.
+- **Composants sans consommateur** : zéro risque runtime (tree-shake si non
+  importés) ; validation manuelle à leur branchement (BKP-D/E).
+- 881 shared + 912 serveur verts ; typecheck web OK ; builds shared/server/web OK ;
+  smoke test réel OK.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

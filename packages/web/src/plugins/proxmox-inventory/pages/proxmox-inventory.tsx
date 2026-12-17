@@ -10,19 +10,19 @@ import { Skeleton } from '../../../components/ui/skeleton';
 import { VersionBadge } from '../../../components/ui/version-badge';
 import { Download, RefreshCw, Search } from 'lucide-react';
 import { ProxmoxInventoryTable } from '../components/proxmox-inventory-table';
+import { datedFilename, downloadText } from '../../../lib/download';
 
 type ExportFmt = 'txt' | 'csv' | 'json';
 
-/** Déclenche le téléchargement d'une chaîne au format donné. */
+/**
+ * Déclenche le téléchargement d'une chaîne au format donné.
+ * S5.5 : migré vers lib/download.ts (socle S5) — corrige E1 (revoke
+ * différé, téléchargement fiable Firefox/Safari) et E9 (nom daté, pas
+ * d'écrasements). Les autres modules migrent via leurs pistes (INV-A).
+ */
 function download(content: string, fmt: ExportFmt) {
   const mime = fmt === 'json' ? 'application/json' : fmt === 'csv' ? 'text/csv' : 'text/plain';
-  const blob = new Blob([content], { type: `${mime};charset=utf-8` });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `proxmox-inventory.${fmt}`;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadText(content, datedFilename('proxmox-inventory', fmt), `${mime};charset=utf-8`);
 }
 
 /**
