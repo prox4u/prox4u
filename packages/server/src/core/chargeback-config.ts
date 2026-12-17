@@ -1,11 +1,16 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_CHARGEBACK_RATES, type ChargebackRates } from '@prox4u/shared';
+import { JsonDocStore } from './doc-store.js';
 
 /**
  * Config des taux chargeback/énergie (lot 3 « pistes PegaProx », GitHub #51) :
  * `data/chargeback.json` (chmod 600, gitignoré via data/), hot-reload — le
  * fichier est relu à CHAQUE requête (mtime) comme overcommit.json / audit.json.
+ *
+ * **Pilote K1 (S1.4)** : l'E/S fichier passe par `JsonDocStore` (store de
+ * documents — plus de `fs` direct ici). Le cache mtime est conservé (hot-reload
+ * sans re-parse à chaque appel ; `statMtime` est un détail d'implémentation,
+ * hors interface K1). API publique inchangée.
  *
  * Shape :
  * ```json
@@ -26,18 +31,26 @@ export interface ChargebackFile {
 
 export class ChargebackConfigStore {
   private cache: { mtimeMs: number; data: ChargebackFile } | null = null;
+  private readonly docs: JsonDocStore;
+  private readonly key: string;
 
   constructor(
-    private file: string,
+    file: string,
     private logger: Pick<Console, 'info' | 'warn' | 'error'>,
-  ) {}
+  ) {
+    this.docs = new JsonDocStore(path.dirname(file), logger);
+    this.key = path.basename(file, '.json');
+  }
 
   private read(): ChargebackFile {
     try {
-      if (!existsSync(this.file)) return {};
-      const { mtimeMs } = statSync(this.file);
+      const mtimeMs = this.docs.statMtime(this.key);
+      if (mtimeMs == null) return {}; // fichier absent → défauts intégrés
       if (this.cache && this.cache.mtimeMs === mtimeMs) return this.cache.data;
-      const data = JSON.parse(readFileSync(this.file, 'utf8')) as ChargebackFile;
+      const data = this.docs.getDoc<ChargebackFile>(this.key);
+      // JSON illisible → dernière bonne valeur connue, sinon défauts (le warn
+      // est journalisé par le doc-store).
+      if (data == null) return this.cache?.data ?? {};
       this.cache = { mtimeMs, data };
       return data;
     } catch (err) {
@@ -63,13 +76,10 @@ export class ChargebackConfigStore {
     return JSON.parse(JSON.stringify(this.read())) as ChargebackFile;
   }
 
-  /** Écriture ATOMIQUE (tmp + rename, chmod 600). Ne lève jamais. */
+  /** Écriture ATOMIQUE (tmp + rename, chmod 600 — via le doc-store K1). Ne lève jamais. */
   save(data: ChargebackFile): boolean {
     try {
-      mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = this.file + '.tmp';
-      writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 });
-      renameSync(tmp, this.file);
+      this.docs.putDoc(this.key, data);
       this.cache = null; // force la relecture
       return true;
     } catch (err) {
