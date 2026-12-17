@@ -15,6 +15,11 @@ export interface InvTableProps {
   optionVms: InvVm[];
   /** findings de conformité par VM (INV-F3) — badges dans la cellule Nom */
   compliance?: InvComplianceResult;
+  /**
+   * Clés des colonnes écran affichées (INV-F1.1) — sous-ensemble de
+   * `INV_SCREEN_COLUMNS` ; absent = toutes. « Nom » est garanti par la page.
+   */
+  columns?: readonly string[];
   filter: InvFilter;
   onFilterChange: (f: InvFilter) => void;
   sortKey: InvSortKey;
@@ -34,6 +39,12 @@ const RENDERED_KEYS = new Set([
   'disks', 'interfaces', 'ips', 'tags', 'notes', 'template',
 ]);
 const COLS: InvColumnDef[] = INV_COLUMNS.filter((c) => RENDERED_KEYS.has(c.key));
+
+/**
+ * Les 21 colonnes écran dans l'ordre `INV_COLUMNS` (INV-F1.1) — exportées pour le
+ * panneau « Colonnes » de la page (choix + validation `localStorage`).
+ */
+export const INV_SCREEN_COLUMNS: InvColumnDef[] = COLS;
 
 function na(t: (k: string) => string): string {
   return t('pxinv.na');
@@ -57,8 +68,14 @@ function diskBadge(d: InvVm['disks'][number]): { head: string; sub: string; tone
  * colonne (sélecteurs énumérés + plages numériques), tri par en-tête. La
  * recherche globale est gérée par la page (champ dédié).
  */
-export function ProxmoxInventoryTable({ vms, optionVms, compliance, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
+export function ProxmoxInventoryTable({ vms, optionVms, compliance, columns, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
   const { t } = useTranslation();
+
+  // INV-F1.1 : sous-ensemble de colonnes choisi (ordre INV_COLUMNS conservé).
+  const cols = useMemo(
+    () => (columns ? COLS.filter((c) => columns.includes(c.key)) : COLS),
+    [columns],
+  );
 
   // Valeurs distinctes pour les sélecteurs énumérés (nœud/type/état) — calculées sur
   // l'inventaire COMPLET (INV-B F1) : sinon les listes se vident après chaque sélection
@@ -253,7 +270,7 @@ export function ProxmoxInventoryTable({ vms, optionVms, compliance, filter, onFi
     <Table>
       <TableHeader>
         <TableRow>
-          {COLS.map((c) => {
+          {cols.map((c) => {
             // INV-C C3 : les en-têtes triables passent par SortableHead (socle S5) —
             // `aria-sort` + tri au clavier ; le filtre par colonne part en `children`
             // (rendu sous le bouton, comme avant). `align-top` conserve le style.
@@ -283,7 +300,7 @@ export function ProxmoxInventoryTable({ vms, optionVms, compliance, filter, onFi
       <TableBody>
         {vms.map((v) => (
           <TableRow key={`${v.host}/${v.vmid}`}>
-            {COLS.map((c) => (
+            {cols.map((c) => (
               <TableCell key={c.key} className={c.kind === 'num' ? 'text-right tabular-nums' : undefined}>
                 {cell(v, c)}
               </TableCell>

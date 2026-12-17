@@ -9,8 +9,8 @@ import { Card, CardContent } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { VersionBadge } from '../../../components/ui/version-badge';
-import { Download, RefreshCw, Search, ShieldAlert } from 'lucide-react';
-import { ProxmoxInventoryTable } from '../components/proxmox-inventory-table';
+import { Columns3, Download, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { INV_SCREEN_COLUMNS, ProxmoxInventoryTable } from '../components/proxmox-inventory-table';
 import { datedFilename, downloadText } from '../../../lib/download';
 
 type ExportFmt = 'txt' | 'csv' | 'json';
@@ -93,6 +93,39 @@ function download(content: string, fmt: ExportFmt, base = 'proxmox-inventory') {
   downloadText(content, datedFilename(base, fmt), `${mime};charset=utf-8`);
 }
 
+// --- Choix des colonnes (INV-F1.1) : localStorage + validation ---------------------------
+// Clés validées contre INV_SCREEN_COLUMNS au chargement (clés inconnues ignorées —
+// même discipline que les deep-links C1). « Nom » jamais masquable (identité de ligne).
+
+const INV_COLUMNS_KEY = 'prox4u.inv.columns';
+
+/** Défaut = TOUTES les colonnes écran (aucune valeur persistée). */
+function allInvColumns(): string[] {
+  return INV_SCREEN_COLUMNS.map((c) => c.key);
+}
+
+function loadInvColumns(): string[] {
+  try {
+    const raw = localStorage.getItem(INV_COLUMNS_KEY);
+    if (!raw) return allInvColumns();
+    const arr: unknown = JSON.parse(raw);
+    if (!Array.isArray(arr)) return allInvColumns();
+    const valid = arr.filter((k): k is string => typeof k === 'string' && INV_SCREEN_COLUMNS.some((c) => c.key === k));
+    if (valid.length === 0) return allInvColumns(); // stockage vide/invalide → défaut
+    return valid.includes('name') ? valid : ['name', ...valid];
+  } catch {
+    return allInvColumns();
+  }
+}
+
+function saveInvColumns(keys: string[]): void {
+  try {
+    localStorage.setItem(INV_COLUMNS_KEY, JSON.stringify(keys));
+  } catch {
+    // mode privé / quota — le choix reste en mémoire pour la session
+  }
+}
+
 /**
  * Inventaire Proxmox consolidé — une machine par ligne (QEMU + LXC), multi-endpoints.
  * Données servies par GET /api/proxmox-inventory (cache serveur 5 min). Recherche
@@ -135,6 +168,15 @@ export function ProxmoxInventoryPage() {
   const [fmt, setFmt] = useState<ExportFmt>('csv');
   /** Portée de l'export (INV-A E10 lot 2) : vue filtrée (défaut) ou tout l'inventaire. */
   const [scope, setScope] = useState<'view' | 'all'>('view');
+
+  // Choix des colonnes (INV-F1.1) — persisté localStorage, « Nom » toujours présent.
+  const [colKeys, setColKeys] = useState<string[]>(() => loadInvColumns());
+  const [colPanel, setColPanel] = useState(false);
+  const setCols = useCallback((keys: string[]): void => {
+    const next = keys.includes('name') ? keys : ['name', ...keys];
+    setColKeys(next);
+    saveInvColumns(next);
+  }, []);
 
   const load = useCallback(async (refresh = false) => {
     setLoading(true);
@@ -248,6 +290,44 @@ export function ProxmoxInventoryPage() {
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('pxinv.hint')}</p>
         </div>
         <div className="flex items-center gap-2">
+          {/* Choix des colonnes (INV-F1.1) — panneau à cases, persisté localStorage ;
+              « Nom » non masquable ; l'export CSV suit le choix. */}
+          <div className="relative">
+            <Button
+              variant={colPanel ? 'default' : 'outline'}
+              size="md"
+              aria-expanded={colPanel}
+              onClick={() => setColPanel((o) => !o)}
+            >
+              <Columns3 className="h-3.5 w-3.5" />
+              {t('pxinv.columns')}
+            </Button>
+            {colPanel && (
+              <div className="absolute right-0 z-20 mt-1 w-60 rounded-xl border bg-card p-2 shadow-lg">
+                <div className="mb-1 flex items-center gap-2 border-b px-1 pb-1">
+                  <button type="button" className="text-xs text-primary hover:underline" onClick={() => setCols(INV_SCREEN_COLUMNS.map((c) => c.key))}>
+                    {t('pxinv.columns.all')}
+                  </button>
+                  <button type="button" className="text-xs text-muted-foreground hover:underline" title={t('pxinv.columns.noneHint')} onClick={() => setCols(['name'])}>
+                    {t('pxinv.columns.none')}
+                  </button>
+                </div>
+                <div className="max-h-72 space-y-0.5 overflow-auto pr-1">
+                  {INV_SCREEN_COLUMNS.map((c) => (
+                    <label key={c.key} className="flex items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-accent">
+                      <input
+                        type="checkbox"
+                        checked={colKeys.includes(c.key)}
+                        disabled={c.key === 'name'}
+                        onChange={(e) => setCols(e.target.checked ? [...colKeys, c.key] : colKeys.filter((k) => k !== c.key))}
+                      />
+                      {t(c.labelKey)}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
           {/* Filtre « Problèmes » (INV-F3) — deep-link `issues=1` : la vue des
               machines à écarts de conformité est partageable (cohérent INV-C C1). */}
           <Button
@@ -300,6 +380,8 @@ export function ProxmoxInventoryPage() {
               // Conformité (INV-F3.3) — findings calculés sur le parc COMPLET
               // (doublures évaluées intra + inter-endpoints même hors sous-ensemble exporté).
               compliance,
+              // Choix des colonnes (INV-F1.1) — le CSV suit l'écran (conformité en FIN).
+              columns: colKeys,
             }), fmt, scope === 'all' ? 'proxmox-inventory-complet' : 'proxmox-inventory')}
             disabled={exportVms.length === 0}
           >
@@ -364,6 +446,7 @@ export function ProxmoxInventoryPage() {
             vms={visibleRows}
             optionVms={allVms}
             compliance={compliance}
+            columns={colKeys}
             filter={filter}
             onFilterChange={onFilterChange}
             sortKey={sort.key}

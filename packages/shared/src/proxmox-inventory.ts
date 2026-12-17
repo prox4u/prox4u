@@ -718,6 +718,13 @@ export interface InvExportOpts {
   sort?: { key: InvSortKey; dir: InvSortDir };
   /** findings par VM (INV-F3.3) — calculés sur le parc COMPLET par l'appelant. */
   compliance?: InvComplianceResult;
+  /**
+   * Clés de colonnes choisies à l'écran (INV-F1.1) — **filtre les colonnes CSV**
+   * (ordre `INV_COLUMNS` conservé) ; absent = toutes. La colonne `compliance`
+   * reste TOUJOURS en FIN (colonne d'audit). TXT (tableau récap + bloc détail figés)
+   * et JSON (enveloppe) ne sont pas concernés — diff assumé plan 04f.
+   */
+  columns?: string[];
 }
 
 /** CSV : UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4).
@@ -729,11 +736,16 @@ export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
   const locale: InvLocale = opts.locale ?? 'fr';
   const sep = locale === 'en' ? ',' : ';';
   const ctx: InvExportCtx = { endpointNames: opts.endpointNames, compliance: opts.compliance };
-  const header = INV_COLUMNS.map((c) => opts.labels?.[c.labelKey] ?? c.label[locale]);
+  // INV-F1.1 : l'export CSV suit le choix des colonnes écran (ordre INV_COLUMNS
+  // conservé) ; la conformité reste TOUJOURS en FIN (audit). Absent → toutes.
+  const cols = opts.columns
+    ? INV_COLUMNS.filter((c) => c.key === 'compliance' || opts.columns!.includes(c.key))
+    : INV_COLUMNS;
+  const header = cols.map((c) => opts.labels?.[c.labelKey] ?? c.label[locale]);
   const lines = [header.map(csvCell).join(sep)];
   for (const v of vms) {
     lines.push(
-      INV_COLUMNS.map((c) => {
+      cols.map((c) => {
         const x = c.csv ? c.csv(v, ctx, locale) : c.get(v, ctx);
         return csvCell(x == null ? NA : String(x));
       }).join(sep),

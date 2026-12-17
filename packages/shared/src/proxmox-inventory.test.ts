@@ -423,6 +423,21 @@ describe('exports', () => {
     expect(parsed.rows[0].hostname).toBe('web-01');
     expect(parsed.rows[0].os.name).toBe('Ubuntu 24.04 LTS');
   });
+  it('INV-F1.1 : le CSV suit le choix des colonnes (conformité toujours en FIN)', () => {
+    const csv = invToCsv([inv({ vmid: 1, name: 'a' })], { columns: ['name', 'vmid', 'node'] });
+    const [header] = csv.split('\r\n');
+    // sous-ensemble choisi (ordre INV_COLUMNS) + conformité en FIN — rien d'autre.
+    expect(header).toBe('\ufeffNom;VMID;Nœud;Problèmes');
+    // sans `columns` : toutes les colonnes (comportement historique).
+    const full = invToCsv([inv({ vmid: 1, name: 'a' })]).split('\r\n')[0];
+    expect(full.startsWith('\ufeffNom;Nom d\'hôte;VMID;')).toBe(true);
+    expect(full.endsWith(';Template;Problèmes')).toBe(true);
+    // clé inconnue ignorée ; TXT/JSON non concernés (structure figée).
+    const csv2 = invToCsv([inv({ vmid: 1, name: 'a' })], { columns: ['name', 'inexistant'] });
+    expect(csv2.split('\r\n')[0]).toBe('\ufeffNom;Problèmes');
+    expect(invToTxt([inv({ vmid: 1, name: 'a' })], { columns: ['name'] })).toContain('VMID');
+    expect(JSON.parse(invToJson([inv({ vmid: 1, name: 'a' })], { columns: ['name'] })).rows[0].vmid).toBe(1);
+  });
   it('INV-F3.3 : exports portent les findings (CSV colonne FIN, JSON findings, TXT ligne)', () => {
     const a = inv({ vmid: 1, name: 'a', osPretty: 'Ubuntu 20.04 LTS', tags: ['x'] });
     const b = inv({ vmid: 2, name: 'b', osPretty: 'Ubuntu 24.04 LTS', tags: ['x'] });
