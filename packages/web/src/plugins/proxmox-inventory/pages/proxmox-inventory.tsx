@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { InvFilter, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
-import { INV_COLUMNS, filterInvRows, fmtSize, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
+import { INV_COLUMNS, filterInvRows, fmtSize, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
 import { fetchProxmoxInventory } from '../../../core/api/apiClient';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -159,9 +159,29 @@ export function ProxmoxInventoryPage() {
 
   // Vue filtrée + triée (fonctions pures shared — exportées telles quelles).
   // `filter` porte déjà la recherche (`q`) — dérivé de l'URL (INV-C C1).
+  // INV-C C2 perf : (1) `useDeferredValue` — la saisie reste fluide, le filtrage
+  // lourd suit en différé ; (2) index `invSearchHay` mémoïsé sur l'inventaire
+  // COMPLET — une reconstruction par chargement au lieu d'une par frappe.
+  const deferredFilter = useDeferredValue(filter);
+  const searchIndex = useMemo<Map<InvVm, string>>(
+    () => new Map(allVms.map((v) => [v, invSearchHay(v)])),
+    [allVms],
+  );
   const rows = useMemo<InvVm[]>(
-    () => sortInvRows(filterInvRows(allVms, filter), sort.key, sort.dir),
-    [allVms, filter, sort],
+    () => sortInvRows(filterInvRows(allVms, deferredFilter, searchIndex), sort.key, sort.dir),
+    [allVms, deferredFilter, searchIndex, sort],
+  );
+
+  // Pagination (INV-C C2) : découpe d'AFFICHAGE SEULEMENT — le tri et le filtrage
+  // restent globaux ; l'export suit `rows` (vue filtrée complète, pas la page).
+  const [pageSize, setPageSize] = useState<number | 'all'>(250);
+  const [page, setPage] = useState(1);
+  useEffect(() => { setPage(1); }, [deferredFilter, sort.key]);
+  const pageCount = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(rows.length / pageSize));
+  const safePage = Math.min(page, pageCount);
+  const visibleRows = useMemo<InvVm[]>(
+    () => (pageSize === 'all' ? rows : rows.slice((safePage - 1) * pageSize, safePage * pageSize)),
+    [rows, pageSize, safePage],
   );
 
   // Endpoint id → nom : la colonne « Host » des exports affiche le NOM (INV-A E4).
@@ -315,7 +335,7 @@ export function ProxmoxInventoryPage() {
       ) : (
         <div className="rounded-xl border bg-card">
           <ProxmoxInventoryTable
-            vms={rows}
+            vms={visibleRows}
             optionVms={allVms}
             filter={filter}
             onFilterChange={onFilterChange}
@@ -323,6 +343,39 @@ export function ProxmoxInventoryPage() {
             sortDir={sort.dir}
             onSortChange={onSortChange}
           />
+          {/* Pagination (INV-C C2) — affichée seulement si la vue filtrée dépasse
+              la taille de page choisie. Le sélecteur reste visible (choix possible
+              même sous le seuil, ex. passer de 250 à 100). */}
+          <div className="flex items-center justify-end gap-2 border-t px-2 py-2 text-xs text-muted-foreground">
+            <label className="flex items-center gap-1.5">
+              {t('pxinv.pageSize')}
+              <select
+                value={String(pageSize)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setPageSize(v === 'all' ? 'all' : Number(v));
+                  setPage(1);
+                }}
+                className="h-7 rounded-lg border bg-background px-1.5 text-xs"
+                aria-label={t('pxinv.pageSize')}
+              >
+                <option value="100">100</option>
+                <option value="250">250</option>
+                <option value="all">{t('pxinv.page.all')}</option>
+              </select>
+            </label>
+            {pageSize !== 'all' && rows.length > pageSize && (
+              <>
+                <Button variant="outline" size="sm" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
+                  {t('pxinv.pagePrev')}
+                </Button>
+                <span>{t('pxinv.pageOf', { page: safePage, pages: pageCount })}</span>
+                <Button variant="outline" size="sm" disabled={safePage >= pageCount} onClick={() => setPage(safePage + 1)}>
+                  {t('pxinv.pageNext')}
+                </Button>
+              </>
+            )}
+          </div>
         </div>
       )}
 

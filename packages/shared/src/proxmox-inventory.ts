@@ -223,7 +223,26 @@ function bounded(val: number | null | undefined, min: number | null, max: number
   return true;
 }
 
-export function filterInvRows(vms: InvVm[], f: InvFilter): InvVm[] {
+/**
+ * Chaîne de recherche d'une VM (INV-C C2) : tous les champs couverts par la recherche
+ * globale, en minuscules. Extraite de `filterInvRows` pour permettre un INDEX
+ * pré-calculé (la page mémoïse `Map<InvVm, string>` sur l'inventaire complet — une
+ * reconstruction par chargement au lieu d'une par frappe).
+ */
+export function invSearchHay(v: InvVm): string {
+  return [
+    v.name, v.hostname ?? '', String(v.vmid), v.node, v.type, v.status,
+    v.osType ?? '', v.osPretty ?? '', v.osKernel ?? '', v.osArch ?? '',
+    ...v.ips, ...v.tags, v.notes ?? '',
+  ].join(' ').toLowerCase();
+}
+
+/**
+ * Filtre l'inventaire. `index` (optionnel, INV-C C2) : hachage VM → `invSearchHay(v)`
+ * pré-calculé — absent, la chaîne est reconstruite par VM à chaque appel (comportement
+ * et résultat IDENTIQUES ; les tests existants ne passent pas d'index).
+ */
+export function filterInvRows(vms: InvVm[], f: InvFilter, index?: Map<InvVm, string>): InvVm[] {
   const q = f.search.trim().toLowerCase();
   return vms.filter((v) => {
     if (f.node && v.node !== f.node) return false;
@@ -241,11 +260,7 @@ export function filterInvRows(vms: InvVm[], f: InvFilter): InvVm[] {
     if (!bounded(v.ramUsedMb, f.ramMin, f.ramMax)) return false;
     if (!bounded(invTotalDiskMb(v), f.diskMin, f.diskMax)) return false;
     if (q) {
-      const hay = [
-        v.name, v.hostname ?? '', String(v.vmid), v.node, v.type, v.status,
-        v.osType ?? '', v.osPretty ?? '', v.osKernel ?? '', v.osArch ?? '',
-        ...v.ips, ...v.tags, v.notes ?? '',
-      ].join(' ').toLowerCase();
+      const hay = index?.get(v) ?? invSearchHay(v);
       if (!hay.includes(q)) return false;
     }
     return true;

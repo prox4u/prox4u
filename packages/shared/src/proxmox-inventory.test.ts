@@ -13,6 +13,7 @@ import {
   invToFormat,
   invToTxt,
   invTotalDiskMb,
+  invSearchHay,
   archLabel,
   osDisplay,
   osFamilyFromId,
@@ -129,6 +130,24 @@ describe('filterInvRows', () => {
   });
   it('plage CPU', () => {
     expect(filterInvRows(vms, { ...DEFAULT_INV_FILTER, cpuMin: 50 }).map((v) => v.vmid)).toEqual([200]);
+  });
+  it('INV-C C2 : invSearchHay couvre tous les champs de la recherche globale', () => {
+    const hay = invSearchHay(vms[0]);
+    for (const field of [vms[0].name, String(vms[0].vmid), vms[0].node, vms[0].type, vms[0].status, ...vms[0].ips, ...vms[0].tags]) {
+      expect(hay).toContain(String(field).toLowerCase());
+    }
+    expect(hay).toBe(hay.toLowerCase()); // normalisée minuscules
+  });
+  it('INV-C C2 : index fourni = résultat IDENTIQUE sans index (même filtrage)', () => {
+    const index = new Map(vms.map((v) => [v, invSearchHay(v)]));
+    for (const f of [
+      { ...DEFAULT_INV_FILTER, search: 'prod' },
+      { ...DEFAULT_INV_FILTER, search: '10.0.0.10' },
+      { ...DEFAULT_INV_FILTER, search: 'n2', node: 'n2' },
+      { ...DEFAULT_INV_FILTER, search: 'zzz-introuvable' },
+    ]) {
+      expect(filterInvRows(vms, f, index)).toEqual(filterInvRows(vms, f));
+    }
   });
   it('INV-B F6 : borne posée + valeur null → exclue (inconnu ne satisfait pas la borne)', () => {
     // 1 = data inconnue (null) ; 2 = data présente. Avant INV-B (?? 0) : 1 passait
