@@ -61,6 +61,8 @@ import type { WorkerRole } from './worker-services.js';
 import type { TaskStore } from './task-store.js';
 import type { TaskRunner } from './task-runner.js';
 import type { ArtifactStore } from './artifact-store.js';
+import type { PveLimiter } from './pve-limiter.js';
+import type { InfluxQueryGate } from './influx-gate.js';
 import { createPbsClients } from './pbs-client.js';
 import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
@@ -229,6 +231,19 @@ export interface AppContext {
    * GET /api/artifacts. Optionnel (mocks de tests).
    */
   artifacts?: ArtifactStore;
+  /**
+   * Limiteur PVE GLOBAL PAR ENDPOINT (D7 — S4.2) : budget de concurrence
+   * partagé entre tous les modules frappant un endpoint (poller, Inventaire,
+   * Dérive, What-if…). Pilote S4 : supervision (RRD stockage). Optionnel
+   * (mocks de tests).
+   */
+  pveLimiter?: PveLimiter;
+  /**
+   * Budget de requêtes InfluxDB (D7 — S4.3) : concurrence max + priorité
+   * « interactif » (routes) > « fond » (poller/consolidateur/archiver).
+   * Livré testé, branchement runtime = INF-B. Optionnel (mocks).
+   */
+  influxQueryGate?: InfluxQueryGate;
 }
 
 const DAY_MS = 86_400_000;

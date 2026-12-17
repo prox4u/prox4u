@@ -20,6 +20,8 @@ import { startWorkerServices } from './core/worker-services.js';
 import { JsonTaskStore } from './core/task-store.js';
 import { TaskRunner } from './core/task-runner.js';
 import { LocalArtifactStore } from './core/artifact-store.js';
+import { PveLimiter } from './core/pve-limiter.js';
+import { InfluxQueryGate } from './core/influx-gate.js';
 import { AdminAuditStore } from './modules/auth/admin-audit.js';
 import { hashPassword } from './modules/auth/password.js';
 import { LocalProvider } from './modules/auth/providers.js';
@@ -237,6 +239,10 @@ async function main(): Promise<void> {
   const artifacts = new LocalArtifactStore(path.join(path.dirname(config.authFile), 'artifacts'), logger);
   artifacts.deleteByTaskIds(tasks.prune());
   const tasksRunner = new TaskRunner(tasks, { bus, logger });
+  // Limiteurs D7 (S4) : budget PVE global par endpoint (partagé entre modules)
+  // + budget de requêtes InfluxDB (interactif > fond — branchement runtime = INF-B).
+  const pveLimiter = new PveLimiter();
+  const influxQueryGate = new InfluxQueryGate();
   const ctx: AppContext = {
     config,
     endpoints,
@@ -262,6 +268,8 @@ async function main(): Promise<void> {
     tasks,
     tasksRunner,
     artifacts,
+    pveLimiter,
+    influxQueryGate,
   };
   const poller = new Poller(ctx, hub);
   const consolidator = new InfluxConsolidator(ctx);
