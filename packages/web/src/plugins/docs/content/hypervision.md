@@ -67,6 +67,8 @@ Donne une **vue en temps réel de tout le parc** (tous les clusters Proxmox) et 
 2. Cliquez sur **Bibliothèque** pour ajouter ou retirer des widgets, et sur **Réinitialiser** (avec confirmation) pour revenir à la disposition par défaut.
 3. La disposition est **sauvegardée par compte et par page** — chaque utilisateur a sa propre vue.
 
+**Réglages par carte (version 5)** : dans la vue d'ensemble (version 5), les 3 graphiques CPU, RAM et disque ont **chacun leur sélecteur de cluster et leur échelle de temps** (5 min → tout) dans l'en-tête de la carte — les réglages des 3 graphiques sont **indépendants et sauvegardés par compte** (conservés au rechargement et après reconnexion). Un widget retiré **revient avec ses réglages** quand vous le ré-ajoutez. La bibliothèque est **groupée par famille** (Ressources, KPIs, Nœuds, PRA, Sécurité, Modules, Endpoints). Au-delà de 6 clusters, les cartes endpoint passent en bibliothèque par défaut (ré-ajoutables une par une).
+
 ---
 
 ## Ce qui se passe en fond
@@ -131,7 +133,10 @@ Le nœud endpoint est injoignable ; Prox4u a basculé automatiquement sur un aut
 Des VMs QEMU en cours n'ont pas l'agent invité (QGA) actif (critique). Vérifiez ces VMs dans l'inventaire.
 
 **Le sélecteur de cluster ne change pas les KPIs ?**
-Par design : le sélecteur ne pilote que les 3 graphiques 7 jours (courbes, valeur courante, ligne d'allocation). Les KPIs restent agrégés sur tous les clusters.
+Par design : le sélecteur (dans la vue d'ensemble version 5, il vit **dans l'en-tête de chaque graphique** CPU/RAM/disque — plus de sélecteur partagé en haut de page) ne pilote que ce graphique : courbes, valeur courante et ligne d'allocation. Les KPIs restent agrégés sur tous les clusters.
+
+**Les réglages d'un graphique (cluster, échelle de temps) sont-ils conservés ?**
+Oui — dans la vue d'ensemble version 5, chaque graphique a ses réglages **sauvegardés par compte** : rechargement de page, reconnexion, changement d'ordinateur : ils suivent votre compte. Un widget retiré puis ré-ajouté retrouve ses réglages. En revanche **« Réinitialiser » efface la page entière** (disposition ET réglages des cartes de cette page — les autres pages ne sont pas touchées).
 
 **La courbe disque est vide ou partielle ?**
 Elle s'accumule depuis le 1ᵉʳ tick — 7 jours pour une vue complète. Les trous correspondent aux nœuds éteints.

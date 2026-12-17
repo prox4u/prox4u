@@ -67,6 +67,8 @@ Provides a **real-time view of the entire fleet** (all Proxmox clusters) and let
 2. Click on **Chart library** to add or remove widgets, and on **Reset layout** (with confirmation) to go back to the default layout.
 3. The layout is **saved per account and per page** — each user has their own view.
 
+**Per-card settings (version 5)** : on the overview (version 5), the 3 CPU, RAM and disk charts each have **their own cluster selector and time range** (5 min → all) in the card header — the 3 charts' settings are **independent and saved per account** (kept after reload and re-login). A removed widget **comes back with its settings** when you re-add it. The library is **grouped by family** (Resources, KPIs, Nodes, PRA, Security, Modules, Endpoints). Beyond 6 clusters, endpoint cards move to the library by default (re-addable one by one).
+
 ---
 
 ## What happens in the background
@@ -131,7 +133,10 @@ The endpoint node is unreachable ; Prox4u has automatically switched to another 
 Running QEMU VMs do not have the guest agent (QGA) active (critical). Check these VMs in the inventory.
 
 **The cluster selector does not change the KPIs?**
-By design : the selector only drives the 3 7-day charts (curves, current value, allocation line). The KPIs stay aggregated over all clusters.
+By design : the selector (on overview version 5, it lives **in each chart's header** — CPU/RAM/disk — there is no more shared selector at the top of the page) only drives that chart : curves, current value and allocation line. The KPIs stay aggregated over all clusters.
+
+**Are a chart's settings (cluster, time range) kept?**
+Yes — on overview version 5, each chart has settings **saved per account** : page reload, re-login, another computer — they follow your account. A removed widget then re-added gets its settings back. However **« Reset layout» wipes the whole page** (layout AND the cards' settings of that page — other pages are untouched).
 
 **The disk curve is empty or partial?**
 It accumulates since the 1st tick — 7 days for a complete view. The gaps correspond to powered-off nodes.
