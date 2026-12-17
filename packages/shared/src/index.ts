@@ -328,6 +328,9 @@ export type {
 // Contrat des cibles d'alarme (socle S10 — conception + types, engine inchangé).
 export { TARGET_KIND_SPECS, isKnownTargetKind, assertTargetKindHandled } from './alarm-target.js';
 export type { AlarmTargetKindV2, TargetKindSpec } from './alarm-target.js';
+// Fenêtres de maintenance (socle S7 — store côté serveur, prédiscats purs ici).
+export { parseMaintenanceWindow, activeWindows, windowCoversTarget, isAlarmMuted, driftStateFor } from './maintenance.js';
+export type { MaintenanceScope, MaintenanceWindow, MaintenanceTarget } from './maintenance.js';
 export {
   SEVERITY_META,
   notifyEventTitle,
