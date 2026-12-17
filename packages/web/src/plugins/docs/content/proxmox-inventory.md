@@ -41,7 +41,12 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 6. Le **JSON** est une **enveloppe auditable** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — les filtres et le tri de la vue exportée sont tracés dans le fichier.
 7. Le bouton **Rafraîchir** force un **recompute côté serveur** (au-delà du cache de 5 min ; un anti-abus limite les refresh forcés à un tous les 30 s par endpoint). En pied de page, la mention **« Données du … »** indique l'âge **réel** des données (le plus ancien calcul parmi les endpoints), pas l'heure de la réponse. Un endpoint indisponible n'est plus silencieux : un **bandeau** l'indique et la dernière valeur connue est servie si elle existe.
 
-### 4. Contrôles de conformité (Problèmes)
+### 4. Colonnes et vues personnalisées
+
+1. Le bouton **« Colonnes »** affiche une liste à cocher des 21 colonnes écran (la colonne **Nom** reste toujours visible). Le choix est **persisté** dans votre navigateur et **l'export CSV suit le choix** (la colonne « Problèmes » reste toujours exportée ; TXT et JSON gardent leur structure complète).
+2. Le bouton **« Vues »** gère vos **vues nommées** (« Prod Windows », « Agents KO »…) : chaque vue mémorise **l'état de vue complet** — recherche, filtres, tri, filtre Problèmes et colonnes. **Appliquer** une vue restaure cet état (et l'URL) ; **Enregistrer** capture l'état courant ; la croix supprime. Jusqu'à 20 vues, par navigateur.
+
+### 5. Contrôles de conformité (Problèmes)
 
 Le bouton **« Problèmes (n) »** (en-tête) liste les machines présentant au moins un écart ; la vue est **partageable** (`?issues=1`). Chaque ligne concernée porte un badge (🔴 critique / 🟠 avertissement + compte) dont l'infobulle détaille les écarts :
 

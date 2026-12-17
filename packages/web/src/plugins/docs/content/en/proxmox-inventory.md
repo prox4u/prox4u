@@ -41,7 +41,12 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 6. The **JSON** is an **auditable envelope** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — the filters and the sort applied to the exported view are recorded in the file.
 7. The **Refresh** button forces a **server-side recompute** (beyond the 5-minute cache ; an anti-abus guard limits forced refreshes to one per 30 s per endpoint). At the bottom of the page, **"Data as of …"** shows the **real** age of the data (the oldest computation across endpoints), not the response time. An unavailable endpoint is no longer silent : a **banner** reports it and the last known value is served if available.
 
-### 4. Compliance checks (Problems)
+### 4. Custom columns and views
+
+1. The **"Columns"** button opens a checklist of the 21 screen columns (the **Name** column always stays visible). The choice is **persisted** in your browser and **the CSV export follows it** (the "Problems" column is always exported ; TXT and JSON keep their full structure).
+2. The **"Views"** button manages your **named views** ("Prod Windows", "Broken agents"…) : each view memorises the **complete view state** — search, filters, sort, Problems filter and columns. **Applying** a view restores that state (and the URL) ; **Save** captures the current state ; the cross deletes it. Up to 20 views, per browser.
+
+### 5. Compliance checks (Problems)
 
 The **"Problems (n)"** button (header) lists the machines with at least one deviation ; the view is **shareable** (`?issues=1`). Each affected row carries a badge (🔴 critical / 🟠 warning + count) whose tooltip details the deviations :
 

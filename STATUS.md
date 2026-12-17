@@ -4520,6 +4520,41 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — INV-F1 : choix des colonnes + vues nommées (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/04f-inventaire-colonnes-vues.md` (validé « go »).
+> Fonctionnalité **F1** du plan 04. 2 commits code + docs, tous poussés.
+> **D6 non concerné** : shared pur (1 option d'export) + web.
+
+- **F1.1 (`7d8697d`)** — choix des colonnes :
+  - shared : `InvExportOpts.columns?` — `invToCsv` filtre `INV_COLUMNS` (ordre
+    conservé), **conformité TOUJOURS en FIN** (audit) ; TXT/JSON figés (diff assumé) ;
+  - table : prop `columns?` + export `INV_SCREEN_COLUMNS` (21 colonnes écran) ;
+  - page : bouton **« Colonnes »** → panneau à cases (Tout / Rien = Nom seul),
+    `localStorage prox4u.inv.columns` validé au chargement (clés inconnues ignorées,
+    **« Nom » jamais masquable**) ; l'export CSV suit le choix ;
+  - **bug révélé par les tests** : pas de valeur persistée → défaut TOUTES les
+    colonnes (au lieu de 0).
+- **F1.2 (`f049677`)** — vues nommées : `InvSavedView { name, params, columns }`
+  (`localStorage prox4u.inv.views`, max 20, nom unique insensible casse/trim,
+  remplacer si existant) ; UI **« Vues (n) »** : appliquer (clic) / supprimer (✕) /
+  enregistrer l'état courant ; **appliquer = params URL (replace) + colonnes
+  validées** → la vue redevient partageable par construction (deep-link C1) ;
+  stockage corrompu → entrées ignorées sans crash (discipline C1). V2 documentée :
+  vues côté serveur via `UserConfigStore` existant.
+- **Validation E2E (tout vu de mes yeux, données réelles)** : 21 → 18 colonnes
+  (Hostname/VMID/Tags décochés), rechargement → persisté ; **export CSV réel** =
+  sous-ensemble choisi + « Problems » en FIN ; vue « Vue QEMU test » (q=?type=qemu)
+  appliquée depuis un état nu → URL + filtre + 8 lignes restaurées ; suppression →
+  `[]` ; `localStorage` corrompu (JSON + `["inconnue", 42, "name"]`) → pas de crash,
+  clés valides seules conservées.
+- **Régression** : 916 shared + 916 serveur verts, typecheck serveur = baseline.
+- **Docs** : notice module FR/EN (colonnes, vues, export CSV), STATUS.md, plans.
+- **Suite** : reste F4 (sous-totaux) / F7 (liens inter-modules) (plan 04) et
+  S6–S8/S10 (socle) ; F2/F5/F6 en V2.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
