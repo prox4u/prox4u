@@ -1,6 +1,6 @@
 ---
 name: hypervision
-description: Base de connaissance du plugin Hypervision de Prox4u — vue d'ensemble du parc multi-endpoints, détail endpoint (dashboard 17 blocs), détail nœud ; KPIs, graphiques ressources 7 jours (dont stockage VM), Health Score, PRA N-1, capacity planning, surallocation, alertes ; hypervision_v2 = vue d'ensemble en grille personnalisable par user (drag/resize/bibliothèque, persistance /api/user-config) ; hypervision_v3 = + widget « Températures — par nœud » (max capteurs + max disques SMART, live /api/node-sensors) ; hypervision_v4 = bibliothèque de graphiques étendue à TOUTES les pages (page cluster 17 blocs + page nœud unifiée KPIs/table VMs/graphiques, KPIs et table aussi déplaçables/retraitables, réemploi cross-plugin des corps du Monitor nœud vm-view_v4) + graphiques métriques unitaires du cluster (CPU / RAM / Réseau — 1 série, export CSV) et tooltip date/heure (et non timestamp unix brut) + page nœud : cartes « Détails hôte » (identification hôte + matériel CPU/DMI via /api/node-hardware) et « Capacité et utilisation » (barres used vs capacité CPU/Mémoire/Stockage) + vue d'ensemble production multi-clusters : sélecteur de cluster sur les 3 graphiques 7 j (« Tous les clusters »/[cluster] — courbes, valeur courante et ligne d'allocation suivent le cluster, /api/metrics?endpoint= déjà supportée, 100 % frontend) + carte « Nœuds — tous les clusters » (matrice : une ligne par nœud groupés par cluster, État/CPU/RAM/Disque/VMs, teintes usageSeverity overcommit.json, clic → page nœud, snapshot WS zéro API) + capacity planning par élément (3 widgets capacity-cpu/ram/disk 1 série + 1 projection + 1 badge, réemployés dans le détail VM vm-view_v4) + badge quorum cluster (page cluster + vue d'ensemble, pénalité Health Score −25, issue #3/P1, E2E validé — lit `quorate` PVE 9, note Qdevice) + badge failover « API via … » (nœud endpoint injoignable → bascule sur l'autre nœud du cluster, champ `apiVia`) + surveillance du Qdevice (état réel corosync via table Telegraf `quorum_detail`/`pvecm status`, repli déduction API `deriveQdeviceState`, badge 🟢/🔴 up/down + alerte warn `qdevice-down` + pénalité Health Score −10 si down, métrique Centreon `cluster_qdevice`, `cluster.quorumDetail` votes) + score de configuration audit (P3, issue #6) : colonne « Audit » du tableau overview + widget jauge « Score de configuration » du détail endpoint (lit `snapshot.audit` calculé par le poller, zéro API — moteur + page `/audit` + constats cliquables dans la skill `audit`) + PRA global cross-endpoints (niveau 3, widget `pra-global` de la vue d'ensemble — si un bâtiment tombe, les autres sites de TOUS les clusters peuvent absorber ; calcul serveur `computeGlobalPra()` poussé via WS `snapshot.globalPra`, sites préfixés par endpoint, condition ≥ 2 sites répartis sinon `na`, prérequis stockage ISO documenté). Use when working on the hypervision plugin (packages/web/src/plugins/hypervision/, hypervision_v2/, hypervision_v3/ ou hypervision_v4/), the /, /e/:endpointId or /e/:endpointId/n/:nodeId routes, or its components (resource-chart, kpi-row, metrics-panel, pra-panel, capacity-chart, overcommit-card, system-nodes-card, temp-nodes-card, node-widgets…).
+description: Base de connaissance du plugin Hypervision de Prox4u — vue d'ensemble du parc multi-endpoints, détail endpoint (dashboard 17 blocs), détail nœud ; KPIs, graphiques ressources 7 jours (dont stockage VM), Health Score, PRA N-1, capacity planning, surallocation, alertes ; hypervision_v2 = vue d'ensemble en grille personnalisable par user (drag/resize/bibliothèque, persistance /api/user-config) ; hypervision_v3 = + widget « Températures — par nœud » (max capteurs + max disques SMART, live /api/node-sensors) ; hypervision_v4 = bibliothèque de graphiques étendue à TOUTES les pages (page cluster 17 blocs + page nœud unifiée KPIs/table VMs/graphiques, KPIs et table aussi déplaçables/retraitables, réemploi cross-plugin des corps du Monitor nœud vm-view_v4) + graphiques métriques unitaires du cluster (CPU / RAM / Réseau — 1 série, export CSV) et tooltip date/heure (et non timestamp unix brut) + page nœud : cartes « Détails hôte » (identification hôte + matériel CPU/DMI via /api/node-hardware) et « Capacité et utilisation » (barres used vs capacité CPU/Mémoire/Stockage) + vue d'ensemble production multi-clusters : sélecteur de cluster sur les 3 graphiques 7 j (« Tous les clusters »/[cluster] — courbes, valeur courante et ligne d'allocation suivent le cluster, /api/metrics?endpoint= déjà supportée, 100 % frontend) + carte « Nœuds — tous les clusters » (matrice : une ligne par nœud groupés par cluster, État/CPU/RAM/Disque/VMs, teintes usageSeverity overcommit.json, clic → page nœud, snapshot WS zéro API) + capacity planning par élément (3 widgets capacity-cpu/ram/disk 1 série + 1 projection + 1 badge, réemployés dans le détail VM vm-view_v4) + badge quorum cluster (page cluster + vue d'ensemble, pénalité Health Score −25, issue #3/P1, E2E validé — lit `quorate` PVE 9, note Qdevice) + badge failover « API via … » (nœud endpoint injoignable → bascule sur l'autre nœud du cluster, champ `apiVia`) + surveillance du Qdevice (état réel corosync via table Telegraf `quorum_detail`/`pvecm status`, repli déduction API `deriveQdeviceState`, badge 🟢/🔴 up/down + alerte warn `qdevice-down` + pénalité Health Score −10 si down, métrique Centreon `cluster_qdevice`, `cluster.quorumDetail` votes) + score de configuration audit (P3, issue #6) : colonne « Audit » du tableau overview + widget jauge « Score de configuration » du détail endpoint (lit `snapshot.audit` calculé par le poller, zéro API — moteur + page `/audit` + constats cliquables dans la skill `audit`) + PRA global cross-endpoints (niveau 3, widget `pra-global` de la vue d'ensemble — si un bâtiment tombe, les autres sites de TOUS les clusters peuvent absorber ; calcul serveur `computeGlobalPra()` poussé via WS `snapshot.globalPra`, sites préfixés par endpoint, condition ≥ 2 sites répartis sinon `na`, prérequis stockage ISO documenté) ; hypervision_v5 (canonique, v4 gelée en rollback) = socle S6 : OVW-A (3 bugs corrigés — `<RiskCell/>` en composant, `aggregateKpis` pur shared + bandeau « données datées » `StaleBanner`, matrice nœuds par `ep.id`) + OVW-G (réglages par carte PERSISTÉS — `PageConfig.settings` schéma 2 avec migration tolérante 1→2, `useWidgetSetting`, sélecteur cluster+timeframe par graphique ressource, bibliothèque groupée par famille, `defaultInLibrary` pour `ep-<id>` au-delà de 6 clusters) + catalogue unique des cartes (`core/widgets/catalog.ts` — specs id/familles/tailles, premier test vitest du package web). Use when working on the hypervision plugin (packages/web/src/plugins/hypervision/, hypervision_v2/, hypervision_v3/, hypervision_v4/ ou hypervision_v5/), the /, /e/:endpointId or /e/:endpointId/n/:nodeId routes, or its components (resource-chart, kpi-row, metrics-panel, pra-panel, capacity-chart, overcommit-card, system-nodes-card, temp-nodes-card, node-widgets…).
 ---
 
 # Hypervision — Base de connaissance
@@ -626,3 +626,82 @@ disposition », le widget apparaît à sa position par défaut (après PRA globa
 > `globallyEnabled` n'est **pas** auto-sélectionné dans les préférences d'un user existant
 > (visible = autorisés ∩ préférences, `ModuleRoute` → `visibleModuleIds`) → `/influxdb` redirige
 > vers `/profile` tant que le module n'est pas coché dans « Mon profil → Modules ».
+
+---
+
+## 12. `hypervision_v5` (v0.5.0) — OVW-A (bugs) + OVW-G (réglages par carte) + catalogue unique
+
+> **Livré 2026-12-17** (socle S6, plan `15-socle-s6-hypervision-v5-detail.md` — commits
+> `b2b2317` → docs). Copie intégrale de la v4 (`plugins/hypervision_v5/`, manifest
+> `hypervision_v5`/0.5.0) — **tous les correctifs vivent ici, la v4 reste GELÉE** en
+> rollback (`?v=hypervision_v4` ; un retour à v4 rouvre les bugs A1–A3). **Mêmes clés
+> user-config** (`overview`/`endpointView`/`nodePage`) → la disposition v4 est retrouvée
+> telle quelle en v5 (continuité G.4). v5 = version **canonique** (tri `_vN`) ; sélection
+> manuelle requise dans Mon profil → Modules (comportement établi pour toute nouvelle version).
+
+### 12.1. OVW-A — 3 bugs corrigés (v5 only)
+
+- **A1** `riskCell()` (fonction appelant `useTranslation()` **par ligne** du tableau
+  endpoints → nombre de hooks variable) → composant **`<RiskCell r={…}/>`** —
+  « Rendered more/fewer hooks » éliminé (console 0 erreur/0 warning en E2E).
+- **A2** agrégation des KPIs extraite en fonction **pure shared**
+  `aggregateKpis(eps, opts?)` (`packages/shared/src/overview-kpis.ts`, 6 tests) →
+  `{ kpis, staleEndpoints }`. Les snapshots datés (endpoint `ok === false` OU plus périmé
+  que `maxSnapshotAgeMs` — option V2 opt-in, défaut `Infinity`) sont TOUJOURS agrégés
+  (pas de chiffres changés en silence) mais **listés** → composant `<StaleBanner/>`
+  (« N cluster(s) en erreur ou aux données périmées — données du HH:MM » + détail par nom,
+  clés i18n `overview.staleBanner`/`overview.staleDetail`). Source de l'âge :
+  `DashboardSnapshot.generatedAt` (existent déjà — zéro changement poller).
+- **A3** matrice nœuds (`node-matrix-card.tsx`) : `firstOfCluster` comparait `ep.name`
+  → deux clusters homonymes fusionnaient ; maintenant comparé par **`ep.id`**.
+
+### 12.2. OVW-G — réglages par carte persistés (`PageConfig.settings`, schéma 2)
+
+- **Shared user-config (schéma 2)** : `PageConfig.settings?:
+  Record<widgetId, Record<clé, string|number|boolean>>` — bornes
+  `MAX_SETTINGS_KEYS_PER_WIDGET = 32` / `MAX_SETTING_VALUE_LEN = 128` (strings clampées,
+  nombres finis, booléens) ; `parseWidgetSettings` **tolérant par clé** (jamais null sur
+  une seule clé mauvaise). `USER_CONFIG_SCHEMA_VERSION = 2` avec **migration tolérante
+  1→2** : `parseUserConfig` accepte 1 ET 2 (dispositions existantes jamais perdues) et
+  écrit TOUJOURS 2 — le prochain PUT migre le fichier. `mergePageConfig` : settings des
+  ids survivants (layout ∪ bibliothèque) conservés (**G.1** : un widget retiré revient
+  tel qu'il était), orphelins écartés ; cas « **settings-seule** » (layout+bibliothèque
+  vides — premier réglage avant personnalisation) → layout par défaut design (jamais de
+  pile verticale). `removeWidget`/`addWidget` propagent `settings`.
+- **`WidgetDef.family?` / `defaultInLibrary?`** (optionnels — D6 add-only) : `family`
+  alimente le regroupement de bibliothèque ; `defaultInLibrary: true` → le def va en
+  **bibliothèque** (merge + config absente) au lieu du bas de grille.
+- **`useWidgetSetting(page, widgetId, key, défaut)`**
+  (`packages/web/src/core/widgets/use-widget-setting.ts`) → `[valeur, setter]` — lit/écrit
+  via le store user-config (PUT débridé 800 ms) ; typé pour les pages **à scope unique**
+  (`'overview'`) — surcharge avec `scope` si besoin futur ; type inattendu (corruption /
+  schéma futur) → défaut.
+- **v5 overview** : les 3 graphiques ressource ont **chacun leur** sélecteur de
+  **cluster** + **timeframe** persistés (clés `endpoint`/`timeframe` de
+  `res-cpu`/`res-ram`/`res-storage` — indépendants) ; le sélecteur cluster partagé de
+  l'en-tête a été **supprimé** (déplacé dans l'en-tête de chaque carte) ; timeframe
+  validé contre `TIME_RANGES` (donnée corrompue → `week`). `ep-<id>` au-delà de
+  **6 clusters** (`MAX_GRID_CLUSTERS`) → `defaultInLibrary` (G.3 — la carte de chaleur
+  C3 les remplacera plus tard).
+- **Bibliothèque groupée par famille** (`core/widgets/widget-library.tsx`, partagé) :
+  en-têtes de section, ordre `ressources → kpis → noeuds → pra → securite → modules →
+  endpoints → autres` (i18n `widgets.family.*`) ; **visuel uniquement** — liste plate si
+  < 2 familles (v4/vm-view/storage inchangés visuellement).
+
+### 12.3. Catalogue unique (`core/widgets/catalog.ts`)
+
+`OVERVIEW_WIDGET_SPECS` (18 specs statiques : id, `titleKey`/`subtitleKey` i18n, famille,
+taille défaut, minW/minH) + `overviewDynamicSpecs(eps)` (`ep-<id>`, titre = nom de
+l'endpoint) + `overviewSpecs(eps)` (ordre historique : `ep-<id>` après `influxdb`).
+Module **pur** (testé — `catalog.test.ts`, 7 tests, premier test du package web : vitest
+ajouté au web). La page v5 construit ses `CoreWidgetDef` **depuis les specs** (rendus /
+closures restent dans la page, indexés par id — une spec sans rendu est ignorée).
+**Toute nouvelle carte** (OVW-B backup…) ajoute sa spec ici + son rendu dans la page.
+
+### 12.4. Validation livrée (E2E 2026-12-17, compte test-admin, données réelles)
+
+v4/v5 identiques (20 headings) · réglage cluster+timeframe → fichier `settings` →
+reload + **relogin réel** → conservés · retirer → ré-ajouter → settings appliqués (G.1) ·
+bibliothèque v5 groupée (7 familles) / v4 plate · Reset → défauts · migration schéma 1→2
+sur disque (`data/user-configs/<id>.json`) avec `endpointView` préservé · console 0/0.
+Tests : 969 shared + 943 serveur + 7 web verts, typecheck = baseline, build web OK.

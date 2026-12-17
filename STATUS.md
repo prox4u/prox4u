@@ -4702,6 +4702,63 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — Socle S6 : `hypervision_v5` (OVW-A bugs + OVW-G réglages par carte + catalogue unique) (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/15-socle-s6-hypervision-v5-detail.md` (validé « go »).
+> **Phase 1 du plan 00-MASTER TERMINÉE** (S1→S10 tous livrés). 6 commits code + docs, tous poussés.
+> **D6 respecté** : zéro changement serveur (schéma 2 = migration tolérante, ajouts seulement) ;
+> v4/v3/v2 gelées en rollback, dispositions v4 retrouvées telles quelles en v5 (mêmes clés
+> user-config `overview`/`endpointView`/`nodePage`).
+
+- **S6.0 (`b2b2317`)** — squelette : copie intégrale `hypervision_v4` → `hypervision_v5`
+  (manifest `hypervision_v5`/0.5.0, registry après v4 → v5 canonique). E2E : rendu v5
+  strictement identique à v4 (20 headings) ; sélection du module requise dans Mon profil
+  (comportement établi pour toute nouvelle version — v5 coché pour test-admin par UI réelle).
+- **S6.1 (`11e0f87`)** — **OVW-A** (bugs vue d'ensemble, v5 only) :
+  - A1 `riskCell()` (useTranslation appelé par ligne) → composant `<RiskCell r={…}/>` —
+    « Rendered more/fewer hooks » corrigé (console 0 erreur/0 warning en E2E) ;
+  - A2 agrégation extraite en fonction **pure shared** `aggregateKpis()`
+    (`overview-kpis.ts`, 6 tests) → `{ kpis, staleEndpoints }` + `<StaleBanner/>`
+    (« N cluster(s) en erreur — données du HH:MM ») ; comportement d'agrégat inchangé
+    (snapshots datés TOUJOURS agrégés — exclusion = option V2 opt-in) ;
+  - A3 matrice nœuds groupée par `ep.id` (et non `ep.name` — deux clusters homonymes
+    ne fusionnent plus).
+- **S6.2 (`c43dd7d`)** — shared user-config **schéma 2** : `PageConfig.settings?`
+  (réglages par carte, bornes 32 clés/widget + strings ≤ 128 car., `parseWidgetSettings`
+  tolérant par clé) ; `WidgetDef.family?`/`defaultInLibrary?` ; `USER_CONFIG_SCHEMA_VERSION = 2`
+  avec **migration tolérante 1→2** (`parseUserConfig` accepte 1 et 2, écrit toujours 2 —
+  dispositions existantes jamais perdues) ; `mergePageConfig` conserve les settings des ids
+  survivants (G.1) + place les defs `defaultInLibrary` en bibliothèque ; `removeWidget`/
+  `addWidget` propagent les settings. E2E : fichier schéma 1 → GET sert 2 → PUT réel
+  (étoile favori) → fichier migré en 2 avec `endpointView.proxmox` préservé.
+- **S6.3 (`75ff6df`)** — framework web : `useWidgetSetting(page, widgetId, key, défaut)`
+  (lit/écrit `PageConfig.settings` via le store, PUT débridé 800 ms) ; v5 overview :
+  sélecteur cluster + timeframe **par graphique** (clés `endpoint`/`timeframe` de
+  res-cpu/ram/storage — indépendants et persistés, useState supprimés) ; bibliothèque
+  **groupée par famille** (Ressources/KPIs/Nœuds/PRA/Sécurité/Modules/Endpoints/Autres,
+  visuel uniquement — v4/vm-view/storage en liste plate) ; `ep-<id>` au-delà de 6 clusters
+  → `defaultInLibrary` (G.3) ; mergePageConfig : cas « settings-seule » (premier réglage
+  avant personnalisation → layout par défaut, jamais de pile verticale). E2E : réglage →
+  fichier settings → reload + **relogin réel** → conservés ; retirer → ré-ajouter → settings
+  appliqués (G.1) ; Reset → défauts ; v4 plate.
+- **S6.4 (`089ae34`)** — **catalogue unique** : `core/widgets/catalog.ts`
+  (`OVERVIEW_WIDGET_SPECS` 18 specs id/titres i18n/familles/tailles +
+  `overviewDynamicSpecs(eps)` + `overviewSpecs(eps)` — module pur) consommé par v5
+  (rendus/closures restent dans la page) ; **vitest ajouté au web** (7 tests garde de
+  non-régression : ids/ordre/tailles/familles = catalogue extrait avant l'extraction).
+  v4 inchangée (catalogue en ligne gelé).
+- **Validation E2E (tout vu de mes yeux, données réelles)** : v4/v5 identiques (20
+  headings) · réglages res-cpu/ram persistés à travers reload + relogin réel ·
+  retirer/ré-ajouter avec settings · bibliothèque v5 groupée (7 familles) / v4 plate ·
+  Reset · migration schéma 1→2 sur disque · console 0 erreur/0 warning.
+- **Régression** : 969 shared (+24) + 943 serveur + **7 web (+7, premier test du package)**
+  verts, typecheck serveur = baseline (30), build web OK.
+- **Docs** : STATUS.md + plans 00-MASTER/15 (livré) + skill `hypervision` (§12 v5) +
+  notice module FR/EN (paragraphe v5).
+- **Suite** : **Phase 2** (ALM-A ← S10, chantier alarmes).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
