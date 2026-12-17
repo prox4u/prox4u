@@ -321,6 +321,24 @@ function numCell(v: number | null | undefined): string {
   return String(v).replace('.', ',');
 }
 
+/**
+ * Uptime lisible (INV-A E10 — lot 1) : `12 j 07 h 20 m` (≥ 1 j), `05 h 33 m` (≥ 1 h),
+ * `2 m 05 s` (≥ 1 min), `42 s` ; null/invalide → `N/A`.
+ */
+export function fmtUptime(s: number | null | undefined): string {
+  if (s == null || !Number.isFinite(s) || s < 0) return NA;
+  const t = Math.floor(s);
+  const d = Math.floor(t / 86400);
+  const h = Math.floor((t % 86400) / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  const sec = t % 60;
+  const p2 = (n: number): string => String(n).padStart(2, '0');
+  if (d > 0) return `${d} j ${p2(h)} h ${p2(m)} m`;
+  if (h > 0) return `${p2(h)} h ${p2(m)} m`;
+  if (m > 0) return `${m} m ${p2(sec)} s`;
+  return `${sec} s`;
+}
+
 /** TXT : tableau aligné + bloc détail par VM. */
 export function invToTxt(vms: InvVm[]): string {
   const L: string[] = [];
@@ -338,6 +356,7 @@ export function invToTxt(vms: InvVm[]): string {
     L.push(`[${v.vmid}] ${v.name || v.vmid} — ${v.node} (${v.type}, ${v.status || '?'})`);
     if (v.hostname) L.push(`    Hôte     : ${v.hostname}`);
     L.push(`    OS       : ${osDisplay(v)}${v.osArch ? `  [${v.osArch}]` : ''}${v.osKernel ? `  [noyau ${v.osKernel}]` : ''}`);
+    if (v.uptimeS != null) L.push(`    Uptime   : ${fmtUptime(v.uptimeS)}`);
     if (v.disks.length) {
       L.push('    Disques  :');
       for (const d of v.disks) L.push(`       ${pad(d.mountpoint, 12)} ${fmtSize(d.usedMb ?? 0)} / ${fmtSize(d.totalMb ?? 0)} (${Math.round(d.usedPct ?? 0)}%)  ${d.dev ?? ''}`);
@@ -364,7 +383,7 @@ export interface InvExportOpts {
  *  Colonne « Agent » + nom d'endpoint (INV-A E4 — lot 1). */
 export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
   const header = ['Nom', "Nom d'hôte", 'VMID', 'Host', 'Nœud', 'Type', 'État', 'Agent', 'OS', 'Noyau', 'Arch', 'CPU (cœurs)', 'CPU (%)',
-    'RAM all. (Mo)', 'RAM used (Mo)', 'RAM (%)', 'Uptime (s)', 'Disques', 'Interfaces', 'IPs',
+    'RAM all. (Mo)', 'RAM used (Mo)', 'RAM (%)', 'Uptime (s)', 'Uptime', 'Disques', 'Interfaces', 'IPs',
     'Tags', 'Notes', 'Template'];
   const lines = [header.map(csvCell).join(';')];
   for (const v of vms) {
@@ -373,7 +392,7 @@ export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
       v.agentActive == null ? NA : v.agentActive ? 'actif' : 'inactif',
       osDisplay(v), v.osKernel, v.osArch,
       v.cpuCores, numCell(v.cpuPct), numCell(v.ramAllocMb), numCell(v.ramUsedMb), numCell(v.ramUsedPct),
-      v.uptimeS == null ? '' : numCell(Math.round(v.uptimeS)),
+      v.uptimeS == null ? '' : numCell(Math.round(v.uptimeS)), fmtUptime(v.uptimeS),
       v.disks.map(diskStr).join('|') || NA,
       v.interfaces.map(ifaceStr).join('|') || NA,
       v.ips.join('|') || NA,

@@ -4,6 +4,7 @@ import {
   DEFAULT_INV_FILTER,
   filterInvRows,
   fmtSize,
+  fmtUptime,
   invSummary,
   invToCsv,
   invToJson,
@@ -232,6 +233,21 @@ describe('exports', () => {
     expect(lines[1]).toContain('running;actif;');
     expect(lines[2]).toContain('running;inactif;');
     expect(lines[3]).toContain('running;N/A;');
+  });
+  it('fmtUptime : j/h/m/s + N/A (INV-A E10)', () => {
+    expect(fmtUptime(1063236)).toBe('12 j 07 h 20 m'); // 12 j 07 h 20 m 36 s
+    expect(fmtUptime(5 * 3600 + 33 * 60 + 12)).toBe('05 h 33 m');
+    expect(fmtUptime(125)).toBe('2 m 05 s');
+    expect(fmtUptime(42)).toBe('42 s');
+    expect(fmtUptime(null)).toBe('N/A');
+    expect(fmtUptime(-5)).toBe('N/A');
+  });
+  it('CSV/TXT E10 : uptime lisible (colonne texte / ligne détail)', () => {
+    const csv = invToCsv([inv({ vmid: 1, name: 'a', uptimeS: 1063236 })]);
+    expect(csv.split('\r\n')[0]).toContain('Uptime (s);Uptime;Disques');
+    expect(csv).toContain(';1063236;12 j 07 h 20 m;');
+    const txt = invToTxt([inv({ vmid: 1, name: 'a', uptimeS: 1063236 })]);
+    expect(txt).toContain('Uptime   : 12 j 07 h 20 m');
   });
   it('JSON est une liste hiérarchique (+ hostname)', () => {
     const parsed = JSON.parse(invToJson(vms));
