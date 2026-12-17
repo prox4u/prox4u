@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import type { InvFilter, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
-import { fmtSize, invTotalDiskMb, osDisplay } from '@prox4u/shared';
+import type { InvColumnDef, InvFilter, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
+import { INV_COLUMNS, fmtSize, invTotalDiskMb, osDisplay } from '@prox4u/shared';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Input, Select } from '../../../components/ui/input';
@@ -16,39 +16,18 @@ export interface InvTableProps {
   onSortChange: (key: InvSortKey, dir: InvSortDir) => void;
 }
 
-type ColKind = 'text' | 'enum' | 'num' | 'multi';
-interface Col {
-  key: string;
-  labelKey: string;
-  kind: ColKind;
-  sortKey?: InvSortKey;
-  /** champ du filtre (node/type/status/agent/cpu/ram/disk) */
-  filter?: 'node' | 'type' | 'status' | 'agent' | 'cpu' | 'ram' | 'disk';
-}
-
-const COLS: Col[] = [
-  { key: 'name', labelKey: 'pxinv.col.name', kind: 'text', sortKey: 'name' },
-  { key: 'hostname', labelKey: 'pxinv.col.hostname', kind: 'text' },
-  { key: 'vmid', labelKey: 'pxinv.col.vmid', kind: 'num', sortKey: 'vmid' },
-  { key: 'host', labelKey: 'pxinv.col.host', kind: 'text' },
-  { key: 'node', labelKey: 'pxinv.col.node', kind: 'enum', sortKey: 'node', filter: 'node' },
-  { key: 'type', labelKey: 'pxinv.col.type', kind: 'enum', sortKey: 'type', filter: 'type' },
-  { key: 'status', labelKey: 'pxinv.col.status', kind: 'enum', sortKey: 'status', filter: 'status' },
-  { key: 'agentActive', labelKey: 'pxinv.col.agent', kind: 'enum', sortKey: 'agentActive', filter: 'agent' },
-  { key: 'osType', labelKey: 'pxinv.col.osType', kind: 'text', sortKey: undefined },
-  { key: 'cpuCores', labelKey: 'pxinv.col.cpuCores', kind: 'num', sortKey: 'cpuCores' },
-  { key: 'cpuPct', labelKey: 'pxinv.col.cpuPct', kind: 'num', sortKey: 'cpuPct', filter: 'cpu' },
-  { key: 'ramAllocMb', labelKey: 'pxinv.col.ramAlloc', kind: 'num', sortKey: 'ramAllocMb' },
-  { key: 'ramUsedMb', labelKey: 'pxinv.col.ramUsed', kind: 'num', sortKey: 'ramUsedMb', filter: 'ram' },
-  { key: 'ramUsedPct', labelKey: 'pxinv.col.ramPct', kind: 'num', sortKey: 'ramUsedPct' },
-  { key: 'uptimeS', labelKey: 'pxinv.col.uptime', kind: 'num', sortKey: 'uptimeS' },
-  { key: 'disks', labelKey: 'pxinv.col.disks', kind: 'multi', sortKey: 'diskMb', filter: 'disk' },
-  { key: 'interfaces', labelKey: 'pxinv.col.interfaces', kind: 'multi' },
-  { key: 'ips', labelKey: 'pxinv.col.ips', kind: 'multi' },
-  { key: 'tags', labelKey: 'pxinv.col.tags', kind: 'multi' },
-  { key: 'notes', labelKey: 'pxinv.col.notes', kind: 'text' },
-  { key: 'template', labelKey: 'pxinv.col.template', kind: 'enum' },
-];
+/**
+ * Colonnes de la table = `INV_COLUMNS` (source unique shared, INV-A E4 lot 2) filtrées
+ * sur les clés rendues à l'écran : les 3 colonnes export-seules (noyau, arch, uptime
+ * texte) n'ont pas de rendu table et sont sautées. Ordre / libellés / tri / filtres
+ * viennent de la définition shared ; les rendus (badges, Go, teintes) restent ici.
+ */
+const RENDERED_KEYS = new Set([
+  'name', 'hostname', 'vmid', 'host', 'node', 'type', 'status', 'agentActive', 'osType',
+  'cpuCores', 'cpuPct', 'ramAllocMb', 'ramUsedMb', 'ramUsedPct', 'uptimeS',
+  'disks', 'interfaces', 'ips', 'tags', 'notes', 'template',
+]);
+const COLS: InvColumnDef[] = INV_COLUMNS.filter((c) => RENDERED_KEYS.has(c.key));
 
 function na(t: (k: string) => string): string {
   return t('pxinv.na');
@@ -83,19 +62,19 @@ export function ProxmoxInventoryTable({ vms, filter, onFilterChange, sortKey, so
     return { nodes, types, statuses };
   }, [vms]);
 
-  const setEnum = (f: Col['filter'], value: string) => {
+  const setEnum = (f: InvColumnDef['filter'], value: string) => {
     if (f === 'node') onFilterChange({ ...filter, node: value });
     else if (f === 'type') onFilterChange({ ...filter, type: value });
     else if (f === 'status') onFilterChange({ ...filter, status: value });
   };
-  const setRange = (f: Col['filter'], which: 'min' | 'max', value: string) => {
+  const setRange = (f: InvColumnDef['filter'], which: 'min' | 'max', value: string) => {
     const n = value === '' ? null : Number(value);
     if (f === 'cpu') onFilterChange({ ...filter, [which === 'min' ? 'cpuMin' : 'cpuMax']: n });
     else if (f === 'ram') onFilterChange({ ...filter, [which === 'min' ? 'ramMin' : 'ramMax']: n });
     else if (f === 'disk') onFilterChange({ ...filter, [which === 'min' ? 'diskMin' : 'diskMax']: n });
   };
 
-  const cell = (v: InvVm, c: Col): React.ReactNode => {
+  const cell = (v: InvVm, c: InvColumnDef): React.ReactNode => {
     switch (c.key) {
       case 'name': return v.name;
       case 'hostname': return v.hostname ?? na(t);
@@ -161,7 +140,7 @@ export function ProxmoxInventoryTable({ vms, filter, onFilterChange, sortKey, so
     }
   };
 
-  const headFilter = (c: Col): React.ReactNode => {
+  const headFilter = (c: InvColumnDef): React.ReactNode => {
     // État agent : valeurs fixes (actif / inactif / n-a), pas de « distinct ».
     if (c.filter === 'agent') {
       return (
@@ -177,7 +156,7 @@ export function ProxmoxInventoryTable({ vms, filter, onFilterChange, sortKey, so
         </Select>
       );
     }
-    if (c.kind === 'enum' && c.filter) {
+    if (c.filter === 'node' || c.filter === 'type' || c.filter === 'status') {
       const options = c.filter === 'node' ? distinct.nodes : c.filter === 'type' ? distinct.types : distinct.statuses;
       const current = c.filter === 'node' ? filter.node : c.filter === 'type' ? filter.type : filter.status;
       return (

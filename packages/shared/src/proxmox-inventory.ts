@@ -339,6 +339,74 @@ export function fmtUptime(s: number | null | undefined): string {
   return `${sec} s`;
 }
 
+// --- Définition unique des colonnes (INV-A E4 — lot 2) -------------------------------------
+
+/** Contexte d'export : endpoint id → nom (la colonne « Host » affiche le NOM). */
+export interface InvExportCtx {
+  endpointNames?: Record<string, string>;
+}
+
+/**
+ * Définition d'une colonne d'inventaire — source unique des 3 exports ; la table web
+ * la consomme pour l'ordre / les libellés / le tri / les filtres (ses rendus écran
+ * restent côté web). `label` = libellés inline de repli pour les exports (shared pur,
+ * sans dépendance i18n) ; `labelKey` = clé i18n écran (`pxinv.col.*`).
+ */
+export interface InvColumnDef {
+  /** id stable (= champ `InvVm` ou composé). */
+  key: string;
+  /** clé i18n écran. */
+  labelKey: string;
+  /** libellés inline export (repli quand l'i18n n'est pas fourni). */
+  label: { fr: string; en: string };
+  kind: 'text' | 'num' | 'multi' | 'bool';
+  sortKey?: InvSortKey;
+  /** champ de filtre par colonne (node/type/status/agent → sélecteur ; cpu/ram/disk → plage). */
+  filter?: 'node' | 'type' | 'status' | 'agent' | 'cpu' | 'ram' | 'disk';
+  /** valeur brute (base JSON, bloc détail TXT). */
+  get(v: InvVm, ctx: InvExportCtx): unknown;
+  /** cellule CSV ; absent → `get` (null → N/A, numérique → vide via `numCell`). */
+  csv?(v: InvVm, ctx: InvExportCtx): string;
+  /** ligne du bloc détail TXT ; absente → colonne non affichée en détail. */
+  txt?(v: InvVm, ctx: InvExportCtx): string | null;
+}
+
+/**
+ * Les 24 colonnes — même ordre que l'export CSV : 21 colonnes écran + 3 colonnes
+ * export-seules (noyau, arch, uptime texte). Ordre figé = contrat des exports.
+ */
+export const INV_COLUMNS: InvColumnDef[] = [
+  { key: 'name', labelKey: 'pxinv.col.name', label: { fr: 'Nom', en: 'Name' }, kind: 'text', sortKey: 'name', get: (v) => v.name },
+  { key: 'hostname', labelKey: 'pxinv.col.hostname', label: { fr: "Nom d'hôte", en: 'Hostname' }, kind: 'text', get: (v) => v.hostname },
+  { key: 'vmid', labelKey: 'pxinv.col.vmid', label: { fr: 'VMID', en: 'VMID' }, kind: 'num', sortKey: 'vmid', get: (v) => v.vmid },
+  { key: 'host', labelKey: 'pxinv.col.host', label: { fr: 'Host', en: 'Host' }, kind: 'text', get: (v, ctx) => ctx.endpointNames?.[v.host] ?? v.host },
+  { key: 'node', labelKey: 'pxinv.col.node', label: { fr: 'Nœud', en: 'Node' }, kind: 'text', sortKey: 'node', filter: 'node', get: (v) => v.node },
+  { key: 'type', labelKey: 'pxinv.col.type', label: { fr: 'Type', en: 'Type' }, kind: 'text', sortKey: 'type', filter: 'type', get: (v) => v.type },
+  { key: 'status', labelKey: 'pxinv.col.status', label: { fr: 'État', en: 'Status' }, kind: 'text', sortKey: 'status', filter: 'status', get: (v) => v.status },
+  {
+    key: 'agentActive', labelKey: 'pxinv.col.agent', label: { fr: 'Agent PVE', en: 'PVE agent' }, kind: 'text',
+    sortKey: 'agentActive', filter: 'agent',
+    get: (v) => v.agentActive,
+    csv: (v) => (v.agentActive == null ? NA : v.agentActive ? 'actif' : 'inactif'),
+  },
+  { key: 'osType', labelKey: 'pxinv.col.osType', label: { fr: 'OS', en: 'OS' }, kind: 'text', get: (v) => osDisplay(v) },
+  { key: 'osKernel', labelKey: 'pxinv.col.kernel', label: { fr: 'Noyau', en: 'Kernel' }, kind: 'text', get: (v) => v.osKernel },
+  { key: 'osArch', labelKey: 'pxinv.col.arch', label: { fr: 'Arch', en: 'Arch' }, kind: 'text', get: (v) => v.osArch },
+  { key: 'cpuCores', labelKey: 'pxinv.col.cpuCores', label: { fr: 'CPU (cœurs)', en: 'CPU (cores)' }, kind: 'num', sortKey: 'cpuCores', get: (v) => v.cpuCores },
+  { key: 'cpuPct', labelKey: 'pxinv.col.cpuPct', label: { fr: 'CPU (%)', en: 'CPU (%)' }, kind: 'num', sortKey: 'cpuPct', filter: 'cpu', get: (v) => v.cpuPct, csv: (v) => numCell(v.cpuPct) },
+  { key: 'ramAllocMb', labelKey: 'pxinv.col.ramAlloc', label: { fr: 'RAM all. (Mo)', en: 'RAM alloc. (MB)' }, kind: 'num', sortKey: 'ramAllocMb', get: (v) => v.ramAllocMb, csv: (v) => numCell(v.ramAllocMb) },
+  { key: 'ramUsedMb', labelKey: 'pxinv.col.ramUsed', label: { fr: 'RAM used (Mo)', en: 'RAM used (MB)' }, kind: 'num', sortKey: 'ramUsedMb', filter: 'ram', get: (v) => v.ramUsedMb, csv: (v) => numCell(v.ramUsedMb) },
+  { key: 'ramUsedPct', labelKey: 'pxinv.col.ramPct', label: { fr: 'RAM (%)', en: 'RAM (%)' }, kind: 'num', sortKey: 'ramUsedPct', get: (v) => v.ramUsedPct, csv: (v) => numCell(v.ramUsedPct) },
+  { key: 'uptimeS', labelKey: 'pxinv.col.uptime', label: { fr: 'Uptime (s)', en: 'Uptime (s)' }, kind: 'num', sortKey: 'uptimeS', get: (v) => v.uptimeS, csv: (v) => (v.uptimeS == null ? '' : numCell(Math.round(v.uptimeS))) },
+  { key: 'uptimeText', labelKey: 'pxinv.col.uptimeText', label: { fr: 'Uptime', en: 'Uptime' }, kind: 'text', get: (v) => fmtUptime(v.uptimeS) },
+  { key: 'disks', labelKey: 'pxinv.col.disks', label: { fr: 'Disques', en: 'Disks' }, kind: 'multi', sortKey: 'diskMb', filter: 'disk', get: (v) => v.disks, csv: (v) => v.disks.map(diskStr).join('|') || NA },
+  { key: 'interfaces', labelKey: 'pxinv.col.interfaces', label: { fr: 'Interfaces', en: 'Interfaces' }, kind: 'multi', get: (v) => v.interfaces, csv: (v) => v.interfaces.map(ifaceStr).join('|') || NA },
+  { key: 'ips', labelKey: 'pxinv.col.ips', label: { fr: 'IPs', en: 'IPs' }, kind: 'multi', get: (v) => v.ips, csv: (v) => v.ips.join('|') || NA },
+  { key: 'tags', labelKey: 'pxinv.col.tags', label: { fr: 'Tags', en: 'Tags' }, kind: 'multi', get: (v) => v.tags, csv: (v) => v.tags.join('|') || NA },
+  { key: 'notes', labelKey: 'pxinv.col.notes', label: { fr: 'Notes', en: 'Notes' }, kind: 'text', get: (v) => v.notes },
+  { key: 'template', labelKey: 'pxinv.col.template', label: { fr: 'Template', en: 'Template' }, kind: 'bool', get: (v) => v.template, csv: (v) => (v.template ? 'oui' : 'non') },
+];
+
 /** TXT : tableau aligné + bloc détail par VM. */
 export function invToTxt(vms: InvVm[]): string {
   const L: string[] = [];
@@ -380,24 +448,19 @@ export interface InvExportOpts {
 
 /** CSV : séparateur `;`, UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4),
  *  nombres Excel FR : virgule décimale + cellule vide si null (INV-A E2 — lot 1).
- *  Colonne « Agent » + nom d'endpoint (INV-A E4 — lot 1). */
+ *  Colonnes = `INV_COLUMNS` (source unique — INV-A E4 lot 2) ; en-tête « Agent PVE »
+ *  (cohérence écran) ; nom d'endpoint via `opts.endpointNames`. */
 export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
-  const header = ['Nom', "Nom d'hôte", 'VMID', 'Host', 'Nœud', 'Type', 'État', 'Agent', 'OS', 'Noyau', 'Arch', 'CPU (cœurs)', 'CPU (%)',
-    'RAM all. (Mo)', 'RAM used (Mo)', 'RAM (%)', 'Uptime (s)', 'Uptime', 'Disques', 'Interfaces', 'IPs',
-    'Tags', 'Notes', 'Template'];
+  const ctx: InvExportCtx = { endpointNames: opts.endpointNames };
+  const header = INV_COLUMNS.map((c) => c.label.fr);
   const lines = [header.map(csvCell).join(';')];
   for (const v of vms) {
-    lines.push([
-      v.name, v.hostname, v.vmid, opts.endpointNames?.[v.host] ?? v.host, v.node, v.type, v.status,
-      v.agentActive == null ? NA : v.agentActive ? 'actif' : 'inactif',
-      osDisplay(v), v.osKernel, v.osArch,
-      v.cpuCores, numCell(v.cpuPct), numCell(v.ramAllocMb), numCell(v.ramUsedMb), numCell(v.ramUsedPct),
-      v.uptimeS == null ? '' : numCell(Math.round(v.uptimeS)), fmtUptime(v.uptimeS),
-      v.disks.map(diskStr).join('|') || NA,
-      v.interfaces.map(ifaceStr).join('|') || NA,
-      v.ips.join('|') || NA,
-      v.tags.join('|') || NA, v.notes, v.template ? 'oui' : 'non',
-    ].map((x) => csvCell(x ?? NA)).join(';'));
+    lines.push(
+      INV_COLUMNS.map((c) => {
+        const x = c.csv ? c.csv(v, ctx) : c.get(v, ctx);
+        return csvCell(x == null ? NA : String(x));
+      }).join(';'),
+    );
   }
   return '\ufeff' + lines.join('\r\n');
 }

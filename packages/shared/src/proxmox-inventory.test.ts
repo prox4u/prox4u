@@ -5,6 +5,7 @@ import {
   filterInvRows,
   fmtSize,
   fmtUptime,
+  INV_COLUMNS,
   invSummary,
   invToCsv,
   invToJson,
@@ -228,7 +229,7 @@ describe('exports', () => {
       { endpointNames: { ep1: 'Mon Parc' } },
     );
     const lines = csv.split('\r\n');
-    expect(lines[0]).toContain('État;Agent;OS');
+    expect(lines[0]).toContain('État;Agent PVE;OS');
     expect(lines[1]).toContain(';Mon Parc;');
     expect(lines[1]).toContain('running;actif;');
     expect(lines[2]).toContain('running;inactif;');
@@ -248,6 +249,31 @@ describe('exports', () => {
     expect(csv).toContain(';1063236;12 j 07 h 20 m;');
     const txt = invToTxt([inv({ vmid: 1, name: 'a', uptimeS: 1063236 })]);
     expect(txt).toContain('Uptime   : 12 j 07 h 20 m');
+  });
+  it('INV_COLUMNS (E4 lot 2) : 24 colonnes, ordre figé, colonnes export-seules', () => {
+    const keys = INV_COLUMNS.map((c) => c.key);
+    expect(keys).toHaveLength(24);
+    expect(keys.slice(0, 9)).toEqual(['name', 'hostname', 'vmid', 'host', 'node', 'type', 'status', 'agentActive', 'osType']);
+    expect(keys).toContain('osKernel');
+    expect(keys).toContain('osArch');
+    expect(keys).toContain('uptimeText');
+    // la colonne Host utilise le NOM d'endpoint via le ctx
+    const host = INV_COLUMNS.find((c) => c.key === 'host')!;
+    expect(host.get(inv({ vmid: 1, name: 'a', host: 'ep1' }), { endpointNames: { ep1: 'Mon Parc' } })).toBe('Mon Parc');
+    expect(host.get(inv({ vmid: 1, name: 'a', host: 'epX' }), {})).toBe('epX'); // repli id
+    // colonne uptime texte = fmtUptime
+    const upText = INV_COLUMNS.find((c) => c.key === 'uptimeText')!;
+    expect(upText.get(inv({ vmid: 1, name: 'a', uptimeS: 1063236 }), {})).toBe('12 j 07 h 20 m');
+    // chaque colonne a un labelKey pxinv.col.* et des libellés fr/en
+    for (const c of INV_COLUMNS) {
+      expect(c.labelKey).toMatch(/^pxinv\.col\./);
+      expect(c.label.fr).toBeTruthy();
+      expect(c.label.en).toBeTruthy();
+    }
+  });
+  it('CSV E4 lot 2 : en-tête = libellés fr de INV_COLUMNS (Agent PVE)', () => {
+    const csv = invToCsv([inv({ vmid: 1, name: 'a' })]);
+    expect(csv.split('\r\n')[0]).toBe('\ufeff' + INV_COLUMNS.map((c) => c.label.fr).join(';'));
   });
   it('JSON est une liste hiérarchique (+ hostname)', () => {
     const parsed = JSON.parse(invToJson(vms));
