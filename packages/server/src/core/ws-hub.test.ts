@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { WebSocket } from 'ws';
 import { DEFAULT_OVERCOMMIT_CONFIG, type MultiDashboardSnapshot } from '@prox4u/shared';
 import { WsHub } from './ws-hub.js';
+import { MemoryBus, BUS_CHANNEL_TASK_UPDATE } from './bus.js';
 
 /** Snapshot minimal pour les tests. */
 function snap(generatedAt: number): MultiDashboardSnapshot {
@@ -169,5 +170,15 @@ describe('WsHub closeUserSessions', () => {
     await carole.closed;
     // Plus de socket pour ce user → closeUserSessions retourne 0.
     expect(hub.closeUserSessions('u-carole')).toBe(0);
+  });
+
+  it('onBus : task-update publié sur le bus → frame WS reçue (S2.2, K5)', async () => {
+    const bus = new MemoryBus();
+    hub.onBus(bus);
+    const { ws } = await connect('u-task');
+    bus.publish(BUS_CHANNEL_TASK_UPDATE, { id: 't1', kind: 'test', status: 'running', progress: null });
+    const msg = await firstMessage(ws);
+    expect(msg?.type).toBe('task-update');
+    expect((msg?.data as { id: string }).id).toBe('t1');
   });
 });

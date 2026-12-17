@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { MultiDashboardSnapshot } from '@prox4u/shared';
-import { BUS_CHANNEL_MODULES_CHANGED, type EventBus } from './bus.js';
+import { BUS_CHANNEL_MODULES_CHANGED, BUS_CHANNEL_TASK_UPDATE, type EventBus } from './bus.js';
 
 /** Requête d'upgrade — le hub y stampe l'userId résolu par verifyClient. */
 interface TrackedRequest extends IncomingMessage {
@@ -120,6 +120,10 @@ export class WsHub {
    */
   onBus(bus: EventBus): void {
     bus.subscribe(BUS_CHANNEL_MODULES_CHANGED, (payload) => this.push(BUS_CHANNEL_MODULES_CHANGED, payload));
+    // Tâches système (S2.2, K3/K5) : progression/transition → frame WS
+    // « task-update » (consommateur front prévu : page « Tâches système » —
+    // la SPA ignore encore le type, no-op sûr).
+    bus.subscribe(BUS_CHANNEL_TASK_UPDATE, (payload) => this.push(BUS_CHANNEL_TASK_UPDATE, payload));
   }
 
   get clientCount(): number {

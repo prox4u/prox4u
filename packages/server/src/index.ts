@@ -17,6 +17,9 @@ import { Poller, type AppContext, type EndpointRuntime } from './core/poller.js'
 import { WsHub } from './core/ws-hub.js';
 import { MemoryBus } from './core/bus.js';
 import { startWorkerServices } from './core/worker-services.js';
+import { JsonTaskStore } from './core/task-store.js';
+import { TaskRunner } from './core/task-runner.js';
+import { LocalArtifactStore } from './core/artifact-store.js';
 import { AdminAuditStore } from './modules/auth/admin-audit.js';
 import { hashPassword } from './modules/auth/password.js';
 import { LocalProvider } from './modules/auth/providers.js';
@@ -225,6 +228,15 @@ async function main(): Promise<void> {
   // producteurs (routes admin) et consommateurs (hub WS…). En Kubernetes, une
   // implémentation Redis pub/sub prendra le relais derrière la même interface.
   const bus = new MemoryBus((channel, err) => logger.warn('bus : handler en échec sur le canal %s — %s', channel, err));
+  // Tâches système (K3 — S2) : store data/tasks/ + exécuteur (démarré par
+  // startWorkerServices — jamais en rôle edge, K2) + artefacts data/artifacts/
+  // (K4). K10 : toute tâche active retrouvée au boot est marquée « interrompue » ;
+  // puis rétention (200 tâches / 7 j) avec cascade des artefacts des tâches purgées.
+  const tasks = JsonTaskStore.create(path.join(path.dirname(config.authFile), 'tasks'), logger);
+  tasks.markInterruptedOnBoot();
+  const artifacts = new LocalArtifactStore(path.join(path.dirname(config.authFile), 'artifacts'), logger);
+  artifacts.deleteByTaskIds(tasks.prune());
+  const tasksRunner = new TaskRunner(tasks, { bus, logger });
   const ctx: AppContext = {
     config,
     endpoints,
@@ -247,6 +259,9 @@ async function main(): Promise<void> {
     configDrift,
     chargebackConfig,
     whatifCriticality,
+    tasks,
+    tasksRunner,
+    artifacts,
   };
   const poller = new Poller(ctx, hub);
   const consolidator = new InfluxConsolidator(ctx);
@@ -296,7 +311,7 @@ async function main(): Promise<void> {
   // Services de fond (K2 — S1.3) : point unique de démarrage (bases InfluxDB +
   // poller + consolidateur + archiver). Rôle absent ⇒ 'all' ⇒ comportement
   // actuel exact ; le Lot 1 k8s branchera ROLE=edge pour sauter cet appel.
-  startWorkerServices(ctx, { poller, consolidator, archiver });
+  startWorkerServices(ctx, { poller, consolidator, archiver, runner: tasksRunner });
 
   // Avertissements de posture (non bloquants — le défaut TLS_REJECT_UNAUTHORIZED=false
   // est conservé : les déploiements reposent sur les certificats auto-signés Proxmox).
