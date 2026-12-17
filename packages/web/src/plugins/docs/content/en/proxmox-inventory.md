@@ -28,12 +28,15 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
    - **CPU**, **RAM**, **Disk** : min / max ranges.
 3. **Sort** by clicking a column header (name, VMID, node, type, status, agent, CPU, RAM, uptime, disks…).
 
-### 3. Exporting the filtered view
+### 3. Exporting (CSV / TXT / JSON)
 
-1. Choose the format : **CSV**, **TXT** or **JSON**.
-2. Click **Export** : the downloaded file contains only **the rows currently displayed** (after search and filters), not the whole inventory.
-3. The **CSV** is tuned for French Excel : `;` separator, **comma decimal numbers** (`94,6`), plain-text "Agent" and human-readable "Uptime" columns (`12 d 07 h 20 m`), and "Host" = the endpoint **name**. Unknown numeric cells are **empty** (no `N/A`) so the columns stay summable.
-4. Use **Refresh** to force a refresh of the data.
+1. Choose the **format** : **CSV**, **TXT** or **JSON**.
+2. Choose the **scope** : **Filtered view** (only the rows displayed after search and filters — default) or **Whole inventory** (the file named `…-complet-…` ignores the search and the filters).
+3. Click **Export**.
+4. The **CSV** follows the **UI language** : in French, `;` separator and **comma decimal numbers** (`94,6`) for French Excel ; in English, `,` separator and dot decimals (`94.6`). Localized values too (agent **actif/inactif** ↔ **active/inactive**, template **oui/non** ↔ **yes/no**). Plain-text "PVE agent" and human-readable "Uptime" columns (`12 d 07 h 20 m`), and "Host" = the endpoint **name**. Unknown numeric cells are **empty** (no `N/A`) so the columns stay summable.
+5. The **TXT** contains a summary table (same order as the screen, aligned columns) followed by a **detail block per machine** (OS, uptime, disks, networks, tags, notes), with the **generation date**, the scope (`8/11 VM(s)`) and the **active filters** in the header — an auditable file.
+6. The **JSON** is an **auditable envelope** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — the filters and the sort applied to the exported view are recorded in the file.
+7. Use **Refresh** to force a refresh of the data.
 
 ---
 
@@ -75,7 +78,7 @@ For each machine, Prox4u cross-references three sources :
 - **Real OS** : read via the guest agent ; for stopped VMs or VMs without an agent, the Proxmox configuration is used as a fallback (less precise).
 - **Hostname** : for QEMU machines this is the **real OS hostname** (guest agent) ; stopped VMs or VMs without an agent have no QEMU hostname — the column stays empty (the Proxmox configuration "hostname" fallback only applies to LXC containers).
 - **PVE agent "N/A"** : LXC containers, stopped VMs and templates have no guest agent — this is normal, not a failure.
-- **Export of the filtered view only** : the exported file contains the displayed rows, not the full inventory.
+- **TXT in French only** : the TXT format (table + detail blocks) is written in French regardless of the UI language ; CSV and JSON follow the UI language.
 - **Cold start** : on the first load after a server restart, the page may take a few seconds (the agent caches are not warm yet).
 
 ---
@@ -95,7 +98,7 @@ The guest agent is not responding (stopped VM, agent not installed). The row is 
 For QEMU machines this column shows the **real OS hostname**, read via the guest agent : stopped VMs or VMs without an agent have no such information (the Proxmox configuration only provides a hostname for LXC containers).
 
 **My export does not contain all my VMs?**
-The export only exports the **filtered view**. Clear the search and the column filters, then export again.
+By default, the export covers the **filtered view** (displayed rows). To export the whole fleet, switch the scope to **Whole inventory** — the `…-complet-…` file ignores the search and the filters.
 
 **The data looks stale?**
 The inventory is **cached for 5 minutes** per endpoint. Click **Refresh** : the last known value is displayed immediately and the recompute runs in the background.

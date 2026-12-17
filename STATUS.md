@@ -4315,6 +4315,49 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — INV-A lot 2 : refonte des exports Inventaire Proxmox (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/04b-exports-inventaire-refonte.md` (validé « go »).
+> Sous-lots 2.1–2.6, 6 commits sur `master`, tous poussés. D8 respecté : **shared + web
+> uniquement, zéro changement serveur**.
+
+- **2.1 E4 définitif (`beda1be`)** — `INV_COLUMNS` (shared) : **source unique** des 24
+  colonnes (ordre figé, libellés inline fr/en + `labelKey` écran) ; `invToCsv` la consomme
+  (en-tête « Agent » → « Agent PVE ») ; la **table web la consomme** (21 colonnes écran
+  inchangées, les 3 export-seules noyau/arch/uptime-texte sautées via `RENDERED_KEYS`).
+- **2.2 E7+E2 (`4558c73`)** — **CSV localisé fr/en** : `InvLocale` ; `fr` = `;` + virgule
+  décimale (défaut, rétro lot 1), `en` = `,` + point ; valeurs localisées
+  (`actif/inactif` ↔ `active/inactive`, `oui/non` ↔ `yes/no`) ; en-têtes = `t()` web
+  (repli libellés inline) ; `InvExportOpts += locale/labels`.
+- **2.3 E5+E6 (`833e4e7`)** — **TXT refondu** : ordre reçu respecté (plus de retri
+  nœud/vmid) ; colonnes VMID/Nœud/Type/État/Agent/CPU %/RAM/Nom à largeurs **calculées**
+  (max 48, troncature `…`) ; tête « Généré le … · n/m VM(s) · Filtres : … »
+  (`invFilterSummary`, nouvelle fonction pure) ; E6 : disque à taille inconnue → `N/A`
+  (jamais `0/0Mo`) ; bloc détail conservé ; `InvExportOpts += generatedAt/filters/scope`.
+- **2.4 E8 (`9d5a2b1`)** — **JSON envelopé auditable** :
+  `{ generatedAt?, locale, filters, sort?, count, endpoints:[{id,name}], rows }` ;
+  clés par ligne **conservées** (compat : `os/cpu/ram` imbriqués, `uptime_s`…) +
+  `agentActive` + `endpointName` ; `InvExportOpts += sort`.
+- **2.5 E10 (`7f809c2`)** — **portée d'export** : sélecteur « Vue filtrée » (défaut) /
+  « Tout l'inventaire » (tri écran, filtres ignorés, fichier `-complet`) ; i18n
+  `pxinv.export.scope.*` + hint mis à jour.
+- **2.6 validation + docs** — **bug découvert par l'E2E et corrigé (`4998c34`)** :
+  `invToFormat` n'était pas propagé à `invToJson` → enveloppe exportée sans
+  `generatedAt`/`sort`, `filters: null` ; fix + test de non-régression.
+- **Validation de bout en bout** (règle « toujours vérifier sur l'app qui tourne ») :
+  895 shared + 913 serveur verts (+6 tests vs lot 1) ; typecheck serveur = baseline ;
+  builds shared/web OK ; app relancée ; **Playwright + exports réels** : table
+  inchangée (21 col, filtre Type=qemu → 8 lignes) ; CSV EN (`,` + point + `active`/`no`,
+  24 col) ; TXT (tête `Généré le … · 11/11 VM(s)`, largeurs, bloc détail) ; JSON
+  (enveloppe complète `generatedAt/locale/filters/sort/count/endpoints/rows`) ;
+  portée : all + filtre → 11 lignes `-complet`, view → 8 lignes.
+- **Docs** : STATUS.md (cette section) + notices module FR/EN (section export refaite :
+  portée + locales + TXT/JSON refondus ; limite « export de la vue filtrée uniquement »
+  remplacée par « TXT en français uniquement » ; FAQ mise à jour).
+- **Suite** : S9 (ordre MASTER) — INV-B (chantier B du plan 04) ensuite.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

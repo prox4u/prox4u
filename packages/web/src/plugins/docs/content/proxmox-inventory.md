@@ -28,12 +28,15 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
    - **CPU**, **RAM**, **Disque** : plages min / max.
 3. **Triez** en cliquant sur un en-tête de colonne (nom, VMID, nœud, type, statut, agent, CPU, RAM, uptime, disques…).
 
-### 3. Exporter la vue filtrée
+### 3. Exporter (CSV / TXT / JSON)
 
-1. Choisissez le format : **CSV**, **TXT** ou **JSON**.
-2. Cliquez sur **Exporter** : le fichier téléchargé ne contient que **les lignes actuellement affichées** (après recherche et filtres), pas tout l'inventaire.
-3. Le **CSV** est pensé pour Excel en français : séparateur `;`, **nombres à virgule décimale** (`94,6`), colonnes texte « Agent » et « Uptime » lisible (`12 j 07 h 20 m`), et « Host » = **nom** de l'endpoint. Les cellules numériques inconnues sont **vides** (pas de `N/A`) pour rester sommables.
-4. Utilisez **Rafraîchir** pour forcer le rafraîchissement des données.
+1. Choisissez le **format** : **CSV**, **TXT** ou **JSON**.
+2. Choisissez la **portée** : **Vue filtrée** (seules les lignes affichées après recherche et filtres — défaut) ou **Tout l'inventaire** (le fichier nommé `…-complet-…` ignore la recherche et les filtres).
+3. Cliquez sur **Exporter**.
+4. Le **CSV** suit la **langue de l'interface** : en français, séparateur `;` et **nombres à virgule décimale** (`94,6`) pour Excel FR ; en anglais, séparateur `,` et nombres à point (`94.6`). Les valeurs localisées aussi (agent **actif/inactif** ↔ **active/inactive**, template **oui/non** ↔ **yes/no**). Colonnes texte « Agent PVE » et « Uptime » lisible (`12 j 07 h 20 m`), et « Host » = **nom** de l'endpoint. Les cellules numériques inconnues sont **vides** (pas de `N/A`) pour rester sommables.
+5. Le **TXT** contient un tableau récapitulatif (même ordre que l'écran, colonnes alignées) suivi d'un **bloc détail par machine** (OS, uptime, disques, réseaux, tags, notes), avec en tête la **date de génération**, la portée (`8/11 VM(s)`) et les **filtres actifs** — fichier auditable.
+6. Le **JSON** est une **enveloppe auditable** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — les filtres et le tri de la vue exportée sont tracés dans le fichier.
+7. Utilisez **Rafraîchir** pour forcer le rafraîchissement des données.
 
 ---
 
@@ -75,7 +78,7 @@ Prox4u croise, pour chaque machine, trois sources :
 - **OS réel** : lu via l'agent invité ; pour les VMs arrêtées ou sans agent, c'est la configuration Proxmox qui sert de repli (moins précis).
 - **Nom d'hôte** : pour les QEMU, c'est le **hostname réel de l'OS** (agent invité) ; les VMs arrêtées ou sans agent n'ont pas de hostname QEMU — la colonne reste vide (le repli « hostname » de la configuration Proxmox ne concerne que les conteneurs LXC).
 - **Agent PVE « n-a »** : les conteneurs LXC, les VMs arrêtées et les templates n'ont pas d'agent invité — c'est normal, pas une panne.
-- **Export de la vue filtrée uniquement** : le fichier exporté contient les lignes affichées, pas l'inventaire complet.
+- **TXT en français uniquement** : le format TXT (tableau + blocs détail) est rédigé en français, quelle que soit la langue de l'interface ; CSV et JSON suivent la langue.
 - **Démarrage à froid** : au premier chargement après un redémarrage du serveur, la page peut prendre quelques secondes (les caches agent ne sont pas encore chauds).
 
 ---
@@ -95,7 +98,7 @@ L'agent invité ne répond pas (VM arrêtée, agent non installé). La ligne res
 Pour les machines QEMU, cette colonne affiche le **hostname réel de l'OS**, lu via l'agent invité : les VMs arrêtées ou sans agent n'ont pas cette information (la configuration Proxmox ne fournit de hostname que pour les conteneurs LXC).
 
 **Mon export ne contient pas toutes mes VMs ?**
-L'export n'exporte que la **vue filtrée**. Videz la recherche et les filtres de colonnes, puis exportez à nouveau.
+Par défaut, l'export porte sur la **vue filtrée** (lignes affichées). Pour exporter tout le parc, passez la portée sur **Tout l'inventaire** — le fichier `…-complet-…` ignore la recherche et les filtres.
 
 **Les données semblent anciennes ?**
 L'inventaire est mis en cache **5 minutes** par endpoint. Cliquez sur **Rafraîchir** : la dernière valeur connue s'affiche immédiatement et le recalcul part en arrière-plan.
