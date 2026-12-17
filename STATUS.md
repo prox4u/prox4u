@@ -1,6 +1,6 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2026-12-11**
+> **Dernière mise à jour : 2026-12-17**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
 
@@ -3984,6 +3984,47 @@ l'en-tête, légende non masquée, clic d'échelle fonctionnel, slider de zoom p
 - idle 30 s : **0 bascule** (avant : ~4/20 s) ; toggle thème : **0** ;
 - échelle inconnue (1 an) : squelette puis tracé ; retour échelle connue : timeline 100 ms =
   canvas continu, sans assombrissement ; slider dataZoom et clics d'échelle intacts.
+
+---
+
+## ✅ Fait — VMS-V6 : occupation disque réelle des VM QEMU (plan `.opencode/plan/plan/06a`, livré 2026-12-17)
+
+> Correctif urgent hors séquence (`00-MASTER-plan-action.md` §9) : la colonne « Disque » du
+> tableau VMs affichait « 0 o » pour toutes les VM QEMU et l'alarme « % disque VM » était
+> muette. Cause : `vmSummaries` recopiait `disk` de `/cluster/resources`, qui vaut **toujours
+> 0 pour QEMU** (seuls les LXC ont une valeur réelle). Branche `fix/vms-v6-disk-qemu`.
+
+### Correctifs
+
+1. **Serveur** (`core/poller.ts`) : nouvelle fonction exportée **`vmDiskUsage(v, source)`**,
+   source unique partagée entre le snapshot (`vmSummaries`) et InfluxDB (`writeInflux`) — les
+   deux vues ne divergent plus. LXC inchangé (`disk`/`maxdisk` PVE, `diskSource: 'pve'`) ;
+   QEMU en marche + cache agent → somme `usedBytes` (+ `fsTotalBytes` = somme `totalBytes`,
+   `diskSource: 'agent'`) ; QEMU sans agent / cache froid / arrêtée → **`null`** (jamais 0),
+   `diskSource: 'none'`. Lecture seule du cache agent (`cachedFsUsage`) — aucun fetch nouveau.
+2. **Types** (`shared/src/types.ts`) : `VmSummary` gagne deux champs **optionnels** (D6, ajouts
+   seulement) : `fsTotalBytes?` et `diskSource?: 'agent' | 'pve' | 'none'`.
+3. **Alarmes** : `centreonnsca/metrics.ts` (`vmDiskPct`) redevient fonctionnel sans modification
+   (`null` → pas d'alarme au lieu d'un 0 % silencieux). Dénominateur affiné au R4b/ALM-B1b
+   (Phase 2, hors périmètre).
+4. **Front v4** (correctif minimal, pas de v5) : `vm-table.tsx` info-bulle sur la source
+   (agent invité / requis) ; `vm-detail.tsx` dénominateur = `fsTotalBytes ?? maxdiskBytes`
+   (barre cohérente avec l'usage agent) + même info-bulle. i18n FR/EN
+   (`vm.disk.tooltipAgent`, `vm.disk.tooltipNone`). v1–v3 non touchées (affichent « — »).
+5. **Tri** : rien à faire — `sortVmRows` gérait déjà `null` en fin de liste.
+6. **Doc** : « Limites connues » + FAQ mises à jour (FR/EN) — occupation disque QEMU = agent
+   invité obligatoire.
+
+### Vérification
+
+- 5 nouveaux tests unitaires `vmDiskUsage` (QEMU+agent, cache froid, arrêtée, LXC, LXC 0 sans
+  allocation) — **846 tests serveur + 858 shared verts**, build web OK.
+- E2E à faire sur le cluster réel : VM avec agent → valeur réelle ≠ 0 ; VM sans agent → « — ».
+
+### Compatibilité Kubernetes
+
+Rien de nouveau (K5/K6) : le cache agent est dans le worker et la valeur voyage dans le
+snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 

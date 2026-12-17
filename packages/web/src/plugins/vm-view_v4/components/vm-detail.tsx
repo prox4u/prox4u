@@ -332,12 +332,27 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
             <div className="space-y-1">
               <div className="flex items-baseline justify-between text-xs">
                 <span className="text-muted-foreground">{t('vm.sum.storage')}</span>
-                <span className="font-medium tabular-nums">
+                <span
+                  // V6 : dénominateur = total vu par l'agent (fsTotalBytes) quand présent,
+                  // sinon l'alloué PVE ; info-bulle sur la source de l'occupation.
+                  className="font-medium tabular-nums"
+                  title={
+                    vm?.diskSource === 'agent'
+                      ? t('vm.disk.tooltipAgent', { alloc: vm?.maxdiskBytes != null ? formatBytes(vm.maxdiskBytes) : '—' })
+                      : vm?.diskSource === 'none'
+                        ? t('vm.disk.tooltipNone')
+                        : undefined
+                  }
+                >
                   {vm?.diskBytes != null ? formatBytes(vm.diskBytes) : '—'} /{' '}
-                  {vm?.maxdiskBytes != null ? formatBytes(vm.maxdiskBytes) : '—'}
+                  {vm?.fsTotalBytes != null
+                    ? formatBytes(vm.fsTotalBytes)
+                    : vm?.maxdiskBytes != null
+                      ? formatBytes(vm.maxdiskBytes)
+                      : '—'}
                 </span>
               </div>
-              <UsageBar used={vm?.diskBytes ?? 0} max={vm?.maxdiskBytes ?? null} />
+              <UsageBar used={vm?.diskBytes ?? 0} max={vm?.fsTotalBytes ?? vm?.maxdiskBytes ?? null} />
             </div>
           </PanelBody>
         ),

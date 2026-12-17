@@ -89,7 +89,7 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 ## Limites connues
 
 - **Lecture seule** : pas d'actions power (start/stop/reboot), pas de création / migration / suppression de VM — itération dédiée à venir.
-- **PVE 9** : selon le stockage, l'API renvoie `disk=0` dans `/cluster/resources` → le tableau affiche « 0 o / X To » (le détail affiche la même valeur live).
+- **Occupation disque QEMU** : le RRD PVE renvoie `disk=0` pour les QEMU → la valeur réelle passe par **l'agent invité** (obligatoire). Sans agent, le tableau affiche « — » (inconnu) au lieu d'un 0 trompeur ; l'info-bulle de la colonne Disque indique la source (`agent invité` ou `agent invité requis`). Les LXC conservent la valeur PVE (rootfs).
 - **Console web** : désactivée en mode démo (endpoint sans URL PVE) — tooltip explicatif.
 - **Renommage de nœud** : les layouts du nœud (Résumé et Monitor) sont remis à zéro (le nom du nœud est la clé de persistance).
 - **Réseau par carte de la VM** : si la VM est arrêtée ou sur SDN (carte sans `tap` hôte), le graphique reste vide — jamais de valeur inventée.
@@ -100,8 +100,8 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 
 ## FAQ / dépannage
 
-**Le tableau affiche « 0 o / X To » pour un disque ?**
-Comportement connu de PVE 9 : l'API renvoie `disk=0` selon le stockage. Rien ne casse ; le détail VM affiche la même valeur live.
+**Le tableau affiche « — » pour un disque ?**
+La VM est un QEMU **sans agent invité** (ou arrêtée) : PVE ne fournit pas d'occupation disque fiable (le RRD vaut 0). Installez l'agent invité (badge « Agent PVE » vert) pour afficher la valeur réelle — somme des filesystems vus par l'agent. Les LXC affichent toujours leur rootfs.
 
 **Que veut dire la colonne « Agent PVE » ?**
 Badge vert **actif** = l'agent invité (QGA) répond. Badge rouge **inactif** = la VM est en cours mais sans agent — critique pour l'occupation disque par filesystem. « — » = non applicable ou inconnu.

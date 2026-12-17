@@ -737,8 +737,19 @@ export interface VmSummary {
    * collecte pas encore réchauffée (poller, TTL 60 s).
    */
   pressure: VmPressure | null;
-  /** octets disque utilisés (null si indisponible) */
+  /** octets disque utilisés (null si inconnu — jamais 0 trompeur pour QEMU sans agent) */
   diskBytes: number | null;
+  /**
+   * Source de `diskBytes` (V6) : `'agent'` = somme `usedBytes` du cache agent invité
+   * (QEMU en marche) · `'pve'` = champ `disk` de /cluster/resources (LXC) · `'none'` =
+   * inconnu (QEMU sans agent / cache froid / VM arrêtée). Absent = hérité (fixtures).
+   */
+  diskSource?: 'agent' | 'pve' | 'none';
+  /**
+   * Total vu par l'agent invité (somme `totalBytes` des filesystems) — présent si
+   * `diskSource='agent'` (V6) ; dénominateur cohérent de l'occupation réelle.
+   */
+  fsTotalBytes?: number | null;
   /** octets disque alloués (null si indisponible) */
   maxdiskBytes: number | null;
   /** cœurs alloués (0 si inconnu) */

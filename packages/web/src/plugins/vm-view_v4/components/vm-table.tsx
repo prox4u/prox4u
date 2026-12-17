@@ -188,7 +188,17 @@ export function VmTable(props: Props) {
                       {formatBytes(v.memBytes)}
                       {v.maxmemBytes != null && <span className="text-muted-foreground"> / {formatBytes(v.maxmemBytes)}</span>}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">
+                    <TableCell
+                      className="text-right tabular-nums"
+                      // V6 : info-bulle sur la source de l'occupation (agent invité vs inconnu).
+                      title={
+                        v.diskSource === 'agent'
+                          ? t('vm.disk.tooltipAgent', { alloc: v.maxdiskBytes != null ? formatBytes(v.maxdiskBytes) : '—' })
+                          : v.diskSource === 'none'
+                            ? t('vm.disk.tooltipNone')
+                            : undefined
+                      }
+                    >
                       {v.diskBytes != null ? formatBytes(v.diskBytes) : '—'}
                       {v.maxdiskBytes != null && <span className="text-muted-foreground"> / {formatBytes(v.maxdiskBytes)}</span>}
                     </TableCell>

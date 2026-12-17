@@ -89,7 +89,7 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 ## Known limitations
 
 - **Read-only**: no power actions (start/stop/reboot), no VM creation / migration / deletion — dedicated iteration to come.
-- **PVE 9**: depending on the storage, the API returns `disk=0` in `/cluster/resources` → the table displays "0 o / X To" (the detail displays the same live value).
+- **QEMU disk usage**: the PVE RRD returns `disk=0` for QEMU → the real value comes from the **guest agent** (mandatory). Without an agent, the table displays "—" (unknown) instead of a misleading 0; the Disk column tooltip indicates the source (`guest agent` or `guest agent required`). LXC keep the PVE value (rootfs).
 - **Web console**: disabled in demo mode (endpoint without a PVE URL) — explanatory tooltip.
 - **Renaming a node**: the node's layouts (Summary and Monitor) are reset (the node name is the persistence key).
 - **Per-card network of the VM**: if the VM is stopped or on SDN (card without a host `tap`), the chart stays empty — never an invented value.
@@ -100,8 +100,8 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 
 ## FAQ / troubleshooting
 
-**The table displays "0 o / X To" for a disk?**
-Known behavior of PVE 9: the API returns `disk=0` depending on the storage. Nothing breaks; the VM detail displays the same live value.
+**The table displays "—" for a disk?**
+The VM is a QEMU **without guest agent** (or stopped): PVE does not provide reliable disk usage (the RRD is 0). Install the guest agent ("PVE agent" badge green) to display the real value — the sum of the filesystems seen by the agent. LXC always display their rootfs.
 
 **What does the "PVE agent" column mean?**
 Green **active** badge = the guest agent (QGA) responds. Red **inactive** badge = the VM is running but without an agent — critical for per-filesystem disk usage. "—" = not applicable or unknown.

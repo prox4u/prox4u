@@ -620,6 +620,8 @@ export const en: Record<string, string> = {
   'vm.col.cpu': 'CPU',
   'vm.col.mem': 'Memory',
   'vm.col.disk': 'Disk',
+  'vm.disk.tooltipAgent': 'allocated: {{alloc}} — source: guest agent',
+  'vm.disk.tooltipNone': 'guest agent required for disk usage',
   'vm.stats': '{{running}} running · {{stopped}} stopped · {{total}} total',
   'vm.empty': 'No VM matches the search',
   'vm.status.running': 'Running',

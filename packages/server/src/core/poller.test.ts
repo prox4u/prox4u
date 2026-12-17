@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_AUDIT_CONFIG, DEFAULT_HEALTH_CONFIG, type PveNodeStatus, type PveVmResource, type Site } from '@prox4u/shared';
-import { Poller, influxAlerts, type AppContext, type EndpointRuntime } from './poller.js';
+import { DEFAULT_AUDIT_CONFIG, DEFAULT_HEALTH_CONFIG, type AgentFsUsage, type PveNodeStatus, type PveVmResource, type Site } from '@prox4u/shared';
+import { Poller, influxAlerts, vmDiskUsage, type AppContext, type EndpointRuntime } from './poller.js';
+import type { DataSource } from './data-source.js';
 import type { InfluxClient } from './influx.js';
 
 const GB = 1024 ** 3;
@@ -267,5 +268,54 @@ describe('influxAlerts (P4 — alertes InfluxDB, GitHub #17)', () => {
       mockInflux({ lastErrorAt: Date.now() - 5_000, dropped: 3, lastDropAt: Date.now() - 5_000, headroom: 'warn' }),
     );
     expect(alerts.map((a) => a.id)).toEqual(['influxdb-down', 'influxdb-write-drops', 'influxdb-file-limit']);
+  });
+});
+
+describe('vmDiskUsage (V6 — occupation disque réelle QEMU, correctif « 0 o »)', () => {
+  /** Source factice : cache agent fixe (undefined = pas de cache). */
+  const srcWith = (fs?: AgentFsUsage[]): DataSource => ({ cachedFsUsage: () => fs } as unknown as DataSource);
+
+  const qemu = (over: Partial<PveVmResource> = {}): PveVmResource => ({ ...vm(101, 'n1', 4, 8), ...over });
+
+  it('QEMU en marche + cache agent présent → somme usedBytes/totalBytes, source agent', () => {
+    const u = vmDiskUsage(
+      qemu(),
+      srcWith([
+        { mountpoint: '/', dev: 'sda1', usedBytes: 20 * GB, totalBytes: 40 * GB },
+        { mountpoint: '/data', dev: 'sdb1', usedBytes: 5 * GB, totalBytes: 100 * GB },
+      ]),
+    );
+    expect(u.diskSource).toBe('agent');
+    expect(u.used).toBe(25 * GB);
+    expect(u.total).toBe(140 * GB);
+    expect(u.alloc).toBe(140 * GB);
+    expect(u.fs).toHaveLength(2);
+  });
+
+  it('QEMU sans agent (cache froid) → null, source none — jamais le 0 trompeur du RRD PVE', () => {
+    const u = vmDiskUsage(qemu(), srcWith(undefined));
+    expect(u).toMatchObject({ used: null, total: null, alloc: 200 * GB, diskSource: 'none', fs: null });
+  });
+
+  it('QEMU arrêtée → null même si un cache agent traîne', () => {
+    const u = vmDiskUsage(
+      qemu({ status: 'stopped' }),
+      srcWith([{ mountpoint: '/', dev: 'sda1', usedBytes: 10 * GB, totalBytes: 40 * GB }]),
+    );
+    expect(u.diskSource).toBe('none');
+    expect(u.used).toBeNull();
+  });
+
+  it('LXC → inchangé (disk/maxdisk de /cluster/resources), source pve', () => {
+    const u = vmDiskUsage({ ...vm(102, 'n1', 2, 4), type: 'lxc', disk: 30 * GB, maxdisk: 50 * GB }, srcWith(undefined));
+    expect(u).toMatchObject({ used: 30 * GB, total: null, alloc: 50 * GB, diskSource: 'pve' });
+    expect(u.fs).toEqual([{ mountpoint: '/', dev: 'rootfs', usedBytes: 30 * GB, totalBytes: 50 * GB }]);
+  });
+
+  it('LXC usage 0 sans allocation connue → null (inconnu), pas 0', () => {
+    const u = vmDiskUsage({ ...vm(103, 'n1', 2, 4), type: 'lxc', disk: 0, maxdisk: 0 }, srcWith(undefined));
+    expect(u.used).toBeNull();
+    expect(u.alloc).toBeNull();
+    expect(u.fs).toBeNull();
   });
 });

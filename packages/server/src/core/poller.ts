@@ -1490,38 +1490,45 @@ export class Poller {
         txBps: Math.round(running.reduce((sum, v) => sum + (v.netout ?? 0), 0)),
       };
 
-      const vmSummaries = vms.map((v) => ({
-        vmid: v.vmid,
-        name: v.name,
-        type: v.type,
-        status: v.status,
-        node: v.node,
-        cpuPct: round1(vmCpuPct(v)),
-        memBytes: Math.round(v.mem ?? 0),
-        maxmemBytes: v.maxmem,
-        diskBytes: v.disk != null ? Math.round(v.disk) : null,
-        maxdiskBytes: v.maxdisk,
-        cpuAllocCores: v.cpuAlloc ?? 0,
-        os: v.os ?? null,
-        uptimeSec: v.uptime,
-        netInBps: v.netin != null ? Math.round(v.netin) : null,
-        netOutBps: v.netout != null ? Math.round(v.netout) : null,
-        diskReadBps: v.diskread != null ? Math.round(v.diskread) : null,
-        diskWriteBps: v.diskwrite != null ? Math.round(v.diskwrite) : null,
-        ipAddresses: v.ipAddresses ?? [],
-        // PSI (piste E6) — null si arrêtée ou pas encore collectée (1ers ticks,
-        // TTL 60 s) ou PVE sans PSI.
-        pressure: v.status === 'running' ? st.psi.get(v.vmid)?.value ?? null : null,
-        // null = n/a (LXC/arrêtée) ou inconnu (1ers ticks, avant le réchauffage agent)
-        agentActive: v.type === 'qemu' && v.status === 'running' ? st.agentActive.get(v.vmid) ?? null : null,
-        // Audit / best-practices (config, cache 1 h) — absents si config inconnue.
-        unprivileged: v.unprivileged,
-        cpuHost: v.cpuHost,
-        autostart: v.autostart,
-        // null = pas de snapshot ou inconnu (1ers ticks, avant le réchauffage) — le
-        // check `stuck_snapshots` ne produit pas de constat sur null.
-        oldestSnapshotAgeDays: st.snapshotAge.get(v.vmid)?.ageDays ?? null,
-      }));
+      const vmSummaries = vms.map((v) => {
+        // Occupation disque RÉELLE (V6) — fonction partagée avec writeInflux : LXC = PVE,
+        // QEMU = cache agent invité, sinon inconnu (null, jamais le 0 trompeur du RRD PVE).
+        const du = vmDiskUsage(v, rt.source);
+        return {
+          vmid: v.vmid,
+          name: v.name,
+          type: v.type,
+          status: v.status,
+          node: v.node,
+          cpuPct: round1(vmCpuPct(v)),
+          memBytes: Math.round(v.mem ?? 0),
+          maxmemBytes: v.maxmem,
+          diskBytes: du.used,
+          diskSource: du.diskSource,
+          fsTotalBytes: du.total,
+          maxdiskBytes: v.maxdisk,
+          cpuAllocCores: v.cpuAlloc ?? 0,
+          os: v.os ?? null,
+          uptimeSec: v.uptime,
+          netInBps: v.netin != null ? Math.round(v.netin) : null,
+          netOutBps: v.netout != null ? Math.round(v.netout) : null,
+          diskReadBps: v.diskread != null ? Math.round(v.diskread) : null,
+          diskWriteBps: v.diskwrite != null ? Math.round(v.diskwrite) : null,
+          ipAddresses: v.ipAddresses ?? [],
+          // PSI (piste E6) — null si arrêtée ou pas encore collectée (1ers ticks,
+          // TTL 60 s) ou PVE sans PSI.
+          pressure: v.status === 'running' ? st.psi.get(v.vmid)?.value ?? null : null,
+          // null = n/a (LXC/arrêtée) ou inconnu (1ers ticks, avant le réchauffage agent)
+          agentActive: v.type === 'qemu' && v.status === 'running' ? st.agentActive.get(v.vmid) ?? null : null,
+          // Audit / best-practices (config, cache 1 h) — absents si config inconnue.
+          unprivileged: v.unprivileged,
+          cpuHost: v.cpuHost,
+          autostart: v.autostart,
+          // null = pas de snapshot ou inconnu (1ers ticks, avant le réchauffage) — le
+          // check `stuck_snapshots` ne produit pas de constat sur null.
+          oldestSnapshotAgeDays: st.snapshotAge.get(v.vmid)?.ageDays ?? null,
+        };
+      });
 
       // Audit / best-practices (P3+P5) — 2ᵉ score de CONFIGURATION. Checks purs
       // (shared/audit.ts) ; réseau (ponts+bonds) cache 5 min, réplication cache
@@ -1929,35 +1936,15 @@ export class Poller {
     // refreshAgentData) : writeInflux ne relance JAMAIS l'agent ici — zéro fetch sur le
     // chemin d'écriture, et la même source alimente la route proxmox-inventory.
     // filesystems par VM (une entrée par point de montage) → mesure vm_fs.
+    // Même fonction que le snapshot (`vmDiskUsage`, V6) : les deux vues ne divergent pas.
     const fsByVm = new Map<number, AgentFsUsage[]>();
     // agrégat pour vm_metrics (disk_bytes = somme used, disk_alloc_bytes = somme total).
     const diskByVm = new Map<number, { used: number | null; alloc: number | null }>();
     for (const v of vms) {
       if (v.status !== 'running') continue;
-      const alloc = v.maxdisk ?? null;
-      if (v.type !== 'qemu') {
-        // LXC : un seul filesystem rootfs (pas d'agent).
-        const used = Math.round(v.disk ?? 0);
-        const allocN = v.maxdisk ?? 0;
-        if (allocN > 0) {
-          fsByVm.set(v.vmid, [{ mountpoint: '/', dev: 'rootfs', usedBytes: used, totalBytes: allocN }]);
-          diskByVm.set(v.vmid, { used, alloc: allocN });
-        } else {
-          diskByVm.set(v.vmid, { used: used > 0 ? used : null, alloc: null });
-        }
-        continue;
-      }
-      // QEMU : lecture seule du cache agent (chauffé en background). Absent au 1er tick →
-      // vm_fs omis pour ce tick (comme l'I/O qui démarre au 2e poll) — aucun fetch ici.
-      const fs = source.cachedFsUsage(v.node, v.vmid);
-      if (fs && fs.length > 0) {
-        fsByVm.set(v.vmid, fs);
-        const used = fs.reduce((s, f) => s + f.usedBytes, 0);
-        const tot = fs.reduce((s, f) => s + f.totalBytes, 0);
-        diskByVm.set(v.vmid, { used: used > 0 ? used : null, alloc: tot > 0 ? tot : alloc });
-      } else {
-        diskByVm.set(v.vmid, { used: null, alloc }); // cache pas encore chaud
-      }
+      const du = vmDiskUsage(v, source);
+      if (du.fs && du.fs.length > 0) fsByVm.set(v.vmid, du.fs);
+      diskByVm.set(v.vmid, { used: du.used, alloc: du.alloc });
     }
     for (const v of vms) {
       if (v.status !== 'running') continue;
@@ -2072,6 +2059,64 @@ export function influxAlerts(influx: InfluxClient): Alert[] {
     });
   }
   return alerts;
+}
+
+/**
+ * Occupation disque RÉELLE par VM (V6) — source unique partagée entre le snapshot
+ * (`vmSummaries`) et InfluxDB (`writeInflux`) pour que les deux vues ne divergent jamais.
+ *
+ * - LXC : champ `disk` de /cluster/resources (rootfs utilisé) / `maxdisk` (alloué) — réels.
+ * - QEMU : le RRD `disk` vaut TOUJOURS 0 côté PVE → seule la source fiable est le cache
+ *   agent invité (`cachedFsUsage`, chauffé en background par `refreshAgentData`) — lecture
+ *   SEULE, aucun fetch ici. Sans agent / cache froid / VM arrêtée → inconnu (`null`, jamais 0).
+ */
+export function vmDiskUsage(
+  v: PveVmResource,
+  source: DataSource,
+): {
+  /** filesystems par point de montage (QEMU agent ; LXC : entrée rootfs synthétique) — null si inconnu */
+  fs: AgentFsUsage[] | null;
+  /** octets utilisés — null si inconnu (jamais 0 trompeur) */
+  used: number | null;
+  /** total vu par l'agent (somme totalBytes) — null hors source agent */
+  total: number | null;
+  /** alloué (`maxdisk` PVE, ou total agent si connu) — null si inconnu */
+  alloc: number | null;
+  diskSource: 'agent' | 'pve' | 'none';
+} {
+  if (v.type !== 'qemu') {
+    // LXC : un seul filesystem rootfs (pas d'agent).
+    const usedRaw = v.disk != null ? Math.round(v.disk) : null;
+    const allocRaw = v.maxdisk ?? 0;
+    const hasAlloc = allocRaw > 0;
+    // Un usage à 0 n'a de sens que si l'allocation est connue ; sinon → inconnu.
+    const used = usedRaw != null && usedRaw === 0 && !hasAlloc ? null : usedRaw;
+    return {
+      fs: used != null && hasAlloc ? [{ mountpoint: '/', dev: 'rootfs', usedBytes: used, totalBytes: allocRaw }] : null,
+      used,
+      total: null,
+      alloc: hasAlloc ? allocRaw : null,
+      diskSource: 'pve',
+    };
+  }
+  // QEMU : arrêtée ou cache agent absent au 1er tick → inconnu (comme l'I/O qui démarre
+  // au 2e poll) — writeInflux omet vm_fs pour ce tick, le snapshot affiche « — ».
+  if (v.status !== 'running') {
+    return { fs: null, used: null, total: null, alloc: v.maxdisk ?? null, diskSource: 'none' };
+  }
+  const fs = source.cachedFsUsage(v.node, v.vmid);
+  if (fs && fs.length > 0) {
+    const used = fs.reduce((s, f) => s + f.usedBytes, 0);
+    const tot = fs.reduce((s, f) => s + f.totalBytes, 0);
+    return {
+      fs,
+      used: used > 0 ? used : null,
+      total: tot > 0 ? tot : null,
+      alloc: tot > 0 ? tot : (v.maxdisk ?? null),
+      diskSource: 'agent',
+    };
+  }
+  return { fs: null, used: null, total: null, alloc: v.maxdisk ?? null, diskSource: 'none' };
 }
 
 function topConsumers(vms: PveVmResource[]): TopConsumer[] {
