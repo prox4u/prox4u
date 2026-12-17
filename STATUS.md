@@ -4555,6 +4555,53 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — INV-F4 : regroupement avec sous-totaux (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/04g-inventaire-groupement.md` (validé « go »).
+> Fonctionnalité **F4** du plan 04. 3 commits code + docs, tous poussés.
+> **D6 non concerné** : shared pur + web uniquement.
+
+- **F4.1 (`45e6b3b`)** — moteur shared `groupInvRows` :
+  - `InvGroupBy = 'endpoint' | 'node' | 'os' | 'tag'` ; `InvGroup { key, label,
+    rows, totals }` ; totaux null-safe (count/running/ramAllocMb/cpuCores/diskMb/
+    templates via `invTotalDiskMb`) ;
+  - ordre d'entrée conservé dans un groupe, groupes triés par libellé (fr),
+    **« sans tag » en dernier** ; clé nœud `host|node` (homonymes séparés) +
+    préfixe endpoint **seulement si ≥ 2 endpoints** ; multi-tags = présent dans
+    CHAQUE groupe (duplication assumée — lecture « parc par tag »).
+- **F4.2 (`bb3f084`)** — écran :
+  - sélecteur **« Groupement »** (plat/endpoint/nœud/OS/tag) + **deep-link
+    `group=`** tolérant (inconnu → plat, discipline C1) ;
+  - table : prop `display?` (`InvDisplayRow`) — **en-têtes `<tr>` repliables**
+    (bouton `aria-expanded` + chevron, état en session), badge count + sous-totaux
+    compacts, **ligne « Sous-total »** (totaux du groupe COMPLET — discipline parc
+    complet dès INV-F3) ; mode plat inchangé ;
+  - **la pagination porte sur les lignes DISPLAY** en mode groupé (compteur
+    « N machines » inchangé) ; vues F1.2 capturent `group=` automatiquement.
+- **F4.3 (`49abe78`)** — exports (`InvExportOpts.group?`, groupes recalculés via
+  `groupInvRows` dans chaque fonction) :
+  - **TXT** : « Groupé par : … » en tête, récap PLAT inchangé, blocs détail par
+    groupe (`== libellé (n) ==` + ligne `Sous-total`) ;
+  - **CSV** : colonne **« Groupement » EN PREMIÈRE** — jamais filtrable par
+    `opts.columns` (principe d'audit comme la conformité en FIN) ; multi-tags
+    joints `|` ; lignes plates (pas de sous-totaux intercalaires — Excel) ;
+  - **JSON** : écho `groupBy` seul (rows plats).
+- **Bug révélé par les tests** : le repli d'un groupe ne masquait que le
+  sous-total — les lignes VM portent désormais la clé de groupe (`gkey`).
+- **Validation E2E (tout vu de mes yeux, données réelles)** : endpoint → 2 groupes
+  + sous-totaux exacts ; nœud → libellés préfixés (multi-endpoints) ; tag →
+  « Untagged » en dernier ; repli 15→12→15 lignes ; `group=inexistant` → plat ;
+  **exports réels** : CSV « Group » en première colonne, TXT « Groupé par : tag »
+  + bloc + Sous-total ; vue « Vue OS test » (q=?group=os) appliquée → groupage
+  restauré.
+- **Régression** : 923 shared (+7) + 916 serveur verts, typecheck serveur = baseline.
+- **Note** : `CollapsibleSection` (S5) reste **sans consommateur** — écarté ici
+  (un repli dans un `<table>` plaide pour un `<tr>` d'en-tête, pas une section).
+- **Suite** : reste **F7** (liens inter-modules) (plan 04) et S6–S8/S10 (socle) ;
+  F2/F5/F6 en V2.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

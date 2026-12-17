@@ -31,7 +31,14 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 4. **The URL is shareable (deep-link)**: the search, filters, ranges and sort live in the address (`?q=…&type=qemu&sort=vmid:desc&cpuMin=…`). Copy/paste the URL (or share it): the view is restored exactly. Unknown values in a hand-edited URL are ignored (back to the default view).
 5. **Pagination**: beyond the chosen page size (**100**, **250** by default or **All**), the view paginates (Previous / page X/Y / Next). Sorting and filtering stay **global** — pagination only splits the display, and the export carries the **complete** filtered view.
 
-### 3. Exporting (CSV / TXT / JSON)
+### 3. Grouping and subtotals
+
+1. The **"Group by"** selector (toolbar) groups the table by **endpoint**, **node**, **OS family** or **tag**. Each group carries a **collapsible** header (chevron) showing the machine count and the totals (running machines, allocated RAM, cores, disk) ; a **"Subtotal"** row closes the group.
+2. The grouping is part of the **URL** (`?group=endpoint|node|os|tag`) — the view is shareable and captured by named views.
+3. Good to know : a **multi-tag** machine appears in **each** of its tag groups (the totals are therefore duplicated) ; **untagged** machines form the final **"Untagged"** group ; subtotals cover the **whole group** (not just the displayed page).
+4. **Exports follow the grouping** : the CSV adds a **"Group" column in first position** (always exported) ; the TXT groups the detail blocks per group with a **subtotal** per group ; the JSON records `groupBy` (rows stay flat).
+
+### 4. Exporting (CSV / TXT / JSON)
 
 1. Choose the **format** : **CSV**, **TXT** or **JSON**.
 2. Choose the **scope** : **Filtered view** (the whole view after search and filters, **all pages included** — default) or **Whole inventory** (the file named `…-complet-…` ignores the search and the filters).
@@ -41,12 +48,12 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 6. The **JSON** is an **auditable envelope** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — the filters and the sort applied to the exported view are recorded in the file.
 7. The **Refresh** button forces a **server-side recompute** (beyond the 5-minute cache ; an anti-abus guard limits forced refreshes to one per 30 s per endpoint). At the bottom of the page, **"Data as of …"** shows the **real** age of the data (the oldest computation across endpoints), not the response time. An unavailable endpoint is no longer silent : a **banner** reports it and the last known value is served if available.
 
-### 4. Custom columns and views
+### 5. Custom columns and views
 
 1. The **"Columns"** button opens a checklist of the 21 screen columns (the **Name** column always stays visible). The choice is **persisted** in your browser and **the CSV export follows it** (the "Problems" column is always exported ; TXT and JSON keep their full structure).
-2. The **"Views"** button manages your **named views** ("Prod Windows", "Broken agents"…) : each view memorises the **complete view state** — search, filters, sort, Problems filter and columns. **Applying** a view restores that state (and the URL) ; **Save** captures the current state ; the cross deletes it. Up to 20 views, per browser.
+2. The **"Views"** button manages your **named views** ("Prod Windows", "Broken agents"…) : each view memorises the **complete view state** — search, filters, sort, Problems filter, grouping and columns. **Applying** a view restores that state (and the URL) ; **Save** captures the current state ; the cross deletes it. Up to 20 views, per browser.
 
-### 5. Compliance checks (Problems)
+### 6. Compliance checks (Problems)
 
 The **"Problems (n)"** button (header) lists the machines with at least one deviation ; the view is **shareable** (`?issues=1`). Each affected row carries a badge (🔴 critical / 🟠 warning + count) whose tooltip details the deviations :
 
