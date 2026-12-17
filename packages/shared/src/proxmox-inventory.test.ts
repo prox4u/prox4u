@@ -505,6 +505,39 @@ describe('exports', () => {
     expect(invToTxt([inv({ vmid: 1, name: 'a' })], { columns: ['name'] })).toContain('VMID');
     expect(JSON.parse(invToJson([inv({ vmid: 1, name: 'a' })], { columns: ['name'] })).rows[0].vmid).toBe(1);
   });
+  it('INV-F4.3 : exports groupés — TXT blocs + Sous-total, CSV colonne Groupement en PREMIÈRE (non filtrable), JSON écho', () => {
+    const vms = [
+      inv({ vmid: 1, name: 'a', tags: ['prod'] }),
+      inv({ vmid: 2, name: 'b', tags: [] }),
+    ];
+    // TXT : « Groupé par » + blocs `== … ==` + lignes Sous-total (sans-tag en dernier).
+    const txt = invToTxt(vms, { group: 'tag' });
+    expect(txt).toContain('Groupé par : tag');
+    expect(txt.indexOf('== prod (1) ==')).toBeLessThan(txt.indexOf('== Sans tag (1) =='));
+    expect(txt).toContain('Sous-total : 1 VM(s)');
+    expect(txt).toContain('[1] a');
+    // récap plat conservé (VMID/Nom présents dans le tableau)
+    expect(txt).toContain('VMID');
+    // TXT sans groupement : inchangé (pas de blocs ni Sous-total).
+    const flatTxt = invToTxt(vms);
+    expect(flatTxt).not.toContain('Sous-total');
+    expect(flatTxt).not.toMatch(/^== /m); // pas d'en-têtes de groupe (le `===` du récap est une ligne pleine)
+    // CSV : colonne « Groupement » en PREMIÈRE, valeur par ligne, TOUJOURS présente
+    // même avec opts.columns (principe d'audit) ; conformité en FIN.
+    const csv = invToCsv(vms, { group: 'tag', columns: ['name'] });
+    const [header, line1, line2] = csv.split('\r\n');
+    expect(header).toBe('\ufeffGroupement;Nom;Problèmes');
+    expect(line1).toBe('prod;a;');
+    expect(line2).toBe('Sans tag;b;');
+    // multi-tags : groupes joints par « | »
+    const multi = invToCsv([inv({ vmid: 3, name: 'c', tags: ['prod', 'critical'] })], { group: 'tag' }).split('\r\n')[1];
+    expect(multi.startsWith('critical | prod;')).toBe(true);
+    // CSV sans groupement : en-tête historique (pas de colonne Groupement).
+    expect(invToCsv(vms).split('\r\n')[0].startsWith('\ufeffNom;')).toBe(true);
+    // JSON : écho groupBy (null sans option), rows plates.
+    expect(JSON.parse(invToJson(vms, { group: 'endpoint' })).groupBy).toBe('endpoint');
+    expect(JSON.parse(invToJson(vms)).groupBy).toBeNull();
+  });
   it('INV-F3.3 : exports portent les findings (CSV colonne FIN, JSON findings, TXT ligne)', () => {
     const a = inv({ vmid: 1, name: 'a', osPretty: 'Ubuntu 20.04 LTS', tags: ['x'] });
     const b = inv({ vmid: 2, name: 'b', osPretty: 'Ubuntu 24.04 LTS', tags: ['x'] });

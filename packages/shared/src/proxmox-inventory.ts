@@ -755,6 +755,40 @@ export function invToTxt(vms: InvVm[], opts: InvExportOpts = {}): string {
   const tableLine = (cells: string[]): string => cells.map((c, i) => truncCell(c, widths[i]).padEnd(widths[i])).join('  ');
 
   const tctx: InvExportCtx = { endpointNames: opts.endpointNames, compliance: opts.compliance };
+  /** Bloc détail d'UNE VM (récap plat groupé ou blocs groupés INV-F4.3 — même rendu). */
+  const vmBlock = (v: InvVm): string[] => {
+    const B: string[] = [];
+    B.push(`[${v.vmid}] ${v.name || v.vmid} — ${v.node} (${v.type}, ${v.status || '?'})`);
+    if (v.hostname) B.push(`    Hôte     : ${v.hostname}`);
+    // Conformité (INV-F3.3) : uniquement si des écarts (ligne absente = machine propre).
+    const findings = tctx.compliance?.get(v);
+    if (findings?.length) {
+      B.push(`    Conformité : ⚠ ${findings.map((f) => (f.detail ? `${f.code} (${f.detail})` : f.code)).join(', ')}`);
+    }
+    B.push(`    OS       : ${osDisplay(v)}${v.osArch ? `  [${v.osArch}]` : ''}${v.osKernel ? `  [noyau ${v.osKernel}]` : ''}`);
+    if (v.uptimeS != null) B.push(`    Uptime   : ${fmtUptime(v.uptimeS)}`);
+    if (v.disks.length) {
+      B.push('    Disques  :');
+      for (const d of v.disks) {
+        if (d.totalMb == null) {
+          B.push(`       ${pad(d.mountpoint, 12)} ${NA}  ${d.dev ?? ''}`);
+          continue;
+        }
+        const used = d.usedMb == null ? NA : fmtSize(d.usedMb);
+        const pct = d.usedPct == null || d.usedMb == null ? NA : `${Math.round(d.usedPct)}%`;
+        B.push(`       ${pad(d.mountpoint, 12)} ${used} / ${fmtSize(d.totalMb)} (${pct})  ${d.dev ?? ''}`);
+      }
+    }
+    if (v.interfaces.length) {
+      B.push('    Réseaux  :');
+      for (const i of v.interfaces) B.push(`       ${pad(i.name, 8)} ${pad(i.mac ?? '?', 14)} ${i.ips.join(', ') || NA}`);
+    }
+    if (v.tags.length) B.push(`    Tags     : ${v.tags.join(', ')}`);
+    if (v.notes) B.push(`    Notes    : ${v.notes}`);
+    B.push('');
+    return B;
+  };
+
   const L: string[] = [];
   L.push(`INVENTAIRE PROXMOX — ${vms.length} VM(s)`);
   const head: string[] = [];
@@ -762,6 +796,8 @@ export function invToTxt(vms: InvVm[], opts: InvExportOpts = {}): string {
   if (opts.scope) head.push(`${opts.scope.shown}/${opts.scope.total} VM(s)`);
   const filters = opts.filters ? invFilterSummary(opts.filters) : '';
   if (filters) head.push(`Filtres : ${filters}`);
+  // Groupement (INV-F4.3) : ligne d'en-tête — le récap ci-dessous reste PLAT.
+  if (opts.group) head.push(`Groupé par : ${opts.group}`);
   if (head.length) L.push(head.join(' · '));
   const rule = '='.repeat(Math.max(40, tableWidth));
   L.push(rule);
@@ -769,35 +805,18 @@ export function invToTxt(vms: InvVm[], opts: InvExportOpts = {}): string {
   L.push('-'.repeat(rule.length));
   for (const r of rows) L.push(tableLine(keys.map((k) => r[k])));
   L.push('');
-  for (const v of vms) {
-    L.push(`[${v.vmid}] ${v.name || v.vmid} — ${v.node} (${v.type}, ${v.status || '?'})`);
-    if (v.hostname) L.push(`    Hôte     : ${v.hostname}`);
-    // Conformité (INV-F3.3) : uniquement si des écarts (ligne absente = machine propre).
-    const findings = tctx.compliance?.get(v);
-    if (findings?.length) {
-      L.push(`    Conformité : ⚠ ${findings.map((f) => (f.detail ? `${f.code} (${f.detail})` : f.code)).join(', ')}`);
+  if (opts.group) {
+    // Blocs détail GROUPÉS : en-tête de groupe, VMs du groupe, ligne Sous-total
+    // (totaux du groupe COMPLET exporté — discipline parc complet dès INV-F3).
+    const groups = groupInvRows(vms, opts.group, { endpointNames: opts.endpointNames });
+    for (const g of groups) {
+      L.push(`== ${g.key === '' ? 'Sans tag' : g.label} (${g.totals.count}) ==`);
+      for (const v of g.rows) L.push(...vmBlock(v));
+      L.push(`   Sous-total : ${g.totals.count} VM(s) · dont ${g.totals.running} en marche · RAM ${fmtSize(g.totals.ramAllocMb)} · ${g.totals.cpuCores} cœurs · disque ${fmtSize(g.totals.diskMb)}`);
+      L.push('');
     }
-    L.push(`    OS       : ${osDisplay(v)}${v.osArch ? `  [${v.osArch}]` : ''}${v.osKernel ? `  [noyau ${v.osKernel}]` : ''}`);
-    if (v.uptimeS != null) L.push(`    Uptime   : ${fmtUptime(v.uptimeS)}`);
-    if (v.disks.length) {
-      L.push('    Disques  :');
-      for (const d of v.disks) {
-        if (d.totalMb == null) {
-          L.push(`       ${pad(d.mountpoint, 12)} ${NA}  ${d.dev ?? ''}`);
-          continue;
-        }
-        const used = d.usedMb == null ? NA : fmtSize(d.usedMb);
-        const pct = d.usedPct == null || d.usedMb == null ? NA : `${Math.round(d.usedPct)}%`;
-        L.push(`       ${pad(d.mountpoint, 12)} ${used} / ${fmtSize(d.totalMb)} (${pct})  ${d.dev ?? ''}`);
-      }
-    }
-    if (v.interfaces.length) {
-      L.push('    Réseaux  :');
-      for (const i of v.interfaces) L.push(`       ${pad(i.name, 8)} ${pad(i.mac ?? '?', 14)} ${i.ips.join(', ') || NA}`);
-    }
-    if (v.tags.length) L.push(`    Tags     : ${v.tags.join(', ')}`);
-    if (v.notes) L.push(`    Notes    : ${v.notes}`);
-    L.push('');
+  } else {
+    for (const v of vms) L.push(...vmBlock(v));
   }
   return L.join('\n');
 }
@@ -827,6 +846,14 @@ export interface InvExportOpts {
    * et JSON (enveloppe) ne sont pas concernés — diff assumé plan 04f.
    */
   columns?: string[];
+  /**
+   * Dimension de regroupement (INV-F4.3) — **TXT** : blocs détail par groupe
+   * (`== libellé (n) ==` + ligne `Sous-total`, récap plat inchangé) ; **CSV** :
+   * colonne « Groupement » EN PREMIÈRE (jamais filtrable par `columns`, principe
+   * d'audit comme la conformité en FIN) ; **JSON** : écho `groupBy` (rows plats).
+   * Les groupes sont recalculés DANS chaque fonction via `groupInvRows` (pur).
+   */
+  group?: InvGroupBy;
 }
 
 /** CSV : UTF-8 BOM (Excel), multi-valeurs `|`, cellules anti-injection (csvCell — S5.4).
@@ -843,14 +870,36 @@ export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
   const cols = opts.columns
     ? INV_COLUMNS.filter((c) => c.key === 'compliance' || opts.columns!.includes(c.key))
     : INV_COLUMNS;
-  const header = cols.map((c) => opts.labels?.[c.labelKey] ?? c.label[locale]);
+  // Groupement (INV-F4.3) : colonne « Groupement » EN PREMIÈRE — jamais filtrable
+  // par `columns` (principe d'audit comme la conformité en FIN). Multi-tags : les
+  // groupes de la machine joints par « | ». Lignes PLATES (pas de sous-totaux
+  // intercalaires — Excel filtre mal).
+  const groupLabels = new Map<InvVm, string[]>();
+  if (opts.group) {
+    const untagged = locale === 'en' ? 'Untagged' : 'Sans tag';
+    for (const g of groupInvRows(vms, opts.group, { endpointNames: opts.endpointNames })) {
+      const label = g.key === '' ? untagged : g.label;
+      for (const v of g.rows) {
+        const arr = groupLabels.get(v);
+        if (arr) arr.push(label);
+        else groupLabels.set(v, [label]);
+      }
+    }
+  }
+  const header = [
+    ...(opts.group ? [locale === 'en' ? 'Group' : 'Groupement'] : []),
+    ...cols.map((c) => opts.labels?.[c.labelKey] ?? c.label[locale]),
+  ];
   const lines = [header.map(csvCell).join(sep)];
   for (const v of vms) {
     lines.push(
-      cols.map((c) => {
-        const x = c.csv ? c.csv(v, ctx, locale) : c.get(v, ctx);
-        return csvCell(x == null ? NA : String(x));
-      }).join(sep),
+      [
+        ...(opts.group ? [csvCell((groupLabels.get(v) ?? []).join(' | ') || NA)] : []),
+        ...cols.map((c) => {
+          const x = c.csv ? c.csv(v, ctx, locale) : c.get(v, ctx);
+          return csvCell(x == null ? NA : String(x));
+        }),
+      ].join(sep),
     );
   }
   return '\ufeff' + lines.join('\r\n');
@@ -884,6 +933,9 @@ export function invToJson(vms: InvVm[], opts: InvExportOpts = {}): string {
   env.locale = opts.locale ?? 'fr';
   env.filters = opts.filters ?? null;
   if (opts.sort) env.sort = opts.sort;
+  // Groupement (INV-F4.3) : écho seul — les `rows` restent PLATES (le consommateur
+  // déduit les groupes depuis host/node/osType/tags).
+  env.groupBy = opts.group ?? null;
   env.count = rows.length;
   env.endpoints = [...new Set(vms.map((v) => v.host))].map((id) => ({ id, name: ctx.endpointNames?.[id] ?? id }));
   env.rows = rows;

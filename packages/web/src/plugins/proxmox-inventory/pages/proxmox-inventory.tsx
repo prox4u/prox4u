@@ -576,6 +576,9 @@ export function ProxmoxInventoryPage() {
               compliance,
               // Choix des colonnes (INV-F1.1) — le CSV suit l'écran (conformité en FIN).
               columns: colKeys,
+              // Regroupement (INV-F4.3) — TXT blocs + sous-totaux, CSV colonne
+              // « Groupement » en première, JSON écho groupBy.
+              group,
             }), fmt, scope === 'all' ? 'proxmox-inventory-complet' : 'proxmox-inventory')}
             disabled={exportVms.length === 0}
           >
