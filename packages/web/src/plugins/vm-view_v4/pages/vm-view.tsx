@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { VmSortDir, VmSortKey, VmSummary } from '@prox4u/shared';
-import { buildVmTree } from '@prox4u/shared';
+import { buildVmTree, parseVmRef } from '@prox4u/shared';
 import { useMulti } from '../../../core/data/use-endpoint';
 import { useUserConfig } from '../../../store/user-config';
 import { VmTree } from '../components/vm-tree';
@@ -109,11 +109,23 @@ export function VmViewPage() {
     return out;
   }, [endpoints, treeSel]);
 
-  // VM détaillée : si `tree` identifie un endpoint (et un nœud), la recherche y est restreinte
-  // d'abord — un vmid n'est pas unique inter-endpoints (deep-link /vms?tree=<ep>/<nœud>&vm=<vmid>
-  // émis par la topologie réseau et le panneau d'audit). `tree` absent (= « dc ») → global.
+  // VM détaillée — deux formats acceptés (socle S9 / règle D5) :
+  // 1. **canonique** `?vm=<endpointId>/<vmid>` (émis par `vmLink()`) : résolution EXACTE
+  //    dans le snapshot de cet endpoint — plus d'ambiguïté inter-endpoints (le bug V1 :
+  //    `?vm=101` seul se résolvait sur le mauvais endpoint). Malformé → pas de détail.
+  // 2. **legacy** `?vm=<vmid>` (optionnellement scopé par `tree`) : inchangé — liens
+  //    bookmarqués + clics arborescence/tableau de cette page. `tree` identifie un
+  //    endpoint (et un nœud), la recherche y est restreinte d'abord ; `tree` absent
+  //    (= « dc ») → globale (comportement historique).
   const selectedRow = useMemo<VmRow | null>(() => {
     if (!vmSel) return null;
+    if (vmSel.includes('/')) {
+      const ref = parseVmRef(vmSel);
+      if (!ref) return null; // format canonique malformé → pas de détail (silencieux)
+      const ep = endpoints.find((e) => e.id === ref.endpointId);
+      const v = (ep?.snapshot?.vms ?? []).find((x) => x.vmid === ref.vmid);
+      return v ? { vm: v, endpointId: ep!.id } : null;
+    }
     const vmid = Number(vmSel);
     const scopes: { epId?: string; node?: string }[] = [];
     if (treeSel !== 'dc') {
