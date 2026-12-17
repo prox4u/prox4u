@@ -204,6 +204,7 @@ export function ProxmoxInventoryPage() {
         <div className="rounded-xl border bg-card">
           <ProxmoxInventoryTable
             vms={rows}
+            optionVms={allVms}
             filter={filter}
             onFilterChange={setFilter}
             sortKey={sort.key}

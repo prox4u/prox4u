@@ -8,7 +8,10 @@ import { Input, Select } from '../../../components/ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 
 export interface InvTableProps {
+  /** lignes affichées (déjà filtrées + triées par la page) */
   vms: InvVm[];
+  /** inventaire COMPLET — alimente les listes de valeurs des filtres énumérés (INV-B F1) */
+  optionVms: InvVm[];
   filter: InvFilter;
   onFilterChange: (f: InvFilter) => void;
   sortKey: InvSortKey;
@@ -51,16 +54,18 @@ function diskBadge(d: InvVm['disks'][number]): { head: string; sub: string; tone
  * colonne (sélecteurs énumérés + plages numériques), tri par en-tête. La
  * recherche globale est gérée par la page (champ dédié).
  */
-export function ProxmoxInventoryTable({ vms, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
+export function ProxmoxInventoryTable({ vms, optionVms, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
   const { t } = useTranslation();
 
-  // Valeurs distinctes pour les sélecteurs énumérés (nœud/type/état).
+  // Valeurs distinctes pour les sélecteurs énumérés (nœud/type/état) — calculées sur
+  // l'inventaire COMPLET (INV-B F1) : sinon les listes se vident après chaque sélection
+  // (options dérivées des lignes déjà filtrées).
   const distinct = useMemo(() => {
-    const nodes = [...new Set(vms.map((v) => v.node))].sort();
-    const types = [...new Set(vms.map((v) => v.type))].sort();
-    const statuses = [...new Set(vms.map((v) => v.status))].sort();
+    const nodes = [...new Set(optionVms.map((v) => v.node))].sort();
+    const types = [...new Set(optionVms.map((v) => v.type))].sort();
+    const statuses = [...new Set(optionVms.map((v) => v.status))].sort();
     return { nodes, types, statuses };
-  }, [vms]);
+  }, [optionVms]);
 
   const setEnum = (f: InvColumnDef['filter'], value: string) => {
     if (f === 'node') onFilterChange({ ...filter, node: value });
