@@ -161,47 +161,98 @@ async function computeInventory(ep: EndpointRuntime): Promise<ProxmoxInventoryEn
  * notes. Cache serveur 5 min par endpoint ; dégradé sur cache périmé en cas
  * d'indisponibilité (même pattern que supervision).
  */
+/**
+ * Délai minimal entre deux refresh FORCÉS (`?refresh=1`) d'un même endpoint (INV-B F2) :
+ * anti-abus — un clic frénétique ne doit pas déclencher une vague d'appels agent sur PVE.
+ */
+const REFRESH_MIN_INTERVAL_MS = 30 * 1000;
+
 export function registerProxInventory(app: FastifyInstance, ctx: AppContext, _poller: Poller): void {
   const cache = new Map<string, CacheEntry<ProxmoxInventoryEndpoint>>();
-  /** Single-flight : un seul recompute background en vol par endpoint (évite les doublons). */
-  const refreshing = new Set<string>();
-
   /**
-   * Recompute l'inventaire d'un endpoint en BACKGROUND (fire-and-forget) : met à jour le cache
-   * sans bloquer la requête courante. Single-flight — si un recompute est déjà en vol pour cet
-   * endpoint, on ne le relance pas. L'échec est journalisé (le cache périmé continue d'être servi).
+   * Single-flight UNIFIÉ : un seul calcul en vol par endpoint, partagé entre le recompute
+   * BACKGROUND (stale-while-revalidate) et le refresh FORCÉ (`?refresh=1`, qui l'attend).
    */
-  const recompute = (ep: EndpointRuntime): void => {
-    if (refreshing.has(ep.id)) return;
-    refreshing.add(ep.id);
-    void computeInventory(ep)
-      .then((value) => cache.set(ep.id, { at: Date.now(), value }))
-      .catch((err) => ctx.logger.warn(`proxmox-inventory: recompute ${ep.id} en échec : ${(err as Error).message}`))
-      .finally(() => refreshing.delete(ep.id));
+  const inflight = new Map<string, Promise<ProxmoxInventoryEndpoint>>();
+  /** Horodatage du dernier refresh forcé par endpoint (throttle REFRESH_MIN_INTERVAL_MS). */
+  const lastForced = new Map<string, number>();
+
+  /** Lance (ou rejoint) le calcul d'un endpoint ; met le cache à jour au succès. */
+  const startCompute = (ep: EndpointRuntime): Promise<ProxmoxInventoryEndpoint> => {
+    const existing = inflight.get(ep.id);
+    if (existing) return existing;
+    const p = computeInventory(ep)
+      .then((value) => {
+        cache.set(ep.id, { at: Date.now(), value });
+        return value;
+      })
+      .finally(() => inflight.delete(ep.id));
+    inflight.set(ep.id, p);
+    return p;
   };
 
-  app.get('/api/proxmox-inventory', async () => {
-    const endpoints: ProxmoxInventoryEndpoint[] = [];
-    for (const ep of ctx.endpoints) {
-      const cached = cache.get(ep.id);
-      if (cached) {
-        // STALE-WHILE-REVALIDATE : on sert immédiatement la dernière valeur connue (même périmée)
-        // — la requête ne bloque jamais derrière un calcul agent. Le recompute part en background
-        // dès que le cache est périmé.
-        endpoints.push(cached.value);
-        if (Date.now() - cached.at >= CACHE_TTL_MS) recompute(ep);
-        continue;
-      }
-      // VRAI COLD START (aucune valeur en cache) : on attend le calcul (borné à
-      // AGENT_CONCURRENCY) avant de répondre — premier chargement uniquement.
-      try {
-        const value = await computeInventory(ep);
-        cache.set(ep.id, { at: Date.now(), value });
-        endpoints.push(value);
-      } catch (err) {
-        ctx.logger.warn(`proxmox-inventory: endpoint ${ep.id} indisponible : ${(err as Error).message}`);
-      }
-    }
+  /**
+   * Entrée de réponse : valeur + fraîcheur (INV-B F3/F4 — champs optionnels, D6).
+   * `computedAt` = horodatage RÉEL du calcul (jamais l'heure de la réponse).
+   */
+  const entry = (ep: EndpointRuntime, value: ProxmoxInventoryEndpoint, extra: Partial<ProxmoxInventoryEndpoint> = {}): ProxmoxInventoryEndpoint => {
+    const at = cache.get(ep.id)?.at ?? Date.now();
+    return { ...value, computedAt: at, stale: extra.error ? true : (extra.stale ?? false), ...extra };
+  };
+
+  app.get('/api/proxmox-inventory', async (req) => {
+    const q = req.query as { refresh?: string };
+    const force = q.refresh === '1' || q.refresh === 'true';
+
+    // Cold start PARALLÈLE (INV-B F4) : Promise.all — chaque compute reste borné à
+    // AGENT_CONCURRENCY ; un endpoint en échec produit une entrée `error` (il n'a pas
+    // disparu de la réponse). L'ordre suit ctx.endpoints (les promesses ne throw pas).
+    const endpoints = await Promise.all(
+      ctx.endpoints.map(async (ep): Promise<ProxmoxInventoryEndpoint> => {
+        const cached = cache.get(ep.id);
+        const expired = cached ? Date.now() - cached.at >= CACHE_TTL_MS : true;
+
+        if (!force) {
+          if (cached) {
+            // STALE-WHILE-REVALIDATE : on sert immédiatement la dernière valeur connue (même
+            // périmée) — la requête ne bloque jamais derrière un calcul agent. Le recompute
+            // part en background dès que le cache est périmé (single-flight).
+            if (expired) {
+              void startCompute(ep).catch((err) =>
+                ctx.logger.warn(`proxmox-inventory: recompute ${ep.id} en échec : ${(err as Error).message}`),
+              );
+            }
+            return entry(ep, cached.value, { stale: expired });
+          }
+          // VRAI COLD START (aucune valeur en cache) : on attend le calcul (borné à
+          // AGENT_CONCURRENCY) avant de répondre — premier chargement uniquement.
+          try {
+            const value = await startCompute(ep);
+            return entry(ep, value);
+          } catch (err) {
+            ctx.logger.warn(`proxmox-inventory: endpoint ${ep.id} indisponible : ${(err as Error).message}`);
+            return { endpointId: ep.id, endpointName: ep.name, vms: [], error: (err as Error).message };
+          }
+        }
+
+        // REFRESH FORCÉ (`?refresh=1`) — bouton Rafraîchir de la page (INV-B F2).
+        if (cached && Date.now() - (lastForced.get(ep.id) ?? 0) < REFRESH_MIN_INTERVAL_MS) {
+          // Throttle anti-abus : on sert le cache tel quel (pas de recompute).
+          return entry(ep, cached.value, { stale: expired });
+        }
+        try {
+          lastForced.set(ep.id, Date.now());
+          const value = await startCompute(ep);
+          return entry(ep, value);
+        } catch (err) {
+          const msg = (err as Error).message;
+          ctx.logger.warn(`proxmox-inventory: refresh forcé ${ep.id} en échec : ${msg}`);
+          // Dégradé : le cache périmé est servi avec l'erreur (SWR préservé), sinon entrée vide.
+          if (cached) return entry(ep, cached.value, { error: msg, stale: true });
+          return { endpointId: ep.id, endpointName: ep.name, vms: [], error: msg };
+        }
+      }),
+    );
     return { generatedAt: Date.now(), endpoints };
   });
 }

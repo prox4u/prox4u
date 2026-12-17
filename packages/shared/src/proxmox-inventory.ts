@@ -79,6 +79,16 @@ export interface ProxmoxInventoryEndpoint {
   endpointId: string;
   endpointName: string;
   vms: InvVm[];
+  /**
+   * Horodatage RÉEL du calcul de ces données (INV-B F3) — l'âge affiché doit être celui-ci,
+   * pas le `generatedAt` de la réponse (stale-while-revalidate peut servir du cache > 5 min).
+   * Optionnel (D6 : ajout seulement) — absent des réponses héritées.
+   */
+  computedAt?: number;
+  /** Données plus vieilles que le TTL au moment de la réponse (cache périmé servi). */
+  stale?: boolean;
+  /** Dernière erreur de calcul : endpoint dégradé — `vms` = valeur stale ou vide (INV-B F4). */
+  error?: string;
 }
 
 /** Réponse GET /api/proxmox-inventory. */
