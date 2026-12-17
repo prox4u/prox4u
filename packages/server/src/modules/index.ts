@@ -23,6 +23,7 @@ import { registerUserConfig } from './userconfig/index.js';
 import { registerInfluxDbModule } from './influxdb/index.js';
 import { registerOvercommitModule } from './overcommit/index.js';
 import { registerAnnouncementsModule } from './announcements/index.js';
+import { registerMaintenanceModule } from './maintenance/index.js';
 import { registerNotifyModule } from './notify/index.js';
 import { registerStatusPageModule } from './statuspage/index.js';
 import { registerPromExportModule } from './promexport/index.js';
@@ -73,6 +74,9 @@ import { registerPromExportModule } from './promexport/index.js';
  *   immédiat poussé en WS)
  * - announcements : GET/POST /api/announcements (user) + CRUD
  *   /api/admin/announcements (bannières in-app, piste G8)
+ * - maintenance : GET /api/maintenance (toutes sessions) + CRUD
+ *   /api/admin/maintenance (fenêtres de maintenance — socle S7 D4 ; pas d'UI,
+ *   consommateurs futurs ALM-C / DRF-E2 / page de statut)
  * - notify : GET /api/notify/channels + CRUD /api/admin/notify/channels
  *   (canaux webhook d'alarmes, piste A1 — fan-out branché sur l'AlarmEngine)
  * - statuspage : GET /api/status (PUBLIC — clé en query param, piste H3
@@ -109,6 +113,7 @@ export const modules: Module[] = [
   { name: 'influxdb', register: registerInfluxDbModule },
   { name: 'overcommit', register: (app, ctx) => registerOvercommitModule(app, ctx) },
   { name: 'announcements', register: (app, ctx) => registerAnnouncementsModule(app, ctx) },
+  { name: 'maintenance', register: (app, ctx) => registerMaintenanceModule(app, ctx) },
   { name: 'notify', register: (app, ctx) => registerNotifyModule(app, ctx) },
   { name: 'statuspage', register: (app, ctx, poller) => registerStatusPageModule(app, ctx, poller) },
   { name: 'promexport', register: (app, ctx, poller) => registerPromExportModule(app, ctx, poller) },

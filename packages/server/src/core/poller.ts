@@ -83,6 +83,7 @@ import type { SensorThresholdStore } from '../modules/nodesensors/thresholds.js'
 import type { AuditAckStore } from '../modules/audit/acks.js';
 import type { AuditWeightsStore } from '../modules/audit/weights.js';
 import type { AnnouncementStore } from '../modules/announcements/store.js';
+import type { MaintenanceWindowStore } from '../modules/maintenance/store.js';
 import type { NotifyChannelStore } from '../modules/notify/store.js';
 import type { Notifier } from '../modules/notify/index.js';
 import type { NscaStore } from '../modules/centreonnsca/store.js';
@@ -169,6 +170,13 @@ export interface AppContext {
    * des mocks de tests (→ aucune annonce).
    */
   announcements?: AnnouncementStore;
+  /**
+   * Fenêtres de maintenance (data/maintenance-windows.json — socle S7, D4) :
+   * CRUD admin + lecture pour toutes les sessions. Consommateurs futurs :
+   * ALM-C (sourdine alarmes), DRF-E2 (« planifié »), page de statut.
+   * Optionnel : absent des mocks de tests (→ aucune fenêtre).
+   */
+  maintenance?: MaintenanceWindowStore;
   /**
    * Canaux de notification webhook (data/notify-channels.json — piste A1) +
    * fan-out des alarmes (Notifier branché sur l'AlarmEngine). Optionnels :

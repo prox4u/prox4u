@@ -34,6 +34,7 @@ import { ChargebackConfigStore } from './core/chargeback-config.js';
 import { WhatIfCriticalityStore } from './core/whatif-criticality.js';
 import { AuditWeightsStore } from './modules/audit/weights.js';
 import { AnnouncementStore } from './modules/announcements/store.js';
+import { MaintenanceWindowStore } from './modules/maintenance/store.js';
 import { NotifyChannelStore } from './modules/notify/store.js';
 import { StatusPageStore } from './modules/statuspage/store.js';
 import { Notifier } from './modules/notify/index.js';
@@ -208,6 +209,10 @@ async function main(): Promise<void> {
   // utilisateurs ciblés jusqu'à expiration / accusé de lecture.
   const announcements = new AnnouncementStore(path.join(path.dirname(config.authFile), 'announcements.json'), logger);
   announcements.init();
+  // Fenêtres de maintenance (data/maintenance-windows.json — socle S7, D4) :
+  // CRUD admin + lecture toutes sessions (consommateurs futurs : ALM-C, DRF-E2,
+  // page de statut). K1 : JsonDocStore, document unique, purge 30 j à la liste.
+  const maintenance = new MaintenanceWindowStore(path.dirname(config.authFile), logger);
   // Canaux de notification webhook (data/notify-channels.json — piste A1) :
   // CRUD admin + fan-out des alarmes (Notifier branché sur l'AlarmEngine).
   const notifyStore = new NotifyChannelStore(path.join(path.dirname(config.authFile), 'notify-channels.json'), logger);
@@ -258,6 +263,7 @@ async function main(): Promise<void> {
     auditAcks,
     auditWeights,
     announcements,
+    maintenance,
     notifyStore,
     notifier,
     statusPage,
