@@ -4085,6 +4085,67 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — S2 : store de tâches + artefacts K3/K4/K10 (socle Phase 1, livré 2026-12-17)
+
+> Deuxième chantier de la Phase 1 (`.opencode/plan/plan/01b-socle-s2-detail.md`).
+> **Socle pur — zéro changement visible** : aucune route de production migrée
+> (ce sera le job d'INF-A/I2 en Phase 3, avec compat). 5 commits sur `master` :
+> `a833bd3`, `3b13bf8`, `a380939`, `3cd244f`, `d26be57`.
+
+### S2.1 (K3+K10) — `a833bd3` : store de tâches
+
+- `core/task-store.ts` : `TaskStore`/`JsonTaskStore` au-dessus de `DocumentStore`
+  (K1 — `data/tasks/`, un document par tâche, écritures atomiques).
+- `SystemTask {id, kind, status queued|running|succeeded|failed|cancelled, progress,
+  params, result, error, actor, timestamps}` ; **verrou « une seule tâche active à
+  la fois » DANS le store** (`TaskBusyError` — exigence INF-A) ; transitions de
+  statut contrôlées.
+- **K10** : `markInterruptedOnBoot()` — tâche active retrouvée au boot → `failed`
+  « interrompue par un redémarrage » ; `prune()` (200 tâches / 7 j) retourne les
+  IDs pour cascade d'artefacts.
+
+### S2.2 (K3+K2+K5) — `3b13bf8` : exécuteur de tâches
+
+- `core/task-runner.ts` : `register(kind, handler)` + `submit()` fire-and-forget,
+  `report(progress)` → store + **bus** (canal `task-update`), `cancel(id)` via
+  AbortController, hook `onTaskEvent` (audit futur INF-A — pas de dépendance
+  core→auth).
+- **K2** : `start()` appelé uniquement par `startWorkerServices` — rôle `edge` →
+  runner non démarré → `submit` lève (testé).
+
+### S2.3 (K4) — `a380939` : store d'artefacts
+
+- `core/artifact-store.ts` : `LocalArtifactStore` — `data/artifacts/<id>.<ext>`
+  (atomique, chmod 600) + méta sidecar via `JsonDocStore` ; `prune(7 j)` +
+  `deleteByTaskIds()` (cascade K3→K4).
+
+### S2.4 — `3cd244f` : module `jobs` (routes LECTURE)
+
+- `GET /api/jobs` (+ filtres), `GET /api/jobs/:id`, `GET /api/jobs/:id/artifact`
+  (Content-Disposition), `GET /api/artifacts` — guard session global, **aucun
+  POST** (la soumission viendra avec INF-A). `/api/tasks` reste le taskcenter PVE.
+
+### S2.5 — `d26be57` : câblage
+
+- `index.ts` : stores + runner sur `AppContext` ; boot = `markInterruptedOnBoot()`
+  puis `prune()` + cascade artefacts ; runner dans `startWorkerServices`.
+- `WsHub.onBus` : relais `task-update` → frame WS (no-op front, consommateur
+  prévu : page « Tâches système »).
+
+### Vérification
+
+- **894 tests serveur verts** (+31 : 8 task-store + 9 task-runner + 6 artifact-store
+  + 7 routes jobs + 1 ws-hub) ; typecheck identique à la baseline ; builds OK ;
+  smoke test réel OK (`/api/jobs` et `/api/artifacts` montés et gardés — 401 sans
+  session, comme attendu).
+- 2 bugs attrapés par les tests avant livraison : quota `prune` qui supprimait
+  les tâches les plus récentes ; `dataFile` qui recalculait l'extension via
+  `safeExt` (attend un nom de fichier).
+- Débloque : **INF-A/I2** (premier consommateur), exports volumineux Inventaire,
+  simulation Backup, rapports What-if.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
