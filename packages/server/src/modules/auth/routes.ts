@@ -17,6 +17,7 @@ import {
   type User,
 } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
+import { BUS_CHANNEL_MODULES_CHANGED } from '../../core/bus.js';
 import { checkPasswordPolicy, generateTemporaryPassword, hashPassword, verifyPassword } from './password.js';
 import { parseCookies, sessionCookieOptions, SESSION_COOKIE } from './session.js';
 
@@ -451,6 +452,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, secure
     try {
       auth.store.setModuleGlobal(id, body.globallyEnabled);
       audit(req, 'module.toggle', id, { globallyEnabled: body.globallyEnabled });
+      // Bus (K5 — S1.2) : les clients WS sont informés du changement (le hub
+      // pousse `modules-changed` ; la SPA pourra rebooter pour recharger le
+      // catalogue). Publication no-op si le bus est absent (mocks de tests).
+      ctx.bus?.publish(BUS_CHANNEL_MODULES_CHANGED, { id, globallyEnabled: body.globallyEnabled });
       return { ok: true };
     } catch (err) {
       if (storeError(reply, err)) return;

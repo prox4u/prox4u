@@ -1,6 +1,7 @@
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { MultiDashboardSnapshot } from '@prox4u/shared';
+import { BUS_CHANNEL_MODULES_CHANGED, type EventBus } from './bus.js';
 
 /** Requête d'upgrade — le hub y stampe l'userId résolu par verifyClient. */
 interface TrackedRequest extends IncomingMessage {
@@ -108,6 +109,17 @@ export class WsHub {
     for (const client of this.wss.clients) {
       if (client.readyState === WebSocket.OPEN) client.send(payload);
     }
+  }
+
+  /**
+   * Consommateur du bus (règle K5 — S1.2) : les événements ponctuels publiés
+   * sur le bus sont relayés aux clients WS. Pilote : `modules-changed`
+   * (toggle admin d'un module → les clients peuvent rebooter la SPA).
+   * En Kubernetes, le même bus sera backed par Redis — le hub s'abonnera au
+   * canal Redis et le worker publiera : code inchangé ici.
+   */
+  onBus(bus: EventBus): void {
+    bus.subscribe(BUS_CHANNEL_MODULES_CHANGED, (payload) => this.push(BUS_CHANNEL_MODULES_CHANGED, payload));
   }
 
   get clientCount(): number {

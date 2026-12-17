@@ -56,6 +56,7 @@ import {
 } from '@prox4u/shared';
 import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
 import type { CollectedData } from './collected-data.js';
+import type { EventBus } from './bus.js';
 import { createPbsClients } from './pbs-client.js';
 import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
@@ -121,6 +122,13 @@ export interface AppContext {
   userConfig: UserConfigStore;
   /** hub WebSocket (broadcast snapshots + messages ponctuels) */
   hub: WsHub;
+  /**
+   * Bus d'événements en mémoire (règle K5 — S1.2) : événements ponctuels
+   * (ex. `modules-changed`) entre producteurs (routes admin) et consommateurs
+   * (hub WS…). Optionnel : absent des mocks de tests (→ publication no-op).
+   * En Kubernetes : implémentation Redis pub/sub derrière la même interface.
+   */
+  bus?: EventBus;
   /**
    * Seuils capteurs personnalisés (data/sensor-thresholds.json, GitHub #4) —
    * partagé entre le module node-sensors (onglet admin « Seuils capteurs »)

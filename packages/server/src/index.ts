@@ -15,6 +15,7 @@ import { MockSource, MOCK_SITES } from './core/mock-source.js';
 import { Prox4uClient } from './core/prox4u-client.js';
 import { Poller, type AppContext, type EndpointRuntime } from './core/poller.js';
 import { WsHub } from './core/ws-hub.js';
+import { MemoryBus } from './core/bus.js';
 import { AdminAuditStore } from './modules/auth/admin-audit.js';
 import { hashPassword } from './modules/auth/password.js';
 import { LocalProvider } from './modules/auth/providers.js';
@@ -219,6 +220,10 @@ async function main(): Promise<void> {
     trustCa: trustInfluxCa,
   });
   influxShards.reload(influxShardStore.getShards());
+  // Bus d'événements en mémoire (règle K5 — S1.2) : événements ponctuels entre
+  // producteurs (routes admin) et consommateurs (hub WS…). En Kubernetes, une
+  // implémentation Redis pub/sub prendra le relais derrière la même interface.
+  const bus = new MemoryBus((channel, err) => logger.warn('bus : handler en échec sur le canal %s — %s', channel, err));
   const ctx: AppContext = {
     config,
     endpoints,
@@ -229,6 +234,7 @@ async function main(): Promise<void> {
     auth: { store: authStore, sessions, provider: new LocalProvider(authStore), audit },
     userConfig,
     hub,
+    bus,
     sensorThresholds,
     auditAcks,
     auditWeights,
@@ -265,6 +271,8 @@ async function main(): Promise<void> {
       return session?.userId ?? null;
     },
   });
+  // Le hub consomme le bus (K5) : `modules-changed` → message ponctuel aux clients WS.
+  hub.onBus(bus);
 
   // Échantillon de design (validation du style avant intégration)
   const sampleFile = path.join(repoRoot, 'sample/dashboard-sample.html');
