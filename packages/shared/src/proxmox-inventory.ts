@@ -1,4 +1,5 @@
 import { csvCell } from './chargeback.js';
+import { osEolInfo } from './os-eol.js';
 
 /**
  * Inventaire Proxmox consolidé (plugin proxmox-inventory) — types + builders purs.
@@ -299,6 +300,137 @@ export function sortInvRows(vms: InvVm[], key: InvSortKey, dir: InvSortDir): Inv
     if (cmp === 0) cmp = a.vmid - b.vmid;
     return cmp * sign;
   });
+}
+
+// --- Conformité du parc (INV-F3) ---------------------------------------------------------
+
+export type InvFindingCode =
+  | 'os-eol' | 'os-eol-soon' | 'agent-down' | 'ip-dup' | 'mac-dup' | 'unowned' | 'disk-full';
+
+export interface InvFinding {
+  code: InvFindingCode;
+  severity: 'crit' | 'warn';
+  /**
+   * Détail BRUT (l'UI pose le libellé i18n par code) : date ISO pour les OS EOL,
+   * noms des autres machines pour les doublures, point de montage pour un disque.
+   */
+  detail: string;
+  /**
+   * `known` = donnée agent (primaire) ; `assumed` = déduction depuis la config PVE
+   * (`ostype`/config LXC) quand l'agent ne parle pas (LXC, VM arrêtée, QGA muet).
+   */
+  basis: 'known' | 'assumed';
+}
+
+/** VM → findings (une entrée par machine AYANT au moins un écart ; templates exclus). */
+export type InvComplianceResult = Map<InvVm, InvFinding[]>;
+
+/** Sévérité la plus haute d'une liste de findings (null si vide). */
+export function invWorstSeverity(findings: InvFinding[]): 'crit' | 'warn' | null {
+  return findings.some((f) => f.severity === 'crit') ? 'crit' : findings.length ? 'warn' : null;
+}
+
+const DISK_FULL_PCT = 90;
+
+/**
+ * Contrôles de conformité du parc (INV-F3) — fonction PURE :
+ * - `os-eol` / `os-eol-soon` : table `os-eol.ts` sur `osPretty` (EOL < 6 mois = soon) ;
+ * - `agent-down` : QEMU running + agent invité KO ;
+ * - `ip-dup` / `mac-dup` : valeurs en double intra + inter-endpoints (O(n), Map) ;
+ * - `unowned` : sans tag ni note ;
+ * - `disk-full` : un filesystem > 90 %.
+ *
+ * Règles assumées (plan 04e) : les TEMPLATES sont exclus ; une VM arrêtée ne peut
+ * pas porter `agent-down` ; un OS hors table = `unknown` → aucun finding (jamais de
+ * faux positif) ; `now` injectable pour des tests déterministes.
+ */
+export function invCompliance(vms: InvVm[], opts: { now?: number } = {}): InvComplianceResult {
+  const now = opts.now ?? Date.now();
+  const out: InvComplianceResult = new Map();
+  const push = (v: InvVm, f: InvFinding): void => {
+    const list = out.get(v);
+    if (list) list.push(f);
+    else out.set(v, [f]);
+  };
+
+  // Doublures IP/MAC : parcours unique (Map valeur → machines), O(n).
+  const byIp = new Map<string, InvVm[]>();
+  const byMac = new Map<string, InvVm[]>();
+  for (const v of vms) {
+    if (v.template) continue;
+    for (const ip of v.ips) {
+      const key = ip.trim().toLowerCase();
+      if (!key) continue;
+      const list = byIp.get(key);
+      if (list) list.push(v);
+      else byIp.set(key, [v]);
+    }
+    for (const it of v.interfaces) {
+      const mac = it.mac?.trim().toLowerCase();
+      if (!mac) continue;
+      const list = byMac.get(mac);
+      if (list) list.push(v);
+      else byMac.set(mac, [v]);
+    }
+  }
+  const others = (v: InvVm, group: InvVm[]): string =>
+    group.filter((x) => x !== v).map((x) => x.name).join(', ');
+
+  for (const v of vms) {
+    if (v.template) continue;
+    const known = v.agentActive === true;
+    const basis: InvFinding['basis'] = known ? 'known' : 'assumed';
+
+    // OS en fin de support (ou bientôt) — osPretty seul ; hors table = aucun finding.
+    const eol = osEolInfo(v.osPretty, now);
+    if (eol.status === 'eol') {
+      push(v, { code: 'os-eol', severity: 'crit', detail: eol.eolAt ?? '', basis });
+    } else if (eol.status === 'soon') {
+      push(v, { code: 'os-eol-soon', severity: 'warn', detail: eol.eolAt ?? '', basis });
+    }
+
+    // Agent invité absent sur une QEMU démarrée.
+    if (v.type === 'qemu' && v.status === 'running' && v.agentActive === false) {
+      push(v, { code: 'agent-down', severity: 'crit', detail: '', basis: 'known' });
+    }
+
+    // Propriétaire non identifié : ni tag, ni note.
+    if (v.tags.length === 0 && (v.notes == null || v.notes.trim() === '')) {
+      push(v, { code: 'unowned', severity: 'warn', detail: '', basis: 'known' });
+    }
+
+    // Disque presque plein (donnée agent uniquement — LXC rootfs comprise si présente).
+    const full = v.disks.filter((d) => d.usedPct != null && d.usedPct > DISK_FULL_PCT);
+    if (full.length) {
+      push(v, {
+        code: 'disk-full',
+        severity: 'warn',
+        detail: full.map((d) => `${d.mountpoint} ${Math.round(d.usedPct ?? 0)}%`).join(', '),
+        basis: 'known',
+      });
+    }
+
+    // Doublures IP / MAC — contre les AUTRES machines (une VM qui répète sa propre
+    // valeur dans sa liste n'est pas une doublure inter-machines).
+    for (const ip of new Set(v.ips.map((s) => s.trim().toLowerCase()).filter(Boolean))) {
+      const group = byIp.get(ip);
+      const o = group ? others(v, group) : '';
+      if (o) {
+        push(v, { code: 'ip-dup', severity: 'warn', detail: o, basis: 'known' });
+        break; // une seule occurrence par VM
+      }
+    }
+    const macs = new Set(v.interfaces.map((it) => it.mac?.trim().toLowerCase()).filter(Boolean));
+    for (const mac of macs) {
+      const group = byMac.get(mac);
+      const o = group ? others(v, group) : '';
+      if (o) {
+        push(v, { code: 'mac-dup', severity: 'warn', detail: o, basis: 'known' });
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 // --- Résumé agrégé ----------------------------------------------------------------------

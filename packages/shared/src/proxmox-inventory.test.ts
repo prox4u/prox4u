@@ -20,6 +20,8 @@ import {
   osPrettyFromOstype,
   ostypeFamily,
   sortInvRows,
+  invCompliance,
+  invWorstSeverity,
 } from './proxmox-inventory';
 
 function inv(partial: Partial<InvVm> & Pick<InvVm, 'vmid' | 'name'>): InvVm {
@@ -49,6 +51,87 @@ function inv(partial: Partial<InvVm> & Pick<InvVm, 'vmid' | 'name'>): InvVm {
     ...partial,
   };
 }
+
+describe('invCompliance (INV-F3.1)', () => {
+  // now figé : 2026-12-17 (Ubuntu 20.04 = eol, 22.04 = soon, 24.04 = ok).
+  const NOW = Date.parse('2026-12-17T12:00:00Z');
+  const codes = (v: InvVm): string[] => (invCompliance([v], { now: NOW }).get(v) ?? []).map((f) => f.code).sort();
+
+  it('OS EOL : crit (20.04) / soon (22.04) / ok (24.04) / unknown (hors table → rien)', () => {
+    expect(codes(inv({ vmid: 1, name: 'a', osPretty: 'Ubuntu 20.04.6 LTS', tags: ['x'] }))).toEqual(['os-eol']);
+    expect(codes(inv({ vmid: 2, name: 'b', osPretty: 'Ubuntu 22.04 LTS', tags: ['x'] }))).toEqual(['os-eol-soon']);
+    expect(codes(inv({ vmid: 3, name: 'c', osPretty: 'Ubuntu 24.04 LTS', tags: ['x'] }))).toEqual([]);
+    expect(codes(inv({ vmid: 4, name: 'd', osPretty: 'Arch Linux', tags: ['x'] }))).toEqual([]);
+    expect(codes(inv({ vmid: 5, name: 'e', osPretty: null, tags: ['x'] }))).toEqual([]);
+  });
+
+  it('agent-down : QEMU running + agent KO (crit) ; jamais sur LXC ni VM arrêtée', () => {
+    expect(codes(inv({ vmid: 1, name: 'a', agentActive: false, tags: ['x'] }))).toEqual(['agent-down']);
+    expect(codes(inv({ vmid: 2, name: 'b', type: 'lxc', agentActive: false, tags: ['x'] }))).toEqual([]);
+    expect(codes(inv({ vmid: 3, name: 'c', status: 'stopped', agentActive: false, tags: ['x'] }))).toEqual([]);
+    expect(codes(inv({ vmid: 4, name: 'd', agentActive: null, tags: ['x'] }))).toEqual([]);
+  });
+
+  it('basis : known si agent actif, assumed sinon (OS)', () => {
+    const withAgent = inv({ vmid: 1, name: 'a', osPretty: 'Ubuntu 20.04 LTS', agentActive: true, tags: ['x'] });
+    const withoutAgent = inv({ vmid: 2, name: 'b', osPretty: 'Ubuntu 20.04 LTS', agentActive: false, tags: ['x'] });
+    const res = invCompliance([withAgent, withoutAgent], { now: NOW });
+    expect(res.get(withAgent)?.[0].basis).toBe('known');
+    expect(res.get(withoutAgent)?.[0].basis).toBe('assumed');
+  });
+
+  it('unowned : sans tag NI note (warn) ; note seule suffit', () => {
+    expect(codes(inv({ vmid: 1, name: 'a' }))).toEqual(['unowned']);
+    expect(codes(inv({ vmid: 2, name: 'b', notes: 'responsable : M. X' }))).toEqual([]);
+    expect(codes(inv({ vmid: 3, name: 'c', tags: ['prod'] }))).toEqual([]);
+    expect(codes(inv({ vmid: 4, name: 'd', notes: '   ' }))).toEqual(['unowned']);
+  });
+
+  it('disk-full : filesystem > 90 % (warn), détail point de montage + %', () => {
+    const full = inv({
+      vmid: 1, name: 'a', tags: ['x'],
+      disks: [{ mountpoint: '/', dev: 'sda1', totalMb: 100, usedMb: 95, freeMb: 5, usedPct: 95 }],
+    });
+    const ok = inv({
+      vmid: 2, name: 'b', tags: ['x'],
+      disks: [{ mountpoint: '/', dev: 'sda1', totalMb: 100, usedMb: 50, freeMb: 50, usedPct: 50 }],
+    });
+    const res = invCompliance([full, ok], { now: NOW });
+    expect(res.get(full)).toEqual([expect.objectContaining({ code: 'disk-full', detail: '/ 95%' })]);
+    expect(res.get(ok)).toBeUndefined();
+  });
+
+  it('ip-dup / mac-dup : doublures intra et inter-endpoints, détail = autres machines', () => {
+    const a = inv({ vmid: 1, name: 'web1', host: 'ep1', tags: ['x'], ips: ['10.0.0.5'], interfaces: [{ name: 'eth0', mac: 'aa:bb:cc:dd:ee:01', ips: ['10.0.0.5'], ipv4: ['10.0.0.5'], ipv6: [] }] });
+    const b = inv({ vmid: 2, name: 'web2', host: 'ep2', tags: ['x'], ips: ['10.0.0.5'], interfaces: [{ name: 'eth0', mac: 'AA:BB:CC:DD:EE:01', ips: ['10.0.0.5'], ipv4: ['10.0.0.5'], ipv6: [] }] });
+    const res = invCompliance([a, b], { now: NOW });
+    expect(res.get(a)?.filter((f) => f.code === 'ip-dup')).toHaveLength(1);
+    expect(res.get(a)?.find((f) => f.code === 'ip-dup')?.detail).toBe('web2');
+    expect(res.get(b)?.filter((f) => f.code === 'mac-dup')).toHaveLength(1); // MAC insensible à la casse
+    // Une VM qui répète sa propre IP dans sa liste : PAS de doublure inter-machines.
+    const dup = inv({ vmid: 3, name: 'c', tags: ['x'], ips: ['10.0.0.5', '10.0.0.5'] });
+    expect((invCompliance([dup], { now: NOW }).get(dup) ?? []).filter((f) => f.code === 'ip-dup')).toHaveLength(0);
+  });
+
+  it('templates EXCLUS ; ordre d’entrée sans effet sur le résultat', () => {
+    const tpl = inv({ vmid: 1, name: 'tpl', template: true });
+    expect(invCompliance([tpl], { now: NOW }).size).toBe(0);
+    const x = inv({ vmid: 2, name: 'x', osPretty: 'Ubuntu 20.04 LTS' });
+    const y = inv({ vmid: 3, name: 'y', tags: ['z'] });
+    const r1 = invCompliance([x, y], { now: NOW });
+    const r2 = invCompliance([y, x], { now: NOW });
+    expect(r1.get(x)?.map((f) => f.code)).toEqual(r2.get(x)?.map((f) => f.code));
+  });
+
+  it('invWorstSeverity : crit > warn > null', () => {
+    expect(invWorstSeverity([])).toBeNull();
+    expect(invWorstSeverity([{ code: 'unowned', severity: 'warn', detail: '', basis: 'known' }])).toBe('warn');
+    expect(invWorstSeverity([
+      { code: 'unowned', severity: 'warn', detail: '', basis: 'known' },
+      { code: 'agent-down', severity: 'crit', detail: '', basis: 'known' },
+    ])).toBe('crit');
+  });
+});
 
 describe('invTotalDiskMb', () => {
   it('somme des disques, null si aucun', () => {

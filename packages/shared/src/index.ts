@@ -96,8 +96,10 @@ export { buildVmTree, DEFAULT_VM_FILTER, filterVmRows, sortVmRows } from './vm-v
 export type { VmTreeNode, VmViewFilter, VmSortKey, VmSortDir } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
-export { DEFAULT_INV_FILTER, filterInvRows, invSearchHay, sortInvRows, invSummary, invTotalDiskMb, fmtSize, fmtUptime, invFilterSummary, INV_COLUMNS, invToTxt, invToCsv, invToJson, invToFormat, osFamilyFromId, ostypeFamily, osPrettyFromOstype, osDisplay, archLabel } from './proxmox-inventory.js';
-export type { InvDisk, InvInterface, InvVm, ProxmoxInventoryEndpoint, ProxmoxInventoryResponse, InvFilter, InvSortKey, InvSortDir, InvSummary, InvExportOpts, InvColumnDef, InvExportCtx, InvLocale } from './proxmox-inventory.js';
+export { DEFAULT_INV_FILTER, filterInvRows, invSearchHay, sortInvRows, invSummary, invTotalDiskMb, fmtSize, fmtUptime, invFilterSummary, INV_COLUMNS, invToTxt, invToCsv, invToJson, invToFormat, invCompliance, invWorstSeverity, osFamilyFromId, ostypeFamily, osPrettyFromOstype, osDisplay, archLabel } from './proxmox-inventory.js';
+export type { InvDisk, InvInterface, InvVm, ProxmoxInventoryEndpoint, ProxmoxInventoryResponse, InvFilter, InvSortKey, InvSortDir, InvSummary, InvExportOpts, InvColumnDef, InvExportCtx, InvLocale, InvFinding, InvFindingCode, InvComplianceResult } from './proxmox-inventory.js';
+export { osEolInfo, OS_EOL_TABLE } from './os-eol.js';
+export type { OsEolInfo, OsEolStatus } from './os-eol.js';
 export {
   authorizedModuleIds,
   authorizedModuleEntries,
