@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { InvFilter, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
-import { DEFAULT_INV_FILTER, INV_COLUMNS, filterInvRows, fmtSize, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
+import { INV_COLUMNS, filterInvRows, fmtSize, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
 import { fetchProxmoxInventory } from '../../../core/api/apiClient';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -13,6 +14,71 @@ import { ProxmoxInventoryTable } from '../components/proxmox-inventory-table';
 import { datedFilename, downloadText } from '../../../lib/download';
 
 type ExportFmt = 'txt' | 'csv' | 'json';
+
+// --- Deep-link URL (INV-C C1) : recherche / filtres / tri Partagés dans l'URL ----------
+// Paramètres : `q`, `sort=<key>:<dir>`, `node`, `type`, `status`, `agent`, bornes
+// `cpuMin/cpuMax/ramMin/ramMax/diskMin/diskMax` (en Mo — contrat interne ; la saisie
+// Go est une conversion d'affichage). Valeurs malformées IGNORÉES (URL partagée à la
+// main) — jamais de crash. Pattern storage : `replace: true`, défaut = param supprimé.
+
+const SORT_KEYS = new Set<string>([
+  'name', 'vmid', 'node', 'type', 'status', 'agentActive',
+  'cpuCores', 'cpuPct', 'ramAllocMb', 'ramUsedMb', 'ramUsedPct', 'uptimeS', 'diskMb',
+]);
+const BOUNDS = ['cpuMin', 'cpuMax', 'ramMin', 'ramMax', 'diskMin', 'diskMax'] as const;
+
+/** URL → `InvFilter` (valeurs invalides → défaut). */
+function filterFromParams(p: URLSearchParams): InvFilter {
+  const str = (k: string): string => p.get(k) ?? '';
+  const num = (k: (typeof BOUNDS)[number]): number | null => {
+    const v = p.get(k);
+    if (v == null || v.trim() === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  };
+  return {
+    search: p.get('q') ?? '',
+    node: str('node'),
+    type: str('type'),
+    status: str('status'),
+    agent: str('agent'),
+    cpuMin: num('cpuMin'),
+    cpuMax: num('cpuMax'),
+    ramMin: num('ramMin'),
+    ramMax: num('ramMax'),
+    diskMin: num('diskMin'),
+    diskMax: num('diskMax'),
+  };
+}
+
+/** `InvFilter` → URL (valeurs vides/null → paramètre supprimé — URL propre). */
+function applyFilterToParams(p: URLSearchParams, f: InvFilter): URLSearchParams {
+  const set = (key: string, v: string | number | null): void => {
+    if (v == null || v === '') p.delete(key);
+    else p.set(key, String(v));
+  };
+  set('q', f.search);
+  set('node', f.node);
+  set('type', f.type);
+  set('status', f.status);
+  set('agent', f.agent);
+  for (const k of BOUNDS) set(k, f[k]);
+  return p;
+}
+
+/** URL → tri (`<key>:<dir>`), clé/direction inconnus → défaut vmid asc. */
+function sortFromParams(p: URLSearchParams): { key: InvSortKey; dir: InvSortDir } {
+  const raw = p.get('sort');
+  if (raw) {
+    const i = raw.lastIndexOf(':');
+    const key = raw.slice(0, i);
+    const dir = raw.slice(i + 1);
+    if (i > 0 && SORT_KEYS.has(key) && (dir === 'asc' || dir === 'desc')) {
+      return { key: key as InvSortKey, dir };
+    }
+  }
+  return { key: 'vmid', dir: 'asc' };
+}
 
 /**
  * Déclenche le téléchargement d'une chaîne au format donné.
@@ -38,9 +104,34 @@ export function ProxmoxInventoryPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState<InvFilter>(DEFAULT_INV_FILTER);
-  const [sort, setSort] = useState<{ key: InvSortKey; dir: InvSortDir }>({ key: 'vmid', dir: 'asc' });
+  // Deep-link (INV-C C1) : recherche / filtres / tri DÉRIVÉS DE L'URL (pattern
+  // storage — `replace: true`, défaut = paramètre supprimé). `fmt`/`scope` restent
+  // en state local (options d'export, pas d'état de vue).
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filter = useMemo(() => filterFromParams(searchParams), [searchParams]);
+  const search = filter.search;
+  const sort = useMemo(() => sortFromParams(searchParams), [searchParams]);
+
+  const setSearch = useCallback((v: string) => {
+    setSearchParams((p) => {
+      if (v) p.set('q', v);
+      else p.delete('q');
+      return p;
+    }, { replace: true });
+  }, [setSearchParams]);
+
+  const onFilterChange = useCallback((f: InvFilter) => {
+    setSearchParams((p) => applyFilterToParams(p, f), { replace: true });
+  }, [setSearchParams]);
+
+  const onSortChange = useCallback((key: InvSortKey, dir: InvSortDir) => {
+    setSearchParams((p) => {
+      if (key === 'vmid' && dir === 'asc') p.delete('sort');
+      else p.set('sort', `${key}:${dir}`);
+      return p;
+    }, { replace: true });
+  }, [setSearchParams]);
+
   const [fmt, setFmt] = useState<ExportFmt>('csv');
   /** Portée de l'export (INV-A E10 lot 2) : vue filtrée (défaut) ou tout l'inventaire. */
   const [scope, setScope] = useState<'view' | 'all'>('view');
@@ -67,13 +158,10 @@ export function ProxmoxInventoryPage() {
   );
 
   // Vue filtrée + triée (fonctions pures shared — exportées telles quelles).
-  const filterWithSearch = useMemo<InvFilter>(
-    () => ({ ...filter, search }),
-    [filter, search],
-  );
+  // `filter` porte déjà la recherche (`q`) — dérivé de l'URL (INV-C C1).
   const rows = useMemo<InvVm[]>(
-    () => sortInvRows(filterInvRows(allVms, filterWithSearch), sort.key, sort.dir),
-    [allVms, filterWithSearch, sort],
+    () => sortInvRows(filterInvRows(allVms, filter), sort.key, sort.dir),
+    [allVms, filter, sort],
   );
 
   // Endpoint id → nom : la colonne « Host » des exports affiche le NOM (INV-A E4).
@@ -163,7 +251,7 @@ export function ProxmoxInventoryPage() {
               locale,
               labels: exportLabels,
               generatedAt: data?.generatedAt,
-              filters: scope === 'view' ? filterWithSearch : undefined,
+              filters: scope === 'view' ? filter : undefined,
               scope: { shown: exportVms.length, total: allVms.length },
               sort,
             }), fmt, scope === 'all' ? 'proxmox-inventory-complet' : 'proxmox-inventory')}
@@ -230,10 +318,10 @@ export function ProxmoxInventoryPage() {
             vms={rows}
             optionVms={allVms}
             filter={filter}
-            onFilterChange={setFilter}
+            onFilterChange={onFilterChange}
             sortKey={sort.key}
             sortDir={sort.dir}
-            onSortChange={(key, dir) => setSort({ key, dir })}
+            onSortChange={onSortChange}
           />
         </div>
       )}
