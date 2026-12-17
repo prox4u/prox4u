@@ -5,6 +5,7 @@ import {
   filterInvRows,
   fmtSize,
   fmtUptime,
+  groupInvRows,
   invFilterSummary,
   INV_COLUMNS,
   invSummary,
@@ -51,6 +52,72 @@ function inv(partial: Partial<InvVm> & Pick<InvVm, 'vmid' | 'name'>): InvVm {
     ...partial,
   };
 }
+
+describe('groupInvRows (INV-F4.1)', () => {
+  it('endpoint : groupes triés par libellé (endpointNames résolu), ordre interne conservé', () => {
+    const a = inv({ vmid: 1, name: 'a', host: 'ep2' });
+    const b = inv({ vmid: 2, name: 'b', host: 'ep1' });
+    const c = inv({ vmid: 3, name: 'c', host: 'ep1' });
+    const groups = groupInvRows([a, b, c], 'endpoint', { endpointNames: { ep1: 'Alpha', ep2: 'Beta' } });
+    expect(groups.map((g) => g.key)).toEqual(['ep1', 'ep2']);
+    expect(groups.map((g) => g.label)).toEqual(['Alpha', 'Beta']);
+    expect(groups[0].rows).toEqual([b, c]); // ordre d'entrée conservé
+  });
+
+  it('sous-totaux : sommes + null-safe + running + templates', () => {
+    const vms = [
+      inv({ vmid: 1, name: 'a', ramAllocMb: 8192, cpuCores: 4, disks: [{ mountpoint: '/', dev: 'sda1', totalMb: 1024, usedMb: null, freeMb: null, usedPct: null }], status: 'running' }),
+      inv({ vmid: 2, name: 'b', ramAllocMb: null, cpuCores: null, status: 'stopped', template: true }),
+    ];
+    const g = groupInvRows(vms, 'endpoint')[0];
+    expect(g.totals).toEqual({ count: 2, running: 1, ramAllocMb: 8192, cpuCores: 4, diskMb: 1024, templates: 1 });
+  });
+
+  it('node : clé host|node (homonymes séparés), préfixe endpoint SEULEMENT si multi-endpoints', () => {
+    const single = [inv({ vmid: 1, name: 'a', host: 'ep1', node: 'pve1' }), inv({ vmid: 2, name: 'b', host: 'ep1', node: 'pve2' })];
+    expect(groupInvRows(single, 'node').map((g) => g.label)).toEqual(['pve1', 'pve2']);
+    const multi = [...single, inv({ vmid: 3, name: 'c', host: 'ep2', node: 'pve1' })];
+    const groups = groupInvRows(multi, 'node', { endpointNames: { ep1: 'Alpha', ep2: 'Beta' } });
+    // clés distinctes pour les « pve1 » homonymes ; libellés préfixés (2 endpoints)
+    expect(groups.map((g) => g.key)).toEqual(['ep1|pve1', 'ep1|pve2', 'ep2|pve1']);
+    expect(groups.map((g) => g.label)).toEqual(['Alpha / pve1', 'Alpha / pve2', 'Beta / pve1']);
+    expect(groups[0].totals.count).toBe(1);
+    expect(groups[2].totals.count).toBe(1);
+  });
+
+  it('os : famille OS, osType null → « Autre », templates dans leur famille', () => {
+    const vms = [
+      inv({ vmid: 1, name: 'a', osType: 'Windows' }),
+      inv({ vmid: 2, name: 'b', osType: null, template: true }),
+      inv({ vmid: 3, name: 'c', osType: 'Windows' }),
+    ];
+    const groups = groupInvRows(vms, 'os');
+    // tri par libellé (fr) : « Autre » avant « Windows »
+    expect(groups.map((g) => [g.key, g.label])).toEqual([['autre', 'Autre'], ['Windows', 'Windows']]);
+    expect(groups[1].totals).toMatchObject({ count: 2, templates: 0 });
+    expect(groups[0].totals).toMatchObject({ count: 1, templates: 1 });
+  });
+
+  it('tag : multi-tags = présent dans chaque groupe (duplication), sans-tag en DERNIER', () => {
+    const vms = [
+      inv({ vmid: 1, name: 'a', tags: ['prod', 'critical'] }),
+      inv({ vmid: 2, name: 'b', tags: [] }),
+      inv({ vmid: 3, name: 'c', tags: ['prod'] }),
+    ];
+    const groups = groupInvRows(vms, 'tag');
+    expect(groups.map((g) => [g.key, g.label])).toEqual([['critical', 'critical'], ['prod', 'prod'], ['', '']]);
+    expect(groups[1].totals.count).toBe(2); // a + c
+    expect(groups[0].totals.count).toBe(1); // a (dupliqué entre groupes — assumé)
+    expect(groups[2].rows.map((v) => v.vmid)).toEqual([2]);
+  });
+
+  it('liste vide → [] ; aucune machine jamais perdue', () => {
+    expect(groupInvRows([], 'endpoint')).toEqual([]);
+    const vms = [inv({ vmid: 1, name: 'a', osType: null, tags: [] })];
+    expect(groupInvRows(vms, 'os')[0].totals.count).toBe(1);
+    expect(groupInvRows(vms, 'tag')[0].key).toBe('');
+  });
+});
 
 describe('invCompliance (INV-F3.1)', () => {
   // now figé : 2026-12-17 (Ubuntu 20.04 = eol, 22.04 = soon, 24.04 = ok).

@@ -302,6 +302,108 @@ export function sortInvRows(vms: InvVm[], key: InvSortKey, dir: InvSortDir): Inv
   });
 }
 
+// --- Regroupement avec sous-totaux (INV-F4) -------------------------------------------------
+
+export type InvGroupBy = 'endpoint' | 'node' | 'os' | 'tag';
+
+export interface InvGroupTotals {
+  /** machines du groupe */
+  count: number;
+  /** dont status === 'running' */
+  running: number;
+  /** somme de ramAllocMb (null → 0) */
+  ramAllocMb: number;
+  /** somme de cpuCores (null → 0) */
+  cpuCores: number;
+  /** somme de invTotalDiskMb (null → 0) */
+  diskMb: number;
+  /** dont template === true */
+  templates: number;
+}
+
+export interface InvGroup {
+  /**
+   * Clé stable dans la dimension : `host` (endpoint) ; `host|node` (nœud — deux
+   * endpoints peuvent porter le même nom) ; famille OS ('autre' si null) ; tag.
+   * Pour la dimension « tag », clé '' = machines sans tag (toujours en dernier).
+   */
+  key: string;
+  /** libellé construit par groupInvRows (endpointNames résolu, préfixe endpoint du nœud si multi-endpoints) */
+  label: string;
+  /** machines du groupe — ordre d'entrée conservé */
+  rows: InvVm[];
+  totals: InvGroupTotals;
+}
+
+/**
+ * Regroupe l'inventaire (déjà filtré + trié par l'appelant) avec sous-totaux (INV-F4).
+ *
+ * - L'ordre des lignes DANS un groupe = ordre d'entrée ; les GROUPES sont triés par
+ *   libellé (`localeCompare('fr')`), le groupe « sans tag » (clé '') en DERNIER.
+ * - Multi-tags : une machine apparaît dans CHAQUE groupe de ses tags (sous-totaux
+ *   dupliqués entre groupes — lecture « parc par tag », assumé plan 04g §F4.1).
+ * - Totaux null-safe (ramAllocMb / cpuCores / disque null → 0). Liste vide → [].
+ */
+export function groupInvRows(
+  vms: InvVm[],
+  by: InvGroupBy,
+  opts: { endpointNames?: Record<string, string> } = {},
+): InvGroup[] {
+  const names = opts.endpointNames ?? {};
+  const epName = (host: string): string => names[host] ?? host;
+
+  const byKey = new Map<string, { label: string; rows: InvVm[] }>();
+  const add = (key: string, label: string, v: InvVm): void => {
+    let g = byKey.get(key);
+    if (!g) { g = { label, rows: [] }; byKey.set(key, g); }
+    g.rows.push(v);
+  };
+
+  for (const v of vms) {
+    switch (by) {
+      case 'endpoint':
+        add(v.host, epName(v.host), v);
+        break;
+      case 'node':
+        add(`${v.host}|${v.node}`, v.node, v);
+        break;
+      case 'os':
+        add(v.osType ?? 'autre', v.osType ?? 'Autre', v);
+        break;
+      case 'tag': {
+        if (v.tags.length === 0) add('', '', v);
+        else for (const tag of new Set(v.tags)) add(tag, tag, v);
+        break;
+      }
+    }
+  }
+
+  // Préfixe endpoint pour la dimension nœud — SEULEMENT si ≥ 2 endpoints distincts
+  // (évite le bruit mono-endpoint : « pve1 » devant chaque nœud).
+  const multiEp = by === 'node' && new Set(vms.map((v) => v.host)).size > 1;
+
+  const groups: InvGroup[] = [...byKey.entries()].map(([key, g]) => ({
+    key,
+    label: by === 'node' && multiEp ? `${epName(key.slice(0, key.indexOf('|')))} / ${g.label}` : g.label,
+    rows: g.rows,
+    totals: {
+      count: g.rows.length,
+      running: g.rows.filter((v) => v.status === 'running').length,
+      ramAllocMb: g.rows.reduce((s, v) => s + (v.ramAllocMb ?? 0), 0),
+      cpuCores: g.rows.reduce((s, v) => s + (v.cpuCores ?? 0), 0),
+      diskMb: g.rows.reduce((s, v) => s + (invTotalDiskMb(v) ?? 0), 0),
+      templates: g.rows.filter((v) => v.template).length,
+    },
+  }));
+
+  groups.sort((a, b) => {
+    if (a.key === '') return 1; // « sans tag » en dernier
+    if (b.key === '') return -1;
+    return a.label.localeCompare(b.label, 'fr');
+  });
+  return groups;
+}
+
 // --- Conformité du parc (INV-F3) ---------------------------------------------------------
 
 export type InvFindingCode =
