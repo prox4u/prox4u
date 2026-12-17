@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { BackupGuestState, BackupsEndpointData, PbsServerData, PbsSummary } from '@prox4u/shared';
 import { csvCell, fmtSize } from '@prox4u/shared';
@@ -83,8 +84,12 @@ export function BackupsPage() {
   const [pbsServers, setPbsServers] = useState<Array<PbsServerData & { summary: PbsSummary }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [endpointId, setEndpointId] = useState('');
-  const [search, setSearch] = useState('');
+  // Deep-link (INV-F7.2, pattern C1) : `ep` = endpoint, `q` = recherche — dérivés
+  // de l'URL (source unique). Valeurs inconnues ignorées (défaut = premier
+  // endpoint disponible via l'effet ci-dessous) — jamais de crash.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const endpointId = searchParams.get('ep') ?? '';
+  const search = searchParams.get('q') ?? '';
   const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'age', dir: 'desc' });
 
   const load = useCallback(async (force = false) => {
@@ -97,10 +102,6 @@ export function BackupsPage() {
     try {
       const res = await fetchBackups(force);
       setData(res.endpoints);
-      setEndpointId((cur) => {
-        if (cur && res.endpoints.some((e) => e.endpointId === cur)) return cur;
-        return res.endpoints.find((e) => e.available)?.endpointId ?? res.endpoints[0]?.endpointId ?? '';
-      });
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -113,6 +114,18 @@ export function BackupsPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // `ep` absent/invalide → défaut (premier endpoint DISPONIBLE) écrit dans l'URL
+  // (replace — INV-F7.2). `ep` présent et connu (même indisponible) → conservé.
+  useEffect(() => {
+    if (!data || data.length === 0) return;
+    if (data.some((e) => e.endpointId === endpointId)) return;
+    const def = data.find((e) => e.available)?.endpointId ?? data[0].endpointId;
+    setSearchParams((p) => {
+      p.set('ep', def);
+      return p;
+    }, { replace: true });
+  }, [data, endpointId, setSearchParams]);
 
   const ep = useMemo(() => data?.find((e) => e.endpointId === endpointId) ?? null, [data, endpointId]);
   const nowMs = Date.now();
@@ -194,7 +207,11 @@ export function BackupsPage() {
           <select
             id="backups-endpoint"
             value={endpointId}
-            onChange={(e) => setEndpointId(e.target.value)}
+            onChange={(e) => setSearchParams((p) => {
+              if (e.target.value) p.set('ep', e.target.value);
+              else p.delete('ep');
+              return p;
+            }, { replace: true })}
             className="h-8 rounded-lg border bg-background px-2 text-xs"
           >
             {data.map((e) => (
@@ -238,7 +255,11 @@ export function BackupsPage() {
 
             <div className="relative">
               <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder={t('backups.search')} className="pl-9" />
+              <Input value={search} onChange={(e) => setSearchParams((p) => {
+                if (e.target.value) p.set('q', e.target.value);
+                else p.delete('q');
+                return p;
+              }, { replace: true })} placeholder={t('backups.search')} className="pl-9" />
             </div>
 
             <div className="rounded-xl border bg-card">
