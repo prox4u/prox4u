@@ -4759,6 +4759,62 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — ALM-A : fiabilité des envois NSCA — R1 renvoi différé + R2 envoi groupé + R3 runtime store (livré 2026-12-17)
+
+> **Phase 2 du 00-MASTER §6, plan 16 (validé « go »)** — chantier alarmes `centreon-nsca` :
+> plus aucune alarme perdue sur échec d'envoi, redémarrage ou panne du central.
+> **ALM-B (R4/R4b/R5) = plan 17 ultérieur.** Commits : A1.1 `2d14363` · A1.2 `7981d6d` ·
+> A1.3 `cb61500` · A1.4 (docs + E2E) `ALM-A.4`.
+
+- **A1.1 (R1) — renvoi différé + heartbeat d'état** : `AlarmRule.pendingResend?`
+  (shared, add-only D6) — une trame NSCA en échec est **renvoyée telle quelle** au
+  tick échu (backoff 15 s → 30 s → 1 min → 5 min max) jusqu'au succès, sans nouvel
+  événement (ni timeline, ni webhook, ni transition). `CentreonConfig.stateHeartbeatSeconds?`
+  (défaut normalisé = `okHeartbeatSeconds`, 0 = off) — une règle **firing** renvoie
+  périodiquement sa dernière trame d'alarme (le central reste juste après son propre
+  redémarrage ou une trame perdue). `stateLastSend` en mémoire → au redémarrage
+  Prox4u **chaque alarme re-annonce sa trame** (critère de sortie). Garde S10.1
+  branchée (`assertTargetKindHandled` : sorte `planned` → aucune évaluation / UNKNOWN
+  explicite côté hôte). +9 tests.
+- **A1.2 (R2) — tick deux phases + envoi parallèle borné + disjoncteur** : le tick émet les
+  trames dans une **outbox** (phase a, évaluation pure, zéro I/O NSCA) puis
+  `flushOutbox` (phase b) : **UNE trame par invocation `send_nsca`**, parallélisme borné
+  (`NSCA_FLUSH_CONCURRENCY=8`, trames ET destinations). Timeout codé en dur 20 s/trame →
+  `nsca.timeoutSeconds` (défaut **10 s**, borné 1–120). **Disjoncteur par destination** :
+  3 envois en échec consécutifs → suspendue 60 s (aucun processus send_nsca, les trames
+  passent en renvoi différé R1), 1 succès → compteur remis à zéro. Heartbeats et check
+  hôte passent par le même canal. Log « TICK LENT » (>10 s) en garde-fou. +5 tests.
+  ⚠ **Correctif E2E 2026-12-17** : le multi-trames stdin (lots de 200) est **refusé par
+  nsca-ng-client 1.6** (Debian, client du serveur Prox4u) face au central du labo — la
+  trame 1ʳᵉ avalait les suivantes (output corrompu + trames perdues, séparateur ETB testé
+  sans effet) → **repli documenté du plan 16 : lot de 1** (parallélisme borné à la place
+  du regroupement). Validé après correctif : 3 trames d'un même passage reçues propres
+  côté central.
+- **A1.3 (R3) — séparation définition / état** : l'état d'exécution (`currentState`,
+  `lastAlarmAt`, `lastOkSendAt`, `lastOutput`, `lastSendState/Message`,
+  `pendingResend`) vit dans **`data/alarm-runtime.json`** (chmod 600), écrit par le
+  **moteur seul** (K7) — **UNE écriture asynchrone par passage** (marqueur sale +
+  `flushRuntime` sérialisé, fin de tick + `stop()`), les définitions
+  (`centreon-nsca.json`) ne sont réécrites que par les actions utilisateur. API
+  publique inchangée (`listRules`/`ruleById`/`updateRule` → `AlarmRule` **fusionnés**).
+  **Migration tolérante** : état inline historique extrait au boot, définitions
+  allégées, purge des ids disparus. +6 tests.
+- **A1.4 — E2E réel (Centreon de labo 26.10, `192.168.1.130`)** : migration R3
+  exécutée au boot réel (3 états extraits, définitions allégées) · **redémarrage avec
+  alarme en cours** → au 1ᵉʳ tick les 2 services en alarme re-annoncent leur trame
+  (IP code 2, RAM code 1), **confirmé côté central** via l'API monitoring
+  (`/monitoring/services` : state 2/1 **hard**, outputs propres, `/monitoring/hosts` : UP) ·
+  **L'E2E A ATTRAPÉ UN VRAI BUG** : le multi-trames stdin était silencieusement corrompu
+  par nsca-ng-client 1.6 (trame 1 avalait les suivantes) — diagnostic par sondes
+  manuelles `send_nsca` (ETB testé), correctif **lot de 1 + parallélisme borné**, puis
+  re-validation : 3 trames d'un même passage reçues propres côté central ·
+  UI `/alarms` affiche les bons états (OK / CRITICAL / WARNING) après relogin ·
+  aucun « TICK LENT », zéro erreur dans les logs.
+- **Régression** : 969 shared + 963 serveur (+11 sur le lot) + 7 web verts,
+  typecheck serveur = baseline (30), build web OK.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

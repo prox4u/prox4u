@@ -84,12 +84,15 @@ Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue le
 | **Alerte** | la condition tient sur toute la fenêtre de confirmation | trame avec le code de sévérité (WARNING=1, CRITICAL=2) |
 | **Récupération** | la condition n'est plus vraie | trame OK (code 0) |
 | **Heartbeat OK** | toutes les `okHeartbeatSeconds` (défaut **300 s**) | trame OK (0) pour chaque règle saine |
+| **Heartbeat d'état** | toutes les `stateHeartbeatSeconds` (défaut = `okHeartbeatSeconds`) | la **dernière trame d'alarme** pour chaque règle en alerte — le service Centreon reste CRITICAL/WARNING même après un redémarrage de Centreon ou une trame perdue |
 | **Check hôte** | toutes les `hostCheckSeconds` (défaut **60 s**) | état de l'hôte dérivé de Proxmox (VM running→UP, stopped→DOWN…) |
 
 - **L'alerte est immédiate** (dès que la fenêtre de confirmation est remplie) ; le heartbeat et le check hôte sont **périodiques** et servent à ce que les checks passifs Centreon ne restent pas à l'état `Pending`.
 - Le **heartbeat OK n'est jamais envoyé si la règle est en alerte** (il ne masque pas une alerte en cours).
 - Le **check hôte** sort l'hôte Centreon de `Pending` **sans commande de check active** (l'état est déduit de Proxmox).
-- `okHeartbeatSeconds` / `hostCheckSeconds` = **0** → désactivé.
+- `okHeartbeatSeconds` / `stateHeartbeatSeconds` / `hostCheckSeconds` = **0** → désactivé.
+- **Fiabilité** : une trame dont l'envoi échoue est **renvoyée automatiquement** (délais croissants : 15 s → 5 min max) jusqu'au succès — aucune alarme perdue si le central est momentanément injoignable. Si une destination Centreon échoue 3 fois de suite, elle est **mise en pause 60 s** (les trames attendent puis repartent) ; un succès la réactive immédiatement. Les trames d'un même passage sont envoyées **en parallèle borné** (une par invocation `send_nsca` — le client NSCA du labo refuse le multi-trames par processus).
+- **Note NOC** : avec le heartbeat d'état, un service en alerte émet sa trame **toutes les 5 minutes par défaut** (au lieu d'une seule à la transition) — c'est voulu, pour que l'état survive aux redémarrages.
 
 **Flux** : snapshot Proxmox (poller) → moteur d'alarme (ring-buffer en mémoire) → `send_nsca` → daemon NSCA du poller → Centreon. Pour les **règles capteurs**, la source est InfluxDB (agent Telegraf, lecture 1×/min partagée) au lieu du snapshot Proxmox — le reste du flux est identique.
 
@@ -104,6 +107,8 @@ Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue le
 | Serveur NSCA + port + mdp | Admin → Centreon (NSCA) / `.env` | — |
 | Pollers (nom + IP) | Admin → Centreon (NSCA) | Linux / Windows / Infra |
 | `okHeartbeatSeconds` | Admin → Centreon (NSCA) | 300 (0 = off) |
+| `stateHeartbeatSeconds` | Admin → Centreon (NSCA) | = `okHeartbeatSeconds` (0 = off) |
+| `nsca.timeoutSeconds` | Admin → Centreon (NSCA) | 10 (borné 1–120) |
 | `hostCheckSeconds` | Admin → Centreon (NSCA) | 60 (0 = off) |
 | Mapping VM → hôte | Admin → Centreon (NSCA) | auto-suggestion (hostname → VM) |
 | Fenêtre de confirmation | formulaire de règle | à définir par règle |

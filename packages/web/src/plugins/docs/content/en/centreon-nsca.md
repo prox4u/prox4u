@@ -84,12 +84,15 @@ Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active
 | **Alert** | the condition holds for the whole confirmation window | frame with the severity code (WARNING=1, CRITICAL=2) |
 | **Recovery** | the condition is no longer true | OK frame (code 0) |
 | **OK heartbeat** | every `okHeartbeatSeconds` (default **300 s**) | OK frame (0) for each healthy rule |
+| **State heartbeat** | every `stateHeartbeatSeconds` (default = `okHeartbeatSeconds`) | the **last alert frame** for each rule in alert — the Centreon service stays CRITICAL/WARNING even after a Centreon restart or a lost frame |
 | **Host check** | every `hostCheckSeconds` (default **60 s**) | host state derived from Proxmox (VM running→UP, stopped→DOWN…) |
 
 - **The alert is immediate** (as soon as the confirmation window is filled) ; the heartbeat and the host check are **periodic** and exist so that Centreon passive checks do not stay in the `Pending` state.
 - The **OK heartbeat is never sent if the rule is in alert** (it does not mask an ongoing alert).
 - The **host check** pulls the Centreon host out of `Pending` **without an active check command** (the state is inferred from Proxmox).
-- `okHeartbeatSeconds` / `hostCheckSeconds` = **0** → disabled.
+- `okHeartbeatSeconds` / `stateHeartbeatSeconds` / `hostCheckSeconds` = **0** → disabled.
+- **Reliability** : a frame whose delivery failed is **resent automatically** (growing delays : 15 s → 5 min max) until it succeeds — no alert is lost when the central is momentarily unreachable. If a Centreon destination fails 3 times in a row it is **paused for 60 s** (frames wait then go out) ; a single success reactivates it immediately. Frames of the same pass are sent with **bounded parallelism** (one per `send_nsca` invocation — the lab NSCA client rejects multi-frame batches per process).
+- **NOC note** : with the state heartbeat, a service in alert emits its frame **every 5 minutes by default** (instead of once at the transition) — this is intended, so the state survives restarts.
 
 **Flow** : Proxmox snapshot (poller) → alarm engine (in-memory ring buffer) → `send_nsca` → poller NSCA daemon → Centreon. For the **sensor rules**, the source is InfluxDB (Telegraf agent, 1 shared read/minute) instead of the Proxmox snapshot — the rest of the flow is identical.
 
@@ -104,6 +107,8 @@ Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active
 | NSCA server + port + password | Admin → Centreon (NSCA) / `.env` | — |
 | Pollers (name + IP) | Admin → Centreon (NSCA) | Linux / Windows / Infra |
 | `okHeartbeatSeconds` | Admin → Centreon (NSCA) | 300 (0 = off) |
+| `stateHeartbeatSeconds` | Admin → Centreon (NSCA) | = `okHeartbeatSeconds` (0 = off) |
+| `nsca.timeoutSeconds` | Admin → Centreon (NSCA) | 10 (bounded 1–120) |
 | `hostCheckSeconds` | Admin → Centreon (NSCA) | 60 (0 = off) |
 | VM → host mapping | Admin → Centreon (NSCA) | auto-suggestion (hostname → VM) |
 | Confirmation window | rule form | to be set per rule |
