@@ -325,6 +325,9 @@ export type {
   AlarmEvalResult,
   AlarmHysteresisResult,
 } from './centreon-nsca.js';
+// Contrat des cibles d'alarme (socle S10 — conception + types, engine inchangé).
+export { TARGET_KIND_SPECS, isKnownTargetKind, assertTargetKindHandled } from './alarm-target.js';
+export type { AlarmTargetKindV2, TargetKindSpec } from './alarm-target.js';
 export {
   SEVERITY_META,
   notifyEventTitle,
