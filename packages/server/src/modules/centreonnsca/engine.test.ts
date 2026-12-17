@@ -1451,3 +1451,241 @@ describe('AlarmEngine — api_latency_ms (G5 #55)', () => {
     expect(framesSent()).toHaveLength(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// R1 (ALM-A.1, plan 16) — renvoi différé des trames en échec + heartbeat
+// d'état des règles firing + garde target.kind (S10.1, D2).
+// ---------------------------------------------------------------------------
+
+describe('AlarmEngine — R1 renvoi différé + heartbeat d\'état (ALM-A.1)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let vm: VmSummary;
+  let vms: VmSummary[];
+
+  const nscaMock = vi.mocked(sendNsca);
+  const okSend = { ok: true, code: null, message: 'trame acceptée (mock)' };
+  const koSend = { ok: false, code: null, message: 'central injoignable (mock)' };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-17T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-r1-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    // Heartbeats OFF par défaut dans ce describe (activés test par test).
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, stateHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    nscaMock.mockImplementation(async () => okSend);
+    vm = { vmid: 100, name: 'vm-100', status: 'running', cpuPct: 10 } as unknown as VmSummary;
+    vms = [vm];
+    const multi = {
+      endpoints: [{ id: 'e1', snapshot: { vms, nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }],
+    } as unknown as MultiDashboardSnapshot;
+    const poller = { getMulti: () => multi } as unknown as Poller;
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createRule(over: Record<string, unknown> = {}) {
+    return store.createRule({
+      name: 'CPU R1',
+      target: { kind: 'vm', endpointId: 'e1', vmid: 100, label: 'vm-100' },
+      metric: 'cpu_pct',
+      operator: '>',
+      threshold: 90,
+      confirmSeconds: 0,
+      severity: 'crit',
+      pollerId: 'linux',
+      centreonHost: 'vm-100',
+      centreonService: 'Prox4u-Alarm-CPU',
+      messageTemplate: '{{vm}} CPU {{value}}%',
+      active: true,
+      recoveryThreshold: 80,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+      ...over,
+    });
+  }
+
+  async function tickAt(cpu: number, advanceMs: number) {
+    vm.cpuPct = cpu;
+    vi.advanceTimersByTime(advanceMs);
+    await engine.tick();
+  }
+
+  it('échec d\'envoi → pendingResend posé, la MÊME trame est renvoyée au tick échu', async () => {
+    createRule();
+    // T0 : la trame d'alarme ÉCHOUE (central down).
+    nscaMock.mockResolvedValueOnce(koSend);
+    await tickAt(95, 0);
+    expect(framesSent()).toHaveLength(1);
+    const failedFrame = framesSent()[0];
+    const r0 = store.ruleById(store.listRules()[0].id)!;
+    expect(r0.currentState).toBe('crit'); // transition consommée (pas de boucle)
+    expect(r0.pendingResend?.frame).toBe(failedFrame);
+    expect(r0.pendingResend?.attempts).toBe(1);
+    expect(r0.pendingResend?.nextAt).toBe(Date.now() + 15_000);
+    // T0+14 s : pas encore échu → aucun renvoi.
+    await tickAt(95, 14_000);
+    expect(framesSent()).toHaveLength(1);
+    // T0+15 s : renvoi (mock de nouveau OK) → trame IDENTIQUE, champ consommé.
+    await tickAt(95, 1_000);
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toBe(failedFrame);
+    expect(store.listRules()[0].pendingResend ?? null).toBeNull();
+    expect(store.listRules()[0].lastSendState).toBe('ok');
+    // Toujours en alarme — le renvoi ne crée PAS de récupération ni de doublon.
+    expect(store.listRules()[0].currentState).toBe('crit');
+    expect(framesSent().filter((f) => f === failedFrame)).toHaveLength(2);
+  });
+
+  it('backoff du renvoi : 15 s → 30 s → 1 min → 5 min (plafonné)', async () => {
+    createRule();
+    nscaMock.mockResolvedValue(koSend); // échec persistant
+    await tickAt(95, 0); // T0 : alarme en échec → nextAt +15 s
+    let r = store.listRules()[0];
+    expect(r.pendingResend?.nextAt).toBe(Date.now() + 15_000);
+    await tickAt(95, 15_000); // T0+15 : renvoi #1 échoue → +30 s
+    r = store.listRules()[0];
+    expect(r.pendingResend?.attempts).toBe(2);
+    expect(r.pendingResend?.nextAt).toBe(Date.now() + 30_000);
+    await tickAt(95, 30_000); // T0+45 : renvoi #2 échoue → +60 s
+    expect(store.listRules()[0].pendingResend?.attempts).toBe(3);
+    expect(store.listRules()[0].pendingResend?.nextAt).toBe(Date.now() + 60_000);
+    await tickAt(95, 60_000); // T0+105 : renvoi #3 échoue → +5 min
+    expect(store.listRules()[0].pendingResend?.attempts).toBe(4);
+    expect(store.listRules()[0].pendingResend?.nextAt).toBe(Date.now() + 300_000);
+    await tickAt(95, 300_000); // renvoi #4 échoue → plafond 5 min conservé
+    expect(store.listRules()[0].pendingResend?.attempts).toBe(5);
+    expect(store.listRules()[0].pendingResend?.nextAt).toBe(Date.now() + 300_000);
+    // Une seule trame d'alarme (T0) + 4 renvois — pas de nouvelle transition.
+    expect(framesSent()).toHaveLength(5);
+  });
+
+  it('succès au renvoi après échecs → pendingResend consommé, plus aucun envoi', async () => {
+    createRule();
+    nscaMock.mockResolvedValueOnce(koSend); // T0 échoue
+    await tickAt(95, 0);
+    expect(store.listRules()[0].pendingResend).not.toBeNull();
+    await tickAt(95, 15_000); // renvoi réussit (implémentation par défaut OK)
+    expect(store.listRules()[0].pendingResend ?? null).toBeNull();
+    const count = framesSent().length;
+    await tickAt(95, 600_000); // plus rien d'échu → stable
+    expect(framesSent()).toHaveLength(count);
+  });
+
+  it('heartbeat d\'état : règle firing → trame code 2 périodique, pas de doublon juste après la transition', async () => {
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, stateHeartbeatSeconds: 60, hostCheckSeconds: 0 });
+    createRule();
+    await tickAt(95, 0); // T0 : ALARME (1 trame)
+    expect(framesSent()).toHaveLength(1);
+    await tickAt(95, 45_000); // T0+45 < 60 → rien
+    expect(framesSent()).toHaveLength(1);
+    await tickAt(95, 15_000); // T0+60 → heartbeat d'état (code 2)
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t2\t');
+    expect(framesSent()[1]).toContain('vm-100\tProx4u-Alarm-CPU');
+    await tickAt(95, 45_000); // T0+105 : 45 s après le heartbeat → rien
+    expect(framesSent()).toHaveLength(2);
+    await tickAt(95, 15_000); // T0+120 → nouveau heartbeat
+    expect(framesSent()).toHaveLength(3);
+    expect(store.listRules()[0].currentState).toBe('crit'); // jamais basculé
+  });
+
+  it('heartbeat d\'état = 0 → désactivé ; absent → défaut = okHeartbeatSeconds', async () => {
+    // store.setConfig({ stateHeartbeatSeconds: 0 }) (beforeEach) → aucune trame
+    // périodique en alarme (déjà vérifié implicitement : les tests de renvoi
+    // ci-dessus n'émettent QUE les trames de transition + renvois).
+    createRule();
+    await tickAt(95, 0);
+    await tickAt(95, 600_000);
+    expect(framesSent()).toHaveLength(1); // uniquement la transition
+    // Normalisation du store : EXPLICITE prime (0 conservé même si
+    // okHeartbeatSeconds change) ; ABSENT (fichier neuf) → défaut = okHeartbeat.
+    store.setConfig({ okHeartbeatSeconds: 120 });
+    expect(store.getConfig().stateHeartbeatSeconds).toBe(0); // explicite 0 > défaut
+    const store2 = new NscaStore(path.join(dir, 'autre.json'), logger);
+    store2.init();
+    store2.setConfig({ okHeartbeatSeconds: 120 });
+    expect(store2.getConfig().stateHeartbeatSeconds).toBe(120); // absent → okHeartbeat
+    store2.setConfig({ stateHeartbeatSeconds: 45 });
+    expect(store2.getConfig().stateHeartbeatSeconds).toBe(45);
+  });
+
+  it('heartbeat d\'état SUSPENDU tant qu\'un renvoi différé est en attente (pas de doublon)', async () => {
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, stateHeartbeatSeconds: 60, hostCheckSeconds: 0 });
+    createRule();
+    nscaMock.mockResolvedValueOnce(koSend); // la transition échoue
+    await tickAt(95, 0);
+    expect(framesSent()).toHaveLength(1); // trame d'alarme en échec → pendingResend
+    // T0+60 : le heartbeat d'état serait échu, MAIS pendingResend (15 s) porte
+    // la même trame → pas de doublon : seul le renvoi différé part.
+    await tickAt(95, 60_000);
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toBe(framesSent()[0]); // le RENVOI, pas un 2nd heartbeat
+  });
+
+  it('échec d\'un heartbeat OK → renvoi différé de la même trame (R1 généralisé)', async () => {
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 60, stateHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    createRule();
+    nscaMock.mockResolvedValueOnce(koSend); // T0 : heartbeat OK échoue
+    await tickAt(10, 0);
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t0\t'); // code OK
+    expect(store.listRules()[0].pendingResend?.frame).toBe(framesSent()[0]);
+    await tickAt(10, 15_000); // renvoi réussi
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toBe(framesSent()[0]);
+    expect(store.listRules()[0].pendingResend ?? null).toBeNull();
+  });
+
+  it('récupération en échec → la trame code 0 est renvoyée (dernière trame gagnante)', async () => {
+    createRule();
+    await tickAt(95, 0); // alarme OK
+    nscaMock.mockResolvedValueOnce(koSend); // la récupération échoue
+    await tickAt(75, 15_000);
+    const r = store.listRules()[0];
+    expect(r.currentState).toBe('ok'); // transition consommée
+    expect(r.pendingResend?.frame).toContain('\t0\t'); // c'est la trame de RÉCUP qui est en attente
+    await tickAt(75, 15_000); // renvoi réussi
+    expect(store.listRules()[0].pendingResend ?? null).toBeNull();
+    expect(framesSent()[framesSent().length - 1]).toContain('\t0\t');
+  });
+
+  it('garde S10.1 (D2) : target.kind planned → aucune évaluation ; check hôte → UNKNOWN explicite', async () => {
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, stateHeartbeatSeconds: 0, hostCheckSeconds: 60 });
+    // Règle « planned » (contractuelle S10 — pas encore implémentée).
+    createRule({
+      name: 'PBS future',
+      target: { kind: 'pbs' as never, endpointId: 'e1', label: 'pbs1' },
+      centreonHost: 'pbs-host',
+      centreonService: 'Prox4u-Alarm-PBS',
+    });
+    await tickAt(95, 0);
+    // Aucune trame de SERVICE (jamais la branche cluster/quorum par défaut) ;
+    // le check hôte (échu dès T0 : hostLastSend vide) part en UNKNOWN.
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('pbs-host\t3\t');
+    expect(framesSent()[0]).toContain('pas encore géré');
+    expect(store.listRules()[0].currentState).toBe('ok');
+    // Tick suivant : toujours aucune trame de service, check hôte périodique.
+    await tickAt(95, 60_000);
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('pbs-host\t3\t');
+  });
+});

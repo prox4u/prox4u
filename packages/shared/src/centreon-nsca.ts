@@ -184,6 +184,16 @@ export interface CentreonConfig {
    */
   okHeartbeatSeconds: number;
   /**
+   * Heartbeat D'ÉTAT des services en alarme (secondes) — R1 (ALM-A.1, plan 16) :
+   * pour chaque règle active dans un état firing (warn/crit/unknown), la DERNIÈRE
+   * trame d'alarme (code sévérité) est renvoyée périodiquement — le central
+   * Centreon reste juste même après son propre redémarrage ou une trame perdue
+   * (UDP / TCP coupé). Absent → défaut = `okHeartbeatSeconds` (normalisé par le
+   * store). `0` = désactivé. Jamais de nouvel événement (ni timeline, ni
+   * webhook) — c'est la même trame, pas une transition.
+   */
+  stateHeartbeatSeconds?: number;
+  /**
    * Check hôte (secondes) : pour chaque hôte Centreon provisionné, une trame
    * `PROCESS_HOST_CHECK_RESULT` est envoyée toutes les N secondes, l'état étant
    * dérivé du target Proxmox (VM running → UP / stopped → DOWN, nœud online →
@@ -225,6 +235,21 @@ export type ProvisionStatus = 'ok' | 'error' | 'pending';
 
 /** État de transmission de la dernière trame envoyée. */
 export type NscaSendState = 'ok' | 'error';
+
+/**
+ * Renvoi différé d'une trame NSCA dont l'envoi a échoué — R1 (ALM-A.1, plan 16).
+ * La trame est renvoyée TELLE QUELLE au tick suivant échu (`nextAt`), avec
+ * backoff croissant (15 s → 30 s → 1 min → 5 min max) jusqu'au succès. Pas de
+ * nouvel événement côté Prox4u (ni timeline, ni webhook) : c'est la MÊME trame.
+ */
+export interface PendingResend {
+  /** Trame complète à renvoyer (`host\tservice\tcode\toutput\n`). */
+  frame: string;
+  /** Nombre de tentatives déjà effectuées (pilote le backoff). */
+  attempts: number;
+  /** Timestamp (ms) du prochain renvoi. */
+  nextAt: number;
+}
 
 /** Règle de surveillance (alarme → check passif NSCA). */
 export interface AlarmRule {
@@ -290,6 +315,12 @@ export interface AlarmRule {
    * automatiquement (engine) jusqu'à succès. `false`/absent = pas en attente.
    */
   pendingDeletion?: boolean;
+  /**
+   * Renvoi différé d'une trame en échec (R1, ALM-A.1) — posé par l'engine quand
+   * send_nsca échoue, consommé (renvoi puis suppression) au tick échu.
+   * `null`/absent = rien en attente. Champ optionnel (D6 — add-only).
+   */
+  pendingResend?: PendingResend | null;
   /** dernière erreur de tentative de suppression du service Centreon (null = aucune). */
   pendingDeletionError?: string | null;
   /** timestamp (ms) de la dernière tentative de suppression (throttle du réessai). */

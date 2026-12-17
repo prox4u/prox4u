@@ -323,6 +323,7 @@ export type {
   ManagedHost,
   ProvisionStatus,
   NscaSendState,
+  PendingResend,
   AlarmRule,
   CentreonNscaFile,
   AlarmStats,

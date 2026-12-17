@@ -139,6 +139,8 @@ export class NscaStore {
       okHeartbeatSeconds: c.okHeartbeatSeconds ?? 300,
       hostCheckSeconds: c.hostCheckSeconds ?? 60,
       orphanSweepMinutes: c.orphanSweepMinutes ?? 30,
+      // R1 (ALM-A.1, plan 16) : heartbeat d'état — défaut = heartbeat OK.
+      stateHeartbeatSeconds: c.stateHeartbeatSeconds ?? c.okHeartbeatSeconds ?? 300,
     };
     const e = this.envSecrets;
     if (!e.restToken && !e.nscaPassword && !e.clapiPassword) return norm;
@@ -176,6 +178,7 @@ export class NscaStore {
     if (patch.restUser !== undefined) c.restUser = patch.restUser;
     if (patch.restToken !== undefined) c.restToken = patch.restToken;
     if (patch.okHeartbeatSeconds !== undefined) c.okHeartbeatSeconds = patch.okHeartbeatSeconds;
+    if (patch.stateHeartbeatSeconds !== undefined) c.stateHeartbeatSeconds = patch.stateHeartbeatSeconds;
     if (patch.hostCheckSeconds !== undefined) c.hostCheckSeconds = patch.hostCheckSeconds;
     if (patch.orphanSweepMinutes !== undefined) c.orphanSweepMinutes = patch.orphanSweepMinutes;
     if (patch.nsca) {

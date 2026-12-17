@@ -1,5 +1,6 @@
 import path from 'node:path';
 import {
+  assertTargetKindHandled,
   backupAgeValue,
   backupCoverageValue,
   buildNscaFrame,
@@ -112,6 +113,18 @@ const TASK_WINDOW_LOOKBACK_MS = 24 * 3_600_000;
  */
 const PENDING_RETRY_MS = 60_000;
 
+/**
+ * Backoff du RENVOI DIFFÉRÉ (R1, ALM-A.1 plan 16) : délai avant le n-ième
+ * renvoi d'une trame en échec — 15 s → 30 s → 1 min → 5 min (plafonné).
+ * Indexé par le nombre de tentatives DÉJÀ effectuées (attempts ≥ 1).
+ */
+const RESEND_BACKOFF_MS = [15_000, 30_000, 60_000, 300_000];
+
+/** Délai (ms) avant le prochain renvoi après `attempts` échecs consécutifs. */
+function resendDelayMs(attempts: number): number {
+  return RESEND_BACKOFF_MS[Math.min(Math.max(attempts - 1, 0), RESEND_BACKOFF_MS.length - 1)];
+}
+
 export class AlarmEngine {
   private buffers = new Map<string, MetricSample[]>();
   /**
@@ -124,6 +137,15 @@ export class AlarmEngine {
   private hostLastSend = new Map<string, number>();
   /** dernier code envoyé par hôte (log uniquement au changement d'état). */
   private hostLastCode = new Map<string, number>();
+  /**
+   * R1 (ALM-A.1) — timestamp (ms) du dernier heartbeat d'ÉTAT envoyé par règle
+   * firing (mémoire). Vide au démarrage → au premier tick après un redémarrage
+   * Prox4u, chaque règle en alarme re-annonce sa trame (le central Centreon
+   * retrouve l'état réel — critère de sortie « aucune alarme perdue »).
+   */
+  private stateLastSend = new Map<string, number>();
+  /** R1 (ALM-A.1) — règles déjà logguées « target.kind non géré » (anti-spam). */
+  private warnedKinds = new Set<string>();
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   /** timestamp (ms) du dernier balayage d'orphelins (mémoire — GitHub #21). */
@@ -285,6 +307,26 @@ export class AlarmEngine {
 
   /** Évalue UNE règle et envoie la trame de transition si nécessaire. */
   private async processRule(rule: AlarmRule, cfg: CentreonConfig, multi: MultiDashboardSnapshot | null, now: number, sensorData: SensorAlarmData | null): Promise<void> {
+    // Garde S10.1 (D2) : sorte `planned` (pbs/influx/group) ou inconnue →
+    // AUCUNE évaluation (jamais la branche cluster/quorum par défaut) — le
+    // contrat target.kind ne sera implémenté qu'à la Phase 6. Log unique.
+    if (assertTargetKindHandled(rule.target.kind) !== 'live') {
+      if (!this.warnedKinds.has(rule.id)) {
+        this.warnedKinds.add(rule.id);
+        this.logger.warn(`alarm : règle « ${rule.name} » — target.kind « ${rule.target.kind} » pas encore géré (contrat S10) → évaluation ignorée (UNKNOWN)`);
+      }
+      return;
+    }
+
+    // R1 (ALM-A.1) — RENVOI DIFFÉRÉ : une trame dont l'envoi a échoué est
+    // renvoyée TELLE QUELLE au tick échu (backoff 15 s → 5 min max) jusqu'au
+    // succès. Pas de nouvel événement (ni timeline, ni webhook, ni transition).
+    // L'évaluation normale continue ensuite : une nouvelle transition
+    // (alarme/récup) remplace la trame en attente (sendAndRecord).
+    if (rule.pendingResend && now >= rule.pendingResend.nextAt) {
+      await this.resendPending(rule, cfg, now);
+    }
+
     const ep = multi?.endpoints.find((e) => e.id === rule.target.endpointId);
     const snap = ep?.snapshot;
 
@@ -355,6 +397,9 @@ export class AlarmEngine {
       const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(rule.severity), output);
       const send = await this.sendAndRecord(rule, cfg, frame, output, now, undefined, { value: latest, threshold });
       state = rule.severity;
+      // R1 : la transition vient d'envoyé la trame d'alarme → le heartbeat
+      // d'état ne la renverra qu'après stateHeartbeatSeconds (pas de doublon).
+      this.stateLastSend.set(rule.id, now);
       this.logger.info(`alarm : ALARME « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
       // Fan-out webhook (piste A1) — fire-and-forget, ne bloque pas le tick.
       this.fanout(rule, 'alarm', output, latest, threshold, now);
@@ -375,6 +420,7 @@ export class AlarmEngine {
       }, { value: latest, threshold });
       state = 'ok';
       lastOkSendAt = now; // la trame de récupération EST une trame OK
+      this.stateLastSend.delete(rule.id); // plus en alarme → plus de heartbeat d'état
       this.logger.info(`alarm : RÉCUP « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
       // Fan-out webhook (piste A1) — la récupération part aussi vers les canaux.
       this.fanout(rule, 'recovery', output, latest, threshold, now);
@@ -389,6 +435,26 @@ export class AlarmEngine {
       const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, 0, output);
       const send = await this.sendOkHeartbeat(rule, cfg, frame, output, now);
       this.logger.info(`alarm : OK heartbeat « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+    }
+
+    // --- HEARTBEAT D'ÉTAT (R1.2, ALM-A.1) : règle EN ALARME → renvoi
+    // périodique de sa DERNIÈRE trame d'alarme (code sévérité) — le central
+    // Centreon reste juste même après son propre redémarrage ou une trame
+    // perdue. Défaut = okHeartbeatSeconds (normalisé store) ; 0 = off.
+    // Jamais de nouvel événement (ni timeline, ni webhook). Suspendu tant qu'un
+    // renvoi différé est en attente (il porte la même trame — pas de doublon).
+    const shb = cfg.stateHeartbeatSeconds ?? cfg.okHeartbeatSeconds;
+    if (shb > 0 && state !== 'ok' && !rule.pendingResend) {
+      const last = this.stateLastSend.get(rule.id) ?? 0;
+      if (now - last >= shb * 1000) {
+        const output = rule.lastOutput || `${rule.name} : ${rule.metric} en alarme — heartbeat Prox4u`;
+        const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(state), output);
+        const send = await this.sendStateFrame(rule, cfg, frame, output, now);
+        // L'intervalle est armé QUEL QUE SOIT le résultat : en cas d'échec,
+        // c'est le renvoi différé (backoff) qui reprend la main.
+        this.stateLastSend.set(rule.id, now);
+        this.logger.info(`alarm : heartbeat d'état « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} code ${nscaReturnCode(state)} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+      }
     }
   }
 
@@ -572,6 +638,10 @@ export class AlarmEngine {
       lastOutput: output,
       lastSendState: send.ok ? 'ok' : 'error',
       lastSendMessage: send.message,
+      // R1 (ALM-A.1) : échec d'envoi → la MÊME trame est renvoyée au tick échu
+      // (backoff 15 s → 5 min max) jusqu'au succès. Succès → rien en attente
+      // (une transition ultérieure remplace toujours la trame en attente).
+      pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
       ...extra,
     });
     // Timeline unifiée (piste C1, GitHub #49) — transition RÉELLE archivée
@@ -615,6 +685,68 @@ export class AlarmEngine {
       lastOutput: output,
       lastSendState: send.ok ? 'ok' : 'error',
       lastSendMessage: send.message,
+      // R1 (ALM-A.1) : un heartbeat OK en échec est renvoyé tel quel (le
+      // prochain heartbeat périodique le remplacera de toute façon).
+      pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
+    });
+    return send;
+  }
+
+  /**
+   * R1 (ALM-A.1) — Renvoi différé : renvoie la trame en attente TELLE QUELLE
+   * (pas de transition, pas de timeline, pas de webhook). Succès → le champ
+   * `pendingResend` est consommé ; échec → backoff croissant (15 s → 30 s →
+   * 1 min → 5 min max) jusqu'au succès.
+   */
+  private async resendPending(rule: AlarmRule, cfg: CentreonConfig, now: number): Promise<void> {
+    const pr = rule.pendingResend;
+    if (!pr) return;
+    const poller = this.store.pollerById(rule.pollerId);
+    const server = poller?.ip || cfg.nsca.server;
+    let send: NscaSendResult;
+    try {
+      send = await sendNsca({ ...cfg.nsca, server }, pr.frame, path.join(this.dataDir, 'nsca'));
+    } catch (err) {
+      send = { ok: false, code: null, message: (err as Error).message };
+    }
+    if (send.ok) {
+      this.store.updateRule(rule.id, {
+        pendingResend: null,
+        lastSendState: 'ok',
+        lastSendMessage: send.message,
+      });
+      this.logger.info(`alarm : RENVOI « ${rule.name} » réussi après ${pr.attempts} tentative(s) — trame retransmise au central`);
+    } else {
+      const attempts = pr.attempts + 1;
+      const delay = resendDelayMs(attempts);
+      this.store.updateRule(rule.id, {
+        pendingResend: { frame: pr.frame, attempts, nextAt: now + delay },
+        lastSendState: 'error',
+        lastSendMessage: send.message,
+      });
+      this.logger.warn(`alarm : RENVOI « ${rule.name} » en échec (${send.message}) — nouvel essai dans ${Math.round(delay / 1000)} s`);
+    }
+  }
+
+  /**
+   * R1.2 (ALM-A.1) — Heartbeat d'ÉTAT : envoie la trame périodique d'une règle
+   * FIRING SANS changer `currentState` (déjà firing). Pose le statut d'envoi +
+   * `pendingResend` en cas d'échec (le renvoi différé reprend la main).
+   */
+  private async sendStateFrame(rule: AlarmRule, cfg: CentreonConfig, frame: string, output: string, now: number): Promise<NscaSendResult> {
+    const poller = this.store.pollerById(rule.pollerId);
+    const server = poller?.ip || cfg.nsca.server;
+    let send: NscaSendResult;
+    try {
+      send = await sendNsca({ ...cfg.nsca, server }, frame, path.join(this.dataDir, 'nsca'));
+    } catch (err) {
+      send = { ok: false, code: null, message: (err as Error).message };
+    }
+    this.store.updateRule(rule.id, {
+      lastOutput: output,
+      lastSendState: send.ok ? 'ok' : 'error',
+      lastSendMessage: send.message,
+      pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
     });
     return send;
   }
@@ -669,6 +801,11 @@ export class AlarmEngine {
    * `code: null` = état inconnu (endpoint indisponible) → pas de trame.
    */
   private hostCheckState(multi: MultiDashboardSnapshot, target: AlarmTarget): { code: number | null; output: string } {
+    // Garde S10.1 (D2) : sorte `planned` (pbs/influx/group) ou inconnue →
+    // UNKNOWN EXPLICITE (code 3) — jamais la branche cluster/quorum par défaut.
+    if (assertTargetKindHandled(target.kind) !== 'live') {
+      return { code: 3, output: `UNKNOWN — target.kind « ${target.kind} » pas encore géré (contrat S10)` };
+    }
     const ep = multi.endpoints.find((e) => e.id === target.endpointId);
     const snap = ep?.snapshot;
     if (!snap) return { code: null, output: '' };
