@@ -4036,6 +4036,55 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — S1 : coutures serveur K1/K2/K5/K6 (socle Phase 1, livré 2026-12-17)
+
+> Premier chantier de la Phase 1 (socle transverse — `.opencode/plan/plan/01a-socle-s1-detail.md`).
+> **Aucun changement visible** : du code déplacé derrière des interfaces, en préparation de la
+> migration Kubernetes (Lots 1–3). 4 commits sur `master` : `bbc6abd`, `7ba28a6`, `2b20cba`, `740e744`.
+
+### S1.1 (K6) — `bbc6abd` : interface `CollectedData`
+
+- `core/collected-data.ts` : interface de lecture des données vivantes du poller
+  (`getMulti`, `getEndpointBackups`, `getEndpointTasks`, `getEndpointReplications`,
+  `getPbsServers`, `getSizingInput`).
+- `Poller implements CollectedData` ; **12 fichiers de routes** passent au type
+  `CollectedData` (plus aucun `poller.getXxx()` direct dans les routes — critère MASTER §5).
+- L'engine d'alarmes garde l'accès direct au poller (K7 — worker seul).
+
+### S1.2 (K5) — `7ba28a6` : bus d'événements en mémoire
+
+- `core/bus.ts` : interface `EventBus` + `MemoryBus` (erreurs d'abonnés isolées,
+  désabonnement sûr pendant la diffusion).
+- `AppContext.bus` ; `WsHub.onBus` relaie `modules-changed` vers les clients WS.
+- Pilote : `PATCH /api/admin/modules/:id` publie `modules-changed` (la SPA ignore
+  encore le type — reboot à implémenter plus tard ; no-op sans risque).
+
+### S1.3 (K2) — `2b20cba` : `startWorkerServices(ctx)`
+
+- `core/worker-services.ts` : point unique de démarrage des services de fond
+  (bases InfluxDB + poller + consolidateur + archiver), **sauté si `role='edge'`**.
+- `AppContext.role` (`'all'` défaut — pas de variable d'env `ROLE` maintenant, juste la
+  couture) ; garde-fou `engine.start()` du moteur d'alarmes hors rôle `edge`.
+
+### S1.4 (K1) — `740e744` : store de documents
+
+- `core/doc-store.ts` : interface `DocumentStore` (`getDoc/putDoc/deleteDoc/listKeys`) +
+  `JsonDocStore` (fichier `<clé>.json`, écriture atomique tmp→rename chmod 600, clés
+  sanitizées) + `statMtime` (détail d'implémentation hors interface, pour les caches mtime).
+- **2 pilotes migrés** (API publique inchangée, plus de `fs` direct) :
+  `ChargebackConfigStore`, `WhatIfCriticalityStore`. Les ~10 autres stores migrent au fil
+  de l'eau — le Lot 2 k8s changera l'implémentation (SQLite `node:sqlite`) derrière l'interface.
+
+### Vérification
+
+- **863 tests serveur verts** (+16 : 5 bus + 4 worker-services + 7 doc-store) ; 858 shared ;
+  typecheck serveur **identique à la baseline** (30 erreurs préexistantes dans des tests) ;
+  builds shared/server/web OK ; smoke test réel OK (health + mode réel + InfluxDB actif).
+- Compatibilité Kubernetes : S1 **est** la préparation k8s — K1→Lot 2, K2→Lot 1,
+  K5→Lot 3, K6→Lot 3.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
