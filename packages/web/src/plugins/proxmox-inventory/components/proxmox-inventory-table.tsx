@@ -172,13 +172,23 @@ export function ProxmoxInventoryTable({ vms, optionVms, filter, onFilterChange, 
       );
     }
     if (c.filter === 'cpu' || c.filter === 'ram' || c.filter === 'disk') {
+      // INV-B F5 : RAM/disque SAISIS EN GO (les KPIs affichent du Go) — le contrat
+      // interne InvFilter reste en Mo (exports, deep-links), conversion ×1024 à la
+      // frontière UI. CPU reste en %.
+      const go = c.filter !== 'cpu';
       const min = c.filter === 'cpu' ? filter.cpuMin : c.filter === 'ram' ? filter.ramMin : filter.diskMin;
       const max = c.filter === 'cpu' ? filter.cpuMax : c.filter === 'ram' ? filter.ramMax : filter.diskMax;
+      const shown = (v: number | null): string => (v == null ? '' : go ? String(Math.round(v / 102.4) / 10) : String(v));
+      const set = (which: 'min' | 'max', value: string): void => {
+        const n = value === '' ? null : Number(value);
+        setRange(c.filter, which, n == null ? '' : String(go ? Math.round(n * 1024) : n));
+      };
       return (
         <div className="mt-1 flex items-center gap-1">
-          <Input type="number" placeholder={t('pxinv.filter.min')} value={min ?? ''} onChange={(e) => setRange(c.filter, 'min', e.target.value)} className="h-7" />
+          <Input type="number" step="any" placeholder={t('pxinv.filter.min')} value={shown(min)} onChange={(e) => set('min', e.target.value)} className="h-7" />
           <span className="text-muted-foreground">–</span>
-          <Input type="number" placeholder={t('pxinv.filter.max')} value={max ?? ''} onChange={(e) => setRange(c.filter, 'max', e.target.value)} className="h-7" />
+          <Input type="number" step="any" placeholder={t('pxinv.filter.max')} value={shown(max)} onChange={(e) => set('max', e.target.value)} className="h-7" />
+          {go && <span className="text-[10px] text-muted-foreground">Go</span>}
         </div>
       );
     }

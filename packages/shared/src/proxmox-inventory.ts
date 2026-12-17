@@ -210,6 +210,19 @@ export function fmtSize(mb: number): string {
 const STATUS_ORDER: Record<string, number> = { running: 0, paused: 1, stopped: 2, unknown: 3 };
 
 /** Recherche globale + filtres colonne (nœud/type/état + plages CPU/RAM/volume). */
+/**
+ * Borne min/max sur une valeur possibly null (INV-B F6) : sans borne → toujours vrai ;
+ * borne posée + valeur null → FAUX (« inconnu ne satisfait pas la borne ») ; sinon
+ * comparaison numérique classique.
+ */
+function bounded(val: number | null | undefined, min: number | null, max: number | null): boolean {
+  if (min == null && max == null) return true;
+  if (val == null) return false;
+  if (min != null && val < min) return false;
+  if (max != null && val > max) return false;
+  return true;
+}
+
 export function filterInvRows(vms: InvVm[], f: InvFilter): InvVm[] {
   const q = f.search.trim().toLowerCase();
   return vms.filter((v) => {
@@ -220,13 +233,13 @@ export function filterInvRows(vms: InvVm[], f: InvFilter): InvVm[] {
       const state = v.agentActive === null ? 'na' : v.agentActive ? 'active' : 'down';
       if (state !== f.agent) return false;
     }
-    if (f.cpuMin != null && (v.cpuPct ?? 0) < f.cpuMin) return false;
-    if (f.cpuMax != null && (v.cpuPct ?? 0) > f.cpuMax) return false;
-    if (f.ramMin != null && (v.ramUsedMb ?? 0) < f.ramMin) return false;
-    if (f.ramMax != null && (v.ramUsedMb ?? 0) > f.ramMax) return false;
-    const disk = invTotalDiskMb(v) ?? 0;
-    if (f.diskMin != null && disk < f.diskMin) return false;
-    if (f.diskMax != null && disk > f.diskMax) return false;
+    // INV-B F6 : « inconnu ne satisfait pas la borne ». Sans borne définie, une valeur
+    // null est neutre (ligne incluse) ; dès qu'une borne min/max est posée, une valeur
+    // null (VM sans data : arrêtée, agent muet…) EXCLUT la ligne — au lieu du `?? 0`
+    // qui faisait passer une VM sans data à un filtre « max » à tort.
+    if (!bounded(v.cpuPct, f.cpuMin, f.cpuMax)) return false;
+    if (!bounded(v.ramUsedMb, f.ramMin, f.ramMax)) return false;
+    if (!bounded(invTotalDiskMb(v), f.diskMin, f.diskMax)) return false;
     if (q) {
       const hay = [
         v.name, v.hostname ?? '', String(v.vmid), v.node, v.type, v.status,

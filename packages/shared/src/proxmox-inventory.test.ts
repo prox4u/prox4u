@@ -130,6 +130,21 @@ describe('filterInvRows', () => {
   it('plage CPU', () => {
     expect(filterInvRows(vms, { ...DEFAULT_INV_FILTER, cpuMin: 50 }).map((v) => v.vmid)).toEqual([200]);
   });
+  it('INV-B F6 : borne posée + valeur null → exclue (inconnu ne satisfait pas la borne)', () => {
+    // 1 = data inconnue (null) ; 2 = data présente. Avant INV-B (?? 0) : 1 passait
+    // un « max » à tort (0 ≤ max) et échouait un « min » sans raison explicite.
+    const rows = [
+      inv({ vmid: 1, name: 'a', cpuPct: null, ramUsedMb: null, disks: [] }),
+      inv({ vmid: 2, name: 'b', cpuPct: 20, ramUsedMb: 1024, disks: [] }),
+    ];
+    expect(filterInvRows(rows, { ...DEFAULT_INV_FILTER, cpuMax: 50 }).map((v) => v.vmid)).toEqual([2]);
+    expect(filterInvRows(rows, { ...DEFAULT_INV_FILTER, cpuMin: 1 }).map((v) => v.vmid)).toEqual([2]);
+    expect(filterInvRows(rows, { ...DEFAULT_INV_FILTER, ramMin: 512 }).map((v) => v.vmid)).toEqual([2]);
+    // disque : aucune data (null) → exclue dès qu'une borne disque est posée
+    expect(filterInvRows(rows, { ...DEFAULT_INV_FILTER, diskMax: 100_000 }).map((v) => v.vmid)).toEqual([]);
+    // Sans borne : null neutre → les deux VMs passent.
+    expect(filterInvRows(rows, DEFAULT_INV_FILTER).map((v) => v.vmid)).toEqual([1, 2]);
+  });
   it('filtre par état de l’agent (actif / inactif / n-a)', () => {
     const rows = [
       inv({ vmid: 1, name: 'ok', agentActive: true }),
