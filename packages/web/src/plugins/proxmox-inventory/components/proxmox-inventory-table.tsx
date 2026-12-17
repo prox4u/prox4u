@@ -2,9 +2,9 @@ import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { InvColumnDef, InvFilter, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
 import { INV_COLUMNS, fmtSize, invTotalDiskMb, osDisplay } from '@prox4u/shared';
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Input, Select } from '../../../components/ui/input';
+import { SortableHead } from '../../../components/ui/sortable-head';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 
 export interface InvTableProps {
@@ -146,6 +146,9 @@ export function ProxmoxInventoryTable({ vms, optionVms, filter, onFilterChange, 
   };
 
   const headFilter = (c: InvColumnDef): React.ReactNode => {
+    // INV-C C3 : aria-label explicite de chaque filtre (lecteurs d'écran — un <select>
+    // nu dans un <th> ne dit pas quelle colonne il filtre).
+    const col = t(c.labelKey);
     // État agent : valeurs fixes (actif / inactif / n-a), pas de « distinct ».
     if (c.filter === 'agent') {
       return (
@@ -153,6 +156,7 @@ export function ProxmoxInventoryTable({ vms, optionVms, filter, onFilterChange, 
           value={filter.agent}
           onChange={(e) => onFilterChange({ ...filter, agent: e.target.value })}
           className="mt-1 h-7"
+          aria-label={t('pxinv.filter.ariaAll', { column: col })}
         >
           <option value="">{t('pxinv.filter.all')}</option>
           <option value="active">{t('pxinv.agent.active')}</option>
@@ -165,7 +169,12 @@ export function ProxmoxInventoryTable({ vms, optionVms, filter, onFilterChange, 
       const options = c.filter === 'node' ? distinct.nodes : c.filter === 'type' ? distinct.types : distinct.statuses;
       const current = c.filter === 'node' ? filter.node : c.filter === 'type' ? filter.type : filter.status;
       return (
-        <Select value={current} onChange={(e) => setEnum(c.filter, e.target.value)} className="mt-1 h-7">
+        <Select
+          value={current}
+          onChange={(e) => setEnum(c.filter, e.target.value)}
+          className="mt-1 h-7"
+          aria-label={t('pxinv.filter.ariaAll', { column: col })}
+        >
           <option value="">{t('pxinv.filter.all')}</option>
           {options.map((o) => <option key={o} value={o}>{o}</option>)}
         </Select>
@@ -185,9 +194,25 @@ export function ProxmoxInventoryTable({ vms, optionVms, filter, onFilterChange, 
       };
       return (
         <div className="mt-1 flex items-center gap-1">
-          <Input type="number" step="any" placeholder={t('pxinv.filter.min')} value={shown(min)} onChange={(e) => set('min', e.target.value)} className="h-7" />
+          <Input
+            type="number"
+            step="any"
+            placeholder={t('pxinv.filter.min')}
+            value={shown(min)}
+            onChange={(e) => set('min', e.target.value)}
+            className="h-7"
+            aria-label={t('pxinv.filter.ariaMin', { column: col })}
+          />
           <span className="text-muted-foreground">–</span>
-          <Input type="number" step="any" placeholder={t('pxinv.filter.max')} value={shown(max)} onChange={(e) => set('max', e.target.value)} className="h-7" />
+          <Input
+            type="number"
+            step="any"
+            placeholder={t('pxinv.filter.max')}
+            value={shown(max)}
+            onChange={(e) => set('max', e.target.value)}
+            className="h-7"
+            aria-label={t('pxinv.filter.ariaMax', { column: col })}
+          />
           {go && <span className="text-[10px] text-muted-foreground">Go</span>}
         </div>
       );
@@ -199,25 +224,31 @@ export function ProxmoxInventoryTable({ vms, optionVms, filter, onFilterChange, 
     <Table>
       <TableHeader>
         <TableRow>
-          {COLS.map((c) => (
-            <TableHead key={c.key} className="align-top">
-              {c.sortKey ? (
-                <button
-                  type="button"
-                  className="flex w-full items-center gap-1 hover:text-foreground"
-                  onClick={() => onSortChange(c.sortKey!, sortKey === c.sortKey && sortDir === 'asc' ? 'desc' : 'asc')}
+          {COLS.map((c) => {
+            // INV-C C3 : les en-têtes triables passent par SortableHead (socle S5) —
+            // `aria-sort` + tri au clavier ; le filtre par colonne part en `children`
+            // (rendu sous le bouton, comme avant). `align-top` conserve le style.
+            if (c.sortKey) {
+              return (
+                <SortableHead
+                  key={c.key}
+                  label={t(c.labelKey)}
+                  sortKey={c.sortKey}
+                  sort={{ key: sortKey, dir: sortDir }}
+                  onSort={(key) => onSortChange(key, sortKey === key && sortDir === 'asc' ? 'desc' : 'asc')}
+                  className="align-top"
                 >
-                  {t(c.labelKey)}
-                  {sortKey === c.sortKey
-                    ? (sortDir === 'asc' ? <ArrowUp className="h-3 w-3" /> : <ArrowDown className="h-3 w-3" />)
-                    : <ArrowUpDown className="h-3 w-3 opacity-50" />}
-                </button>
-              ) : (
-                t(c.labelKey)
-              )}
-              {headFilter(c)}
-            </TableHead>
-          ))}
+                  {headFilter(c)}
+                </SortableHead>
+              );
+            }
+            return (
+              <TableHead key={c.key} className="align-top">
+                {t(c.labelKey)}
+                {headFilter(c)}
+              </TableHead>
+            );
+          })}
         </TableRow>
       </TableHeader>
       <TableBody>

@@ -1,4 +1,4 @@
-import type { ThHTMLAttributes } from 'react';
+import type { ReactNode, ThHTMLAttributes } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react';
 import { cn } from '../../lib/utils';
 
@@ -40,9 +40,14 @@ export interface SortableHeadProps<K extends string = string> extends ThHTMLAttr
   onSort: (key: K) => void;
   /** Direction du 1er clic sur cette colonne (défaut `asc`). */
   initialDir?: SortDir;
+  /**
+   * Contenu additionnel rendu APRÈS le bouton dans le `<th>` (INV-C C3) — ex. le
+   * filtre par colonne posé sous le libellé. Additif : absent = en-tête nu.
+   */
+  children?: ReactNode;
 }
 
-export function SortableHead<K extends string>({ label, sortKey, sort, onSort, initialDir = 'asc', className, ...rest }: SortableHeadProps<K>): JSX.Element {
+export function SortableHead<K extends string>({ label, sortKey, sort, onSort, initialDir = 'asc', className, children, ...rest }: SortableHeadProps<K>): JSX.Element {
   const active = sort?.key === sortKey;
   const ariaSort = active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none';
   return (
@@ -56,7 +61,7 @@ export function SortableHead<K extends string>({ label, sortKey, sort, onSort, i
     >
       <button
         type="button"
-        className="inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        className="flex w-full items-center gap-1 rounded-sm hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
         onClick={() => onSort(sortKey)}
       >
         {label}
@@ -70,6 +75,7 @@ export function SortableHead<K extends string>({ label, sortKey, sort, onSort, i
           <ArrowUpDown className="h-3 w-3 opacity-40" aria-hidden />
         )}
       </button>
+      {children}
     </th>
   );
 }

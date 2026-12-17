@@ -380,7 +380,9 @@ export function ProxmoxInventoryPage() {
       )}
 
       {data && dataAt != null && (
-        <p className="text-xs text-muted-foreground">
+        // INV-C C3 : role=status + aria-live=polite — le compteur « X / Y VM affichées »
+        // est annoncé par les lecteurs d'écran après chaque filtrage.
+        <p role="status" aria-live="polite" className="text-xs text-muted-foreground">
           {t('pxinv.dataFrom', { at: new Date(dataAt).toLocaleString() })}
           {' · '}
           {t('pxinv.shown', { shown, total: allVms.length })}
