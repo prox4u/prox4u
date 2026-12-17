@@ -44,9 +44,13 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
     ctx.notifier,
     ctx.timeline,
   );
-  engine.start();
+  // Garde-fou K2 (S1.3) : le moteur d'alarmes est un service de fond — un edge
+  // (Lot 1 k8s) ne lève JAMAIS l'engine (pas de double envoi NSCA). Rôle absent
+  // ⇒ 'all' ⇒ démarré comme aujourd'hui. Les routes /api/alarms/* restent
+  // montées dans tous les rôles (décision plan k8s Lot 1).
+  if ((ctx.role ?? 'all') !== 'edge') engine.start();
   registerAlarmRoutes(app, store, dataDir, poller, ctx.auth, () => sensorCache.get(), ctx.config.alarmActionGroups);
   app.addHook('onClose', async () => {
-    engine.stop();
+    engine.stop(); // sûr même sans démarrage (timer null)
   });
 }

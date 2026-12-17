@@ -7,7 +7,7 @@ import fastifyStatic from '@fastify/static';
 import { Agent } from 'undici';
 import { sitesFromTopology, type Site } from '@prox4u/shared';
 import { loadConfig, resolveEndpointTls } from './core/config.js';
-import { ensureInfluxDatabases, InfluxClient } from './core/influx.js';
+import { InfluxClient } from './core/influx.js';
 import { InfluxShardRouter, InfluxShardStore } from './core/influx-shards.js';
 import { InfluxConsolidator } from './core/influx-consolidator.js';
 import { InfluxArchiver } from './core/influx-archiver.js';
@@ -16,6 +16,7 @@ import { Prox4uClient } from './core/prox4u-client.js';
 import { Poller, type AppContext, type EndpointRuntime } from './core/poller.js';
 import { WsHub } from './core/ws-hub.js';
 import { MemoryBus } from './core/bus.js';
+import { startWorkerServices } from './core/worker-services.js';
 import { AdminAuditStore } from './modules/auth/admin-audit.js';
 import { hashPassword } from './modules/auth/password.js';
 import { LocalProvider } from './modules/auth/providers.js';
@@ -292,18 +293,10 @@ async function main(): Promise<void> {
     });
   }
 
-  // Bases InfluxDB (raw 31 j + consolidated ∞) : non bloquant, repli RRD si absent.
-  // Le global + chaque shard (dormant si aucun) obtiennent leurs bases.
-  if (influx.enabled && !config.mock) {
-    void ensureInfluxDatabases(influx, logger);
-    for (const c of influxShards.all()) {
-      if (c !== influx) void ensureInfluxDatabases(c, logger);
-    }
-  }
-
-  poller.start();
-  consolidator.start();
-  archiver.start();
+  // Services de fond (K2 — S1.3) : point unique de démarrage (bases InfluxDB +
+  // poller + consolidateur + archiver). Rôle absent ⇒ 'all' ⇒ comportement
+  // actuel exact ; le Lot 1 k8s branchera ROLE=edge pour sauter cet appel.
+  startWorkerServices(ctx, { poller, consolidator, archiver });
 
   // Avertissements de posture (non bloquants — le défaut TLS_REJECT_UNAUTHORIZED=false
   // est conservé : les déploiements reposent sur les certificats auto-signés Proxmox).

@@ -57,6 +57,7 @@ import {
 import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
 import type { CollectedData } from './collected-data.js';
 import type { EventBus } from './bus.js';
+import type { WorkerRole } from './worker-services.js';
 import { createPbsClients } from './pbs-client.js';
 import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
@@ -122,6 +123,13 @@ export interface AppContext {
   userConfig: UserConfigStore;
   /** hub WebSocket (broadcast snapshots + messages ponctuels) */
   hub: WsHub;
+  /**
+   * Rôle du processus (règle K2 — S1.3) : `'all'` (défaut, mono-instance —
+   * comportement actuel exact), `'edge'` (API + WS sans services de fond) ou
+   * `'worker'` (services de fond sans serveur HTTP). Couture posée pour le
+   * Lot 1 Kubernetes ; absent des mocks de tests.
+   */
+  role?: WorkerRole;
   /**
    * Bus d'événements en mémoire (règle K5 — S1.2) : événements ponctuels
    * (ex. `modules-changed`) entre producteurs (routes admin) et consommateurs
