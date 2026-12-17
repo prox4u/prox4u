@@ -4602,6 +4602,48 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — INV-F7 : liens inter-modules + colonne « Dernier backup » (livré 2026-12-17)
+
+> Plan : `.opencode/plan/plan/04h-inventaire-liens-intermodules.md` (validé « go »).
+> Fonctionnalité **F7** du plan 04. 3 commits code + docs, tous poussés.
+> **D6 non concerné** : routes existantes (`/api/backups`, cache poller 15 min) —
+> zéro changement serveur.
+
+- **F7.1 (`3a06c62`)** — colonne écran **« Liens »** (en FIN, **hors `INV_COLUMNS`**
+  → exports strictement inchangés) : 3 icônes par ligne — **Vue VM** via `vmLink`
+  (SEUL générateur canonique, S9), **topologie** `/topology?view=<endpoint>&q=<IP
+  sans masque CIDR>`, **backups** `/backups?ep=<endpoint>&q=<vmid>` ; colSpan
+  ajusté (groupes / sous-total / ligne vide).
+- **F7.2 (`dd3a4d6`)** — **deep-link page /backups** : `ep` + `q` dérivés de l'URL
+  (source unique, pattern C1 `replace:true`) ; `ep` absent/inconnu → défaut premier
+  endpoint **disponible** écrit dans l'URL ; champ recherche + sélecteur écrivent
+  l'URL. Zéro changement API.
+- **F7.3 (`ba133c0`)** — colonne écran **« Dernier backup »** :
+  - `fetchBackups()` en **parallèle** au chargement (échec silencieux → « — »,
+    jamais bloquant ; le Rafraîchir de l'inventaire ne force PAS les backups —
+    documenté) ; map `host/vmid` (vmid unique **par endpoint**)；
+  - âge lisible (min/h/j — clés i18n `backups.age.*` réutilisées), teinte warn
+    **≥ 48 h** (même seuil que la carte « oldest » du module backups), **« Jamais »**
+    (warn) si jamais backupé, **templates « — »** (exclusion RPO alignée)；
+    title = date + taille (`lastBackupSize` en **octets** → conversion explicite)；
+  - `INV_EXTRA_COLUMNS` (`lastBackup`, `links`) : cochables dans le panneau
+    « Colonnes » (même `localStorage`), validation/vues/Tout étendus à
+    `INV_ALL_KEYS` (23) ; **migration** : sélection persistée contenant les 21
+    colonnes (défaut pré-F7) reçoit les extras — sélection partielle explicite
+    ne les ajoute pas.
+- **Validation E2E (tout vu de mes yeux, données réelles)** : hrefs vérifiés +
+  **clic réel** Vue VM → `/vms?vm=proxmox/100` ; `/backups?ep=proxmox&q=100` →
+  endpoint + recherche pré-remplis, table filtrée sur ia-u24-01 ; `ep=inconnu` →
+  défaut ; 23 colonnes écran (« Never » warn + « 5 d ») ; panneau 23 cases,
+  décocher → 22 ; **CSV réel identique avant/après F7** (Group en tête via F4.3,
+  Problems en FIN, aucun extra) ; colSpan groupe = 23.
+- **Régression** : 923 shared + 916 serveur verts, typecheck serveur = baseline.
+- **Docs** : notice module FR/EN (liens inter-modules), STATUS.md, plans.
+- **Suite** : chantier Inventaire **terminé** (INV-A/B/C/F3/F1/F4/F7 — F2/F5/F6
+  en V2). Reste le socle : **S6, S7, S8, S10**.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

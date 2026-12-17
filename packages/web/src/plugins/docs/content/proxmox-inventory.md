@@ -38,7 +38,13 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 3. À savoir : une machine **multi-tags** apparaît dans **chacun** de ses groupes de tag (les totaux sont donc dupliqués) ; les machines **sans tag** forment le groupe final **« Sans tag »** ; les sous-totaux portent sur le groupe **complet** (pas la seule page affichée).
 4. Les **exports suivent le groupement** : le CSV ajoute une colonne **« Groupement » en première position** (toujours exportée) ; le TXT regroupe le bloc détail par groupe avec un **sous-total** par groupe ; le JSON trace `groupBy` (les lignes restent plates).
 
-### 4. Exporter (CSV / TXT / JSON)
+### 4. Liens inter-modules
+
+1. La colonne **« Liens »** (en fin de tableau) ouvre chaque machine dans les autres modules : **Vue VM** (détail complet, monitor), **topologie réseau** (la machine est ciblée par son IP) et **backups** (la page Backups s'ouvre sur l'endpoint et la VM concernés). Ces liens sont **non exportés** (colonne écran).
+2. La colonne **« Dernier backup »** affiche l'âge du dernier fichier de backup (mêmes données que la page Backups) : teinte avertissante à partir de **48 h**, **« Jamais »** si aucun fichier, **« — »** pour les templates et quand l'information est indisponible. Survoler donne la date et la taille du dernier backup.
+3. Les deux colonnes se cochent/décochent dans le panneau **« Colonnes »** (comme les autres) et restent hors des exports (CSV/TXT/JSON conservent leur structure complète).
+
+### 5. Exporter (CSV / TXT / JSON)
 
 1. Choisissez le **format** : **CSV**, **TXT** ou **JSON**.
 2. Choisissez la **portée** : **Vue filtrée** (toute la vue après recherche et filtres, **toutes pages confondues** — défaut) ou **Tout l'inventaire** (le fichier nommé `…-complet-…` ignore la recherche et les filtres).
@@ -48,12 +54,12 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 6. Le **JSON** est une **enveloppe auditable** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — les filtres et le tri de la vue exportée sont tracés dans le fichier.
 7. Le bouton **Rafraîchir** force un **recompute côté serveur** (au-delà du cache de 5 min ; un anti-abus limite les refresh forcés à un tous les 30 s par endpoint). En pied de page, la mention **« Données du … »** indique l'âge **réel** des données (le plus ancien calcul parmi les endpoints), pas l'heure de la réponse. Un endpoint indisponible n'est plus silencieux : un **bandeau** l'indique et la dernière valeur connue est servie si elle existe.
 
-### 5. Colonnes et vues personnalisées
+### 6. Colonnes et vues personnalisées
 
-1. Le bouton **« Colonnes »** affiche une liste à cocher des 21 colonnes écran (la colonne **Nom** reste toujours visible). Le choix est **persisté** dans votre navigateur et **l'export CSV suit le choix** (la colonne « Problèmes » reste toujours exportée ; TXT et JSON gardent leur structure complète).
+1. Le bouton **« Colonnes »** affiche une liste à cocher des colonnes écran (21 colonnes d'inventaire + **« Dernier backup »** et **« Liens »** — la colonne **Nom** reste toujours visible). Le choix est **persisté** dans votre navigateur et **l'export CSV suit le choix** (les colonnes « Problèmes », « Dernier backup » et « Liens » ne sont jamais exportées ; TXT et JSON gardent leur structure complète).
 2. Le bouton **« Vues »** gère vos **vues nommées** (« Prod Windows », « Agents KO »…) : chaque vue mémorise **l'état de vue complet** — recherche, filtres, tri, filtre Problèmes, groupement et colonnes. **Appliquer** une vue restaure cet état (et l'URL) ; **Enregistrer** capture l'état courant ; la croix supprime. Jusqu'à 20 vues, par navigateur.
 
-### 6. Contrôles de conformité (Problèmes)
+### 7. Contrôles de conformité (Problèmes)
 
 Le bouton **« Problèmes (n) »** (en-tête) liste les machines présentant au moins un écart ; la vue est **partageable** (`?issues=1`). Chaque ligne concernée porte un badge (🔴 critique / 🟠 avertissement + compte) dont l'infobulle détaille les écarts :
 

@@ -38,7 +38,13 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 3. Good to know : a **multi-tag** machine appears in **each** of its tag groups (the totals are therefore duplicated) ; **untagged** machines form the final **"Untagged"** group ; subtotals cover the **whole group** (not just the displayed page).
 4. **Exports follow the grouping** : the CSV adds a **"Group" column in first position** (always exported) ; the TXT groups the detail blocks per group with a **subtotal** per group ; the JSON records `groupBy` (rows stay flat).
 
-### 4. Exporting (CSV / TXT / JSON)
+### 4. Cross-module links
+
+1. The **"Links"** column (end of the table) opens each machine in the other modules : **VM view** (full detail, monitor), **network topology** (the machine is targeted by its IP) and **backups** (the Backups page opens on the right endpoint and VM). These links are **not exported** (screen column).
+2. The **"Last backup"** column shows the age of the last backup file (same data as the Backups page) : warning tint from **48 h**, **"Never"** if no file, **"—"** for templates and when the information is unavailable. Hovering gives the date and size of the last backup.
+3. Both columns can be checked/unchecked in the **"Columns"** panel (like the others) and stay out of the exports (CSV/TXT/JSON keep their full structure).
+
+### 5. Exporting (CSV / TXT / JSON)
 
 1. Choose the **format** : **CSV**, **TXT** or **JSON**.
 2. Choose the **scope** : **Filtered view** (the whole view after search and filters, **all pages included** — default) or **Whole inventory** (the file named `…-complet-…` ignores the search and the filters).
@@ -48,12 +54,12 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 6. The **JSON** is an **auditable envelope** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — the filters and the sort applied to the exported view are recorded in the file.
 7. The **Refresh** button forces a **server-side recompute** (beyond the 5-minute cache ; an anti-abus guard limits forced refreshes to one per 30 s per endpoint). At the bottom of the page, **"Data as of …"** shows the **real** age of the data (the oldest computation across endpoints), not the response time. An unavailable endpoint is no longer silent : a **banner** reports it and the last known value is served if available.
 
-### 5. Custom columns and views
+### 6. Custom columns and views
 
-1. The **"Columns"** button opens a checklist of the 21 screen columns (the **Name** column always stays visible). The choice is **persisted** in your browser and **the CSV export follows it** (the "Problems" column is always exported ; TXT and JSON keep their full structure).
+1. The **"Columns"** button opens a checklist of the screen columns (21 inventory columns + **"Last backup"** and **"Links"** — the **Name** column always stays visible). The choice is **persisted** in your browser and **the CSV export follows it** (the "Problems" column is always exported ; "Last backup" and "Links" are never exported ; TXT and JSON keep their full structure).
 2. The **"Views"** button manages your **named views** ("Prod Windows", "Broken agents"…) : each view memorises the **complete view state** — search, filters, sort, Problems filter, grouping and columns. **Applying** a view restores that state (and the URL) ; **Save** captures the current state ; the cross deletes it. Up to 20 views, per browser.
 
-### 6. Compliance checks (Problems)
+### 7. Compliance checks (Problems)
 
 The **"Problems (n)"** button (header) lists the machines with at least one deviation ; the view is **shareable** (`?issues=1`). Each affected row carries a badge (🔴 critical / 🟠 warning + count) whose tooltip details the deviations :
 
