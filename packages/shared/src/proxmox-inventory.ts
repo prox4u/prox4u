@@ -583,7 +583,7 @@ export function invToJson(vms: InvVm[], opts: InvExportOpts = {}): string {
 
 export function invToFormat(fmt: 'txt' | 'csv' | 'json', vms: InvVm[], opts: InvExportOpts = {}): string {
   if (fmt === 'csv') return invToCsv(vms, opts);
-  if (fmt === 'json') return invToJson(vms);
+  if (fmt === 'json') return invToJson(vms, opts);
   return invToTxt(vms, opts);
 }
 

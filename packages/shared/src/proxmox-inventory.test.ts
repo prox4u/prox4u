@@ -10,6 +10,7 @@ import {
   invSummary,
   invToCsv,
   invToJson,
+  invToFormat,
   invToTxt,
   invTotalDiskMb,
   archLabel,
@@ -316,6 +317,16 @@ describe('exports', () => {
     expect(env.sort).toEqual({ key: 'vmid', dir: 'asc' });
     expect(env.count).toBe(env.rows.length);
     expect(env.endpoints).toEqual([{ id: 'ep1', name: 'Mon Parc' }]);
+  });
+  it('invToFormat propage opts aux 3 formats (E8 : json sinon enveloppe vidée)', () => {
+    const v = [inv({ vmid: 1, name: 'a', host: 'ep1' })];
+    const opts = { generatedAt: Date.UTC(2026, 11, 17, 12, 0), sort: { key: 'vmid' as const, dir: 'asc' as const }, endpointNames: { ep1: 'Mon Parc' } };
+    const env = JSON.parse(invToFormat('json', v, opts));
+    expect(env.generatedAt).toBe(new Date(Date.UTC(2026, 11, 17, 12, 0)).toISOString());
+    expect(env.sort).toEqual({ key: 'vmid', dir: 'asc' });
+    expect(env.rows[0].endpointName).toBe('Mon Parc');
+    const txt = invToFormat('txt', v, { ...opts, filters: { ...DEFAULT_INV_FILTER, node: 'n1' } });
+    expect(txt).toContain('nœud=n1');
   });
   it('JSON E8 lot 2 : lignes += agentActive + endpointName ; clés existantes conservées (compat)', () => {
     const env = JSON.parse(invToJson([inv({ vmid: 1, name: 'a', host: 'ep1', agentActive: true })], { endpointNames: { ep1: 'Mon Parc' } }));
