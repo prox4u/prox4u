@@ -33,7 +33,8 @@ import type { TimelineEventStore } from '../../core/timeline-store.js';
 import type { NotifyEvent } from '@prox4u/shared';
 import type { Notifier } from '../notify/index.js';
 import { clusterMetricValue, nodeMetricValue, vmMetricValue } from './metrics.js';
-import { sendNsca, type NscaSendResult } from './nsca.js';
+import { sendNscaFrames, nscaTimeoutMs, type NscaSendResult } from './nsca.js';
+import { mapLimit } from '../../core/prox4u-client.js';
 import { tryDeleteOrphanHost } from './orphan.js';
 import { deleteCenteronService, type DeleteServiceResult } from './provision.js';
 import type { NscaStore } from './store.js';
@@ -125,6 +126,35 @@ function resendDelayMs(attempts: number): number {
   return RESEND_BACKOFF_MS[Math.min(Math.max(attempts - 1, 0), RESEND_BACKOFF_MS.length - 1)];
 }
 
+/**
+ * R2 (ALM-A.2, plan 16) — paramètres de l'envoi groupé :
+ * - un processus `send_nsca` par LOT (jusqu'à NSCA_BATCH_MAX trames) et par
+ *   destination ;
+ * - disjoncteur PAR DESTINATION : NSCA_BREAKER_FAILURES lots consécutifs en
+ *   échec → destination suspendue NSCA_BREAKER_SUSPEND_MS (pendant ce délai,
+ *   ses trames vont directement en renvoi différé R1 — pas de processus
+ *   lancé, pas de timeout subi) ;
+ * - NSCA_FLUSH_CONCURRENCY destinations envoyées en parallèle (borné).
+ */
+const NSCA_BATCH_MAX = 200;
+const NSCA_BREAKER_FAILURES = 3;
+const NSCA_BREAKER_SUSPEND_MS = 60_000;
+const NSCA_FLUSH_CONCURRENCY = 4;
+
+/** Trame produit par la phase (a) du tick — envoi groupé en phase (b). */
+interface OutboxFrame {
+  /** id de la règle (check hôte : id de la 1ʳᵉ règle cible de l'hôte). */
+  ruleId: string;
+  /** Destination NSCA effective (IP poller ou serveur central). */
+  destination: string;
+  /** Trame complète (host\tservice\tcode\toutput\n ou trame hôte). */
+  frame: string;
+  /** Origine — journalisation/debug uniquement. */
+  kind: 'transition' | 'heartbeat-ok' | 'heartbeat-state' | 'resend' | 'host-check';
+  /** Callback appelé UNE fois avec le résultat de l'envoi du lot. */
+  onResult: (send: NscaSendResult) => void;
+}
+
 export class AlarmEngine {
   private buffers = new Map<string, MetricSample[]>();
   /**
@@ -146,6 +176,14 @@ export class AlarmEngine {
   private stateLastSend = new Map<string, number>();
   /** R1 (ALM-A.1) — règles déjà logguées « target.kind non géré » (anti-spam). */
   private warnedKinds = new Set<string>();
+  /**
+   * R2 (ALM-A.2) — disjoncteur PAR DESTINATION (mémoire, pas persisté) :
+   * échecs consécutifs (lots) + fin de suspension. Une destination suspendue
+   * ne reçoit AUCUN processus send_nsca pendant NSCA_BREAKER_SUSPEND_MS — ses
+   * trames partent directement en renvoi différé (R1).
+   */
+  private destFailures = new Map<string, number>();
+  private destSuspendUntil = new Map<string, number>();
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
   /** timestamp (ms) du dernier balayage d'orphelins (mémoire — GitHub #21). */
@@ -169,8 +207,8 @@ export class AlarmEngine {
     private notifier?: Notifier,
     /**
      * Store timeline (piste C1, GitHub #49) — chaque transition d'état RÉELLE
-     * (sendAndRecord : alarme ou récupération ; JAMAIS heartbeat) y est
-     * archivée pour la timeline unifiée. Optionnel (mocks) : absent → rien.
+     * (alarme ou récupération ; JAMAIS heartbeat) y est archivée pour la
+     * timeline unifiée. Optionnel (mocks) : absent → rien.
      */
     private timeline?: TimelineEventStore,
   ) {}
@@ -218,12 +256,22 @@ export class AlarmEngine {
           this.logger.warn(`alarm-engine : données capteurs indisponibles (${(err as Error).message})`);
         }
       }
+      // ── PHASE (a) — ÉVALUATION (R2, ALM-A.2) ─────────────────────────────
+      // Chaque règle active produit ses trames dans l'outbox (AUCUN envoi
+      // NSCA ici : au plus des lectures de données). Les heartbeats et les
+      // renvois différés (R1) sont des trames comme les autres.
+      const outbox: OutboxFrame[] = [];
       for (const rule of rules) {
         if (!rule.active) continue;
-        await this.processRule(rule, cfg, multi, now, sensorData);
+        await this.collectFrames(rule, cfg, multi, now, sensorData, outbox);
       }
       // Check hôte (PROCESS_HOST_CHECK_RESULT) — indépendant des règles.
-      if (multi) await this.sendHostChecks(cfg, multi, now);
+      if (multi) this.collectHostCheckFrames(cfg, multi, now, outbox);
+      // ── PHASE (b) — ENVOI GROUPÉ (R2) ─────────────────────────────────────
+      // Un processus send_nsca par lot (200 trames max) et par destination,
+      // parallélisme borné entre destinations — plus N processus sériés avec
+      // 20 s de timeout chacun (le tick s'auto-dénielait).
+      await this.flushOutbox(cfg, outbox, now);
     } catch (err) {
       this.logger.error(`alarm-engine : tick en échec : ${(err as Error).message}`);
     } finally {
@@ -305,8 +353,13 @@ export class AlarmEngine {
     }
   }
 
-  /** Évalue UNE règle et envoie la trame de transition si nécessaire. */
-  private async processRule(rule: AlarmRule, cfg: CentreonConfig, multi: MultiDashboardSnapshot | null, now: number, sensorData: SensorAlarmData | null): Promise<void> {
+  /**
+   * PHASE (a) — Évalue UNE règle et produit ses trames dans l'outbox (R2,
+   * ALM-A.2 : AUCUN envoi NSCA ici — c'est `flushOutbox` qui envoie, groupé
+   * par destination). Les résultats d'envoi (statut, renvoi différé R1,
+   * timeline, fan-out) sont portés par les callbacks `onResult` des trames.
+   */
+  private async collectFrames(rule: AlarmRule, cfg: CentreonConfig, multi: MultiDashboardSnapshot | null, now: number, sensorData: SensorAlarmData | null, outbox: OutboxFrame[]): Promise<void> {
     // Garde S10.1 (D2) : sorte `planned` (pbs/influx/group) ou inconnue →
     // AUCUNE évaluation (jamais la branche cluster/quorum par défaut) — le
     // contrat target.kind ne sera implémenté qu'à la Phase 6. Log unique.
@@ -318,13 +371,39 @@ export class AlarmEngine {
       return;
     }
 
+    // Destination NSCA : l'IP du poller cible si renseignée, sinon le serveur
+    // NSCA du central (config.nsca.server).
+    const poller = this.store.pollerById(rule.pollerId);
+    const destination = poller?.ip || cfg.nsca.server;
+
     // R1 (ALM-A.1) — RENVOI DIFFÉRÉ : une trame dont l'envoi a échoué est
     // renvoyée TELLE QUELLE au tick échu (backoff 15 s → 5 min max) jusqu'au
     // succès. Pas de nouvel événement (ni timeline, ni webhook, ni transition).
     // L'évaluation normale continue ensuite : une nouvelle transition
-    // (alarme/récup) remplace la trame en attente (sendAndRecord).
+    // (alarme/récup) remplace la trame en attente.
     if (rule.pendingResend && now >= rule.pendingResend.nextAt) {
-      await this.resendPending(rule, cfg, now);
+      const pr = rule.pendingResend;
+      outbox.push({
+        ruleId: rule.id,
+        destination,
+        frame: pr.frame,
+        kind: 'resend',
+        onResult: (send) => {
+          if (send.ok) {
+            this.store.updateRule(rule.id, { pendingResend: null, lastSendState: 'ok', lastSendMessage: send.message });
+            this.logger.info(`alarm : RENVOI « ${rule.name} » réussi après ${pr.attempts} tentative(s) — trame retransmise au central`);
+          } else {
+            const attempts = pr.attempts + 1;
+            const delay = resendDelayMs(attempts);
+            this.store.updateRule(rule.id, {
+              pendingResend: { frame: pr.frame, attempts, nextAt: now + delay },
+              lastSendState: 'error',
+              lastSendMessage: send.message,
+            });
+            this.logger.warn(`alarm : RENVOI « ${rule.name} » en échec (${send.message}) — nouvel essai dans ${Math.round(delay / 1000)} s`);
+          }
+        },
+      });
     }
 
     const ep = multi?.endpoints.find((e) => e.id === rule.target.endpointId);
@@ -382,7 +461,8 @@ export class AlarmEngine {
     if (latest === null) return; // aucune donnée connue → aucune transition
 
     // Suivi local de l'état : `rule` est une copie (listRules), le store est
-    // mis à jour par send* — on suit l'état post-transition pour le heartbeat.
+    // mis à jour ici (transition) et par les onResult (statut d'envoi) — on
+    // suit l'état post-transition pour les heartbeats.
     let state: AlarmRule['currentState'] = rule.currentState;
     let lastOkSendAt = rule.lastOkSendAt ?? 0;
 
@@ -395,14 +475,55 @@ export class AlarmEngine {
         threshold,
       });
       const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(rule.severity), output);
-      const send = await this.sendAndRecord(rule, cfg, frame, output, now, undefined, { value: latest, threshold });
-      state = rule.severity;
-      // R1 : la transition vient d'envoyé la trame d'alarme → le heartbeat
-      // d'état ne la renverra qu'après stateHeartbeatSeconds (pas de doublon).
+      // La transition est CONSOMMÉE immédiatement (état basculé avant l'envoi
+      // — sémantique historique conservée, R2) : le store est mis à jour ici,
+      // le statut d'envoi + le renvoi différé éventuel par l'onResult.
+      const fromState = rule.currentState;
+      const nextState: AlarmRule['currentState'] = rule.severity;
+      this.store.updateRule(rule.id, {
+        currentState: nextState,
+        lastAlarmAt: now,
+        lastOutput: output,
+      });
+      state = nextState;
+      // R1 : la transition porte la trame d'alarme → le heartbeat d'état ne la
+      // renverra qu'après stateHeartbeatSeconds (pas de doublon).
       this.stateLastSend.set(rule.id, now);
-      this.logger.info(`alarm : ALARME « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
-      // Fan-out webhook (piste A1) — fire-and-forget, ne bloque pas le tick.
-      this.fanout(rule, 'alarm', output, latest, threshold, now);
+      outbox.push({
+        ruleId: rule.id,
+        destination,
+        frame,
+        kind: 'transition',
+        onResult: (send) => {
+          this.store.updateRule(rule.id, {
+            lastSendState: send.ok ? 'ok' : 'error',
+            lastSendMessage: send.message,
+            // R1 (ALM-A.1) : échec → la MÊME trame est renvoyée au tick échu.
+            pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
+          });
+          this.logger.info(`alarm : ALARME « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+          // Timeline unifiée (piste C1, GitHub #49) — transition RÉELLE archivée
+          // même si send_nsca échoue (cohérent avec le store).
+          this.timeline?.append({
+            t: now,
+            kind: 'alarm',
+            ruleId: rule.id,
+            ruleName: rule.name,
+            metric: rule.metric,
+            targetKind: rule.target.kind,
+            endpointId: rule.target.endpointId,
+            ...(rule.target.vmid !== undefined ? { vmid: rule.target.vmid } : {}),
+            ...(rule.target.node ? { node: rule.target.node } : {}),
+            label: rule.target.label,
+            from: fromState,
+            to: nextState,
+            value: latest,
+            threshold,
+          });
+          // Fan-out webhook (piste A1) — fire-and-forget, 1× par transition.
+          this.fanout(rule, 'alarm', output, latest, threshold, now);
+        },
+      });
     } else if (recover && rule.currentState !== 'ok' && this.minFiringElapsed(rule, now)) {
       // --- RÉCUPÉRATION : firing → ok (toujours code 0) + AUTO-RÉSOLUTION
       // (l'alarme se ferme → l'ack est réinitialisé). La durée minimale de
@@ -414,16 +535,51 @@ export class AlarmEngine {
         threshold,
       })}`;
       const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, 0, output);
-      const send = await this.sendAndRecord(rule, cfg, frame, output, now, {
+      const fromState = rule.currentState;
+      this.store.updateRule(rule.id, {
+        currentState: 'ok',
+        // La trame de récupération EST une trame OK → pose le heartbeat.
+        lastOkSendAt: now,
+        lastOutput: output,
+        // Auto-résolution : l'ack est réinitialisé.
         acknowledgedAt: null,
         acknowledgedBy: null,
-      }, { value: latest, threshold });
+      });
       state = 'ok';
-      lastOkSendAt = now; // la trame de récupération EST une trame OK
+      lastOkSendAt = now;
       this.stateLastSend.delete(rule.id); // plus en alarme → plus de heartbeat d'état
-      this.logger.info(`alarm : RÉCUP « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
-      // Fan-out webhook (piste A1) — la récupération part aussi vers les canaux.
-      this.fanout(rule, 'recovery', output, latest, threshold, now);
+      outbox.push({
+        ruleId: rule.id,
+        destination,
+        frame,
+        kind: 'transition',
+        onResult: (send) => {
+          this.store.updateRule(rule.id, {
+            lastSendState: send.ok ? 'ok' : 'error',
+            lastSendMessage: send.message,
+            pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
+          });
+          this.logger.info(`alarm : RÉCUP « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+          this.timeline?.append({
+            t: now,
+            kind: 'alarm',
+            ruleId: rule.id,
+            ruleName: rule.name,
+            metric: rule.metric,
+            targetKind: rule.target.kind,
+            endpointId: rule.target.endpointId,
+            ...(rule.target.vmid !== undefined ? { vmid: rule.target.vmid } : {}),
+            ...(rule.target.node ? { node: rule.target.node } : {}),
+            label: rule.target.label,
+            from: fromState,
+            to: 'ok',
+            value: latest,
+            threshold,
+          });
+          // Fan-out webhook (piste A1) — la récupération part aussi vers les canaux.
+          this.fanout(rule, 'recovery', output, latest, threshold, now);
+        },
+      });
     }
 
     // --- HEARTBEAT OK : règle saine (état ok) + intervalle écoulé → trame OK
@@ -433,8 +589,23 @@ export class AlarmEngine {
     if (hb > 0 && state === 'ok' && now - lastOkSendAt >= hb * 1000) {
       const output = `OK — ${rule.name} : ${rule.metric}=${latest} (seuil ${rule.operator}${threshold}) — heartbeat Prox4u`;
       const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, 0, output);
-      const send = await this.sendOkHeartbeat(rule, cfg, frame, output, now);
-      this.logger.info(`alarm : OK heartbeat « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+      outbox.push({
+        ruleId: rule.id,
+        destination,
+        frame,
+        kind: 'heartbeat-ok',
+        onResult: (send) => {
+          this.store.updateRule(rule.id, {
+            lastOkSendAt: now,
+            lastOutput: output,
+            lastSendState: send.ok ? 'ok' : 'error',
+            lastSendMessage: send.message,
+            // R1 (ALM-A.1) : un heartbeat OK en échec est renvoyé tel quel.
+            pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
+          });
+          this.logger.info(`alarm : OK heartbeat « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+        },
+      });
     }
 
     // --- HEARTBEAT D'ÉTAT (R1.2, ALM-A.1) : règle EN ALARME → renvoi
@@ -449,11 +620,24 @@ export class AlarmEngine {
       if (now - last >= shb * 1000) {
         const output = rule.lastOutput || `${rule.name} : ${rule.metric} en alarme — heartbeat Prox4u`;
         const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(state), output);
-        const send = await this.sendStateFrame(rule, cfg, frame, output, now);
         // L'intervalle est armé QUEL QUE SOIT le résultat : en cas d'échec,
         // c'est le renvoi différé (backoff) qui reprend la main.
         this.stateLastSend.set(rule.id, now);
-        this.logger.info(`alarm : heartbeat d'état « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} code ${nscaReturnCode(state)} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+        outbox.push({
+          ruleId: rule.id,
+          destination,
+          frame,
+          kind: 'heartbeat-state',
+          onResult: (send) => {
+            this.store.updateRule(rule.id, {
+              lastOutput: output,
+              lastSendState: send.ok ? 'ok' : 'error',
+              lastSendMessage: send.message,
+              pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
+            });
+            this.logger.info(`alarm : heartbeat d'état « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} code ${nscaReturnCode(state)} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+          },
+        });
       }
     }
   }
@@ -602,163 +786,16 @@ export class AlarmEngine {
   }
 
   /**
-   * Envoie la trame et met à jour la règle. La transition d'état est consommée
-   * même si send_nsca échoue → pas de ré-envoi en boucle ; l'échec est
-   * consigné (lastSendState=error + message) sans bloquer l'engine.
-   * `extra` : patch supplémentaire (ex. auto-résolution : clear de l'ack).
+   * PHASE (a) — CHECK HÔTE : pour chaque hôte Centreon provisionné (règles
+   * actives), produit la trame `PROCESS_HOST_CHECK_RESULT` périodique
+   * (config.hostCheckSeconds) dans l'outbox (R2 : aucun envoi ici). L'état est
+   * dérivé du target Proxmox (VM running → UP / stopped → DOWN, nœud online →
+   * UP / offline → DOWN, quorum ok → UP / perdu → DOWN). L'intervalle n'est
+   * armé QU'À L'ENVOI RÉUSSI (onResult) — un échec est réessayé au tick
+   * suivant, un succès espacé comme avant. Log uniquement au changement
+   * d'état ou en échec (pas de spam).
    */
-  private async sendAndRecord(
-    rule: AlarmRule,
-    cfg: CentreonConfig,
-    frame: string,
-    output: string,
-    now: number,
-    extra?: Partial<AlarmRule>,
-    /** Échantillon effectif (timeline C1 #49) — seuil EFFECTIF (capteurs : perso ≤ firmware). */
-    sample?: { value: number | null; threshold: number },
-  ): Promise<NscaSendResult> {
-    // L'état est basculé AVANT l'envoi : la transition est consommée même si
-    // send_nsca échoue (pas de ré-envoi en boucle).
-    const nextState: AlarmRule['currentState'] = rule.currentState === 'ok' ? rule.severity : 'ok';
-    // Destination NSCA : l'IP du poller cible si renseignée, sinon le serveur
-    // NSCA du central (config.nsca.server).
-    const poller = this.store.pollerById(rule.pollerId);
-    const server = poller?.ip || cfg.nsca.server;
-    let send: NscaSendResult;
-    try {
-      send = await sendNsca({ ...cfg.nsca, server }, frame, path.join(this.dataDir, 'nsca'));
-    } catch (err) {
-      send = { ok: false, code: null, message: (err as Error).message };
-    }
-    this.store.updateRule(rule.id, {
-      currentState: nextState,
-      lastAlarmAt: nextState !== 'ok' ? now : rule.lastAlarmAt,
-      // La trame de récupération EST une trame OK → pose le heartbeat.
-      lastOkSendAt: nextState === 'ok' ? now : rule.lastOkSendAt,
-      lastOutput: output,
-      lastSendState: send.ok ? 'ok' : 'error',
-      lastSendMessage: send.message,
-      // R1 (ALM-A.1) : échec d'envoi → la MÊME trame est renvoyée au tick échu
-      // (backoff 15 s → 5 min max) jusqu'au succès. Succès → rien en attente
-      // (une transition ultérieure remplace toujours la trame en attente).
-      pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
-      ...extra,
-    });
-    // Timeline unifiée (piste C1, GitHub #49) — transition RÉELLE archivée
-    // (sendAndRecord n'est appelé qu'aux transitions alarme/récupération,
-    // jamais heartbeat). L'état est basculé AVANT l'envoi → la transition est
-    // archivée même si send_nsca échoue (cohérent avec le store).
-    this.timeline?.append({
-      t: now,
-      kind: 'alarm',
-      ruleId: rule.id,
-      ruleName: rule.name,
-      metric: rule.metric,
-      targetKind: rule.target.kind,
-      endpointId: rule.target.endpointId,
-      ...(rule.target.vmid !== undefined ? { vmid: rule.target.vmid } : {}),
-      ...(rule.target.node ? { node: rule.target.node } : {}),
-      label: rule.target.label,
-      from: rule.currentState,
-      to: nextState,
-      value: sample?.value ?? null,
-      threshold: sample?.threshold ?? rule.threshold,
-    });
-    return send;
-  }
-
-  /**
-   * Envoie une trame de HEARTBEAT OK et met à jour la règle SANS changer
-   * `currentState` (déjà 'ok'). Pose `lastOkSendAt` + statut d'envoi.
-   */
-  private async sendOkHeartbeat(rule: AlarmRule, cfg: CentreonConfig, frame: string, output: string, now: number): Promise<NscaSendResult> {
-    const poller = this.store.pollerById(rule.pollerId);
-    const server = poller?.ip || cfg.nsca.server;
-    let send: NscaSendResult;
-    try {
-      send = await sendNsca({ ...cfg.nsca, server }, frame, path.join(this.dataDir, 'nsca'));
-    } catch (err) {
-      send = { ok: false, code: null, message: (err as Error).message };
-    }
-    this.store.updateRule(rule.id, {
-      lastOkSendAt: now,
-      lastOutput: output,
-      lastSendState: send.ok ? 'ok' : 'error',
-      lastSendMessage: send.message,
-      // R1 (ALM-A.1) : un heartbeat OK en échec est renvoyé tel quel (le
-      // prochain heartbeat périodique le remplacera de toute façon).
-      pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
-    });
-    return send;
-  }
-
-  /**
-   * R1 (ALM-A.1) — Renvoi différé : renvoie la trame en attente TELLE QUELLE
-   * (pas de transition, pas de timeline, pas de webhook). Succès → le champ
-   * `pendingResend` est consommé ; échec → backoff croissant (15 s → 30 s →
-   * 1 min → 5 min max) jusqu'au succès.
-   */
-  private async resendPending(rule: AlarmRule, cfg: CentreonConfig, now: number): Promise<void> {
-    const pr = rule.pendingResend;
-    if (!pr) return;
-    const poller = this.store.pollerById(rule.pollerId);
-    const server = poller?.ip || cfg.nsca.server;
-    let send: NscaSendResult;
-    try {
-      send = await sendNsca({ ...cfg.nsca, server }, pr.frame, path.join(this.dataDir, 'nsca'));
-    } catch (err) {
-      send = { ok: false, code: null, message: (err as Error).message };
-    }
-    if (send.ok) {
-      this.store.updateRule(rule.id, {
-        pendingResend: null,
-        lastSendState: 'ok',
-        lastSendMessage: send.message,
-      });
-      this.logger.info(`alarm : RENVOI « ${rule.name} » réussi après ${pr.attempts} tentative(s) — trame retransmise au central`);
-    } else {
-      const attempts = pr.attempts + 1;
-      const delay = resendDelayMs(attempts);
-      this.store.updateRule(rule.id, {
-        pendingResend: { frame: pr.frame, attempts, nextAt: now + delay },
-        lastSendState: 'error',
-        lastSendMessage: send.message,
-      });
-      this.logger.warn(`alarm : RENVOI « ${rule.name} » en échec (${send.message}) — nouvel essai dans ${Math.round(delay / 1000)} s`);
-    }
-  }
-
-  /**
-   * R1.2 (ALM-A.1) — Heartbeat d'ÉTAT : envoie la trame périodique d'une règle
-   * FIRING SANS changer `currentState` (déjà firing). Pose le statut d'envoi +
-   * `pendingResend` en cas d'échec (le renvoi différé reprend la main).
-   */
-  private async sendStateFrame(rule: AlarmRule, cfg: CentreonConfig, frame: string, output: string, now: number): Promise<NscaSendResult> {
-    const poller = this.store.pollerById(rule.pollerId);
-    const server = poller?.ip || cfg.nsca.server;
-    let send: NscaSendResult;
-    try {
-      send = await sendNsca({ ...cfg.nsca, server }, frame, path.join(this.dataDir, 'nsca'));
-    } catch (err) {
-      send = { ok: false, code: null, message: (err as Error).message };
-    }
-    this.store.updateRule(rule.id, {
-      lastOutput: output,
-      lastSendState: send.ok ? 'ok' : 'error',
-      lastSendMessage: send.message,
-      pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
-    });
-    return send;
-  }
-
-  /**
-   * CHECK HÔTE : pour chaque hôte Centreon provisionné (règles actives), envoie
-   * une trame `PROCESS_HOST_CHECK_RESULT` périodique (config.hostCheckSeconds).
-   * L'état est dérivé du target Proxmox (VM running → UP / stopped → DOWN,
-   * nœud online → UP / offline → DOWN, quorum ok → UP / perdu → DOWN).
-   * Log uniquement au changement d'état ou en échec (pas de spam).
-   */
-  private async sendHostChecks(cfg: CentreonConfig, multi: MultiDashboardSnapshot, now: number): Promise<void> {
+  private collectHostCheckFrames(cfg: CentreonConfig, multi: MultiDashboardSnapshot, now: number, outbox: OutboxFrame[]): void {
     const interval = cfg.hostCheckSeconds;
     if (interval <= 0) return;
     // Regroupe par hôte Centreon (1ʳᵉ cible + poller — un hôte est provisionné
@@ -774,26 +811,107 @@ export class AlarmEngine {
       const { code, output } = this.hostCheckState(multi, target);
       if (code === null) continue; // état inconnu → pas de trame (réessai au tick suivant)
       const poller = this.store.pollerById(pollerId);
-      const server = poller?.ip || cfg.nsca.server;
+      const destination = poller?.ip || cfg.nsca.server;
       const frame = buildNscaHostFrame(host, code, output);
-      let send: NscaSendResult;
-      try {
-        send = await sendNsca({ ...cfg.nsca, server }, frame, path.join(this.dataDir, 'nsca'));
-      } catch (err) {
-        send = { ok: false, code: null, message: (err as Error).message };
-      }
-      if (send.ok) {
-        // Réussite : marque l'envoi (l'échec est réessayé au tick suivant).
-        this.hostLastSend.set(host, now);
-        const prev = this.hostLastCode.get(host);
-        if (prev !== code) {
-          this.hostLastCode.set(host, code);
-          this.logger.info(`alarm : CHECK HÔTE « ${host} » → code ${code} — ${output}`);
-        }
-      } else {
-        this.logger.warn(`alarm : CHECK HÔTE « ${host} » en échec : ${send.message}`);
-      }
+      outbox.push({
+        ruleId: pollerId, // identifiant de groupe (pas une règle)
+        destination,
+        frame,
+        kind: 'host-check',
+        onResult: (send) => {
+          if (send.ok) {
+            // Réussite : marque l'envoi (l'échec est réessayé au tick suivant).
+            this.hostLastSend.set(host, now);
+            const prev = this.hostLastCode.get(host);
+            if (prev !== code) {
+              this.hostLastCode.set(host, code);
+              this.logger.info(`alarm : CHECK HÔTE « ${host} » → code ${code} — ${output}`);
+            }
+          } else {
+            this.logger.warn(`alarm : CHECK HÔTE « ${host} » en échec : ${send.message}`);
+          }
+        },
+      });
     }
+  }
+
+  /**
+   * PHASE (b) — ENVOI GROUPÉ (R2, ALM-A.2) : les trames de l'outbox sont
+   * regroupées par destination, découpées en lots de NSCA_BATCH_MAX trames,
+   * et envoyées par UN processus send_nsca par lot (timeout borné
+   * `nsca.timeoutSeconds`). Les destinations sont traitées en parallèle borné
+   * (NSCA_FLUSH_CONCURRENCY). Disjoncteur par destination : NSCA_BREAKER_FAILURES
+   * lots consécutifs en échec → suspendue NSCA_BREAKER_SUSPEND_MS ; pendant la
+   * suspension, aucune invocation send_nsca — toutes les trames de la
+   * destination partent en renvoi différé (R1, backoff 15 s → 5 min) jusqu'à
+   * levée. Aucun envoi ne se perd : transition consommée + trame en attente.
+   */
+  private async flushOutbox(cfg: CentreonConfig, outbox: OutboxFrame[], now: number): Promise<void> {
+    if (outbox.length === 0) return;
+    const timeoutMs = nscaTimeoutMs(cfg.nsca);
+    // Regroupement par destination → lots ≤ NSCA_BATCH_MAX.
+    const byDest = new Map<string, OutboxFrame[]>();
+    for (const f of outbox) {
+      const arr = byDest.get(f.destination) ?? [];
+      arr.push(f);
+      byDest.set(f.destination, arr);
+    }
+    // Destinations suspendues par le disjoncteur → renvoi différé immédiat.
+    const suspended = new Map<string, OutboxFrame[]>();
+    for (const [dest, frames] of byDest) {
+      const until = this.destSuspendUntil.get(dest) ?? 0;
+      if (now < until) suspended.set(dest, frames);
+    }
+    if (suspended.size > 0) {
+      for (const [dest, frames] of suspended) {
+        for (const f of frames) {
+          // Pas d'invocation send_nsca : la trame est posée en renvoi différé
+          // R1 (l'onResult de chaque trame gère pendingResend / hostCheck).
+          this.deferSuspendedFrame(f);
+        }
+        this.logger.warn(`alarm : destination ${dest} SUSPENDUE (disjoncteur, ${Math.round(((this.destSuspendUntil.get(dest) ?? 0) - now) / 1000)} s restants) — ${frames.length} trame(s) en renvoi différé`);
+      }
+      for (const dest of suspended.keys()) byDest.delete(dest);
+    }
+    // Envoi par destination, parallélisme borné.
+    await mapLimit([...byDest.entries()], NSCA_FLUSH_CONCURRENCY, async ([dest, frames]) => {
+      const batches: OutboxFrame[][] = [];
+      for (let i = 0; i < frames.length; i += NSCA_BATCH_MAX) batches.push(frames.slice(i, i + NSCA_BATCH_MAX));
+      for (const batch of batches) {
+        let send: NscaSendResult;
+        try {
+          send = await sendNscaFrames({ ...cfg.nsca, server: dest }, batch.map((f) => f.frame), path.join(this.dataDir, 'nsca'), timeoutMs);
+        } catch (err) {
+          send = { ok: false, code: null, message: (err as Error).message };
+        }
+        if (send.ok) {
+          this.destFailures.delete(dest);
+          this.destSuspendUntil.delete(dest);
+          for (const f of batch) f.onResult(send);
+        } else {
+          const fails = (this.destFailures.get(dest) ?? 0) + 1;
+          this.destFailures.set(dest, fails);
+          if (fails >= NSCA_BREAKER_FAILURES) {
+            this.destSuspendUntil.set(dest, now + NSCA_BREAKER_SUSPEND_MS);
+            this.logger.error(`alarm : disjoncteur OUVERT pour ${dest} (${fails} lots en échec consécutifs : ${send.message}) — suspendu ${NSCA_BREAKER_SUSPEND_MS / 1000} s`);
+          }
+          // Échec du lot : TOUTES les trames du lot reçoivent le résultat —
+          // leurs onResult posent pendingResend (R1) ou réarment le check hôte.
+          for (const f of batch) f.onResult(send);
+        }
+      }
+    });
+  }
+
+  /** Trame d'une destination suspendue → renvoi différé direct (R1). */
+  private deferSuspendedFrame(f: OutboxFrame): void {
+    const rule = this.store.ruleById(f.ruleId);
+    if (f.kind === 'host-check' || !rule) return; // check hôte : réessai au tick suivant
+    // Rejoue l'onResult avec un échec SYNTHÉTIQUE : pendingResend (backoff
+    // 15 s) est posé / avancé (renvois) — la trame repartira au tick échu
+    // (disjoncteur levé d'ici là, le renvoi différé ne passe pas le
+    // disjoncteur : aucune invocation send_nsca pendant la suspension).
+    f.onResult({ ok: false, code: null, message: `destination ${f.destination} suspendue (disjoncteur R2)` });
   }
 
   /**

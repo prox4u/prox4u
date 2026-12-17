@@ -141,6 +141,8 @@ export class NscaStore {
       orphanSweepMinutes: c.orphanSweepMinutes ?? 30,
       // R1 (ALM-A.1, plan 16) : heartbeat d'état — défaut = heartbeat OK.
       stateHeartbeatSeconds: c.stateHeartbeatSeconds ?? c.okHeartbeatSeconds ?? 300,
+      // R2 (ALM-A.2, plan 16) : délai d'envoi NSCA — défaut 10 s, borné 1–120.
+      nsca: { ...c.nsca, timeoutSeconds: Math.min(Math.max(c.nsca.timeoutSeconds ?? 10, 1), 120) },
     };
     const e = this.envSecrets;
     if (!e.restToken && !e.nscaPassword && !e.clapiPassword) return norm;
@@ -186,6 +188,7 @@ export class NscaStore {
       if (patch.nsca.port !== undefined) c.nsca.port = patch.nsca.port;
       if (patch.nsca.encrypt !== undefined) c.nsca.encrypt = patch.nsca.encrypt;
       if (patch.nsca.password !== undefined) c.nsca.password = patch.nsca.password;
+      if (patch.nsca.timeoutSeconds !== undefined) c.nsca.timeoutSeconds = patch.nsca.timeoutSeconds;
     }
     this.persist();
     return c;

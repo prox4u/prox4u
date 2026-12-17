@@ -22,7 +22,6 @@ export interface NscaSendResult {
   message: string;
 }
 
-const TIMEOUT_MS = 20_000;
 
 /**
  * Chemin du binaire send_nsca. Détection : PATH d'abord, sinon les emplacements
@@ -111,16 +110,45 @@ export async function writeNscaCfg(cfg: NscaConfig, dir: string, bin = resolveSe
 }
 
 /**
- * Envoie une trame NSCA. `frame` est la trame complète (host\tservice\tcode\toutput\n).
- * Le return code est déterminé par le code de sortie de send_nsca (0 = accepté).
+ * R2 (ALM-A.2, plan 16) — délai d'envoi par défaut d'un lot NSCA : 10 s,
+ * borné 1–120 s (`nsca.timeoutSeconds`). L'ancien délai codé en dur (20 s par
+ * TRAME) rendait le tick responsable de sa propre mise en veille ; un lot
+ * porte jusqu'à 200 trames dans UN processus.
  */
-export async function sendNsca(cfg: NscaConfig, frame: string, cfgDir: string, sendNscaBin = resolveSendNscaBin()): Promise<NscaSendResult> {
+export const NSCA_TIMEOUT_DEFAULT_S = 10;
+export const NSCA_TIMEOUT_MIN_S = 1;
+export const NSCA_TIMEOUT_MAX_S = 120;
+
+/** Délai (ms) effectif d'un envoi : paramètre explicite, sinon config (borné). */
+export function nscaTimeoutMs(cfg: NscaConfig, explicitMs?: number): number {
+  const s = explicitMs ?? cfg.timeoutSeconds ?? NSCA_TIMEOUT_DEFAULT_S;
+  return Math.min(Math.max(s, NSCA_TIMEOUT_MIN_S), NSCA_TIMEOUT_MAX_S) * 1000;
+}
+
+/**
+ * Envoie un LOT de trames NSCA en UNE invocation `send_nsca` (R2, ALM-A.2) :
+ * stdin = trames concaténées (chacune terminée par `\n` — usage standard du
+ * client : « send_nsca < fichier multi-lignes »). Le return code est celui du
+ * processus (0 = lot accepté en bloc par le daemon).
+ *
+ * `timeoutMs` : délai au-delà duquel le processus est tué (SIGKILL) — défaut
+ * `cfg.timeoutSeconds` (10 s, borné 1–120).
+ */
+export async function sendNscaFrames(
+  cfg: NscaConfig,
+  frames: string[],
+  cfgDir: string,
+  timeoutMs?: number,
+  sendNscaBin = resolveSendNscaBin(),
+): Promise<NscaSendResult> {
+  if (frames.length === 0) return { ok: true, code: null, message: 'lot vide' };
   let cfgFile: string;
   try {
     cfgFile = await writeNscaCfg(cfg, cfgDir, sendNscaBin);
   } catch (err) {
     return { ok: false, code: null, message: `écriture send_nsca.cfg impossible : ${(err as Error).message}` };
   }
+  const timeout = nscaTimeoutMs(cfg, timeoutMs);
   return new Promise((resolve) => {
     const child = spawn(sendNscaBin, ['-H', cfg.server, '-c', cfgFile], { stdio: ['pipe', 'pipe', 'pipe'] });
     let stderr = '';
@@ -130,8 +158,8 @@ export async function sendNsca(cfg: NscaConfig, frame: string, cfgDir: string, s
       if (settled) return;
       settled = true;
       child.kill('SIGKILL');
-      resolve({ ok: false, code: null, message: `timeout send_nsca (${TIMEOUT_MS / 1000} s) — serveur NSCA injoignable ?` });
-    }, TIMEOUT_MS);
+      resolve({ ok: false, code: null, message: `timeout send_nsca (${Math.round(timeout / 1000)} s) — serveur NSCA injoignable ?` });
+    }, timeout);
     child.stdout.on('data', (d) => (stdout += String(d)));
     child.stderr.on('data', (d) => (stderr += String(d)));
     child.on('error', (err) => {
@@ -144,16 +172,26 @@ export async function sendNsca(cfg: NscaConfig, frame: string, cfgDir: string, s
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      // send_nsca : exit 0 = trame acceptée par le daemon. Les détails de
+      // send_nsca : exit 0 = trames acceptées par le daemon. Les détails de
       // succès/échec arrivent sur stdout/stderr (jamais de mot de passe).
       if (code === 0) {
-        resolve({ ok: true, code: null, message: stdout.trim() || 'trame acceptée' });
+        resolve({ ok: true, code: null, message: stdout.trim() || `${frames.length} trame(s) acceptée(s)` });
       } else {
         const detail = (stderr.trim() || stdout.trim() || `exit ${code}`).slice(0, 400);
         resolve({ ok: false, code: null, message: detail });
       }
     });
-    child.stdin.write(frame);
+    // Chaque trame se termine déjà par `\n` (buildNscaFrame / buildNscaHostFrame)
+    // — la concaténation forme le « fichier multi-lignes » attendu du client.
+    child.stdin.write(frames.join(''));
     child.stdin.end();
   });
+}
+
+/**
+ * Envoie UNE trame NSCA (wrapper de `sendNscaFrames` — compatibilité : routes
+ * « Tester », appels ponctuels). `frame` = trame complète (host\tservice\tcode\toutput\n).
+ */
+export async function sendNsca(cfg: NscaConfig, frame: string, cfgDir: string, sendNscaBin = resolveSendNscaBin()): Promise<NscaSendResult> {
+  return sendNscaFrames(cfg, [frame], cfgDir, undefined, sendNscaBin);
 }

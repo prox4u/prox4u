@@ -8,10 +8,14 @@ import { AlarmEngine } from './engine.js';
 import { NscaStore } from './store.js';
 
 // Mock de l'envoi NSCA (pas de vrai daemon en test) — les trames sont capturées.
+// R2 (ALM-A.2) : l'engine appelle sendNscaFrames (lot multi-trames) ; sendNsca
+// reste mocké (routes « Tester »).
 vi.mock('./nsca.js', () => ({
   sendNsca: vi.fn(async () => ({ ok: true, code: null, message: 'trame acceptée (mock)' })),
+  sendNscaFrames: vi.fn(async () => ({ ok: true, code: null, message: 'trame acceptée (mock)' })),
+  nscaTimeoutMs: vi.fn(() => 10_000),
 }));
-import { sendNsca } from './nsca.js';
+import { sendNscaFrames } from './nsca.js';
 // Mock de la suppression Centreon (GitHub #20/#21) — contrôlée par test.
 vi.mock('./provision.js', () => ({
   deleteCenteronService: vi.fn(async () => ({ status: 'deleted', message: 'service supprimé (mock)' })),
@@ -22,10 +26,13 @@ import { countHostServices, deleteCenteronHost, deleteCenteronService } from './
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
-const sendNscaMock = sendNsca as unknown as { mock: { calls: unknown[][] } };
-/** Trames envoyées (2ᵉ argument de sendNsca : `host\tsvc\tcode\toutput`). */
+const sendNscaFramesMock = sendNscaFrames as unknown as { mock: { calls: unknown[][] } };
+/**
+ * Trames envoyées — R2 : le 2ᵉ argument de sendNscaFrames est un TABLEAU de
+ * trames (lot multi-trames par destination) → on aplatit.
+ */
 function framesSent(): string[] {
-  return sendNscaMock.mock.calls.map((c) => String(c[1]));
+  return sendNscaFramesMock.mock.calls.flatMap((c) => (c[1] as string[]) ?? []);
 }
 
 /**
@@ -1246,7 +1253,7 @@ describe('AlarmEngine — métrique config_drift (D1 #50)', () => {
     store.init();
     store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
     driftDiffs = [];
-    vi.mocked(sendNsca).mockClear();
+    vi.mocked(sendNscaFrames).mockClear();
     const poller = {
       getMulti: () =>
         ({
@@ -1464,7 +1471,7 @@ describe('AlarmEngine — R1 renvoi différé + heartbeat d\'état (ALM-A.1)', (
   let vm: VmSummary;
   let vms: VmSummary[];
 
-  const nscaMock = vi.mocked(sendNsca);
+  const nscaMock = vi.mocked(sendNscaFrames);
   const okSend = { ok: true, code: null, message: 'trame acceptée (mock)' };
   const koSend = { ok: false, code: null, message: 'central injoignable (mock)' };
 
@@ -1687,5 +1694,169 @@ describe('AlarmEngine — R1 renvoi différé + heartbeat d\'état (ALM-A.1)', (
     await tickAt(95, 60_000);
     expect(framesSent()).toHaveLength(2);
     expect(framesSent()[1]).toContain('pbs-host\t3\t');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// R2 (ALM-A.2, plan 16) — tick deux phases, envoi NSCA groupé par
+// destination (1 processus par lot ≤ 200 trames) + disjoncteur par
+// destination (3 lots en échec → suspension 60 s → renvoi différé R1).
+// ---------------------------------------------------------------------------
+
+describe('AlarmEngine — R2 envoi groupé + disjoncteur (ALM-A.2)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let vm: VmSummary;
+
+  const framesMock = vi.mocked(sendNscaFrames);
+  const okSend = { ok: true, code: null, message: 'trame acceptée (mock)' };
+  const koSend = { ok: false, code: null, message: 'central injoignable (mock)' };
+  /** Nombre d'invocations send_nsca (1 par lot de destination). */
+  const callCount = () => framesMock.mock.calls.length;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-17T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-r2-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, stateHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    framesMock.mockImplementation(async () => okSend);
+    vm = { vmid: 100, name: 'vm-100', status: 'running', cpuPct: 10 } as unknown as VmSummary;
+    const multi = {
+      endpoints: [{ id: 'e1', snapshot: { vms: [vm], nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }],
+    } as unknown as MultiDashboardSnapshot;
+    const poller = { getMulti: () => multi } as unknown as Poller;
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createRule(n: number, over: Record<string, unknown> = {}) {
+    return store.createRule({
+      name: `R2-${n}`,
+      target: { kind: 'vm', endpointId: 'e1', vmid: 100, label: 'vm-100' },
+      metric: 'cpu_pct',
+      operator: '>',
+      threshold: 90,
+      confirmSeconds: 0,
+      severity: 'crit',
+      pollerId: 'linux',
+      centreonHost: 'vm-100',
+      centreonService: `Prox4u-Alarm-R2-${n}`,
+      messageTemplate: '{{vm}} CPU {{value}}%',
+      active: true,
+      recoveryThreshold: 80,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+      ...over,
+    });
+  }
+
+  async function tickAt(cpu: number, advanceMs: number) {
+    vm.cpuPct = cpu;
+    vi.advanceTimersByTime(advanceMs);
+    await engine.tick();
+  }
+
+  it('250 règles → 2 lots (200 + 50) en UNE destination — tout est envoyé, rien en attente', async () => {
+    for (let i = 0; i < 250; i++) createRule(i);
+    await tickAt(95, 0);
+    expect(callCount()).toBe(2); // 1 processus send_nsca par lot, pas 250
+    expect(framesMock.mock.calls[0][1]).toHaveLength(200);
+    expect(framesMock.mock.calls[1][1]).toHaveLength(50);
+    expect(framesSent()).toHaveLength(250);
+    // Aucune trame perdue : toutes les règles en alarme, rien en renvoi différé.
+    for (const r of store.listRules()) {
+      expect(r.currentState).toBe('crit');
+      expect(r.pendingResend ?? null).toBeNull();
+    }
+  });
+
+  it('multi-destination : trames regroupées par IP de poller (1 appel par destination)', async () => {
+    store.setConfig({ nsca: { server: 'central.local', port: 5668, encrypt: true, password: 'x' } });
+    store.setPollers([
+      { id: 'linux', name: 'Linux', ip: '10.9.8.7' },
+      { id: 'windows', name: 'Windows' }, // pas d'IP → serveur central
+    ]);
+    createRule(1, { pollerId: 'linux' });
+    createRule(2, { pollerId: 'windows' });
+    createRule(3, { pollerId: 'linux' });
+    await tickAt(95, 0);
+    expect(callCount()).toBe(2);
+    const servers = framesMock.mock.calls.map((c) => (c[0] as { server: string }).server).sort();
+    expect(servers).toEqual(['10.9.8.7', 'central.local']);
+    // La destination 10.9.8.7 porte les 2 trames « linux », l'autre 1 trame.
+    const byServer = new Map<string, number>();
+    for (const c of framesMock.mock.calls) {
+      const s = (c[0] as { server: string }).server;
+      byServer.set(s, (byServer.get(s) ?? 0) + (c[1] as string[]).length);
+    }
+    expect(byServer.get('10.9.8.7')).toBe(2);
+    expect(byServer.get('central.local')).toBe(1);
+    expect(framesSent()).toHaveLength(3);
+  });
+
+  it('disjoncteur : 3 lots en échec → destination suspendue 60 s, trames en renvoi différé puis retransmises', async () => {
+    for (let i = 0; i < 600; i++) createRule(i);
+    framesMock.mockResolvedValue(koSend); // échec persistant
+    await tickAt(95, 0); // T0 : 3 lots → 3 échecs → disjoncteur OUVERT (jusqu'à T0+60 s)
+    expect(callCount()).toBe(3);
+    for (const r of store.listRules()) {
+      expect(r.pendingResend?.attempts).toBe(1);
+      expect(r.pendingResend?.nextAt).toBe(Date.now() + 15_000);
+    }
+    // T0+15 : renvois éouis MAIS destination suspendue → AUCUN appel send_nsca.
+    await tickAt(95, 15_000);
+    expect(callCount()).toBe(3);
+    expect(store.listRules()[0].pendingResend?.attempts).toBe(2);
+    // T0+45 : toujours suspendu (jusqu'à T0+60) → backoff 1 min.
+    await tickAt(95, 30_000);
+    expect(callCount()).toBe(3);
+    expect(store.listRules()[0].pendingResend?.attempts).toBe(3);
+    expect(store.listRules()[0].pendingResend?.nextAt).toBe(Date.now() + 60_000);
+    // T0+105 : suspension levée → renvois réels (succès) → tout est consommé.
+    framesMock.mockImplementation(async () => okSend);
+    await tickAt(95, 60_000);
+    expect(callCount()).toBe(6); // 3 lots de renvoi
+    for (const r of store.listRules()) {
+      expect(r.pendingResend ?? null).toBeNull();
+      expect(r.lastSendState).toBe('ok');
+    }
+  }, 30_000); // 600 règles × plusieurs ticks × écritures store = lent (I/O réelles)
+
+  it('disjoncteur : le compteur est RÉINITIALISÉ par un succès (échecs non consécutifs ne suspendent pas)', async () => {
+    // Check hôte toutes les 15 s = 1 trame/tick, réessayé à chaque tick en échec.
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, stateHeartbeatSeconds: 0, hostCheckSeconds: 15 });
+    createRule(1);
+    // Séquence : É, É, OK, É, É, É → le succès réinitialise : la suspension ne
+    // vient qu'au 3ᵉ échec CONSÉCUTIF (le 6ᵉ appel). Sans réinitialisation,
+    // le disjoncteur aurait ouvert au 4ᵉ appel (2+1) et suspendu les suivants.
+    framesMock
+      .mockResolvedValueOnce(koSend) // T0
+      .mockResolvedValueOnce(koSend) // T1
+      .mockResolvedValueOnce(okSend) // T2 — réinitialisation
+      .mockResolvedValueOnce(koSend) // T3
+      .mockResolvedValueOnce(koSend) // T4
+      .mockResolvedValueOnce(koSend); // T5 — 3ᵉ consécutif → OUVERT (jusqu'à T5+60)
+    for (let i = 0; i < 6; i++) await tickAt(10, 15_000);
+    expect(callCount()).toBe(6);
+    // T6 : destination suspendue → aucun appel send_nsca (trame hôte réessayée au tick suivant).
+    await tickAt(10, 15_000);
+    expect(callCount()).toBe(6);
   });
 });

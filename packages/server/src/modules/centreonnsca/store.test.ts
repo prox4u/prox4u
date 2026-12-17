@@ -71,6 +71,17 @@ describe('NscaStore', () => {
     expect(s2.listRules()[0].name).toBe('r1');
   });
 
+  it('R2 (ALM-A.2) : nsca.timeoutSeconds — défaut 10 s, borné 1–120, patchable', () => {
+    const s = fresh();
+    expect(s.getConfig().nsca.timeoutSeconds).toBe(10); // défaut
+    s.setConfig({ nsca: { server: 's', port: 5668, encrypt: true, password: 'p', timeoutSeconds: 0 } });
+    expect(s.getConfig().nsca.timeoutSeconds).toBe(1); // borné bas
+    s.setConfig({ nsca: { server: 's', port: 5668, encrypt: true, password: 'p', timeoutSeconds: 999 } });
+    expect(s.getConfig().nsca.timeoutSeconds).toBe(120); // borné haut
+    s.setConfig({ nsca: { server: 's', port: 5668, encrypt: true, password: 'p', timeoutSeconds: 30 } });
+    expect(s.getConfig().nsca.timeoutSeconds).toBe(30);
+  });
+
   it('migration v2 : une règle sans champs hystérésis/suppression/ack reçoit les défauts (GitHub #5)', () => {
     const s1 = fresh();
     const r = s1.createRule(rule());

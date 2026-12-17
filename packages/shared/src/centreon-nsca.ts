@@ -150,6 +150,14 @@ export interface NscaConfig {
   encrypt: boolean;
   /** mot de passe NSCA — jamais loggué. */
   password: string;
+  /**
+   * Délai d'envoi d'un lot NSCA (secondes) — R2 (ALM-A.2, plan 16) : au-delà,
+   * le processus `send_nsca` est tué (SIGKILL) et le lot compte en échec.
+   * Absent → défaut 10 s ; borné 1–120 s. Un lot porte jusqu'à 200 trames
+   * (UN processus par lot) — l'ancien délai codé en dur (20 s/trame) rendait
+   * le tick responsable de sa propre mise en veille.
+   */
+  timeoutSeconds?: number;
 }
 
 export type ProvisionTransport = 'clapi' | 'rest';
