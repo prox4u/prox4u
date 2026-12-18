@@ -401,6 +401,16 @@ export interface AlarmRule {
    */
   noDataState?: NoDataState;
   /**
+   * R5 (ALM-B.3, plan 17) — EMPREINTE d'identité de la cible VM : le NOM de
+   * la VM au moment de la création (le vmid seul ne suffit pas — c'est le
+   * numéro qui est réattribué quand une VM est remplacée). Mémorisée par la
+   * route de création (ou par l'engine au premier tick pour les règles
+   * héritées — null). Mismatch au nom courant → état Inconnu
+   * (`target-replaced`) ; « Rattacher » la recalcule. `null`/absent = non
+   * mémorisée (règle node/cluster ou héritage). Optional (D6 — add-only).
+   */
+  targetFingerprint?: string | null;
+  /**
    * R4 (ALM-B.1) — champs d'ÉTAT « pas de donnée » lus sur la règle fusionnée
    * (R3 — stockés dans alarm-runtime.json, jamais dans la définition) :
    * dernier échantillon non-null vu + raison de l'état courant (null = donnée

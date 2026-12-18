@@ -133,6 +133,9 @@ export class NscaStore {
         // donnée » des règles créées avant → défauts (600 s, bascule Inconnu).
         if (r.noDataSeconds === undefined) { r.noDataSeconds = NO_DATA_SECONDS_DEFAULT; migrated = true; }
         if (r.noDataState === undefined) { r.noDataState = 'unknown'; migrated = true; }
+        // Migration R5 (ALM-B.3) : empreinte d'identité absente (règle créée
+        // avant) → null : l'engine la mémorisera au premier tick sans alerte.
+        if (r.targetFingerprint === undefined) { r.targetFingerprint = null; migrated = true; }
       }
       // Migration gestion des orphelins : `managedHosts` absent (fichier créé
       // avant) → défaut vide (aucun hôte auto-supprimable).

@@ -448,6 +448,12 @@ export class AlarmEngine {
     const snap = ep?.snapshot;
 
     let value: number | null = null;
+    /**
+     * R5 (ALM-B.3) — nom de la VM TROUVÉE quand le vmid cible une autre VM
+     * que celle memorisée à la création (empreinte ≠ nom) → état Inconnu
+     * immédiat `target-replaced` (pas de noDataSeconds).
+     */
+    let replacedName: string | null = null;
     // Seuils EFFECTIFS (GitHub #4) : pour sensor_temp_c, le seuil perso ≤
     // firmware prime sur le seuil de la règle (repli si aucun seuil défini).
     let threshold = rule.threshold;
@@ -471,7 +477,23 @@ export class AlarmEngine {
       // est signalée, pas silencieuse).
     } else if (rule.target.kind === 'vm') {
       const vm = snap.vms.find((v) => v.vmid === rule.target.vmid);
-      if (vm) value = vmMetricValue(rule.metric, vm);
+      if (vm) {
+        if (rule.targetFingerprint == null) {
+          // R5 (ALM-B.3) — règle HÉRITÉE (empreinte non mémorisée) : on
+          // l'apprend au premier tick (migration tolérante, SANS alerte) puis
+          // on évalue normalement.
+          this.store.updateRule(rule.id, { targetFingerprint: vm.name });
+          this.logger.info(`alarm : empreinte R5 mémorisée pour « ${rule.name} » (VM #${vm.vmid} = « ${vm.name} »)`);
+          value = vmMetricValue(rule.metric, vm);
+        } else if (vm.name !== rule.targetFingerprint) {
+          // R5 (ALM-B.3) — VM REMPLACÉE : le vmid a été réattribué à une
+          // AUTRE VM (nom ≠ empreinte). Pas d'échantillon → état Inconnu
+          // IMMÉDIAT (raison `target-replaced`, voir le chemin null plus bas).
+          replacedName = vm.name;
+        } else {
+          value = vmMetricValue(rule.metric, vm);
+        }
+      }
     } else if (rule.target.kind === 'node') {
       const node = snap.nodes.find((n) => n.node === rule.target.node);
       if (node) value = nodeMetricValue(rule.metric, node);
@@ -503,11 +525,16 @@ export class AlarmEngine {
       this.noDataSince.set(rule.id, since);
       const ndSeconds = rule.noDataSeconds ?? NO_DATA_SECONDS_DEFAULT;
       const ndState = rule.noDataState ?? 'unknown';
-      if (ndSeconds > 0 && ndState !== 'keep' && !wasNoData && now - since >= ndSeconds * 1000) {
-        const reason = this.noDataReason(rule, ep, sensorData);
-        const effSeverity: AlarmSeverity = ndState === 'crit' ? 'crit' : 'unknown';
+      // R5 (ALM-B.3) : une VM REMPLACÉE bascule IMMÉDIATEMENT (pas de délai
+      // noDataSeconds — l'identité est fausse dès le premier tick).
+      const immediate = replacedName !== null;
+      if (ndState !== 'keep' && !wasNoData && (immediate || (ndSeconds > 0 && now - since >= ndSeconds * 1000))) {
+        const reason: NoDataReason = immediate ? 'target-replaced' : this.noDataReason(rule, ep, sensorData);
+        const effSeverity: AlarmSeverity = ndState === 'crit' && !immediate ? 'crit' : 'unknown';
         const silentFor = Math.round((now - since) / 1000);
-        const output = `PAS DE DONNÉE — ${rule.name} : ${rule.metric} — ${noDataReasonLabel(reason)} (${silentFor} s, seuil ${ndSeconds} s)`;
+        const output = immediate
+          ? `CIBLE REMPLACÉE — ${rule.name} : la VM #${rule.target.vmid} a changé (attendu : « ${rule.targetFingerprint} », trouvé : « ${replacedName} »)`
+          : `PAS DE DONNÉE — ${rule.name} : ${rule.metric} — ${noDataReasonLabel(reason)} (${silentFor} s, seuil ${ndSeconds} s)`;
         const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(effSeverity), output);
         const fromState = rule.currentState;
         // Transition CONSOMMÉE immédiatement (même sémantique que l'alarme, R2) :

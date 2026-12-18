@@ -2051,3 +2051,121 @@ describe('ALM-B.1 — R4 état Inconnu « pas de donnée »', () => {
     expect(store.ruleById(rule.id)!.currentState).toBe('ok');
   });
 });
+
+/**
+ * R5 (ALM-B.3, plan 17) — VM REMPLACÉE : empreinte d'identité (nom de la VM
+ * mémorisé à la création) ≠ nom courant → état Inconnu IMMÉDIAT
+ * (`target-replaced`), sans attendre noDataSeconds. Règle héritée (empreinte
+ * absente) → mémorisation silencieuse au premier tick. « Rattacher »
+ * (updateRule de l'empreinte) → réévaluation normale.
+ */
+describe('ALM-B.3 — R5 identité des cibles (empreinte VM)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let vm: VmSummary;
+  let vms: VmSummary[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-18T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-r5-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    vm = { vmid: 100, name: 'vm-100', status: 'running', cpuPct: 10 } as unknown as VmSummary;
+    vms = [vm];
+    const multi = {
+      endpoints: [{ id: 'e1', snapshot: { vms, nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }],
+    } as unknown as MultiDashboardSnapshot;
+    const poller = { getMulti: () => multi } as unknown as Poller;
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createRule(over: Record<string, unknown> = {}) {
+    return store.createRule({
+      name: 'CPU R5',
+      target: { kind: 'vm', endpointId: 'e1', vmid: 100, label: 'vm-100' },
+      metric: 'cpu_pct',
+      operator: '>',
+      threshold: 90,
+      confirmSeconds: 0,
+      severity: 'crit',
+      pollerId: 'linux',
+      centreonHost: 'vm-100',
+      centreonService: 'Prox4u-Alarm-CPU-R5',
+      messageTemplate: '{{vm}} CPU {{value}}%',
+      active: true,
+      recoveryThreshold: 80,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+      ...over,
+    });
+  }
+
+  async function tickCpu(v: number, advanceMs = 15_000) {
+    vm.cpuPct = v;
+    vi.advanceTimersByTime(advanceMs);
+    await engine.tick();
+  }
+
+  it('règle héritée (empreinte absente) → mémorisée au 1er tick SANS alerte, évaluation normale', async () => {
+    const rule = createRule(); // pas de targetFingerprint (null après migration)
+    await tickCpu(10);
+    expect(framesSent()).toHaveLength(0);
+    expect(store.ruleById(rule.id)!.targetFingerprint).toBe('vm-100');
+    await tickCpu(95); // l'évaluation continue normalement
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t2\t');
+  });
+
+  it('VM remplacée (nom ≠ empreinte) → Inconnu IMMÉDIAT target-replaced (pas de noDataSeconds)', async () => {
+    createRule({ targetFingerprint: 'vm-100' });
+    vm.name = 'db03'; // le vmid 100 a été réattribué à une autre VM
+    await tickCpu(10); // 1er tick après le remplacement — IMMÉDIAT
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t3\t');
+    expect(framesSent()[0]).toContain('CIBLE REMPLACÉE');
+    expect(framesSent()[0]).toContain('vm-100');
+    expect(framesSent()[0]).toContain('db03');
+    const r = store.listRules()[0]!;
+    expect(r.currentState).toBe('unknown');
+    expect(r.lastUnknownReason).toBe('target-replaced');
+  });
+
+  it('rattachement (empreinte recalculée) → réévaluation normale (récupération code 0)', async () => {
+    const rule = createRule({ targetFingerprint: 'vm-100' });
+    vm.name = 'db03';
+    await tickCpu(10); // Inconnu target-replaced
+    expect(framesSent()).toHaveLength(1);
+    // « Rattacher » : l'API recalcule l'empreinte depuis le snapshot.
+    store.updateRule(rule.id, { targetFingerprint: 'db03', target: { ...rule.target, label: 'db03' } });
+    await tickCpu(10); // données conformes → normalisation
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+    expect(store.ruleById(rule.id)!.lastUnknownReason).toBeNull();
+  });
+
+  it('empreinte conforme → aucune détection (pas de faux positif)', async () => {
+    createRule({ targetFingerprint: 'vm-100' });
+    for (let i = 0; i < 5; i++) await tickCpu(10);
+    expect(framesSent()).toHaveLength(0);
+    expect(store.listRules()[0]!.lastUnknownReason).toBeNull();
+  });
+});

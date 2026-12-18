@@ -253,6 +253,16 @@ export function registerAlarmRoutes(
       } satisfies VmMapping);
     }
 
+    // R5 (ALM-B.3) — EMPREINTE d'identité de la cible VM : nom courant dans
+    // le snapshot (repli : libellé du formulaire). Le vmid seul ne suffit
+    // pas — c'est le numéro qui est réattribué quand une VM est remplacée.
+    // « Rattacher » (POST /:id/reattach) la recalcule en cas de remplacement.
+    let targetFingerprint: string | null = null;
+    if (target.kind === 'vm' && target.vmid != null) {
+      const snap = collected.getMulti()?.endpoints.find((e) => e.id === target.endpointId)?.snapshot;
+      targetFingerprint = snap?.vms.find((v) => v.vmid === target.vmid)?.name ?? target.label;
+    }
+
     const rule = store.createRule({
       name,
       target,
@@ -279,6 +289,7 @@ export function registerAlarmRoutes(
       lastOutput: '',
       currentState: 'ok',
       notifyChannels: Array.isArray(body.notifyChannels) ? body.notifyChannels : [],
+      targetFingerprint,
     });
 
     // Provisionnement (ne bloque pas la création : échec → statut erreur).
@@ -351,6 +362,32 @@ export function registerAlarmRoutes(
     if (!store.ruleById(id)) return reply.code(404).send({ error: 'rule-not-found' });
     const rule = store.updateRule(id, { acknowledgedAt: null, acknowledgedBy: null });
     return { rule };
+  });
+
+  /**
+   * R5 (ALM-B.3, plan 17) — « RATTACHER » : la VM cible a été remplacée
+   * (vmid réattribué) ou renommée, l'opérateur CONFIRME la nouvelle identité
+   * → l'empreinte (et le libellé affiché) sont recalculées depuis le
+   * snapshot. L'engine ré-évalue normalement au tick suivant (l'état
+   * `target-replaced` est levé par une trame de récupération).
+   */
+  app.post('/api/alarms/rules/:id/reattach', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const rule = store.ruleById(id);
+    if (!rule) return reply.code(404).send({ error: 'rule-not-found' });
+    if (rule.target.kind !== 'vm' || rule.target.vmid == null) {
+      return reply.code(400).send({ error: 'invalid', code: 'not-a-vm-target', message: 'le rattachement ne concerne que les règles VM' });
+    }
+    const snap = collected.getMulti()?.endpoints.find((e) => e.id === rule.target.endpointId)?.snapshot;
+    const vm = snap?.vms.find((v) => v.vmid === rule.target.vmid);
+    if (!vm) {
+      return reply.code(409).send({ error: 'target-introuvable', message: `VM #${rule.target.vmid} absente du snapshot — impossible de rattacher` });
+    }
+    const updated = store.updateRule(id, {
+      target: { ...rule.target, label: vm.name },
+      targetFingerprint: vm.name,
+    });
+    return { rule: updated, vmName: vm.name };
   });
 
   /**

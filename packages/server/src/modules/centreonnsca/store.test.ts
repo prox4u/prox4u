@@ -138,19 +138,21 @@ describe('NscaStore', () => {
     expect(migrated.pendingDeletionAt).toBeNull();
   });
 
-  it('migration R4 (ALM-B.1) : une règle sans noDataSeconds/noDataState reçoit les défauts (600 s / unknown)', () => {
+  it('migration R4/R5 (ALM-B) : une règle sans noDataSeconds/noDataState/targetFingerprint reçoit les défauts', () => {
     const s1 = fresh();
     const r = s1.createRule(rule());
     // Simule un fichier écrit avant le plan 17 (champs absents).
     const raw = JSON.parse(readFileSync(file, 'utf8'));
     delete raw.rules[0].noDataSeconds;
     delete raw.rules[0].noDataState;
+    delete raw.rules[0].targetFingerprint;
     writeFileSync(file, JSON.stringify(raw, null, 2));
     const s2 = new NscaStore(file, logger);
     s2.init();
     const migrated = s2.ruleById(r.id)!;
     expect(migrated.noDataSeconds).toBe(600);
     expect(migrated.noDataState).toBe('unknown');
+    expect(migrated.targetFingerprint).toBeNull(); // → mémorisée par l'engine au 1er tick (R5)
   });
 
   it('backfill R4 : un alarm-runtime.json antérieur (champs absents) → lastSampleAt/lastUnknownReason null', async () => {

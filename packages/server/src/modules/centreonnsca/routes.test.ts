@@ -6,6 +6,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import type { Poller } from '../../core/poller.js';
 import type { AuthContext } from '../auth/runtime.js';
 import { NscaStore } from './store.js';
+import { registerAlarmRoutes } from './routes.js';
 import { countHostServices, deleteCenteronHost, deleteCenteronService, provisionService } from './provision.js';
 
 // Mock du provisioning et de l'envoi NSCA (pas de vrai Centreon en test).
@@ -472,3 +473,147 @@ describe('registerAlarmRoutes — règles capteurs (GitHub #4)', () => {
     expect(res.json().fields).toContain('target.unit');
   });
 });
+
+/**
+ * R5 (ALM-B.3, plan 17) — empreinte d'identité + « Rattacher » : la création
+ * d'une règle VM mémorise le NOM courant (snapshot) ; POST /:id/reattach le
+ * recalcule après remplacement de la VM.
+ */
+describe('registerAlarmRoutes — R5 empreinte / rattachement', () => {
+  let dir: string;
+  let store: NscaStore;
+  const vmSnap = { vmid: 100, name: 'vm-100', status: 'running' };
+
+  /** App avec un snapshot (endpoint e1, VM #100 = vmSnap). */
+  async function buildApp(vmName: string | null) {
+    const multi = vmName === null
+      ? { endpoints: [] }
+      : { endpoints: [{ id: 'e1', snapshot: { vms: [{ ...vmSnap, name: vmName }], nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }] };
+    const collected = { getMulti: () => multi } as unknown as Parameters<typeof registerAlarmRoutes>[3];
+    const app2 = Fastify();
+    app2.addHook('onRequest', async (req) => {
+      (req as { authUser?: unknown }).authUser = { id: 'u1', role: 'admin', groupIds: [] };
+    });
+    registerAlarmRoutes(app2, store, dir, collected, auth);
+    await app2.ready();
+    return app2;
+  }
+
+  beforeEach(async () => {
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-r5-routes-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+  });
+
+  it('POST /api/alarms/rules → targetFingerprint = nom courant du snapshot', async () => {
+    const app2 = await buildApp('vm-100');
+    try {
+      const res = await app2.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRulePayload() });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().rule.targetFingerprint).toBe('vm-100');
+    } finally {
+      await app2.close();
+    }
+  });
+
+  it('POST sans snapshot (VM absente) → repli sur le libellé du formulaire', async () => {
+    const app2 = await buildApp(null);
+    try {
+      const res = await app2.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRulePayload() });
+      expect(res.statusCode).toBe(201);
+      expect(res.json().rule.targetFingerprint).toBe('vm-100'); // label du formulaire
+    } finally {
+      await app2.close();
+    }
+  });
+
+  it('POST /:id/reattach → empreinte + libellé recalculés depuis le snapshot', async () => {
+    const r = store.createRule(ruleBase({ targetFingerprint: 'vm-100' }));
+    const app2 = await buildApp('db03'); // le vmid 100 est maintenant « db03 »
+    try {
+      const res = await app2.inject({ method: 'POST', url: `/api/alarms/rules/${r.id}/reattach` });
+      expect(res.statusCode).toBe(200);
+      const body = res.json();
+      expect(body.vmName).toBe('db03');
+      expect(body.rule.targetFingerprint).toBe('db03');
+      expect(body.rule.target.label).toBe('db03');
+    } finally {
+      await app2.close();
+    }
+  });
+
+  it('POST /:id/reattach → 409 si la VM est absente du snapshot', async () => {
+    const r = store.createRule(ruleBase({ targetFingerprint: 'vm-100' }));
+    const app2 = await buildApp(null);
+    try {
+      const res = await app2.inject({ method: 'POST', url: `/api/alarms/rules/${r.id}/reattach` });
+      expect(res.statusCode).toBe(409);
+      expect(res.json().error).toBe('target-introuvable');
+    } finally {
+      await app2.close();
+    }
+  });
+
+  it('POST /:id/reattach → 400 sur une règle non-VM · 404 si inconnue', async () => {
+    const nodeRule = store.createRule(ruleBase({ target: { kind: 'node', endpointId: 'e1', node: 'pve1', label: 'pve1' } }));
+    const app2 = await buildApp('vm-100');
+    try {
+      const bad = await app2.inject({ method: 'POST', url: `/api/alarms/rules/${nodeRule.id}/reattach` });
+      expect(bad.statusCode).toBe(400);
+      expect(bad.json().code).toBe('not-a-vm-target');
+      const missing = await app2.inject({ method: 'POST', url: '/api/alarms/rules/rule-inconnu/reattach' });
+      expect(missing.statusCode).toBe(404);
+    } finally {
+      await app2.close();
+    }
+  });
+});
+
+/** Payload de création valide (VM #100). */
+function validRulePayload() {
+  return {
+    name: 'CPU R5 routes',
+    target: { kind: 'vm', endpointId: 'e1', vmid: 100, label: 'vm-100' },
+    metric: 'cpu_pct',
+    operator: '>',
+    threshold: 90,
+    confirmSeconds: 0,
+    severity: 'crit',
+    pollerId: 'linux',
+    centreonHost: 'vm-100',
+    centreonService: 'Prox4u-Alarm-CPU-R5',
+    messageTemplate: '{{vm}} CPU {{value}}%',
+    active: true,
+  };
+}
+
+/** Base de règle pour store.createRule (tests de rattachement). */
+function ruleBase(over: Record<string, unknown> = {}) {
+  return {
+    name: 'CPU R5 store',
+    target: { kind: 'vm' as const, endpointId: 'e1', vmid: 100, label: 'vm-100' },
+    metric: 'cpu_pct' as const,
+    operator: '>' as const,
+    threshold: 90,
+    confirmSeconds: 0,
+    severity: 'crit' as const,
+    pollerId: 'linux',
+    centreonHost: 'vm-100',
+    centreonService: 'Prox4u-Alarm-CPU-R5',
+    messageTemplate: '{{vm}} CPU {{value}}%',
+    active: true,
+    recoveryThreshold: null,
+    suppressSeconds: 0,
+    acknowledgedAt: null,
+    acknowledgedBy: null,
+    provisionStatus: 'ok' as const,
+    provisionMessage: '',
+    lastSendState: null,
+    lastSendMessage: '',
+    lastAlarmAt: null,
+    lastOkSendAt: null,
+    lastOutput: '',
+    currentState: 'ok' as const,
+    ...over,
+  };
+}
