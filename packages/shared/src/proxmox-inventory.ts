@@ -202,10 +202,17 @@ export function invTotalDiskMb(v: InvVm): number | null {
  * 1500 → « 1500 Mo », 7606 → « 7.4 Go », 1466031 → « 1.40 To ».
  * L'appelant gère le null (→ N/A) avant d'appeler.
  */
-export function fmtSize(mb: number): string {
-  if (mb >= 1024 * 1024) return `${(mb / (1024 * 1024)).toFixed(2)} To`;
-  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} Go`;
-  return `${Math.round(mb)} Mo`;
+/**
+ * Taille lisible (MB en entrée). 18.3 (plan 18) : paramètre `locale` ADD-ONLY —
+ * défaut « fr » = comportement historique inchangé (Mo/Go/To) ; une locale
+ * anglaise (préfixe « en », ex. « en-US ») → libellés SI (MB/GB/TB), binaire
+ * 1024 conservé. Accepte n'importe quelle chaîne (i18n.language) sans échec.
+ */
+export function fmtSize(mb: number, locale?: string): string {
+  const en = locale?.toLowerCase().startsWith('en') === true;
+  if (mb >= 1024 * 1024) return `${(mb / (1024 * 1024)).toFixed(2)} ${en ? 'TB' : 'To'}`;
+  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} ${en ? 'GB' : 'Go'}`;
+  return `${Math.round(mb)} ${en ? 'MB' : 'Mo'}`;
 }
 
 const STATUS_ORDER: Record<string, number> = { running: 0, paused: 1, stopped: 2, unknown: 3 };

@@ -974,6 +974,8 @@ export const en: Record<string, string> = {
   'pxinv.col.uptime': 'Uptime (s)',
   'pxinv.col.uptimeText': 'Uptime',
   'pxinv.col.kernel': 'Kernel',
+  'pxinv.kernel': 'kernel',
+  'pxinv.unit.gb': 'GB',
   'pxinv.col.arch': 'Arch',
   'pxinv.col.disks': 'Disks',
   'pxinv.col.interfaces': 'Interfaces',

@@ -324,6 +324,17 @@ describe('décodage famille OS', () => {
     expect(fmtSize(815781)).toBe('796.7 Go'); // sous le To → reste en Go
     expect(fmtSize(1048576)).toBe('1.00 To');
   });
+  it('18.3 : fmtSize locale — en → MB/GB/TB, défaut/fr inchangés, préfixe en-* toléré', () => {
+    expect(fmtSize(6, 'en')).toBe('6 MB');
+    expect(fmtSize(1073, 'en')).toBe('1.0 GB');
+    expect(fmtSize(1466031, 'en')).toBe('1.40 TB');
+    expect(fmtSize(6, 'en-US')).toBe('6 MB'); // préfixe « en » → libellés SI
+    expect(fmtSize(6, 'en-GB')).toBe('6 MB');
+    expect(fmtSize(6, 'fr')).toBe('6 Mo');
+    expect(fmtSize(6, 'fr-FR')).toBe('6 Mo');
+    expect(fmtSize(6)).toBe('6 Mo'); // défaut = historique (add-only)
+    expect(fmtSize(6, undefined)).toBe('6 Mo');
+  });
 });
 
 describe('filterInvRows', () => {

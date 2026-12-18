@@ -92,6 +92,7 @@ function lastBackupCell(
   v: InvVm,
   backups: Map<string, BackupGuestState> | undefined,
   t: (k: string, o?: Record<string, unknown>) => string,
+  locale?: string,
 ): JSX.Element {
   const dash = <span className="text-muted-foreground">—</span>;
   const s = backups?.get(`${v.host}/${v.vmid}`);
@@ -106,7 +107,7 @@ function lastBackupCell(
       ? t('backups.age.hours', { n: Math.round(h) })
       : t('backups.age.days', { n: Math.round(h / 24) });
   const title = s.lastBackupSize != null
-    ? `${new Date(s.lastBackupAtSec * 1000).toLocaleString()} — ${fmtSize(s.lastBackupSize / 1024 / 1024)}`
+    ? `${new Date(s.lastBackupAtSec * 1000).toLocaleString()} — ${fmtSize(s.lastBackupSize / 1024 / 1024, locale)}`
     : new Date(s.lastBackupAtSec * 1000).toLocaleString();
   return <span className={h >= 48 ? 'font-medium text-warn' : undefined} title={title}>{label}</span>;
 }
@@ -141,11 +142,11 @@ function vmLinks(v: InvVm, t: (k: string) => string): JSX.Element {
  * Un disque = deux lignes : le badge porte le point de montage + l'occupation (%) —
  * l'info actionable — et une sous-ligne atténuée donne les tailles utilisées/total.
  */
-function diskBadge(d: InvVm['disks'][number]): { head: string; sub: string; tone: 'default' | 'warn' | 'crit' } {
+function diskBadge(d: InvVm['disks'][number], locale?: string): { head: string; sub: string; tone: 'default' | 'warn' | 'crit' } {
   const pct = d.usedPct ?? 0;
   return {
     head: `${d.mountpoint} · ${Math.round(pct)}%`,
-    sub: `${fmtSize(d.usedMb ?? 0)} / ${fmtSize(d.totalMb ?? 0)}`,
+    sub: `${fmtSize(d.usedMb ?? 0, locale)} / ${fmtSize(d.totalMb ?? 0, locale)}`,
     tone: pct >= 90 ? 'crit' : pct >= 70 ? 'warn' : 'default',
   };
 }
@@ -156,7 +157,7 @@ function diskBadge(d: InvVm['disks'][number]): { head: string; sub: string; tone
  * recherche globale est gérée par la page (champ dédié).
  */
 export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, columns, backups, filter, onFilterChange, sortKey, sortDir, onSortChange }: InvTableProps) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
 
   // INV-F1.1 : sous-ensemble de colonnes choisi (ordre INV_COLUMNS conservé).
   const cols = useMemo(
@@ -258,15 +259,15 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
             <div className="font-medium">{osDisplay(v)}</div>
             {(v.osArch || v.osKernel) && (
               <div className="text-[10px] text-muted-foreground">
-                {[v.osArch, v.osKernel ? `noyau ${v.osKernel}` : null].filter(Boolean).join(' · ')}
+                {[v.osArch, v.osKernel ? `${t('pxinv.kernel')} ${v.osKernel}` : null].filter(Boolean).join(' · ')}
               </div>
             )}
           </div>
         );
       case 'cpuCores': return v.cpuCores ?? na(t);
       case 'cpuPct': return v.cpuPct != null ? `${v.cpuPct.toFixed(1)} %` : na(t);
-      case 'ramAllocMb': return v.ramAllocMb != null ? fmtSize(v.ramAllocMb) : na(t);
-      case 'ramUsedMb': return v.ramUsedMb != null ? fmtSize(v.ramUsedMb) : na(t);
+      case 'ramAllocMb': return v.ramAllocMb != null ? fmtSize(v.ramAllocMb, i18n.language) : na(t);
+      case 'ramUsedMb': return v.ramUsedMb != null ? fmtSize(v.ramUsedMb, i18n.language) : na(t);
       case 'ramUsedPct': return v.ramUsedPct != null ? `${v.ramUsedPct.toFixed(1)} %` : na(t);
       case 'uptimeS': return v.uptimeS != null ? String(Math.round(v.uptimeS)) : na(t);
       case 'disks':
@@ -274,7 +275,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
           ? (
             <div className="flex flex-col gap-1.5">
               {v.disks.map((d) => {
-                const b = diskBadge(d);
+                const b = diskBadge(d, i18n.language);
                 return (
                   <div key={d.mountpoint} className="flex flex-col gap-0.5">
                     <Badge tone={b.tone}>{b.head}</Badge>
@@ -371,7 +372,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
             className="h-7"
             aria-label={t('pxinv.filter.ariaMax', { column: col })}
           />
-          {go && <span className="text-[10px] text-muted-foreground">Go</span>}
+          {go && <span className="text-[10px] text-muted-foreground">{t('pxinv.unit.gb')}</span>}
         </div>
       );
     }
@@ -425,7 +426,7 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
               ))}
               {extras.map((e) => (
                 <TableCell key={e.key}>
-                  {e.key === 'lastBackup' ? lastBackupCell(v, backups, t) : vmLinks(v, t)}
+                  {e.key === 'lastBackup' ? lastBackupCell(v, backups, t, i18n.language) : vmLinks(v, t)}
                 </TableCell>
               ))}
             </TableRow>
@@ -452,9 +453,9 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
                     <span className="font-normal text-muted-foreground">
                       {t('pxinv.group.summary', {
                         running: r.group.totals.running,
-                        ram: fmtSize(r.group.totals.ramAllocMb),
+                        ram: fmtSize(r.group.totals.ramAllocMb, i18n.language),
                         cores: r.group.totals.cpuCores,
-                        disk: fmtSize(r.group.totals.diskMb),
+                        disk: fmtSize(r.group.totals.diskMb, i18n.language),
                       })}
                     </span>
                   </button>
@@ -469,9 +470,9 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
               <TableCell colSpan={span} className="py-1 text-right text-xs font-medium tabular-nums text-muted-foreground">
                 {t('pxinv.subtotal')} · {t('pxinv.group.summary', {
                   running: r.group.totals.running,
-                  ram: fmtSize(r.group.totals.ramAllocMb),
+                  ram: fmtSize(r.group.totals.ramAllocMb, i18n.language),
                   cores: r.group.totals.cpuCores,
-                  disk: fmtSize(r.group.totals.diskMb),
+                  disk: fmtSize(r.group.totals.diskMb, i18n.language),
                 })}
               </TableCell>
             </TableRow>
