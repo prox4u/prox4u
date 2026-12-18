@@ -22,10 +22,20 @@ function vmRamPct(v: VmSummary): number | null {
   return Math.round((v.memBytes / v.maxmemBytes) * 1000) / 10;
 }
 
-/** % disque d'une VM (diskBytes / maxdiskBytes × 100). */
+/**
+ * % disque d'une VM (R4b, ALM-B.2, plan 17) — dénominateur :
+ * `fsTotalBytes` (total vu par l'agent invité, QEMU via V6) quand présent,
+ * sinon `maxdiskBytes` (alloué — LXC / source 'pve'). Avant le plan 17 le
+ * dénominateur était TOUJOURS `maxdiskBytes` → « % disque VM » faux/à 0 sur
+ * les VM QEMU (constat 2026-12-15, chantier 05 R4b).
+ * `diskBytes == null` → null : PAS d'échantillon (l'engine signale alors
+ * « pas de donnée » après noDataSeconds — R4, raison « agent invité absent »).
+ */
 function vmDiskPct(v: VmSummary): number | null {
-  if (v.diskBytes == null || !v.maxdiskBytes || v.maxdiskBytes === 0) return null;
-  return Math.round((v.diskBytes / v.maxdiskBytes) * 1000) / 10;
+  if (v.diskBytes == null) return null;
+  const total = v.fsTotalBytes != null && v.fsTotalBytes > 0 ? v.fsTotalBytes : v.maxdiskBytes;
+  if (total == null || total === 0) return null;
+  return Math.round((v.diskBytes / total) * 1000) / 10;
 }
 
 /** Valeur d'une métrique VM. */
