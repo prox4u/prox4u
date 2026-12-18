@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { BackupGuestState, InvColumnDef, InvComplianceResult, InvFilter, InvGroup, InvSortDir, InvSortKey, InvVm } from '@prox4u/shared';
-import { INV_COLUMNS, fmtSize, invTotalDiskMb, invWorstSeverity, osDisplay, vmLink } from '@prox4u/shared';
+import { INV_COLUMNS, fmtSize, fmtUptime, invTotalDiskMb, invWorstSeverity, osDisplay, vmLink } from '@prox4u/shared';
 import { AlertCircle, AlertTriangle, ChevronDown, ChevronRight, DatabaseBackup, ExternalLink, Network } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Input, Select } from '../../../components/ui/input';
@@ -40,13 +40,14 @@ export interface InvTableProps {
 
 /**
  * Colonnes de la table = `INV_COLUMNS` (source unique shared, INV-A E4 lot 2) filtrées
- * sur les clés rendues à l'écran : les 3 colonnes export-seules (noyau, arch, uptime
- * texte) n'ont pas de rendu table et sont sautées. Ordre / libellés / tri / filtres
- * viennent de la définition shared ; les rendus (badges, Go, teintes) restent ici.
+ * sur les clés rendues à l'écran : les 2 colonnes export-seules (noyau, arch)
+ * n'ont pas de rendu table et sont sautées (uptime texte est rendu depuis
+ * 18.5). Ordre / libellés / tri / filtres viennent de la définition shared ;
+ * les rendus (badges, Go, teintes) restent ici.
  */
 const RENDERED_KEYS = new Set([
   'name', 'hostname', 'vmid', 'host', 'node', 'type', 'status', 'agentActive', 'osType',
-  'cpuCores', 'cpuPct', 'ramAllocMb', 'ramUsedMb', 'ramUsedPct', 'uptimeS',
+  'cpuCores', 'cpuPct', 'ramAllocMb', 'ramUsedMb', 'ramUsedPct', 'uptimeS', 'uptimeText',
   'disks', 'interfaces', 'ips', 'tags', 'notes', 'template',
 ]);
 const COLS: InvColumnDef[] = INV_COLUMNS.filter((c) => RENDERED_KEYS.has(c.key));
@@ -273,6 +274,8 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
       case 'ramUsedMb': return v.ramUsedMb != null ? fmtSize(v.ramUsedMb, i18n.language) : na(t);
       case 'ramUsedPct': return v.ramUsedPct != null ? `${v.ramUsedPct.toFixed(1)} %` : na(t);
       case 'uptimeS': return v.uptimeS != null ? String(Math.round(v.uptimeS)) : na(t);
+      // 18.5 : uptime LISIBLE (« 6 h 05 m ») — la colonne défaut depuis 18.4/18.5.
+      case 'uptimeText': return fmtUptime(v.uptimeS);
       case 'disks':
         return v.disks.length
           ? (

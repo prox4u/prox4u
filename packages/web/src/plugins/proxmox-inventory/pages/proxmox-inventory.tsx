@@ -125,8 +125,9 @@ const INV_ALL_KEYS: string[] = [...INV_SCREEN_COLUMNS.map((c) => c.key), ...INV_
  */
 export const INV_DEFAULT_COLUMNS: string[] = [
   'name', 'hostname', 'vmid', 'host', 'node', 'type', 'status', 'agentActive',
-  'osType', 'cpuPct', 'ramUsedPct', 'disks', 'ips', 'lastBackup', 'links',
-];
+  'osType', 'cpuPct', 'ramUsedPct', 'uptimeText', 'disks', 'ips', 'lastBackup', 'links',
+]; // 16 — « Uptime » lisible dans le défaut depuis 18.5 (les secondes brutes
+  // « Uptime (s) » restent accessibles via « Colonnes »).
 
 /** Défaut = TOUTES les colonnes écran (« Tout cocher » du panneau). */
 function allInvColumns(): string[] {
@@ -134,12 +135,25 @@ function allInvColumns(): string[] {
 }
 
 /**
- * Migration INV-F7.3 : une liste contenant TOUTES les 21 colonnes écran (défaut
- * historique, antérieur aux extras) les reçoit (`lastBackup`, `links`) ; une
- * sélection partielle explicite ne les ajoute pas (activables via le panneau).
+ * Clés écran HISTORIQUES (21) — gelées pour la migration INV-F7.3. 18.5 ajoute
+ * `uptimeText` aux colonnes écran : une liste persistée avec l'ancien défaut
+ * complet (21 clés) doit RECEVOIR les extras même si elle ignore la nouvelle
+ * colonne — d'où ce set figé plutôt qu'`INV_SCREEN_COLUMNS` au chargement.
+ */
+const LEGACY_SCREEN_KEYS: string[] = [
+  'name', 'hostname', 'vmid', 'host', 'node', 'type', 'status', 'agentActive', 'osType',
+  'cpuCores', 'cpuPct', 'ramAllocMb', 'ramUsedMb', 'ramUsedPct',
+  'uptimeS', 'disks', 'interfaces', 'ips', 'tags', 'notes', 'template',
+]; // 21 clés — exactement l'ancien RENDERED_KEYS (avant l'ajout d'uptimeText)
+
+/**
+ * Migration INV-F7.3 : une liste contenant TOUTES les 21 colonnes écran
+ * historiques (défaut complet, antérieur aux extras) les reçoit (`lastBackup`,
+ * `links`) ; une sélection partielle explicite ne les ajoute pas (activables
+ * via le panneau).
  */
 function migrateInvColumnKeys(keys: string[]): string[] {
-  const full = INV_SCREEN_COLUMNS.every((c) => keys.includes(c.key));
+  const full = LEGACY_SCREEN_KEYS.every((k) => keys.includes(k));
   return full ? [...keys, ...INV_EXTRA_COLUMNS.map((e) => e.key)] : keys;
 }
 
@@ -454,11 +468,15 @@ export function ProxmoxInventoryPage() {
     return ats.length ? Math.min(...ats) : data?.generatedAt;
   }, [data]);
 
-  const summary = useMemo(() => invSummary(allVms), [allVms]);
+  // 18.5 (plan 18) : les KPIs suivent la VUE FILTRÉE (recherche + filtres +
+  // « Problems ») — avant, « Running 7/Stopped 4/RAM/cœurs » décrivaient le parc
+  // COMPLET mêlé à Total/Shown filtrés (illisible avec un filtre actif).
+  // « Total » (parc entier) et « Shown » (vue) restent les deux ancres.
+  const summary = useMemo(() => invSummary(rows), [rows]);
   const shown = rows.length;
 
   const cards: Array<[string, string]> = [
-    [t('pxinv.summary.total'), String(summary.total)],
+    [t('pxinv.summary.total'), String(allVms.length)],
     [t('pxinv.summary.shown'), String(shown)],
     [t('pxinv.summary.running'), String(summary.running)],
     [t('pxinv.summary.stopped'), String(summary.stopped)],
