@@ -5082,6 +5082,21 @@ erreur nouvelle (30 erreurs préexistantes dans des fichiers de tests serveur,
 identiques sur arbre propre) ; builds shared/web/serveur OK ; serveur redémarré
 (nouveau dist shared chargé), health OK.
 
+**Complément UX sidebar — arbre Proxmox visible sans clic** (2026-12-18, même
+jour ; commit `736d53e`) : signalé par l'utilisateur — la liste clusters/nœuds
+sous « Vue d'ensemble » était repliée par défaut ET le chevron ▶ était
+**illisible** dans la colonne étroite (w-60), d'où « il n'y a plus de menu ».
+Corrigé : (1) `navTreeExpanded` **déplié par défaut** + migration (états
+persistés antérieurs sans marqueur `navTreeExpandedV2` forcés dépliés UNE
+fois, puis le choix « replier » est respecté) ; (2) **clic sur toute la ligne**
+« Vue d'ensemble » : bascule déplié/replié si déjà sur la page, navigue +
+déplie depuis une autre page (chevron conservé comme indicateur + cible
+dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
+18 px, infobulle ; (4) **barre de défilement fine** (6 px, `.nav-scroll`) +
+`scrollbar-gutter: stable` (plus de rognure ni de décalage). E2E Playwright :
+déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
+déploiement depuis /storage, chevron seul — tous ✓.
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**
