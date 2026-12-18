@@ -39,6 +39,7 @@ import type {
   CapacityResponse,
   InfluxDbResponse,
   InfluxSizingResponse,
+  InfluxTaskRow,
   MetricsResponse,
   NetworkTopologyResponse,
   OvercommitRiskResponse,
@@ -496,10 +497,52 @@ export function influxDownloadUrl(file: string): string {
 }
 
 /**
- * Export ad-hoc multi-tables en TÉLÉCHARGEMENT DIRECT (?download=1) : le serveur
- * renvoie le ZIP en binaire (généré en mémoire, aucune écriture disque) et cette
- * fonction déclenche le téléchargement navigateur. Renvoie le résumé
- * (nb tables/lignes + nom de fichier) pour le banner de résultat.
+ * Liste les tâches InfluxDB (GET /api/influxdb/tasks — socle K3, préfixe
+ * `influxdb.*`). GET ouvert à toute session (comme /backups) ; filtres
+ * kind/status/limit (défaut 10, max serveur 500).
+ */
+export function fetchInfluxTasks(
+  filter: { kind?: string; status?: string; limit?: number } = {},
+): Promise<{ tasks: InfluxTaskRow[] }> {
+  const q = new URLSearchParams();
+  if (filter.kind) q.set('kind', filter.kind);
+  if (filter.status) q.set('status', filter.status);
+  q.set('limit', String(filter.limit ?? 10));
+  return getJson(`/api/influxdb/tasks?${q.toString()}`);
+}
+
+/**
+ * Annule une tâche InfluxDB active (POST /api/influxdb/tasks/:id/cancel —
+ * annulation COOPÉRATIVE : le signal est vérifié entre les tables/tranches).
+ * 409 `task-finished` si la tâche est déjà terminée — l'appelant rafraîchit.
+ */
+export async function cancelInfluxTask(id: string): Promise<void> {
+  const res = await fetch(`/api/influxdb/tasks/${encodeURIComponent(id)}/cancel`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) {
+    const json = (await res.json().catch(() => ({}))) as { code?: string };
+    const err = new Error(`cancel → HTTP ${res.status}`) as Error & { code?: string; status: number };
+    err.code = typeof json.code === 'string' ? json.code : undefined;
+    err.status = res.status;
+    throw err;
+  }
+}
+
+/** URL de l'artefact d'une tâche (GET /api/jobs/:taskId/artifact — module jobs, lot 20.4). */
+export function influxArtifactUrl(taskId: string): string {
+  return `/api/jobs/${encodeURIComponent(taskId)}/artifact`;
+}
+
+/**
+ * Export ad-hoc multi-tables en TÉLÉCHARGEMENT DIRECT (?download=1) : depuis le
+ * lot 20.3 le serveur construit le ZIP sur DISQUE en flux (plus de zipSync en
+ * mémoire), le streame puis supprime le temporaire à l'envoi — et depuis le lot
+ * 20.4 la soumission passe par une tâche `influxdb.export` (artefact conservé
+ * 7 j, cf. carte « Tâches système »). Cette fonction déclenche le téléchargement
+ * navigateur. Renvoie le résumé (nb tables/lignes + nom de fichier) pour le
+ * banner de résultat.
  */
 export async function downloadInfluxExport(body: {
   tables: string[];

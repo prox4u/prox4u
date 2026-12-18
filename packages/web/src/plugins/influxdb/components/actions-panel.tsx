@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Archive, Database, DatabaseBackup, Download, History, RotateCcw, Trash2, Zap } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
@@ -58,11 +58,19 @@ export function InfluxActionsPanel({
   enabled,
   databases,
   onAction,
+  onBusyChange,
 }: {
   canAct: boolean;
   enabled: boolean;
   databases: Array<{ name: string; retention: string | null }>;
   onAction: () => void;
+  /**
+   * Lot 20.5 (add-only, optionnel) : remonte l'état d'exécution d'une action —
+   * la carte « Tâches système » passe alors en refresh 5 s pour suivre la tâche
+   * créée par l'action (sinon 30 s : une tâche courte pourrait se terminer
+   * entre deux polls et son état « en cours » ne serait jamais vu).
+   */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [busy, setBusy] = useState<string | null>(null);
@@ -89,6 +97,12 @@ export function InfluxActionsPanel({
   // Étape de validation avant exécution (toutes les actions).
   const [pending, setPending] = useState<PendingAction | null>(null);
 
+  // Lot 20.5 : remonte busy → carte « Tâches système » (refresh 5 s pendant
+  // l'exécution). Avant le `return null` conditionnel (règles des hooks).
+  useEffect(() => {
+    onBusyChange?.(busy != null);
+  }, [busy, onBusyChange]);
+
   if (!canAct) return null;
 
   const dbNames = databases.map((d) => d.name);
@@ -99,7 +113,9 @@ export function InfluxActionsPanel({
     setResult(null);
     try {
       if (action === 'export') {
-        // Téléchargement direct : le ZIP part en mémoire → navigateur (aucun fichier serveur).
+        // Téléchargement direct : depuis 20.3/20.4 le ZIP est construit sur
+        // DISQUE en flux via une tâche `influxdb.export`, streamé puis supprimé
+        // à l'envoi (artefact conservé 7 j — cf. carte « Tâches système »).
         const s = await downloadInfluxExport(body as { tables: string[]; from: number; to: number; format?: 'csv' | 'parquet' });
         // Parquet : le nb de lignes n'est pas compté (binaire, pas de lib de lecture)
         // → message dédié (honnête) au lieu de « 0 ligne(s) ».

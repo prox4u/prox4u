@@ -69,6 +69,29 @@ export interface InfluxDbResponse {
   canAct: boolean;
 }
 
+/**
+ * Ligne de tâche InfluxDB (GET /api/influxdb/tasks — socle K3, lot 20.4).
+ * `kind` ∈ influxdb.backup | influxdb.restore | influxdb.export |
+ * influxdb.archive.run ; UNE seule tâche active à la fois (verrou dans le
+ * store — TaskBusyError côté serveur → 409 busy à la soumission).
+ */
+export interface InfluxTaskRow {
+  id: string;
+  kind: string;
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+  /** ISO 8601. */
+  createdAt: string;
+  startedAt?: string;
+  finishedAt?: string;
+  progress?: { current: number; total: number; label?: string };
+  /** Paramètres du handler (JSON libre — validés côté serveur). */
+  params?: unknown;
+  /** Résultat du handler : backup { file, … }, export { filename, artifactId, … }. */
+  result?: unknown;
+  error?: string;
+  actor?: string;
+}
+
 /** Réponse GET /api/influxdb/sizing (P3 — calculateur de dimensionnement, GitHub #19). */
 export interface InfluxSizingResponse {
   /** parc réel (VMs/nœuds/datastores du dernier poll) + tick du poller. */

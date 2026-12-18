@@ -9,6 +9,7 @@ import { InfluxDatabasesCard } from '../components/databases-card';
 import { InfluxArchiveCard } from '../components/archive-card';
 import { InfluxSizingCard } from '../components/sizing-card';
 import { InfluxActionsPanel } from '../components/actions-panel';
+import { InfluxTasksCard } from '../components/tasks-card';
 import { Skeleton } from '../../../components/ui/skeleton';
 
 /**
@@ -21,6 +22,9 @@ export function InfluxDbPage() {
   const { t } = useTranslation();
   const [data, setData] = useState<InfluxDbResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  // Lot 20.5 : une action du panneau est en cours → la carte « Tâches système »
+  // passe en refresh 5 s (sinon une tâche courte se termine entre deux polls).
+  const [actionBusy, setActionBusy] = useState(false);
 
   const load = useCallback(() => {
     fetchInfluxDb()
@@ -65,7 +69,9 @@ export function InfluxDbPage() {
             enabled={data.enabled}
             databases={data.databases}
             onAction={load}
+            onBusyChange={setActionBusy}
           />
+          <InfluxTasksCard canAct={data.canAct} externalBusy={actionBusy} />
         </>
       ) : (
         <div className="text-sm text-muted-foreground">{t('common.error')}</div>

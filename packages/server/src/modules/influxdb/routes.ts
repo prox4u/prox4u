@@ -31,8 +31,11 @@ import { INFLUX_TASK_KINDS } from './tasks.js';
  *                                                     single → [table]). Sans param
  *                                                     → JSON { ok, file, exports } +
  *                                                     écriture disque ; ?download=1
- *                                                     → ZIP binaire direct (mémoire,
- *                                                     zéro disque) + X-Export-Summary.
+ *                                                     → ZIP streamé depuis le fichier
+ *                                                     temporaire (lot 20.3 : plus de
+ *                                                     buffer entier en mémoire ; le
+ *                                                     temporaire est supprimé après
+ *                                                     envoi) + X-Export-Summary.
  *  - GET  /api/influxdb/actions/download            : télécharge un fichier d'export
  *                                                     (pattern export-*, dossier
  *                                                     d'archivage) ou de sauvegarde
