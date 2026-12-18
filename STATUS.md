@@ -4974,6 +4974,54 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — Plan 20 : InfluxDB chantier A — flux disque + file de tâches (INF-A) (livré 2026-12-18)
+
+Constat d'origine (plan 07 §A) : sauvegarde / restauration / export entièrement
+EN MÉMOIRE + `zipSync` synchrone qui GÈLE la boucle d'événements, actions longues
+dans une seule requête HTTP, `listBackups` qui décompresse tout chaque ZIP.
+
+**Lots et commits** (`master`) :
+
+- **20.1 `49e49d6`** — sauvegarde en flux + **manifeste compagnon** (`.json` à côté
+  du ZIP — lister sans décompresser) + `listBackups` paresseux (I3) ;
+- **20.2 `04e7157`** — restauration en flux (parseur CSV incrémental, signal
+  d'annulation) + téléchargements en flux ;
+- **20.3 `7350065`** — export en flux (fichier temporaire + stream + suppression à
+  l'envoi) + en-tête CSV schéma ; tranches SQL export **7 j** (pics santé < 100 ms) ;
+- **20.4 `0a8b7e7` + doc `60d4174`** — tâches InfluxDB sur le **socle K3** (4 kinds
+  `influxdb.backup|restore|export|archive.run`, validation dans le handler,
+  progression par table, annulation coopérative) ; routes add-only
+  `POST/GET /api/influxdb/tasks` (+ cancel) ; **compat legacy D6** : les actions
+  `/actions/*` passent par une tâche (`submitAndWait`) mais gardent EXACTEMENT
+  leur JSON/binaire/en-têtes ; audit `influxdb.task` ; artefact export K4
+  (`putFile` sans heap) ; K10 « interrompue par un redémarrage » validé ;
+- **20.5 `0fc43f3` + docs** — carte web **« Tâches système »** sur /influxdb
+  (10 dernières tâches, statuts, progression, durées, téléchargements, Annuler,
+  refresh 5 s/30 s + signal busy Actions→carte) + **test de parité i18n FR/EN**
+  (2 082 clés ×2, filet automatique) ; notices InfluxDB FR/EN à jour.
+
+**Décisions tracées** :
+
+- backup : tranches SQL **30 j gardées** (pic `/api/health` 85–117 ms pendant un
+  backup — JSON.parse d'une tranche 30 j ; passer en 7 j = ×4 requêtes, backup
+  ~2× plus lent → écart ACCEPTÉ, commentaire `EXPORT_CHUNK_DAYS`) ;
+- TTL artefact « 1 h » (plan 07) → **prune socle** (200 tâches / 7 j + cascade K4) ;
+- **K10 ne nettoie pas les `.part`** des kills (les writers le font sur échec
+  normal) — écart mineur documenté (notices), suivi éventuel.
+
+**Bug socle S2 corrigé en passant** (`e791c58`) : un patch de progression sur une
+tâche déjà terminée passait → **doublon d'audit** à l'annulation en course avec
+un report. Le store refuse désormais TOUS les patches sur statut terminal
+(invariant « terminal est définitif », plan 01b §S2.1) + 2 tests de régression
+(store + course runner).
+
+**Régression** : sauvegardes v1 du labo (28–29 Mo) toujours listables ET
+restaurables ; JSON legacy inchangé (tests compat 20.4) ; server 1047/1047,
+shared 988/988, web 23/23, typecheck 30/0. Live « tout vu de mes yeux » :
+backup/export/annulation depuis l'UI, carte en « En cours » 4/10 puis « Annulée »,
+banner 409 honnête, audit ×1 entrée, K10, artefact sha256 == source, bascule
+FR/EN (formats Intl : virgule décimale, dates locales).
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

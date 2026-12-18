@@ -49,18 +49,31 @@ Le panneau **Actions** n'est visible que si votre compte est **admin** ou membre
 2. **Actions sûres** (🟢) :
    - **Forcer un flush** : vide immédiatement la file d'écriture ;
    - **Archiver maintenant** : déclenche un cycle d'archivage ;
-   - **Exporter** : exporte **une ou plusieurs tables** de la base `consolidated` sur une période (**Du**, **Au**), au **format CSV ou Parquet** — une **liste de tables** (choix multiple + **Toutes**) ; le **ZIP** (CSV : 1 fichier par table ; Parquet : 1 fichier par tranche de 30 j) est généré en mémoire et **téléchargé automatiquement** dans le dossier de téléchargements du navigateur — **aucun fichier n'est conservé sur le serveur**. Le **résultat** de l'action affiche le nombre de tables (et de lignes en CSV) exportées.
-   - **Sauvegarder une base** : crée une **sauvegarde complète** d'une base (toutes les tables, historique complet) — un **ZIP persistant** (`1 CSV par table + manifeste`) est conservé **sur le serveur** (dossier de sauvegardes). Le **résultat** affiche le nom du fichier + un lien **Télécharger** (optionnel) pour le récupérer dans le navigateur.
+   - **Exporter** : exporte **une ou plusieurs tables** de la base `consolidated` sur une période (**Du**, **Au**), au **format CSV ou Parquet** — une **liste de tables** (choix multiple + **Toutes**) ; le **ZIP** (CSV : 1 fichier par table ; Parquet : 1 fichier par tranche de 30 j) est **téléchargé automatiquement** dans le dossier de téléchargements du navigateur. L'export s'exécute en **tâche** (cf. [§5 — Suivi des tâches](#5-suivi-des-tâches-système)) : le fichier temporaire côté serveur est supprimé après l'envoi, mais une **copie (artefact) est conservée 7 jours** — re-téléchargeable depuis la carte « Tâches système ». Le **résultat** de l'action affiche le nombre de tables (et de lignes en CSV) exportées.
+   - **Sauvegarder une base** : crée une **sauvegarde complète** d'une base (toutes les tables, historique complet) — un **ZIP persistant** (`1 CSV par table`) + son **manifeste compagnon** (`.json` à côté du ZIP) sont conservés **sur le serveur** (dossier de sauvegardes). L'opération s'exécute en **tâche** : progression table par table, **annulable** (cf. [§5 — Suivi des tâches](#5-suivi-des-tâches-système)). Le **résultat** affiche le nom du fichier + un lien **Télécharger** (optionnel) pour le récupérer dans le navigateur.
 3. **Actions d'attention** (🟠) :
    - **Réinitialiser l'archivage** : relance l'archivage depuis le début (prochain cycle plus long) ;
-   - **Restaurer une base** : réinjecte les données d'une **sauvegarde** (choisie dans la liste des sauvegardes du serveur) dans sa **base d'origine**. La base est recréée si absente ; si les tables existent déjà, les lignes sont **ajoutées** (doublons possibles).
+   - **Restaurer une base** : réinjecte les données d'une **sauvegarde** (choisie dans la liste des sauvegardes du serveur) dans sa **base d'origine**. La base est recréée si absente ; si les tables existent déjà, les lignes sont **ajoutées** (doublons possibles). La restauration s'exécute en **tâche** — **annulable** tant qu'elle tourne (cf. [§5 — Suivi des tâches](#5-suivi-des-tâches-système)) ; un redémarrage du serveur pendant l'opération la marque « interrompue par un redémarrage ».
 4. **Actions critiques** (🔴, irréversibles) :
    - **Recréer une base** : supprime puis recrée la base (données perdues), avec une **rétention** optionnelle (ex. `2y`, `365d` — vide = infinie) ;
    - **Supprimer une base** : supprime définitivement la base et toutes ses tables — case optionnelle **« Sauvegarder une copie de sécurité avant suppression »** : une sauvegarde complète est créée **avant** le drop (la validation 🔴 l'indique, et le résultat propose le **Télécharger** de la copie) ;
    - **Supprimer une table** : supprime définitivement une table d'une base.
 5. Le **résultat** de chaque action s'affiche (succès / échec) et la page se rafraîchit.
 
-### 5. Sharding multi-InfluxDB par endpoint (admin)
+### 5. Suivi des tâches système
+
+Les **actions lourdes** (sauvegarde, restauration, export, archivage) s'exécutent en **tâches** — la carte **« Tâches système »** (sous le panneau Actions) liste les **10 dernières** :
+
+- **nature** (Sauvegarde / Restauration / Export / Archivage) + sa **cible** (base, fichier, tables × période) ;
+- **statut** : En file / En cours / Terminée / Échec / Annulée (badge coloré) ;
+- **progression** table par table pendant l'exécution (`4/10 — sensors`) ;
+- **durée** et **heure** de création ;
+- **Télécharger** : la sauvegarde (ZIP persistant) ou l'export (**artefact conservé 7 jours**) ;
+- **Annuler** (groupes autorisés, tâche active) : annulation **coopérative** — l'opération s'arrête entre deux tables, sans fichier tronqué.
+
+La carte se **rafraîchit toutes les 5 secondes** quand une tâche est active (sinon 30 s comme la page). Une tâche **en échec** affiche son message (ex. « interrompue par un redémarrage du serveur »). **Une seule tâche lourde à la fois** : une seconde soumission pendant qu'une tâche tourne est refusée (409 « occupé », ou « doublon » si c'est la même cible).
+
+### 6. Sharding multi-InfluxDB par endpoint (admin)
 
 Quand un seul nœud InfluxDB ne suffit plus (volume d'écriture, headroom fichiers, performance des requêtes), les métriques peuvent être **réparties sur plusieurs instances InfluxDB** — une par endpoint. La fonctionnalité est **dormante par défaut** : sans shard configuré, tout transite par l'instance globale (zéro changement de comportement).
 
@@ -93,6 +106,8 @@ Prox4u écrit en continu les métriques Proxmox dans InfluxDB 3 Core, puis les c
 
 **Alertes** : Prox4u lève 3 alertes automatiques — **InfluxDB indisponible** (repli RRD actif), **lignes de métriques abandonnées** (file saturée), **limite de fichiers approchée** (requêtes long terme).
 
+**Actions lourdes = tâches** : sauvegarde, restauration, export et archivage manuel s'exécutent en **tâches système** persistées — **une à la fois** (verrou). Écriture en **flux** sur disque (jamais de ZIP entier en mémoire), fichier temporaire `.part` **renommé** à la fin (jamais de ZIP tronqué), **manifeste compagnon** (`.json` à côté du ZIP des sauvegardes — la liste et la restauration n'ont pas besoin de décompresser), **artefacts d'export conservés 7 jours** (re-téléchargeables depuis la carte « Tâches système »), et toute tâche active retrouvée au **redémarrage** est marquée « interrompue par un redémarrage du serveur ».
+
 **Flux** : poller Proxmox → file d'écriture InfluxDB → base `raw` → consolidateur (5 min) → base `consolidated` → archiver (6 h) → CSV.
 
 **Repli** : si InfluxDB est indisponible, l'historique bascule automatiquement sur les **RRD Proxmox** (`source: 'rrd'`) — jamais de crash.
@@ -121,7 +136,10 @@ Prox4u écrit en continu les métriques Proxmox dans InfluxDB 3 Core, puis les c
 - **Version « — »** : certaines versions d'InfluxDB 3 Core ne renvoient pas la version (`/api/v3/server-info` en 404) → affichée « — ».
 - **Rétention immuable** : en Core, la rétention d'une base existante ne peut pas être modifiée — pour la changer, il faut **recréer** la base (données perdues).
 - **Actions restreintes** : sans rôle admin ni groupe autorisé, le panneau **Actions** est masqué (403 côté API).
-- **Export CSV/Parquet (ZIP)** : l'export ad-hoc produit, au **format CSV** (1 fichier par table) ou **Parquet** (1 fichier par tranche de 30 j, ~×3 plus compact, lecture analytique DuckDB/Excel), un **fichier ZIP** **téléchargé directement** dans le navigateur — aucun fichier conservé sur le serveur.
+- **Export CSV/Parquet (ZIP)** : l'export ad-hoc produit, au **format CSV** (1 fichier par table) ou **Parquet** (1 fichier par tranche de 30 j, ~×3 plus compact, lecture analytique DuckDB/Excel), un **fichier ZIP** **téléchargé directement** dans le navigateur. Le fichier temporaire côté serveur est **supprimé après l'envoi** ; une **copie (artefact) est conservée 7 jours** puis purgée automatiquement — re-téléchargeable depuis la carte « Tâches système » dans cette fenêtre.
+- **Une seule tâche lourde à la fois** : pendant qu'une sauvegarde / restauration / export tourne, une nouvelle soumission est refusée (409 « occupé », ou « doublon » si c'est la même cible).
+- **Annulation coopérative** : **Annuler** arrête l'opération **entre deux tables / tranches** (jamais à mi-écriture) — la tâche devient « Annulée », le fichier temporaire est nettoyé.
+- **`.part` orphelins après un kill** : un redémarrage brutal du serveur pendant une tâche laisse son fichier temporaire `.part` sur disque (la tâche est marquée « interrompue » au redémarrage) — résidu mineur à supprimer à la main (nettoyage automatique au boot : suivi éventuel).
 
 ---
 
@@ -140,16 +158,16 @@ Les requêtes long terme s'approchent de la limite de fichiers InfluxDB 3 Core. 
 Votre compte n'est ni **admin** ni membre d'un des groupes de `INFLUX_ACTION_GROUPS`. Demandez à un admin de vous ajouter au groupe (défaut : **Administrateurs**, **Exploitations**).
 
 **Comment exporter un historique précis ?**
-**Exporter** : cochez les **tables** voulues dans la liste (base `consolidated` — choix multiple ou **Toutes**), la période **Du / Au**, le **format** (CSV ou Parquet), et validez. Le **ZIP** est **téléchargé automatiquement** dans le dossier de téléchargements du navigateur (aucun fichier conservé sur le serveur).
+**Exporter** : cochez les **tables** voulues dans la liste (base `consolidated` — choix multiple ou **Toutes**), la période **Du / Au**, le **format** (CSV ou Parquet), et validez. Le **ZIP** est **téléchargé automatiquement** dans le dossier de téléchargements du navigateur ; l'export passe par une **tâche** (progression en direct, copie re-téléchargeable **7 jours** depuis la carte « Tâches système »).
 
 **Comment changer la rétention d'une base ?**
 En Core la rétention est immuable : utilisez **Recréer une base** avec la nouvelle **rétention** (ex. `2y`, `365d`). La base est supprimée puis recréée — les données existantes sont perdues.
 
 **Comment sauvegarder une base avant de la supprimer ?**
-Deux façons : **Sauvegarder une base** (action 🟢, crée un ZIP persistant sur le serveur, téléchargeable), ou **Supprimer une base** en cochant **« Sauvegarder une copie de sécurité avant suppression »** (la sauvegarde est créée juste avant le drop). Le ZIP contient **1 CSV par table + un manifeste** (schéma des tables) — c'est ce manifeste qui permet la restauration.
+Deux façons : **Sauvegarder une base** (action 🟢, crée un ZIP persistant sur le serveur, téléchargeable), ou **Supprimer une base** en cochant **« Sauvegarder une copie de sécurité avant suppression »** (la sauvegarde est créée juste avant le drop). Le ZIP contient **1 CSV par table** ; un **manifeste compagnon** (`.json` écrit à côté du ZIP — schéma des tables, dates, tailles) accompagne chaque sauvegarde : c'est lui qui permet la **liste** et la **restauration** sans décompresser le ZIP.
 
 **Comment restaurer une base supprimée ?**
-**Restaurer une base** (action 🟠) : choisissez la **sauvegarde** dans la liste (les sauvegardes du serveur sont listées avec leur date, base, nombre de tables/lignes). La restauration réinjecte les données dans la **base d'origine** du manifeste — la base est recréée si absente. ⚠️ Si la base existe déjà, les lignes sont **ajoutées** (doublons possibles) : supprimez d'abord la base (sans sauvegarde) pour une restauration propre.
+**Restaurer une base** (action 🟠) : choisissez la **sauvegarde** dans la liste (les sauvegardes du serveur sont listées avec leur date, base, nombre de tables/lignes). La restauration réinjecte les données dans la **base d'origine** du manifeste — la base est recréée si absente. ⚠️ Si la base existe déjà, les lignes sont **ajoutées** (doublons possibles) : supprimez d'abord la base (sans sauvegarde) pour une restauration propre. La restauration s'exécute en **tâche annulable** — suivez sa progression depuis la carte « Tâches système ».
 
 **Où sont stockées les sauvegardes ?**
 Sur le **disque du serveur**, dans le dossier de sauvegardes (`.env` `INFLUX_BACKUP_DIR`, défaut `data/influx-backups`). Elles sont **téléchargeables** depuis l'UI (lien **Télécharger** dans le résultat de l'action) — pensez à les copier ailleurs si vous voulez une copie hors serveur.

@@ -49,18 +49,31 @@ The **Actions** panel is only visible if your account is an **admin** or a membe
 2. **Safe actions** (🟢):
    - **Force flush**: empties the write queue immediately;
    - **Archive now**: triggers an archiving cycle;
-   - **Export**: exports **one or more tables** from the `consolidated` database over a period (**From**, **To**), in **CSV or Parquet format** — a **table list** (multi-select + **All**) replaces the text field; the **ZIP** (CSV: one file per table; Parquet: one file per 30-day chunk) is generated in memory and **downloaded automatically** to the browser's downloads folder — **no file is kept on the server**. The action **result** shows the number of exported tables (and rows for CSV).
-   - **Backup a database**: creates a **full backup** of a database (all tables, full history) — a **persistent ZIP** (one CSV per table + manifest) is kept **on the server** (backup directory). The **result** shows the file name + a **Download** link (optional) to fetch it in the browser.
+   - **Export**: exports **one or more tables** from the `consolidated` database over a period (**From**, **To**), in **CSV or Parquet format** — a **table list** (multi-select + **All**) replaces the text field; the **ZIP** (CSV: one file per table; Parquet: one file per 30-day chunk) is **downloaded automatically** to the browser's downloads folder. The export runs as a **task** (see [§5 — System tasks](#5-system-task-tracking)): the server-side temporary file is removed after the transfer, but a **copy (artifact) is kept for 7 days** — re-downloadable from the “System tasks” card. The action **result** shows the number of exported tables (and rows for CSV).
+   - **Backup a database**: creates a **full backup** of a database (all tables, full history) — a **persistent ZIP** (one CSV per table) + its **companion manifest** (`.json` next to the ZIP) are kept **on the server** (backup directory). The operation runs as a **task**: per-table progression, **cancellable** (see [§5 — System tasks](#5-system-task-tracking)). The **result** shows the file name + a **Download** link (optional) to fetch it in the browser.
 3. **Caution actions** (🟠):
    - **Reset archive**: restarts the archiving from the beginning (next cycle will take longer);
-   - **Restore a database**: re-injects the data of a **backup** (chosen from the server's backup list) into its **original database**. The database is recreated if missing; if the tables already exist, the rows are **appended** (duplicates possible).
+   - **Restore a database**: re-injects the data of a **backup** (chosen from the server's backup list) into its **original database**. The database is recreated if missing; if the tables already exist, the rows are **appended** (duplicates possible). The restore runs as a **task** — **cancellable** while it runs (see [§5 — System tasks](#5-system-task-tracking)); a server restart during the operation marks it “interrupted by a server restart”.
 4. **Critical actions** (🔴, irreversible):
    - **Recreate database**: drops then recreates the database (data lost), with an optional **retention** (e.g. `2y`, `365d` — empty = infinite);
    - **Drop database**: permanently drops the database and all its tables — optional checkbox **“Save a safety copy before dropping”**: a full backup is created **before** the drop (the 🔴 validation says so, and the result offers the **Download** of the copy);
    - **Drop table**: permanently drops a table from a database.
 5. The **result** of each action is displayed (success / failure) and the page refreshes.
 
-### 5. Multi-InfluxDB sharding per endpoint (admin)
+### 5. System task tracking
+
+The **heavy actions** (backup, restore, export, manual archiving) run as **tasks** — the **“System tasks”** card (under the Actions panel) lists the **10 latest**:
+
+- **nature** (Backup / Restore / Export / Archiving) + its **target** (database, file, tables × period);
+- **status**: Queued / Running / Succeeded / Failed / Cancelled (colored badge);
+- **progression** table by table while running (`4/10 — sensors`);
+- **duration** and **creation time**;
+- **Download**: the backup (persistent ZIP) or the export (**artifact kept for 7 days**);
+- **Cancel** (authorized groups, active task): **cooperative** cancellation — the operation stops between two tables, no truncated file.
+
+The card **refreshes every 5 seconds** while a task is active (otherwise 30 s, like the page). A **failed** task shows its message (e.g. “interrupted by a server restart”). **One heavy task at a time**: a second submission while a task runs is refused (409 “busy”, or “duplicate” for the same target).
+
+### 6. Multi-InfluxDB sharding per endpoint (admin)
 
 When a single InfluxDB node is no longer enough (write volume, file headroom, query performance), metrics can be **spread across multiple InfluxDB instances** — one per endpoint. The feature is **dormant by default**: with no shard configured, everything goes through the global instance (zero behavior change).
 
@@ -93,6 +106,8 @@ Prox4u continuously writes Proxmox metrics into InfluxDB 3 Core, then consolidat
 
 **Alerts**: Prox4u raises 3 automatic alerts — **InfluxDB unavailable** (RRD fallback active), **dropped metric lines** (saturated queue), **file limit approaching** (long-term queries).
 
+**Heavy actions = tasks**: backup, restore, export and manual archiving run as persisted **system tasks** — **one at a time** (lock). Streaming writes on disk (never a whole ZIP in memory), a temporary `.part` file **renamed** at the end (no truncated ZIP), a **companion manifest** (`.json` next to backup ZIPs — listing and restore never need to unzip), **export artifacts kept for 7 days** (re-downloadable from the “System tasks” card), and any active task found at **boot** is marked “interrupted by a server restart”.
+
 **Flow**: Proxmox poller → InfluxDB write queue → `raw` database → consolidator (5 min) → `consolidated` database → archiver (6 h) → CSV.
 
 **Fallback**: if InfluxDB is unavailable, the history automatically falls back to the **Proxmox RRDs** (`source: 'rrd'`) — never a crash.
@@ -121,7 +136,10 @@ Prox4u continuously writes Proxmox metrics into InfluxDB 3 Core, then consolidat
 - **Version "—"**: some versions of InfluxDB 3 Core do not return the version (`/api/v3/server-info` returns 404) → displayed as "—".
 - **Immutable retention**: in Core, the retention of an existing database cannot be changed — to change it, you must **recreate** the database (data lost).
 - **Restricted actions**: without the admin role or an authorized group, the **Actions** panel is hidden (403 on the API side).
-- **CSV/Parquet export (ZIP)**: the ad-hoc export produces, in **CSV** (one file per table) or **Parquet** (one file per 30-day chunk, ~×3 more compact, analytical reading DuckDB/Excel) format, a **ZIP file** **downloaded directly** in the browser — no file kept on the server.
+- **CSV/Parquet export (ZIP)**: the ad-hoc export produces, in **CSV** (one file per table) or **Parquet** (one file per 30-day chunk, ~×3 more compact, analytical reading DuckDB/Excel) format, a **ZIP file** **downloaded directly** in the browser. The server-side temporary file is **removed after the transfer**; a **copy (artifact) is kept for 7 days** then pruned automatically — re-downloadable from the “System tasks” card within that window.
+- **One heavy task at a time**: while a backup / restore / export runs, a new submission is refused (409 “busy”, or “duplicate” for the same target).
+- **Cooperative cancellation**: **Cancel** stops the operation **between two tables / chunks** (never mid-write) — the task becomes “Cancelled”, the temporary file is cleaned up.
+- **Orphan `.part` after a kill**: a hard server restart during a task leaves its temporary `.part` file on disk (the task is marked “interrupted” at boot) — minor residue to delete by hand (automatic cleanup at boot: possible follow-up).
 
 ---
 
@@ -140,16 +158,16 @@ Long-term queries are approaching the InfluxDB 3 Core file limit. Reduce the cha
 Your account is neither an **admin** nor a member of one of the groups in `INFLUX_ACTION_GROUPS`. Ask an admin to add you to a group (default: **Administrateurs**, **Exploitations**).
 
 **How do I export a precise history?**
-**Export**: tick the wanted **tables** in the list (`consolidated` database — multi-select or **All**), the **From / To** period, the **format** (CSV or Parquet), and confirm. The **ZIP** is **downloaded automatically** to the browser's downloads folder (no file kept on the server).
+**Export**: tick the wanted **tables** in the list (`consolidated` database — multi-select or **All**), the **From / To** period, the **format** (CSV or Parquet), and confirm. The **ZIP** is **downloaded automatically** to the browser's downloads folder; the export runs as a **task** (live progression, copy re-downloadable for **7 days** from the “System tasks” card).
 
 **How do I change a database's retention?**
 In Core the retention is immutable: use **Recreate database** with the new **retention** (e.g. `2y`, `365d`). The database is dropped then recreated — the existing data is lost.
 
 **How do I back up a database before dropping it?**
-Two ways: **Backup a database** (🟢 action, creates a persistent ZIP on the server, downloadable), or **Drop database** with the **“Save a safety copy before dropping”** checkbox ticked (the backup is created right before the drop). The ZIP contains **one CSV per table + a manifest** (table schemas) — that manifest is what makes the restore possible.
+Two ways: **Backup a database** (🟢 action, creates a persistent ZIP on the server, downloadable), or **Drop database** with the **“Save a safety copy before dropping”** checkbox ticked (the backup is created right before the drop). The ZIP contains **one CSV per table**; a **companion manifest** (`.json` written next to the ZIP — table schemas, dates, sizes) accompanies every backup: it is what makes the **listing** and the **restore** possible without unzipping.
 
 **How do I restore a dropped database?**
-**Restore a database** (🟠 action): choose the **backup** in the list (the server's backups are listed with their date, database, table/row counts). The restore re-injects the data into the **original database** from the manifest — the database is recreated if missing. ⚠️ If the database already exists, the rows are **appended** (duplicates possible): drop the database first (without backup) for a clean restore.
+**Restore a database** (🟠 action): choose the **backup** in the list (the server's backups are listed with their date, database, table/row counts). The restore re-injects the data into the **original database** from the manifest — the database is recreated if missing. ⚠️ If the database already exists, the rows are **appended** (duplicates possible): drop the database first (without backup) for a clean restore. The restore runs as a **cancellable task** — follow its progression from the “System tasks” card.
 
 **Where are the backups stored?**
 On the **server disk**, in the backup directory (`.env` `INFLUX_BACKUP_DIR`, default `data/influx-backups`). They are **downloadable** from the UI (**Download** link in the action result) — copy them elsewhere if you want an off-server copy.
