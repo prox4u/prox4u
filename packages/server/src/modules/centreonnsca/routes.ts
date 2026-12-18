@@ -2,6 +2,7 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import {
   buildNscaFrame,
+  clampNoDataSeconds,
   isSensorMetric,
   NSCA_OK,
   sensorTargetFields,
@@ -12,6 +13,7 @@ import {
   type CentreonPoller,
   type FailedUnit,
   type MetricId,
+  type NoDataState,
   type SensorAlarmData,
   type SensorReading,
   type SmartDevice,
@@ -25,6 +27,9 @@ import { sendNsca } from './nsca.js';
 import { tryDeleteOrphanHost } from './orphan.js';
 import { deleteCenteronService, provisionService, type DeleteServiceResult } from './provision.js';
 import type { NscaStore } from './store.js';
+
+/** R4 (ALM-B.1) — comportements « pas de donnée » acceptés par l'API. */
+const NO_DATA_STATES: NoDataState[] = ['unknown', 'keep', 'crit'];
 
 /**
  * API REST du module Alarmes & Checks NSCA — préfixe /api/alarms/* (générique
@@ -225,6 +230,14 @@ export function registerAlarmRoutes(
     if (body.notifyChannels !== undefined && (!Array.isArray(body.notifyChannels) || body.notifyChannels.some((x) => typeof x !== 'string'))) {
       missing.push('notifyChannels');
     }
+    // R4 (ALM-B.1, plan 17) : « pas de donnée » — délai borné (0 ou 60–86400 s)
+    // + comportement enuméré.
+    if (body.noDataSeconds !== undefined && (!Number.isFinite(Number(body.noDataSeconds)) || Number(body.noDataSeconds) < 0)) {
+      missing.push('noDataSeconds');
+    }
+    if (body.noDataState !== undefined && !NO_DATA_STATES.includes(body.noDataState)) {
+      missing.push('noDataState');
+    }
     if (missing.length > 0) {
       return reply.code(400).send({ error: 'champs manquants ou invalides', fields: missing });
     }
@@ -290,6 +303,9 @@ export function registerAlarmRoutes(
       currentState: 'ok',
       notifyChannels: Array.isArray(body.notifyChannels) ? body.notifyChannels : [],
       targetFingerprint,
+      // R4 (ALM-B.1) : délai + comportement « pas de donnée » (bornés serveur).
+      noDataSeconds: body.noDataSeconds !== undefined ? clampNoDataSeconds(Number(body.noDataSeconds)) : undefined,
+      noDataState: body.noDataState,
     });
 
     // Provisionnement (ne bloque pas la création : échec → statut erreur).
@@ -328,6 +344,14 @@ export function registerAlarmRoutes(
     if (body.notifyChannels !== undefined && (!Array.isArray(body.notifyChannels) || body.notifyChannels.some((x) => typeof x !== 'string'))) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-notify-channels' });
     }
+    // R4 (ALM-B.1) : noDataState enuméré ; noDataSeconds borné côté serveur.
+    if (body.noDataState !== undefined && !NO_DATA_STATES.includes(body.noDataState)) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-no-data-state' });
+    }
+    if (body.noDataSeconds !== undefined && (!Number.isFinite(Number(body.noDataSeconds)) || Number(body.noDataSeconds) < 0)) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-no-data-seconds' });
+    }
+    if (body.noDataSeconds !== undefined) body.noDataSeconds = clampNoDataSeconds(Number(body.noDataSeconds));
     // Métriques capteurs (GitHub #4) : cohérence sur les valeurs EFFECTIVES
     // (body > règle existante) — kind=node + identifiant du capteur requis.
     const sensorErrs = sensorTargetErrors(body.metric ?? existing.metric, body.target ?? existing.target);

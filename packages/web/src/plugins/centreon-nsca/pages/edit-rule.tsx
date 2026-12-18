@@ -73,6 +73,9 @@ export function EditRulePage() {
       messageTemplate: values.messageTemplate,
       active: values.active,
       notifyChannels: values.notifyChannels,
+      // R4 (ALM-B.1) — « pas de donnée » (minutes → secondes, borné serveur).
+      noDataSeconds: Math.round(Number(values.noDataMinutes) * 60),
+      noDataState: values.noDataState,
     });
     window.location.assign('/alarms');
   }

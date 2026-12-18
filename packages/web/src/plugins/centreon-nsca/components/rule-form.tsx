@@ -38,6 +38,13 @@ export interface RuleFormValues {
   confirmMinutes: string;
   /** Durée minimale d'alarme en minutes (0 = off) — anti-flapping. */
   suppressMinutes: string;
+  /**
+   * R4 (ALM-B.1) — délai SANS échantillon (minutes) avant l'état « pas de
+   * donnée » (0 = désactivé). Le serveur borne à 0 ou [60, 86400] s.
+   */
+  noDataMinutes: string;
+  /** R4 — comportement en l'absence de donnée (keep = état figé, crit = code 2). */
+  noDataState: 'unknown' | 'keep' | 'crit';
   severity: AlarmSeverity;
   pollerId: string;
   centreonHost: string;
@@ -96,6 +103,8 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           recoveryThreshold: initial.recoveryThreshold != null ? String(initial.recoveryThreshold) : '',
           confirmMinutes: String(Math.round(initial.confirmSeconds / 60)),
           suppressMinutes: String(Math.round((initial.suppressSeconds ?? 0) / 60)),
+          noDataMinutes: String(Math.round((initial.noDataSeconds ?? 600) / 60)),
+          noDataState: initial.noDataState ?? 'unknown',
           severity: initial.severity === 'ok' ? 'crit' : initial.severity,
           pollerId: initial.pollerId,
           centreonHost: initial.centreonHost,
@@ -121,6 +130,8 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           recoveryThreshold: '',
           confirmMinutes: '5',
           suppressMinutes: '0',
+          noDataMinutes: '10',
+          noDataState: 'unknown',
           severity: 'crit',
           pollerId: pollers[0]?.id ?? '',
           centreonHost: '',
@@ -407,6 +418,30 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           {t('alarm.form.confirm')} ({t('alarm.form.confirm.unit')})
           <Input type="number" min={0} value={values.confirmMinutes} onChange={(e) => set('confirmMinutes', e.target.value)} />
         </label>
+        {/* R4 (ALM-B.1, plan 17) — « pas de donnée » : délai + comportement. */}
+        <div className="grid grid-cols-2 gap-3">
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            {t('alarm.form.noData')} ({t('alarm.form.noData.unit')})
+            <Input type="number" min={0} value={values.noDataMinutes} onChange={(e) => set('noDataMinutes', e.target.value)} />
+            <span className="font-normal text-muted-foreground">{t('alarm.form.noData.hint')}</span>
+          </label>
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            {t('alarm.form.noDataState')}
+            <Select value={values.noDataState} onChange={(e) => set('noDataState', e.target.value as 'unknown' | 'keep' | 'crit')}>
+              <option value="unknown">{t('alarm.form.noDataState.unknown')}</option>
+              <option value="keep">{t('alarm.form.noDataState.keep')}</option>
+              <option value="crit">{t('alarm.form.noDataState.crit')}</option>
+            </Select>
+            <span className="font-normal text-muted-foreground">{t('alarm.form.noDataState.hint')}</span>
+          </label>
+        </div>
+        {/* Encart NOC (R4b, ALM-B.2) : « % disque VM » — les VM QEMU sans agent
+            invité resteront en « pas de donnée » (à assumer ou keep). */}
+        {values.kind === 'vm' && values.metric === 'disk_pct' && (
+          <div className="rounded-lg border border-warn/30 bg-warn/5 p-3 text-[11px] leading-relaxed text-muted-foreground sm:col-span-2">
+            {t('alarm.form.diskPct.hint')}
+          </div>
+        )}
         <label className="flex flex-col gap-1 text-xs font-medium">
           {t('alarm.form.severity')}
           <Select value={values.severity} onChange={(e) => set('severity', e.target.value as AlarmSeverity)}>

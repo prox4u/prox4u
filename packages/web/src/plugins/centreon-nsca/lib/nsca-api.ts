@@ -184,6 +184,12 @@ export const alarmsApi = {
   ack: (id: string) => request<{ rule: AlarmRule }>(`/api/alarms/rules/${encodeURIComponent(id)}/ack`, { method: 'POST' }),
   /** Retrait de l'acknowledgment. */
   unack: (id: string) => request<{ rule: AlarmRule }>(`/api/alarms/rules/${encodeURIComponent(id)}/unack`, { method: 'POST' }),
+  /**
+   * R5 (ALM-B.3) — « Rattacher » : la VM cible a été remplacée/renommée,
+   * l'opérateur confirme la nouvelle identité (empreinte + libellé recalculés).
+   */
+  reattach: (id: string) =>
+    request<{ rule: AlarmRule; vmName: string }>(`/api/alarms/rules/${encodeURIComponent(id)}/reattach`, { method: 'POST' }),
 
   config: () => request<AlarmConfigPayload>('/api/alarms/config'),
   saveConfig: (payload: { config?: Partial<CentreonConfig> & { nsca?: Partial<CentreonConfig['nsca']> }; pollers?: CentreonPoller[]; mappings?: VmMapping[] }) =>

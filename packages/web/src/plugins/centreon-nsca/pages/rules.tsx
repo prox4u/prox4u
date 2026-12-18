@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useNavigate } from 'react-router-dom';
-import { Check, Pencil, Plus, RefreshCw, RotateCw, Search, Send, Trash2, Undo2 } from 'lucide-react';
+import { Check, Link2, Pencil, Plus, RefreshCw, RotateCw, Search, Send, Trash2, Undo2 } from 'lucide-react';
 import type { AlarmRule, AlarmStats, CentreonPoller } from '@prox4u/shared';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Button } from '../../../components/ui/button';
@@ -144,6 +144,16 @@ export function RulesPage() {
     else await alarmsApi.ack(r.id);
     void load();
   }
+  /** R5 (ALM-B.3) — « Rattacher » : confirme la nouvelle identité de la VM. */
+  async function doReattach(r: AlarmRule) {
+    try {
+      const res = await alarmsApi.reattach(r.id);
+      setFlash(t('alarm.reattach.ok', { vm: res.vmName }));
+    } catch (e) {
+      setFlash(t('alarm.error', { msg: (e as Error).message }));
+    }
+    void load();
+  }
 
   function toggleSort(key: SortKey) {
     setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
@@ -270,6 +280,31 @@ export function RulesPage() {
                     <span className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${alarmTone(r.currentState)}`}>
                       {t(`alarm.sev.${r.currentState}`)}
                     </span>
+                    {/* R4 (ALM-B.1) / R5 (ALM-B.3) : état « pas de donnée » —
+                        badge + raison + « depuis » ; cible remplacée → Rattacher. */}
+                    {r.lastUnknownReason != null && (
+                      r.lastUnknownReason === 'target-replaced' ? (
+                        <span
+                          className="ml-1 rounded-full bg-warn/15 px-1.5 py-0.5 text-[10px] font-medium text-warn"
+                          title={t('alarm.noData.replaced.hint', {
+                            expected: r.targetFingerprint ?? '—',
+                            rule: r.name,
+                          })}
+                        >
+                          {t('alarm.noData.replaced')}
+                        </span>
+                      ) : (
+                        <span
+                          className="ml-1 rounded-full bg-warn/15 px-1.5 py-0.5 text-[10px] font-medium text-warn"
+                          title={t('alarm.noData.hint', {
+                            reason: t(`alarm.noData.reason.${r.lastUnknownReason}`),
+                            since: r.lastSampleAt ? new Date(r.lastSampleAt).toLocaleString() : '—',
+                          })}
+                        >
+                          {t('alarm.noData.badge')}
+                        </span>
+                      )
+                    )}
                     {r.acknowledgedAt != null && (
                       <span
                         className="ml-1 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary"
@@ -323,6 +358,11 @@ export function RulesPage() {
                       </Button>
                       {canManage && (
                         <>
+                          {r.lastUnknownReason === 'target-replaced' && (
+                            <Button variant="ghost" size="sm" title={t('alarm.reattach.hint', { expected: r.targetFingerprint ?? '—' })} onClick={() => void doReattach(r)}>
+                              <Link2 className="h-3.5 w-3.5 text-warn" />
+                            </Button>
+                          )}
                           <Button variant="ghost" size="sm" title={t('alarm.action.test')} onClick={() => void doTest(r)}><Send className="h-3.5 w-3.5" /></Button>
                           <Button variant="ghost" size="sm" title={t('alarm.action.reprovision')} onClick={() => void doReprovision(r)}><RotateCw className="h-3.5 w-3.5" /></Button>
                           <Button variant="ghost" size="sm" title={t('alarm.action.edit')} onClick={() => doEdit(r)}><Pencil className="h-3.5 w-3.5" /></Button>

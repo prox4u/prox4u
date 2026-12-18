@@ -107,6 +107,26 @@ describe('registerAlarmRoutes', () => {
     await member.close();
   });
 
+  it('R4 (ALM-B.1) : noDataSeconds borné serveur + noDataState validé (POST/PATCH)', async () => {
+    // noDataSeconds hors bornes → borné (0 ou 60–86400 s), jamais rejeté s'il ≥ 0.
+    const res = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: { ...validRule(), noDataSeconds: 5 } });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().rule.noDataSeconds).toBe(60); // borné bas
+    const res2 = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: { ...validRule(), name: 'r2', centreonService: 'S2', noDataState: 'bof' } });
+    expect(res2.statusCode).toBe(400);
+    expect(res2.json().fields).toContain('noDataState');
+    const id = res.json().rule.id;
+    const bad = await app.inject({ method: 'PATCH', url: `/api/alarms/rules/${id}`, payload: { noDataState: 'bof' } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().code).toBe('bad-no-data-state');
+    const neg = await app.inject({ method: 'PATCH', url: `/api/alarms/rules/${id}`, payload: { noDataSeconds: -1 } });
+    expect(neg.statusCode).toBe(400);
+    const ok = await app.inject({ method: 'PATCH', url: `/api/alarms/rules/${id}`, payload: { noDataSeconds: 99_999, noDataState: 'keep' } });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.json().rule.noDataSeconds).toBe(86_400); // borné haut
+    expect(ok.json().rule.noDataState).toBe('keep');
+  });
+
   it('POST /api/alarms/rules → crée + provisionne + upsert le mapping', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() });
     expect(res.statusCode).toBe(201);
