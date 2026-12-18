@@ -1,5 +1,7 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -8,6 +10,14 @@ import type { Role } from '@prox4u/shared';
 import { registerInfluxDbRoutes } from './routes.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+// La suppression du fichier temporaire part de l'événement 'close' du stream
+// serveur, émis APRÈS que le client ait fini de lire la réponse (race mesurée
+// sous contention CPU en suite complète) : on attend la disparition plutôt
+// qu'asserter sur l'instant T (contrat = « supprimé après envoi »).
+async function waitGone(file: string): Promise<void> {
+  for (let i = 0; i < 100 && existsSync(file); i++) await new Promise((r) => setTimeout(r, 20));
+}
 
 const writeStats = {
   enabled: true,
@@ -97,11 +107,17 @@ function makeCtx(over: MockOpts = {}): AppContext {
         file: '/tmp/export.zip',
         exports: tables.map((t) => ({ table: t, rows: 5 })),
       }),
-      buildTablesZip: vi.fn(async (tables: string[]) => ({
-        filename: 'export-2026-01-01_2026-01-02-000000.zip',
-        data: new TextEncoder().encode('ZIPDATA'),
-        exports: tables.map((t) => ({ table: t, rows: 5 })),
-      })),
+      // Lot 20.3 : le builder ÉCRIT un fichier temporaire et le route le stream
+      // puis le supprime — le mock écrit un vrai fichier pour couvrir le chemin.
+      buildTablesZip: vi.fn(async (tables: string[]) => {
+        const file = path.join(mkdtempSync(path.join(tmpdir(), 'export-dl-')), 'export.zip');
+        writeFileSync(file, 'ZIPDATA');
+        return {
+          filename: 'export-2026-01-01_2026-01-02-000000.zip',
+          file,
+          exports: tables.map((t) => ({ table: t, rows: 5 })),
+        };
+      }),
       getState: () => ({ lastArchivedTs: 1000, archiveDir: '/tmp/arch', fileCount: 3, totalBytes: 1234 }),
       backupDatabase: vi.fn(async () => over.backupResult ?? { file: 'backup-raw-2026-11-25-190000.zip', tables: [{ table: 'node_metrics', rows: 5 }], totalRows: 5 }),
       listBackups: () => over.backups ?? [],
@@ -535,7 +551,7 @@ describe('POST /api/influxdb/actions/*', () => {
     await app.close();
   });
 
-  it('export?download=1 : ZIP binaire direct + X-Export-Summary (buildTablesZip, zéro disque)', async () => {
+  it('export?download=1 : ZIP binaire streamé + X-Export-Summary + temporaire supprimé', async () => {
     const ctx = makeCtx();
     const app = await boot(ctx, admin);
     const res = await app.inject({
@@ -552,6 +568,42 @@ describe('POST /api/influxdb/actions/*', () => {
     expect(res.payload).toBe('ZIPDATA');
     const build = (ctx.archiver as unknown as { buildTablesZip: ReturnType<typeof vi.fn> }).buildTablesZip;
     expect(build).toHaveBeenCalledWith(['node_metrics', 'vm_metrics'], 1000, 2000, 'csv');
+    // Lot 20.3 : le fichier temporaire écrit par le builder est supprimé après envoi.
+    const file = (build.mock.results[0].value as { file: string }).file;
+    await waitGone(file);
+    expect(existsSync(file)).toBe(false);
+    await app.close();
+  });
+
+  it('export?download=1 : octets identiques (sha256) en VRAI HTTP sur 300 Ko', async () => {
+    // Vrai serveur HTTP : light-my-request (app.inject) TRONQUE les streams
+    // (artefact mesuré en 20.2) — le vrai HTTP pipe intégralement le fichier.
+    const bytes = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 7919 + 13) % 256));
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    let tempFile = '';
+    (ctx.archiver as unknown as { buildTablesZip: unknown }).buildTablesZip = async () => {
+      tempFile = path.join(mkdtempSync(path.join(tmpdir(), 'export-dl-big-')), 'export.zip');
+      writeFileSync(tempFile, bytes);
+      return { filename: 'export-big.zip', file: tempFile, exports: [{ table: 't', rows: 1, files: 1 }] };
+    };
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    const res = await fetch(`http://127.0.0.1:${port}/api/influxdb/actions/export?download=1`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tables: ['t'], from: 1000, to: 2000 }),
+    });
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    const payload = Buffer.from(await res.arrayBuffer());
+    expect(payload.length).toBe(300_000);
+    expect(createHash('sha256').update(payload).digest('hex'))
+      .toBe(createHash('sha256').update(bytes).digest('hex'));
+    // Temporaires supprimés après envoi.
+    await waitGone(tempFile);
+    expect(existsSync(tempFile)).toBe(false);
     await app.close();
   });
 

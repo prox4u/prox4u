@@ -1,7 +1,7 @@
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Unzip, UnzipInflate, Zip, ZipDeflate, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { Unzip, UnzipInflate, Zip, ZipDeflate, strFromU8, strToU8, unzipSync } from 'fflate';
 import { escapeFieldString, escapeTag, influxTsToUnix, type InfluxClient, type InfluxFieldType, type SqlRow } from './influx.js';
 import { shardClientsWithIds } from './influx-shards.js';
 import type { AppContext } from './poller.js';
@@ -41,6 +41,20 @@ const ARCHIVE_TABLES = [
 const FIRST_RUN_LOOKBACK_SEC = 365 * 86_400;
 /** Tranche de requête (jours) — reste sous --query-file-limit. */
 const ARCHIVE_CHUNK_DAYS = 30;
+// Taille des tranches de PUSH vers le writer (ZIP ou fichier) : borne le bloc
+// synchrone construction du body CSV + strToU8 + deflate par push. Une tranche
+// SQL de 30 j (jusqu'à ~100 k lignes) poussée d'un bloc = ~0,4 s de gel mesuré
+// en live 20.3 sur l'export 1 an ; 5 000 lignes/push → blocs ~10-30 ms (même
+// valeur que la tranche validée par le test de dérive 20.2).
+const CSV_PUSH_ROWS = 5000;
+// Tranches SQL de l'EXPORT CSV : 7 j au lieu de 30 j. Le coût synchrone dominant
+// est le JSON.parse de la réponse InfluxDB d'une tranche (mesuré en live 20.3 :
+// tranche 30 j de systemd_units = 23,6 Mo / 179 k lignes → 110 ms de parse —
+// pics 84/167 ms sur /api/health pendant l'export 1 an). 7 j → ~26 ms de parse
+// par tranche, sous le critère 100 ms. Le Parquet garde ARCHIVE_CHUNK_DAYS
+// (granularité documentée des noms de fichiers). Le backup garde 30 j (sinon
+// ×4 de requêtes sur tout l'historique — suivi éventuel).
+const EXPORT_CHUNK_DAYS = 7;
 
 interface State {
   /** borne haute archivée (exclusive), unix seconds */
@@ -323,24 +337,47 @@ export class InfluxArchiver {
   }
 
   /**
-   * Requiert [from, to) d'une table (chunké 30 j) et construit le CSV en mémoire
-   * (entête + lignes, `\n` final). Table absente → 0 ligne (querySqlChunked
-   * ignore « cannot find table »). `db`/`table` sont validés par le caller.
+   * Colonnes du header CSV = SCHÉMA de la table (time + tags + champs, ordre du
+   * manifeste) — PAS les clés de la 1ʳᵉ ligne : IOx omet les clés NULL des lignes
+   * JSON, un en-tête « 1ʳᵉ ligne » tronquerait la colonne dès qu'une tranche
+   * ancienne manque une clé (bug v1 hérité mesuré en live 20.2 sur le backup :
+   * vm_metrics/cluster — 20 652 valeurs perdues). Cellule NULL/absente → vide
+   * (csvEscape), fidèle à la source. Sert à l'export CSV (lot 20.3) comme au
+   * backup (20.2).
    */
-  async tableCsv(db: string, table: string, from: number, to: number): Promise<{ csv: string; rows: number }> {
-    const influx = this.ctx.influx;
-    const rows = await influx.querySqlChunked<SqlRow>(
-      db,
-      (_f, _t) => `SELECT * FROM ${quoteIdent(table)} WHERE time >= '${_f}' AND time < '${_t}' ORDER BY time`,
-      from,
-      to,
-      { chunkDays: ARCHIVE_CHUNK_DAYS },
-    );
-    if (rows.length === 0) return { csv: '', rows: 0 };
-    const columns = Object.keys(rows[0]);
-    const lines = [columns.join(',')];
-    for (const r of rows) lines.push(columns.map((c) => csvEscape(r[c])).join(','));
-    return { csv: lines.join('\n') + '\n', rows: rows.length };
+  private csvColumns(schema: { time: string; tags: string[]; fields: Array<{ name: string }> }): string[] {
+    return [...(schema.time ? [schema.time] : []), ...schema.tags, ...schema.fields.map((f) => f.name)];
+  }
+
+  /**
+   * Pousse des lignes CSV vers `emit` par tranches de CSV_PUSH_ROWS lignes :
+   * borne le bloc synchrone (construction du body + strToU8 + deflate côté
+   * ZIP) — une tranche SQL de 30 j entière serait un seul bloc synchrone de
+   * plusieurs centaines de ms (mesuré en live 20.3 : 0,42 s de retard sur
+   * /api/health pendant l'export 1 an). Sert au backup (20.2), à l'export ZIP
+   * et à l'export fichier (20.3). L'en-tête est poussé une fois, avant.
+   */
+  private async pushCsvRows(
+    rows: SqlRow[],
+    columns: string[],
+    emit: (body: string) => Promise<void>,
+    opts?: { header?: string },
+  ): Promise<void> {
+    if (opts?.header !== undefined) await emit(opts.header);
+    for (let i = 0; i < rows.length; i += CSV_PUSH_ROWS) {
+      const body = rows
+        .slice(i, i + CSV_PUSH_ROWS)
+        .map((r) => columns.map((c) => csvEscape(r[c])).join(','))
+        .join('\n');
+      await emit(body + '\n');
+      // Cession de la boucle entre deux pushes : une chaîne d'`await` sur des
+      // promesses déjà résolues ne laisse que des MICROTÂCHES — la phase timers
+      // n'est jamais atteinte et un tick setInterval dérive de toute la chaîne
+      // (mesuré en live 20.3 : pics 100-220 ms pendant l'export 1 an).
+      // setImmediate (phase check) rend la main à chaque itération → le retard
+      // mesuré reste celui d'UN push (corps CSV + deflate, ~10-30 ms).
+      await new Promise<void>((resolve) => setImmediate(resolve));
+    }
   }
 
   /**
@@ -379,25 +416,58 @@ export class InfluxArchiver {
    * Export ad-hoc d'une table de `consolidated` sur [from, to) vers un CSV
    * (POST /api/influxdb/actions/export, repli single-table). Renvoie le chemin du
    * fichier + nb de lignes (file='' si aucune ligne).
+   *
+   * Lot 20.3 (INF-A, I1c) : EN FLUX — les tranches sont poussées au fil de l'eau
+   * dans un `createWriteStream` (`.part` → rename) au lieu de cumuler le CSV
+   * complet en mémoire ; header = SCHÉMA (csvColumns). Table vide → aucun fichier
+   * écrit (removeIfEmpty).
    */
   async exportTable(table: string, from: number, to: number): Promise<{ file: string; rows: number }> {
+    const influx = this.ctx.influx;
     mkdirSync(this.ctx.config.influx.archiveDir, { recursive: true });
-    const { csv, rows } = await this.tableCsv(this.ctx.influx.aggDb, table, from, to);
-    if (rows === 0) return { file: '', rows: 0 };
+    const schema = await influx.tableSchema(influx.aggDb, table);
+    if (!schema) return { file: '', rows: 0 }; // table disparue / absente
+    const columns = this.csvColumns(schema);
     const day = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 10);
-    const file = path.join(this.ctx.config.influx.archiveDir, `export-${table}-${day(from)}_${day(to)}.csv`);
-    writeFileSync(file, csv);
-    return { file, rows };
+    const full = path.join(this.ctx.config.influx.archiveDir, `export-${table}-${day(from)}_${day(to)}.csv`);
+    let rows = 0;
+    const wrote = await this.streamTextFile(full, async (push) => {
+      let headerDone = false;
+      rows = await influx.forEachSqlChunk<SqlRow>(
+        influx.aggDb,
+        (_f, _t) => `SELECT * FROM ${quoteIdent(table)} WHERE time >= '${_f}' AND time < '${_t}' ORDER BY time`,
+        from,
+        to,
+        async (chunkRows) => {
+          if (chunkRows.length === 0) return;
+          if (!headerDone) {
+            await push(columns.join(',') + '\n');
+            headerDone = true;
+          }
+          // Push par tranches bornées (CSV_PUSH_ROWS) — cf. pushCsvRows.
+          await this.pushCsvRows(chunkRows, columns, push);
+        },
+        { chunkDays: EXPORT_CHUNK_DAYS },
+      );
+    }, { removeIfEmpty: true });
+    return { file: wrote ? full : '', rows };
   }
 
   /**
-   * Construit le ZIP d'export MULTI-tables EN MÉMOIRE (sans écriture disque) :
-   * 1 CSV par table (format 'csv', défaut) ou 1+ Parquet par table (format
-   * 'parquet' — 1 fichier/tranche de 30 j, GitHub #15). `export-<from>_<to>-<hhmmss>.zip`.
-   * Les tables vides sont exclues du ZIP. Renvoie le nom de fichier + les bytes
-   * du ZIP + le détail par table (rows: null pour Parquet — inconnu sans lib de
+   * Construit le ZIP d'export MULTI-tables EN FLUX sur disque : 1 CSV par table
+   * (format 'csv', défaut) ou 1+ Parquet par table (format 'parquet' —
+   * 1 fichier/tranche de 30 j, GitHub #15). `export-<from>_<to>-<hhmmss>.zip`.
+   * Les tables vides sont exclues du ZIP. Renvoie le nom de fichier + le CHEMIN
+   * écrit + le détail par table (rows: null pour Parquet — inconnu sans lib de
    * lecture ; files = nb de fichiers dans le ZIP). Sert le téléchargement direct
-   * (?download=1) et exportTablesZip (mode disque).
+   * (?download=1, streamé puis temporaire supprimé) et exportTablesZip (mode
+   * disque).
+   *
+   * Lot 20.3 (INF-A, I1c) : plus de `zipSync` ni de CSV cumulé en mémoire — le
+   * writer incrémental `streamZip` (20.1) pousse chaque tranche au fil de l'eau
+   * (`.part` → rename) ; header CSV = SCHÉMA (csvColumns, bug en-tête 20.2).
+   * Bornes mémoire : tranche courante (csv) ; N tranches Parquet d'une table
+   * (bytes bruts API par tranche — identique à avant, pas de régression).
    */
   async buildTablesZip(
     tables: string[],
@@ -406,32 +476,72 @@ export class InfluxArchiver {
     format: 'csv' | 'parquet' = 'csv',
   ): Promise<{
     filename: string;
-    data: Uint8Array;
+    file: string;
     exports: Array<{ table: string; rows: number | null; files: number }>;
   }> {
-    const files: Record<string, Uint8Array> = {};
-    const exports: Array<{ table: string; rows: number | null; files: number }> = [];
-    for (const table of tables) {
-      if (format === 'parquet') {
-        const { files: pqFiles } = await this.tableParquet(this.ctx.influx.aggDb, table, from, to);
-        exports.push({ table, rows: null, files: pqFiles.length });
-        for (const f of pqFiles) files[f.name] = f.data;
-      } else {
-        const { csv, rows } = await this.tableCsv(this.ctx.influx.aggDb, table, from, to);
-        exports.push({ table, rows, files: rows > 0 ? 1 : 0 });
-        if (rows > 0) files[`${table}.csv`] = strToU8(csv);
-      }
-    }
+    const influx = this.ctx.influx;
     const day = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 10);
     const hhmmss = new Date().toISOString().slice(11, 19).replace(/:/g, '');
-    const filename = `export-${day(from)}_${day(to)}-${hhmmss}.zip`;
-    return { filename, data: zipSync(files, { level: 6 }), exports };
+    mkdirSync(this.ctx.config.influx.archiveDir, { recursive: true });
+    // Anti-collision : deux écritures à la même seconde (download + mode disque,
+    // ou deux downloads) → suffixe -2, -3… au lieu d'écraser un fichier en cours.
+    let filename = `export-${day(from)}_${day(to)}-${hhmmss}.zip`;
+    let full = path.join(this.ctx.config.influx.archiveDir, filename);
+    for (let n = 2; existsSync(full); n++) {
+      filename = `export-${day(from)}_${day(to)}-${hhmmss}-${n}.zip`;
+      full = path.join(this.ctx.config.influx.archiveDir, filename);
+    }
+    const exports: Array<{ table: string; rows: number | null; files: number }> = [];
+    await this.streamZip(full, async (makeEntry) => {
+      for (const table of tables) {
+        if (format === 'parquet') {
+          const { files: pqFiles } = await this.tableParquet(influx.aggDb, table, from, to);
+          exports.push({ table, rows: null, files: pqFiles.length });
+          for (const f of pqFiles) {
+            const entry = makeEntry(f.name);
+            await entry.push(f.data);
+            await entry.end();
+          }
+          continue;
+        }
+        const schema = await influx.tableSchema(influx.aggDb, table);
+        if (!schema) {
+          exports.push({ table, rows: 0, files: 0 }); // table absente : ZIP sans CSV
+          continue;
+        }
+        const columns = this.csvColumns(schema);
+        let entry: ZipEntryWriter | null = null;
+        const rows = await influx.forEachSqlChunk<SqlRow>(
+          influx.aggDb,
+          (_f, _t) => `SELECT * FROM ${quoteIdent(table)} WHERE time >= '${_f}' AND time < '${_t}' ORDER BY time`,
+          from,
+          to,
+          async (chunkRows) => {
+            if (chunkRows.length === 0) return;
+            if (!entry) {
+              entry = makeEntry(`${table}.csv`);
+              await entry.push(strToU8(columns.join(',') + '\n'));
+            }
+            // Push par tranches bornées (CSV_PUSH_ROWS) — cf. pushCsvRows.
+            const e = entry;
+            await this.pushCsvRows(chunkRows, columns, (body) => e.push(strToU8(body)));
+          },
+          { chunkDays: EXPORT_CHUNK_DAYS },
+        );
+        // `entry` assigné dans le callback (invisible au CFA de TS) : assertion
+        // comme dans backupDatabase. Une entrée CSV n'existe que si ≥1 tranche.
+        const written = entry as ZipEntryWriter | null;
+        if (written) await written.end();
+        exports.push({ table, rows, files: rows > 0 ? 1 : 0 });
+      }
+    });
+    return { filename, file: full, exports };
   }
 
   /**
    * Export ad-hoc MULTI-tables (POST /api/influxdb/actions/export avec `tables[]`,
-   * mode disque legacy) : construit le ZIP en mémoire puis l'écrit dans
-   * `archiveDir`. Renvoie le chemin du ZIP + le détail par table.
+   * mode disque legacy) : wrapper mince sur le builder en flux (lot 20.3 — plus
+   * de `Buffer.from(zipSync)`). Renvoie le chemin du ZIP + le détail par table.
    */
   async exportTablesZip(
     tables: string[],
@@ -439,10 +549,7 @@ export class InfluxArchiver {
     to: number,
     format: 'csv' | 'parquet' = 'csv',
   ): Promise<{ file: string; exports: Array<{ table: string; rows: number | null; files: number }> }> {
-    const { filename, data, exports } = await this.buildTablesZip(tables, from, to, format);
-    mkdirSync(this.ctx.config.influx.archiveDir, { recursive: true });
-    const file = path.join(this.ctx.config.influx.archiveDir, filename);
-    writeFileSync(file, Buffer.from(data));
+    const { file, exports } = await this.buildTablesZip(tables, from, to, format);
     return { file, exports };
   }
 
@@ -519,11 +626,7 @@ export class InfluxArchiver {
           // (bug mesuré en live 20.2 : vm_metrics/cluster — 20 652 valeurs).
           // Les colonnes du schéma sont le contrat de la table (même manifeste) ;
           // cellule NULL → vide (la restauration omet le tag — round-trip fidèle).
-          const columns = [
-            ...(p.schema.time ? [p.schema.time] : []),
-            ...p.schema.tags,
-            ...p.schema.fields.map((f) => f.name),
-          ];
+          const columns = this.csvColumns(p.schema);
           rows = await influx.forEachSqlChunk<SqlRow>(
             db,
             (_f, _t) => `SELECT * FROM ${quoteIdent(p.table)} WHERE time >= '${_f}' AND time < '${_t}' ORDER BY time`,
@@ -535,8 +638,10 @@ export class InfluxArchiver {
                 entry = makeEntry(`${p.table}.csv`);
                 await entry.push(strToU8(columns.join(',') + '\n'));
               }
-              const body = chunkRows.map((r) => columns.map((c) => csvEscape(r[c])).join(',')).join('\n');
-              await entry.push(strToU8(body + '\n'));
+              // Push par tranches bornées (CSV_PUSH_ROWS) — bloc synchrone
+              // construction+deflate limité (cf. pushCsvRows).
+              const e = entry;
+              await this.pushCsvRows(chunkRows, columns, (body) => e.push(strToU8(body)));
             },
             { chunkDays: ARCHIVE_CHUNK_DAYS },
           );
@@ -649,6 +754,66 @@ export class InfluxArchiver {
       stream.end();
       await finished; // createWriteStream ouvre le fd ASYNCHRONEMENTE : attendre 'finish'
       renameSync(part, full);
+    } catch (err) {
+      stream.destroy();
+      try {
+        unlinkSync(part);
+      } catch {
+        // déjà absent (stream jamais ouvert / déjà supprimé)
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Écrit un fichier TEXTE en flux (plan 20, lot 20.3 — INF-A/I1c) : `write`
+   * reçoit un `push(chunk)` qui déverse dans un `createWriteStream` avec
+   * BACKPRESSURE (drain) — seule la tranche courante vit en mémoire. Écrit
+   * d'abord `<full>.part`, RENOMME à la fin ; en cas d'échec le `.part` est
+   * supprimé. `removeIfEmpty` : si `write` n'a rien poussé (table vide), le
+   * fichier final n'est PAS créé (contrat exportTable : file='' si 0 ligne).
+   */
+  private async streamTextFile(
+    full: string,
+    write: (push: (chunk: string) => Promise<void>) => Promise<void>,
+    opts?: { removeIfEmpty?: boolean },
+  ): Promise<boolean> {
+    const part = `${full}.part`;
+    const stream = createWriteStream(part);
+    const finished = new Promise<void>((resolve, reject) => {
+      stream.once('finish', () => resolve());
+      stream.once('error', (err: Error) => reject(err));
+    });
+    // Même motif que streamZip : le chemin d'échec n'attend PAS `finished`.
+    void finished.catch(() => undefined);
+    let bytes = 0;
+    const push = async (chunk: string): Promise<void> => {
+      bytes += Buffer.byteLength(chunk);
+      if (!stream.write(chunk)) {
+        await new Promise<void>((resolve, reject) => {
+          const onDrain = () => {
+            stream.removeListener('error', onError);
+            resolve();
+          };
+          const onError = (err: Error) => {
+            stream.removeListener('drain', onDrain);
+            reject(err);
+          };
+          stream.once('drain', onDrain);
+          stream.once('error', onError);
+        });
+      }
+    };
+    try {
+      await write(push);
+      stream.end();
+      await finished;
+      if (opts?.removeIfEmpty && bytes === 0) {
+        unlinkSync(part);
+        return false;
+      }
+      renameSync(part, full);
+      return true;
     } catch (err) {
       stream.destroy();
       try {

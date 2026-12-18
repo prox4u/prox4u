@@ -1,4 +1,4 @@
-import { createReadStream, existsSync } from 'node:fs';
+import { createReadStream, existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
@@ -383,16 +383,27 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (format !== 'csv' && format !== 'parquet') {
       return reply.code(400).send({ error: 'invalid', code: 'bad-format' });
     }
-    // ?download=1 : téléchargement direct — ZIP en mémoire → réponse binaire,
-    // aucune écriture disque. Résumé dans X-Export-Summary (JSON).
+    // ?download=1 : téléchargement direct. Lot 20.3 (INF-A, I1c) : le ZIP est
+    // écrit sur disque par le builder EN FLUX puis streamé (plus de buffer
+    // entier en mémoire) ; le fichier temporaire est supprimé après envoi
+    // (événement 'close' du stream, émis après finish OU erreur/abort client).
+    // Résumé dans X-Export-Summary (JSON), en-têtes et réponse inchangés.
     if ((req.query as { download?: string }).download === '1') {
-      const { filename, data, exports } = await ctx.archiver.buildTablesZip(tables, from, to, format);
+      const { filename, file, exports } = await ctx.archiver.buildTablesZip(tables, from, to, format);
       const rows = exports.reduce((s, e) => s + (e.rows ?? 0), 0);
       auditAction(ctx, req, 'export', { tables, from, to, rows, format, mode: 'download' });
       reply.header('Content-Type', 'application/zip');
       reply.header('Content-Disposition', `attachment; filename="${filename}"`);
       reply.header('X-Export-Summary', JSON.stringify({ tables: exports.length, rows, format, file: filename }));
-      return reply.send(Buffer.from(data));
+      const stream = createReadStream(file);
+      stream.on('close', () => {
+        try {
+          unlinkSync(file);
+        } catch {
+          // déjà supprimé (double fermeture) — sans impact
+        }
+      });
+      return reply.send(stream);
     }
     const { file, exports } = await ctx.archiver.exportTablesZip(tables, from, to, format);
     auditAction(ctx, req, 'export', {

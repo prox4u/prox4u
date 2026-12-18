@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppContext } from './poller.js';
 import { escapeFieldString, type SqlRow } from './influx.js';
 import { InfluxArchiver, createCsvRowParser, parseCsv } from './influx-archiver.js';
@@ -710,10 +710,13 @@ describe('InfluxArchiver', () => {
   it('backup 200 k lignes + restore + export : bloc synchrone max de la boucle < 100 ms', async () => {
     const t0 = 1767225600;
     const N = 200_000;
-    const SLICE = 5_000; // tranches bornées : un seul gros deflate fausserait la mesure
     const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
     const rowsOf = (from: number, count: number): SqlRow[] =>
       Array.from({ length: count }, (_, i) => ({ time: iso(from + i), node: 'n1', usage: i % 100 }));
+    // Fixture construite AVANT la fenêtre de mesure : la construction de 200 k
+    // objets est elle-même un bloc synchrone — on mesure le TRAITEMENT du
+    // produit (pushCsvRows), pas le fixture.
+    const ALL_ROWS = rowsOf(t0, N);
     const backupDir = path.join(dir, 'backups');
     // Les mocks simulent l'I/O RÉSEAU par une macrotask (setTimeout 0) : en
     // production chaque tranche (backup) et chaque lot writeLp (restore) arrive
@@ -736,10 +739,12 @@ describe('InfluxArchiver', () => {
             to: number,
             onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
           ) => {
-            for (let sent = 0; sent < N; sent += SLICE) {
-              await onChunk(rowsOf(t0 + sent, Math.min(SLICE, N - sent)), from, to);
-              await yieldIO(); // tranche suivante = réponse réseau (macrotask)
-            }
+            // UN SEUL chunk de 200 k lignes : en production une tranche SQL de
+            // 30 j peut être énorme — pushCsvRows doit borner le bloc synchrone
+            // (construction body + strToU8 + deflate) EN INTERNE (5 000 lignes
+            // par push), sans que le mock ait à découper.
+            await onChunk(ALL_ROWS, from, to);
+            await yieldIO(); // réponse réseau (macrotask)
             return N;
           },
         },
@@ -845,7 +850,7 @@ describe('InfluxArchiver', () => {
     );
     const r = await archiver.buildTablesZip(['node_metrics'], from, from + 86_400, 'parquet');
     expect(r.exports).toEqual([{ table: 'node_metrics', rows: null, files: 1 }]);
-    const zip = unzipSync(Buffer.from(r.data));
+    const zip = unzipSync(readFileSync(r.file));
     expect(Object.keys(zip)).toEqual(['node_metrics.parquet']);
     expect(strFromU8(zip['node_metrics.parquet'])).toBe('PAR1node');
   });
@@ -853,11 +858,131 @@ describe('InfluxArchiver', () => {
   it('buildTablesZip format=csv (défaut) : exports rows:number / files (comportement inchangé)', async () => {
     const from = 1767225600;
     const archiver = new InfluxArchiver(
-      makeCtx(dir, async () => [{ time: '2026-01-01T00:00:00Z', cpu: 1 }]),
+      makeCtx(dir, async () => [], {
+        tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'cpu', type: 'float64' }] }),
+        forEachSqlChunk: async (
+          _db: string,
+          _b: (f: string, t: string) => string,
+          f: number,
+          t: number,
+          onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+        ) => {
+          await onChunk([{ time: '2026-01-01T00:00:00Z', cpu: 1 } as SqlRow], f, t);
+          return 1;
+        },
+      }),
     );
     const r = await archiver.buildTablesZip(['node_metrics'], from, from + 86_400);
     expect(r.exports).toEqual([{ table: 'node_metrics', rows: 1, files: 1 }]);
-    const zip = unzipSync(Buffer.from(r.data));
+    const zip = unzipSync(readFileSync(r.file));
     expect(Object.keys(zip)).toEqual(['node_metrics.csv']);
+    expect(strFromU8(zip['node_metrics.csv'])).toBe('time,cpu\n2026-01-01T00:00:00Z,1\n');
+  });
+
+  it('buildTablesZip format=csv : en-tête = SCHÉMA (clé NULL omis par IOx sur la 1ʳᵉ tranche)', async () => {
+    const from = 1767225600;
+    const archiver = new InfluxArchiver(
+      makeCtx(dir, async () => [], {
+        tableSchema: async () => ({ time: 'time', tags: ['cluster'], fields: [{ name: 'cpu_pct', type: 'float64' }] }),
+        // 1ʳᵉ tranche SANS la clé « cluster » (IOx omet les clés NULL des lignes
+        // JSON), 2ᵉ avec : l'ancien en-tête « 1ʳᵉ ligne » aurait perdu la colonne.
+        forEachSqlChunk: async (
+          _db: string,
+          _b: (f: string, t: string) => string,
+          f: number,
+          t: number,
+          onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+        ) => {
+          await onChunk([{ time: '2026-01-01T00:00:00Z', cpu_pct: 1.5 } as SqlRow], f, f + 100);
+          await onChunk([{ time: '2026-01-01T00:05:00Z', cluster: 'proxmox', cpu_pct: 2.5 } as SqlRow], f + 100, t);
+          return 2;
+        },
+      }),
+    );
+    const r = await archiver.buildTablesZip(['vm_metrics'], from, from + 86_400);
+    expect(r.exports).toEqual([{ table: 'vm_metrics', rows: 2, files: 1 }]);
+    const zip = unzipSync(readFileSync(r.file));
+    expect(strFromU8(zip['vm_metrics.csv'])).toBe(
+      'time,cluster,cpu_pct\n2026-01-01T00:00:00Z,,1.5\n2026-01-01T00:05:00Z,proxmox,2.5\n',
+    );
+  });
+
+  it('buildTablesZip : échec en cours → .part supprimé, pas de ZIP apparent', async () => {
+    const from = 1767225600;
+    const archiver = new InfluxArchiver(
+      makeCtx(dir, async () => [], {
+        tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'v', type: 'float64' }] }),
+        forEachSqlChunk: async () => {
+          throw new Error('boom réseau');
+        },
+      }),
+    );
+    await expect(archiver.buildTablesZip(['t1'], from, from + 86_400)).rejects.toThrow(/boom/);
+    expect(readdirSync(dir).filter((f) => f.startsWith('export-'))).toEqual([]);
+  });
+
+  it('buildTablesZip : collision de noms (même seconde) → suffixe -2', async () => {
+    // Fake UNIQUEMENT Date (hhmmss du nom de fichier) : un useFakeTimers()
+    // complet figerait aussi setImmediate — la cession de pushCsvRows ne
+    // jamais rendre la main et le test partirait en timeout.
+    vi.useFakeTimers({ now: new Date('2026-01-01T00:00:00Z'), toFake: ['Date'] });
+    try {
+      const from = 1767225600;
+      const mk = (): InfluxArchiver =>
+        new InfluxArchiver(
+          makeCtx(dir, async () => [], {
+            tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'v', type: 'float64' }] }),
+            forEachSqlChunk: async (
+              _db: string,
+              _b: (f: string, t: string) => string,
+              f: number,
+              t: number,
+              onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+            ) => {
+              await onChunk([{ time: '2026-01-01T00:00:00Z', v: 1 } as SqlRow], f, t);
+              return 1;
+            },
+          }),
+        );
+      const a = await mk().buildTablesZip(['t1'], from, from + 86_400);
+      const b = await mk().buildTablesZip(['t1'], from, from + 86_400);
+      expect(a.filename).toBe('export-2026-01-01_2026-01-02-000000.zip');
+      expect(b.filename).toBe('export-2026-01-01_2026-01-02-000000-2.zip');
+      expect(existsSync(a.file)).toBe(true);
+      expect(existsSync(b.file)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('exportTable : CSV en flux + en-tête schéma ; table vide → file "" et aucun fichier', async () => {
+    const from = 1767225600;
+    const mk = (rows: SqlRow[]): InfluxArchiver =>
+      new InfluxArchiver(
+        makeCtx(dir, async () => [], {
+          tableSchema: async () => ({ time: 'time', tags: ['cluster'], fields: [{ name: 'cpu_pct', type: 'float64' }] }),
+          forEachSqlChunk: async (
+            _db: string,
+            _b: (f: string, t: string) => string,
+            f: number,
+            t: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            for (const r of rows) await onChunk([r], f, t);
+            return rows.length;
+          },
+        }),
+      );
+    const r = await mk([{ time: '2026-01-01T00:00:00Z', cluster: 'proxmox', cpu_pct: 1.5 } as SqlRow]).exportTable(
+      'vm_metrics',
+      from,
+      from + 86_400,
+    );
+    expect(r.rows).toBe(1);
+    expect(readFileSync(r.file, 'utf8')).toBe('time,cluster,cpu_pct\n2026-01-01T00:00:00Z,proxmox,1.5\n');
+    expect(existsSync(`${r.file}.part`)).toBe(false);
+    const empty = await mk([]).exportTable('vm_metrics', from, from + 86_400);
+    expect(empty).toEqual({ file: '', rows: 0 });
+    expect(readdirSync(dir)).toEqual([path.basename(r.file)]); // seul le CSV non vide
   });
 });
