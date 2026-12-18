@@ -31,7 +31,8 @@ Transforme des **règles de surveillance** sur vos VMs, nœuds et clusters Proxm
    - la **cible** : une VM, un nœud (y compris les **capteurs** du nœud — voir ci-dessous), ou un cluster (quorum / Qdevice) ;
    - la **métrique** : CPU, RAM, disque, statut VM, IP joignable, uptime, réseau, en ligne nœud, quorum, **ou une métrique capteur** (température SMART, santé SMART, température capteur, unité systemd, état pool ZFS) ;
    - la **condition** : seuil (ex. CPU > 90 %), sens (supérieur / inférieur), sévérité (WARNING / CRITICAL) ;
-   - la **fenêtre de confirmation** : la condition doit tenir sur toute la fenêtre avant d'alerter (évite les à-coups).
+   - la **fenêtre de confirmation** : la condition doit tenir sur toute la fenêtre avant d'alerter (évite les à-coups) ;
+   - le **« pas de donnée »** : au-delà de ce délai **sans mesure** (10 min par défaut, 0 = désactivé), la règle bascule en état **Inconnu (signalé)** — trame Centreon code 3 avec la **raison** (cible absente, endpoint injoignable, VM arrêtée, agent invité absent…) — ou **« Conserver l'état »** (silencieux, comportement historique) ou **« Critique »**. Pour le métrique **« Espace disque (%) » d'une VM**, un encart vous prévient : les VM QEMU **sans agent invité** n'ont pas de % disque fiable (elles resteront en « pas de donnée »).
 3. Enregistrez : Prox4u **provisionne le service Centreon** (service passif), puis enregistre la règle.
 
 ![Créer une surveillance — formulaire de règle](/screenshots/alarms-new.png)
@@ -40,7 +41,8 @@ Transforme des **règles de surveillance** sur vos VMs, nœuds et clusters Proxm
 
 Dans **Alarmes & Centreon**, le tableau liste toutes les règles avec :
 - filtres (texte, poller, état, provisioning) et recherche ;
-- actions : **activer / désactiver**, **modifier**, **supprimer**, **Tester** (envoie une trame de test), **Reprovisionner** (recrée le service Centreon).
+- actions : **activer / désactiver**, **modifier**, **supprimer**, **Tester** (envoie une trame de test), **Reprovisionner** (recrée le service Centreon) ;
+- badges d'état : **« pas de donnée »** (infobulle = raison + date du dernier échantillon) et **« cible remplacée »** — la VM portant ce numéro a été **remplacée** (le vmid a été réattribué à une autre VM). Dans ce dernier cas, vérifiez puis cliquez sur **Rattacher** : l'empreinte et le libellé sont recalculés sur la nouvelle VM et la règle reprend une évaluation normale (récupération envoyée à Centreon).
 
 **Supprimer une règle** retire aussi le **service Centreon associé** (cohérence Prox4u ↔ Centreon) :
 - si le central est joignable, le service est supprimé puis la règle retirée (flash « Règle supprimée — service Centreon supprimé ») ;
@@ -83,6 +85,8 @@ Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue le
 |---|---|---|
 | **Alerte** | la condition tient sur toute la fenêtre de confirmation | trame avec le code de sévérité (WARNING=1, CRITICAL=2) |
 | **Récupération** | la condition n'est plus vraie | trame OK (code 0) |
+| **Pas de donnée** | aucune mesure au-delà du délai de la règle (défaut 10 min) | trame **UNKNOWN (3)** avec la raison justifiée — ou CRITICAL (2) si la règle est réglée « Critique » ; re-annoncée périodiquement tant que dure l'absence ; retour de donnée = évaluation normale (récupération immédiate) |
+| **Cible remplacée** | le vmid d'une règle VM pointe une autre VM (nom ≠ nom mémorisé) | trame UNKNOWN (3) **immédiate** « CIBLE REMPLACÉE » — à « Rattacher » depuis le tableau |
 | **Heartbeat OK** | toutes les `okHeartbeatSeconds` (défaut **300 s**) | trame OK (0) pour chaque règle saine |
 | **Heartbeat d'état** | toutes les `stateHeartbeatSeconds` (défaut = `okHeartbeatSeconds`) | la **dernière trame d'alarme** pour chaque règle en alerte — le service Centreon reste CRITICAL/WARNING même après un redémarrage de Centreon ou une trame perdue |
 | **Check hôte** | toutes les `hostCheckSeconds` (défaut **60 s**) | état de l'hôte dérivé de Proxmox (VM running→UP, stopped→DOWN…) |
@@ -112,6 +116,7 @@ Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue le
 | `hostCheckSeconds` | Admin → Centreon (NSCA) | 60 (0 = off) |
 | Mapping VM → hôte | Admin → Centreon (NSCA) | auto-suggestion (hostname → VM) |
 | Fenêtre de confirmation | formulaire de règle | à définir par règle |
+| Délai « pas de donnée » + comportement | formulaire de règle | 10 min, « Inconnu (signalé) » (0 = désactivé) |
 
 ---
 
@@ -121,6 +126,7 @@ Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue le
 - **`send_nsca`** doit être installé sur le serveur Prox4u (`apt install nsca-client`), sinon « send_nsca indisponible ».
 - **Service non déployé** : les trames sont rejetées si le service Centreon n'a pas été déployé (génération + `CFGMOVE`). Le provisioning fait cette étape automatiquement.
 - **Quorum par endpoint** : la règle de quorum est par cluster Proxmox (pas de vmid / nœud).
+- **« % disque VM » et agent invité** : le pourcentage utilise désormais le total vu par l'**agent invité** quand il existe (plus fiable que la taille allouée). Les VM QEMU **sans agent** n'ont pas de mesure fiable → elles iront en « pas de donnée » (ou choisissez « Conserver l'état »). **Prévenez le NOC** : des règles disque jusqu'ici silencieuses peuvent se mettre à alerter.
 
 ---
 

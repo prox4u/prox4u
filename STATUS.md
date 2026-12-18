@@ -4815,6 +4815,61 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — ALM-B : état Inconnu + identité des cibles — R4 « pas de donnée » + R4b « % disque VM » + R5 VM remplacée (livré 2026-12-18)
+
+> **Phase 2 du 00-MASTER §6, plan 17 (validé « go »)** — chantier alarmes `centreon-nsca` :
+> l'absence de donnée n'est **jamais silencieuse** (trame code 3 avec sa raison) et
+> l'identité des cibles VM est traçable (numéro réattribué détecté).
+> Commits : B1.1 `3f53cb7` · B1.2 `ff82d9f` · B1.3 `c015883` · B1.4 `4637cfd` · B1.5 (docs + E2E).
+
+- **B1.1 (R4) — état Inconnu « pas de donnée »** : `AlarmRule.noDataSeconds?`
+  (défaut **600 s**, 0 = off, borné 0 ou 60–86 400 par `clampNoDataSeconds`) +
+  `noDataState?: 'unknown' | 'keep' | 'crit'` (défaut `unknown` = trame code 3 ;
+  `keep` = état figé, comportement historique ; `crit` = code 2). Au-delà du délai
+  sans échantillon → transition **avec sa raison justifiée** (`NoDataReason` :
+  `target-missing` / `endpoint-down` / `source-silent` / `metric-unavailable` /
+  `target-replaced`), trame NSCA + timeline + webhook fan-out (value null).
+  **Retour de donnée = réévaluation normale** : alarme immédiate si encore en
+  violation, sinon récupération code 0 « état pas de donnée levé » (sans
+  suppressSeconds — ce n'est pas une alarme). Runtime : `lastSampleAt` +
+  `lastUnknownReason` (backfill tolérant R3). Heartbeat d'état extrait
+  (`maybeStateHeartbeat`) → **l'état Inconnu est re-annoncé** comme une alarme.
+  Règle désactivée → période purgée (pas de bascule au réveil). Le `return` nu
+  « pas d'échantillon » de l'engine a disparu. +15 tests.
+- **B1.2 (R4b) — « % disque VM » fiable** : `vmDiskPct` sur
+  **`fsTotalBytes ?? maxdiskBytes`** (QEMU via agent invité V6 → total vu par
+  l'agent ; LXC inchangé) — avant : toujours `maxdiskBytes` → % faux/à 0 sur
+  QEMU (constat 2026-12-15). `diskBytes == null` → pas d'échantillon → R4.
+  Nouveau `metrics.test.ts` (6 tests : 45/50 Go agent → 90 %, sans agent → null,
+  LXC inchangé, repli défensif).
+- **B1.3 (R5) — identité des cibles** : `AlarmRule.targetFingerprint?` = **nom de
+  la VM** mémorisé à la création (route : nom du snapshot, repli label) ou au
+  1ᵉʳ tick pour les règles héritées (migration tolérante, sans alerte). VM
+  remplacée (vmid réattribué, nom ≠ empreinte) → **Inconnu IMMÉDIAT**
+  `target-replaced` (pas de noDataSeconds) + bouton **« Rattacher »**
+  (`POST /api/alarms/rules/:id/reattach` : empreinte + libellé recalculés depuis
+  le snapshot → récupération code 0 au tick suivant). +9 tests (engine + routes).
+- **B1.4 — UI** : form (`noDataMinutes` + sélecteur « Sans donnée » + **encart
+  NOC** sur `disk_pct` VM : VM QEMU sans agent → « pas de donnée » attendue,
+  prévenez le NOC) ; liste : badges « no data » (tooltip : raison + « depuis »)
+  et « target replaced » (+ bouton Rattacher) ; validation serveur bornée
+  (POST/PATCH) ; i18n FR/EN (champs, badges, **raisons traduites**).
+- **B1.5 — E2E réel (Centreon de labo 26.10, `192.168.1.130`)** : migrations R4/R5
+  au boot réel (3 règles → 600 s/unknown, empreintes null → mémorisées) ·
+  **R4** : règle test vmid 99999 (`noDataSeconds=60`) → **code 3 reçu par le
+  central** (`PAS DE DONNÉE — … cible absente du snapshot … (60 s, seuil 60 s)`,
+  state 3 hard) · **R5** : empreinte falsifiée via PATCH → **code 3 immédiat**
+  (`CIBLE REMPLACÉE — … attendu « vm-ancienne-supprimee », trouvé « ia-u24-01 »`)
+  → badge + bouton Rattacher dans l'UI → **clic réel** → récupération code 0
+  (`état « pas de donnée » levé`) → Centreon state 0 · form validé visuellement
+  (2 champs + encart NOC sur Disk space) · nettoyage UI (suppression des 2 règles
+  E2E : service + hôte orphelin supprimés côté Centreon) · 3 règles labo intactes.
+- **Régression** : 974 shared + 991 serveur (+28 sur le plan) + web verts,
+  typecheck serveur = baseline (30), build web OK. **Prévenir le NOC** : nouveaux
+  codes 3 + règles disque potentiellement bruyantes (V6 a changé la source).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

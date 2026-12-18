@@ -31,7 +31,8 @@ Turns **monitoring rules** on your Proxmox VMs, nodes and clusters into **alarms
    - the **target** : a VM, a node (including the node's **sensors** — see below), or a cluster (quorum / Qdevice) ;
    - the **metric** : CPU, RAM, disk, VM status, IP reachable, uptime, network, node online, quorum, **or a sensor metric** (SMART temperature, SMART health, sensor temperature, systemd unit, ZFS pool state) ;
    - the **condition** : threshold (e.g. CPU > 90 %), direction (above / below), severity (WARNING / CRITICAL) ;
-   - the **confirmation window** : the condition must hold for the whole window before alerting (avoids spikes).
+   - the **confirmation window** : the condition must hold for the whole window before alerting (avoids spikes) ;
+   - the **"no data"** setting : beyond this delay **without a sample** (10 min by default, 0 = disabled), the rule switches to **Unknown (reported)** state — Centreon frame code 3 with its **reason** (target missing, endpoint unreachable, VM stopped, guest agent absent…) — or **"Keep state"** (silent, historical behaviour) or **"Critical"**. For a VM's **"Disk space (%)"** metric, a notice warns you : QEMU VMs **without a guest agent** have no reliable disk % (they will stay in "no data").
 3. Save : Prox4u **provisions the Centreon service** (passive service), then saves the rule.
 
 ![Create a monitor — rule form](/screenshots/alarms-new.png)
@@ -40,7 +41,8 @@ Turns **monitoring rules** on your Proxmox VMs, nodes and clusters into **alarms
 
 In **Alarms & Centreon**, the table lists all rules with :
 - filters (text, poller, state, provisioning) and search ;
-- actions : **activate / deactivate**, **Edit**, **Delete**, **Test** (sends a test frame), **Re-provision** (recreates the Centreon service).
+- actions : **activate / deactivate**, **Edit**, **Delete**, **Test** (sends a test frame), **Re-provision** (recreates the Centreon service) ;
+- state badges : **"no data"** (tooltip = reason + date of the last sample) and **"target replaced"** — the VM carrying that number has been **replaced** (the vmid was reassigned to another VM). In the latter case, verify then click **Reattach** : the fingerprint and label are recalculated on the new VM and the rule resumes normal evaluation (recovery frame sent to Centreon).
 
 **Deleting a rule** also removes the **associated Centreon service** (Prox4u ↔ Centreon consistency) :
 - if the central is reachable, the service is deleted then the rule removed (flash « Rule deleted — Centreon service deleted ») ;
@@ -83,6 +85,8 @@ Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active
 |---|---|---|
 | **Alert** | the condition holds for the whole confirmation window | frame with the severity code (WARNING=1, CRITICAL=2) |
 | **Recovery** | the condition is no longer true | OK frame (code 0) |
+| **No data** | no sample beyond the rule's delay (default 10 min) | **UNKNOWN (3)** frame with the justified reason — or CRITICAL (2) if the rule is set to "Critical" ; re-announced periodically while the gap lasts ; sample returns = normal evaluation (immediate recovery) |
+| **Target replaced** | a VM rule's vmid now points at another VM (name ≠ memorised name) | **immediate** UNKNOWN (3) frame "TARGET REPLACED" — to be "Reattached" from the table |
 | **OK heartbeat** | every `okHeartbeatSeconds` (default **300 s**) | OK frame (0) for each healthy rule |
 | **State heartbeat** | every `stateHeartbeatSeconds` (default = `okHeartbeatSeconds`) | the **last alert frame** for each rule in alert — the Centreon service stays CRITICAL/WARNING even after a Centreon restart or a lost frame |
 | **Host check** | every `hostCheckSeconds` (default **60 s**) | host state derived from Proxmox (VM running→UP, stopped→DOWN…) |
@@ -112,6 +116,7 @@ Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active
 | `hostCheckSeconds` | Admin → Centreon (NSCA) | 60 (0 = off) |
 | VM → host mapping | Admin → Centreon (NSCA) | auto-suggestion (hostname → VM) |
 | Confirmation window | rule form | to be set per rule |
+| "No data" delay + behaviour | rule form | 10 min, "Unknown (reported)" (0 = disabled) |
 
 ---
 
@@ -121,6 +126,7 @@ Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active
 - **`send_nsca`** must be installed on the Prox4u server (`apt install nsca-client`), otherwise "send_nsca unavailable".
 - **Service not deployed** : frames are rejected if the Centreon service has not been deployed (generation + `CFGMOVE`). Provisioning does this step automatically.
 - **Quorum per endpoint** : the quorum rule is per Proxmox cluster (no vmid / node).
+- **"Disk %" and the guest agent** : the percentage now uses the total seen by the **guest agent** when available (more reliable than the allocated size). QEMU VMs **without an agent** have no reliable measurement → they will go to "no data" (or choose "Keep state"). **Notify the NOC** : disk rules silent until now may start alerting.
 
 ---
 
