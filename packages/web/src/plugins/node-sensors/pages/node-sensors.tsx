@@ -4,6 +4,7 @@ import { Activity, ChevronDown, Filter, HardDrive, RefreshCw, Thermometer, Trian
 import { effectiveSensorThreshold, smartHealthTone, smartTempDisplay, tempTone, type NodeSensorsResponse } from '@prox4u/shared';
 import { fetchNodeSensors } from '../../../core/api/apiClient';
 import { HistoryDialog, type HistoryTarget } from '../components/history-dialog';
+import { AnchoredPanel } from '../../../components/ui/anchored-panel';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Button } from '../../../components/ui/button';
 import { Skeleton } from '../../../components/ui/skeleton';
@@ -144,6 +145,8 @@ export function NodeSensorsPage() {
   const [error, setError] = useState<string | null>(null);
   const [visibleSections, setVisibleSections] = useState<Set<SectionId>>(new Set(SECTIONS));
   const [filterOpen, setFilterOpen] = useState(false);
+  /** Ancre du panneau filtre (18.1 — portal + fixed). */
+  const [filterBtn, setFilterBtn] = useState<HTMLButtonElement | null>(null);
   // Capteur dont on affiche l'historique des valeurs (fenêtre graphique) — null = fermée.
   const [historyTarget, setHistoryTarget] = useState<HistoryTarget | null>(null);
 
@@ -276,41 +279,46 @@ export function NodeSensorsPage() {
         <h1 className="text-2xl font-bold">{t('nodeSensors.title')}</h1>
         <div className="flex items-center gap-2">
           <div className="relative">
-            <Button variant="outline" size="sm" onClick={() => setFilterOpen((v) => !v)}>
+            <Button ref={setFilterBtn} variant="outline" size="sm" onClick={() => setFilterOpen((v) => !v)}>
               <Filter className="mr-1 h-3 w-3" /> {t('nodeSensors.filter')}
               <ChevronDown className="ml-1 h-3 w-3" />
             </Button>
-            {filterOpen && (
-              <>
-                <div className="fixed inset-0 z-40" onClick={() => setFilterOpen(false)} />
-                <div className="absolute right-0 top-full z-50 mt-1 w-48 rounded-md border border-border p-2 shadow-lg" style={{ backgroundColor: '#0f1117' }}>
-                  {/* Option « Tous » */}
-                  <label className="flex cursor-pointer items-center gap-2 rounded border-b px-2 py-1.5 text-sm font-medium hover:bg-white/5">
-                    <input
-                      type="checkbox"
-                      checked={SECTIONS.every((id) => visibleSections.has(id))}
-                      onChange={() => {
-                        const all = SECTIONS.every((id) => visibleSections.has(id));
-                        setVisibleSections(all ? new Set() : new Set(SECTIONS));
-                      }}
-                      className="h-4 w-4 rounded border-input"
-                    />
-                    <span>Toutes</span>
-                  </label>
-                  {SECTIONS.map((id) => (
-                    <label key={id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/5">
-                      <input
-                        type="checkbox"
-                        checked={visibleSections.has(id)}
-                        onChange={() => toggleSection(id)}
-                        className="h-4 w-4 rounded border-input"
-                      />
-                      {sectionLabels[id]}
-                    </label>
-                  ))}
-                </div>
-              </>
-            )}
+            {/* 18.1 : panneau via AnchoredPanel (portal + fixed) — l'ancien
+                `absolute right-0 top-full` était clipé par <main overflow>. */}
+            <AnchoredPanel
+              open={filterOpen}
+              anchorEl={filterBtn}
+              onClose={() => setFilterOpen(false)}
+              align="end"
+              width={192}
+              label={t('nodeSensors.filter')}
+              className="bg-[#0f1117]"
+            >
+              {/* Option « Tous » */}
+              <label className="flex cursor-pointer items-center gap-2 rounded border-b px-2 py-1.5 text-sm font-medium hover:bg-white/5">
+                <input
+                  type="checkbox"
+                  checked={SECTIONS.every((id) => visibleSections.has(id))}
+                  onChange={() => {
+                    const all = SECTIONS.every((id) => visibleSections.has(id));
+                    setVisibleSections(all ? new Set() : new Set(SECTIONS));
+                  }}
+                  className="h-4 w-4 rounded border-input"
+                />
+                <span>Toutes</span>
+              </label>
+              {SECTIONS.map((id) => (
+                <label key={id} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-white/5">
+                  <input
+                    type="checkbox"
+                    checked={visibleSections.has(id)}
+                    onChange={() => toggleSection(id)}
+                    className="h-4 w-4 rounded border-input"
+                  />
+                  {sectionLabels[id]}
+                </label>
+              ))}
+            </AnchoredPanel>
           </div>
           <Button variant="outline" size="sm" onClick={() => void load()}>
             <RefreshCw className="mr-1 h-3 w-3" /> {t('nodeSensors.refresh')}

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { BackupGuestState, BackupsEndpointData, InvFilter, InvGroup, InvGroupBy, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
 import { INV_COLUMNS, filterInvRows, fmtSize, groupInvRows, invCompliance, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
 import { fetchBackups, fetchProxmoxInventory } from '../../../core/api/apiClient';
+import { AnchoredPanel } from '../../../components/ui/anchored-panel';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
@@ -245,6 +246,8 @@ export function ProxmoxInventoryPage() {
   // Choix des colonnes (INV-F1.1) — persisté localStorage, « Nom » toujours présent.
   const [colKeys, setColKeys] = useState<string[]>(() => loadInvColumns());
   const [colPanel, setColPanel] = useState(false);
+  /** Ancre du panneau « Colonnes » (18.1 — position fixed via portal). */
+  const [colBtn, setColBtn] = useState<HTMLButtonElement | null>(null);
   const setCols = useCallback((keys: string[]): void => {
     const next = keys.includes('name') ? keys : ['name', ...keys];
     setColKeys(next);
@@ -254,6 +257,8 @@ export function ProxmoxInventoryPage() {
   // Vues nommées (INV-F1.2) — état de vue complet (params URL + colonnes).
   const [views, setViews] = useState<InvSavedView[]>(() => loadInvViews());
   const [viewPanel, setViewPanel] = useState(false);
+  /** Ancre du panneau « Vues » (18.1). */
+  const [viewBtn, setViewBtn] = useState<HTMLButtonElement | null>(null);
   const [viewName, setViewName] = useState('');
 
   const applyView = useCallback((v: InvSavedView): void => {
@@ -450,8 +455,12 @@ export function ProxmoxInventoryPage() {
         <div className="flex items-center gap-2">
           {/* Vues nommées (INV-F1.2) — appliquer = params URL + colonnes restaurés ;
               enregistrer = état courant (deep-link + choix de colonnes). */}
+          {/* Vues nommées (INV-F1.2) — appliquer = params URL + colonnes restaurés ;
+              enregistrer = état courant (deep-link + choix de colonnes).
+              18.1 : panneau PORTAL + fixed (plus de rognage sous la sidebar). */}
           <div className="relative">
             <Button
+              ref={setViewBtn}
               variant={viewPanel ? 'default' : 'outline'}
               size="md"
               aria-expanded={viewPanel}
@@ -461,51 +470,51 @@ export function ProxmoxInventoryPage() {
               {t('pxinv.views')}
               {views.length > 0 && <span className="tabular-nums">({views.length})</span>}
             </Button>
-            {viewPanel && (
-              <div className="absolute right-0 z-20 mt-1 w-72 rounded-xl border bg-card p-2 shadow-lg">
-                {views.length === 0 && (
-                  <p className="px-1 py-2 text-xs text-muted-foreground">{t('pxinv.view.empty')}</p>
-                )}
-                {views.map((v) => (
-                  <div key={v.name} className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-accent">
-                    <button
-                      type="button"
-                      className="flex-1 truncate text-left text-xs"
-                      title={v.params ? `?${v.params}` : undefined}
-                      onClick={() => applyView(v)}
-                    >
-                      {v.name}
-                    </button>
-                    <button
-                      type="button"
-                      className="text-muted-foreground hover:text-crit"
-                      aria-label={t('pxinv.view.delete')}
-                      onClick={() => deleteView(v.name)}
-                    >
-                      ✕
-                    </button>
-                  </div>
-                ))}
-                <div className="mt-1 flex items-center gap-1 border-t pt-1">
-                  <input
-                    value={viewName}
-                    onChange={(e) => setViewName(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') saveCurrentView(); }}
-                    placeholder={t('pxinv.view.save')}
-                    aria-label={t('pxinv.view.save')}
-                    className="h-7 flex-1 rounded-lg border bg-background px-2 text-xs"
-                  />
-                  <Button variant="outline" size="sm" disabled={!viewName.trim()} onClick={saveCurrentView}>
-                    {t('pxinv.view.saveBtn')}
-                  </Button>
+            <AnchoredPanel open={viewPanel} anchorEl={viewBtn} onClose={() => setViewPanel(false)} width={288} label={t('pxinv.views')}>
+              {views.length === 0 && (
+                <p className="px-1 py-2 text-xs text-muted-foreground">{t('pxinv.view.empty')}</p>
+              )}
+              {views.map((v) => (
+                <div key={v.name} className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-accent">
+                  <button
+                    type="button"
+                    className="flex-1 truncate text-left text-xs"
+                    title={v.params ? `?${v.params}` : undefined}
+                    onClick={() => applyView(v)}
+                  >
+                    {v.name}
+                  </button>
+                  <button
+                    type="button"
+                    className="text-muted-foreground hover:text-crit"
+                    aria-label={t('pxinv.view.delete')}
+                    onClick={() => deleteView(v.name)}
+                  >
+                    ✕
+                  </button>
                 </div>
+              ))}
+              <div className="mt-1 flex items-center gap-1 border-t pt-1">
+                <input
+                  value={viewName}
+                  onChange={(e) => setViewName(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') saveCurrentView(); }}
+                  placeholder={t('pxinv.view.save')}
+                  aria-label={t('pxinv.view.save')}
+                  className="h-7 flex-1 rounded-lg border bg-background px-2 text-xs"
+                />
+                <Button variant="outline" size="sm" disabled={!viewName.trim()} onClick={saveCurrentView}>
+                  {t('pxinv.view.saveBtn')}
+                </Button>
               </div>
-            )}
+            </AnchoredPanel>
           </div>
           {/* Choix des colonnes (INV-F1.1) — panneau à cases, persisté localStorage ;
-              « Nom » non masquable ; l'export CSV suit le choix. */}
+              « Nom » non masquable ; l'export CSV suit le choix.
+              18.1 : panneau PORTAL + fixed (plus de rognage sous la sidebar). */}
           <div className="relative">
             <Button
+              ref={setColBtn}
               variant={colPanel ? 'default' : 'outline'}
               size="md"
               aria-expanded={colPanel}
@@ -514,38 +523,36 @@ export function ProxmoxInventoryPage() {
               <Columns3 className="h-3.5 w-3.5" />
               {t('pxinv.columns')}
             </Button>
-            {colPanel && (
-              <div className="absolute right-0 z-20 mt-1 w-60 rounded-xl border bg-card p-2 shadow-lg">
-                <div className="mb-1 flex items-center gap-2 border-b px-1 pb-1">
-                  <button type="button" className="text-xs text-primary hover:underline" onClick={() => setCols(allInvColumns())}>
-                    {t('pxinv.columns.all')}
-                  </button>
-                  <button type="button" className="text-xs text-muted-foreground hover:underline" title={t('pxinv.columns.noneHint')} onClick={() => setCols(['name'])}>
-                    {t('pxinv.columns.none')}
-                  </button>
-                </div>
-                <div className="max-h-72 space-y-0.5 overflow-auto pr-1">
-                  {/* 21 colonnes INV_COLUMNS + les 2 extras écran (INV-F7.3 —
-                      « Dernier backup » et « Liens », jamais exportées). */}
-                  {INV_ALL_KEYS.map((key) => {
-                    const labelKey = INV_SCREEN_COLUMNS.find((c) => c.key === key)?.labelKey
-                      ?? INV_EXTRA_COLUMNS.find((e) => e.key === key)?.labelKey
-                      ?? key;
-                    return (
-                      <label key={key} className="flex items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-accent">
-                        <input
-                          type="checkbox"
-                          checked={colKeys.includes(key)}
-                          disabled={key === 'name'}
-                          onChange={(e) => setCols(e.target.checked ? [...colKeys, key] : colKeys.filter((k) => k !== key))}
-                        />
-                        {t(labelKey)}
-                      </label>
-                    );
-                  })}
-                </div>
+            <AnchoredPanel open={colPanel} anchorEl={colBtn} onClose={() => setColPanel(false)} width={240} label={t('pxinv.columns')}>
+              <div className="mb-1 flex items-center gap-2 border-b px-1 pb-1">
+                <button type="button" className="text-xs text-primary hover:underline" onClick={() => setCols(allInvColumns())}>
+                  {t('pxinv.columns.all')}
+                </button>
+                <button type="button" className="text-xs text-muted-foreground hover:underline" title={t('pxinv.columns.noneHint')} onClick={() => setCols(['name'])}>
+                  {t('pxinv.columns.none')}
+                </button>
               </div>
-            )}
+              <div className="max-h-72 space-y-0.5 overflow-auto pr-1">
+                {/* 21 colonnes INV_COLUMNS + les 2 extras écran (INV-F7.3 —
+                    « Dernier backup » et « Liens », jamais exportées). */}
+                {INV_ALL_KEYS.map((key) => {
+                  const labelKey = INV_SCREEN_COLUMNS.find((c) => c.key === key)?.labelKey
+                    ?? INV_EXTRA_COLUMNS.find((e) => e.key === key)?.labelKey
+                    ?? key;
+                  return (
+                    <label key={key} className="flex items-center gap-2 rounded px-1 py-0.5 text-xs hover:bg-accent">
+                      <input
+                        type="checkbox"
+                        checked={colKeys.includes(key)}
+                        disabled={key === 'name'}
+                        onChange={(e) => setCols(e.target.checked ? [...colKeys, key] : colKeys.filter((k) => k !== key))}
+                      />
+                      {t(labelKey)}
+                    </label>
+                  );
+                })}
+              </div>
+            </AnchoredPanel>
           </div>
           {/* Regroupement (INV-F4.2) — deep-link `group=` (push : l'historique suit
               les changements de vue, cohérent avec les autres filtres C1). */}
