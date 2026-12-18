@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { Zip, ZipDeflate, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { escapeFieldString, escapeTag, influxTsToUnix, type InfluxClient, type InfluxFieldType, type SqlRow } from './influx.js';
 import { shardClientsWithIds } from './influx-shards.js';
 import type { AppContext } from './poller.js';
@@ -87,6 +87,18 @@ interface BackupManifest {
   createdAt: string;
   influxVersion: string | null;
   tables: BackupTableManifest[];
+}
+
+/**
+ * Entrée d'un ZIP écrit EN FLUX (plan 20, INF-A) : les données sont poussées
+ * morceau par morceau (chaque push déverse le deflate de la tranche courante
+ * vers le disque avec backpressure — mémoire bornée à UNE tranche).
+ */
+interface ZipEntryWriter {
+  /** Pousse un morceau de données (définitif : last=false par défaut). */
+  push(data: Uint8Array, last?: boolean): Promise<void>;
+  /** Termine l'entrée (flush deflate + fin ZIP). À appeler après le dernier push. */
+  end(): Promise<void>;
 }
 
 /**
@@ -395,6 +407,15 @@ export class InfluxArchiver {
    * `manifest.json` (db, date, version, schéma time/tags/champs par table — lu
    * depuis information_schema, indispensable à la restauration). Les tables vides
    * sont dans le manifeste (rows: 0) sans CSV. `db` est validée par le caller.
+   *
+   * Plan 20 (INF-A, I1a) : écriture EN FLUX — chaque tranche 30 j est poussée
+   * dans l'entrée ZIP au fur et à mesure (streamZip : `.part` → rename, seul un
+   * ZIP complet est visible) ; seule la tranche courante vit en mémoire (avant :
+   * tous les CSV + zipSync = boucle d'événements gelée, C1). Un manifeste
+   * compagnon `<base>.manifest.json` est écrit À CÔTÉ du ZIP (I3) — listBackups
+   * n'ouvre plus le ZIP (migration paresseuse pour les v1). Contenu du ZIP et
+   * du manifeste : STRICTEMENT identiques à la v1 (en-tête = colonnes de la
+   * 1ʳᵉ ligne, csvEscape, manifest.json en dernière entrée).
    */
   async backupDatabase(
     db: string,
@@ -402,55 +423,196 @@ export class InfluxArchiver {
     const influx = this.ctx.influx;
     const backupDir = this.ctx.config.influx.backupDir;
     const tables = await influx.listTables(db);
-    const files: Record<string, Uint8Array> = {};
-    const manifestTables: BackupTableManifest[] = [];
-    const tableResults: Array<{ table: string; rows: number }> = [];
-    let totalRows = 0;
+    // Phases 1+2 inchangées : schémas + plages réelles [min(time), max(time)]
+    // (évite les chunks vides) AVANT l'écriture — le manifeste a besoin du nb
+    // de lignes par table, connu seulement après le déversement de chaque table.
+    const prepared: Array<{ table: string; schema: BackupTableManifest; from: number; max: number }> = [];
     for (const table of tables) {
       const schema = await influx.tableSchema(db, table);
       if (!schema) continue; // table disparue entre-temps
-      // Plage réelle [min(time), max(time)] — évite les chunks vides.
       const range = await influx.querySql<{ min: string | number | null; max: string | number | null }>(
         db,
         `SELECT min(time) AS min, max(time) AS max FROM ${quoteIdent(table)}`,
       );
-      const from = influxTsToUnix(range[0]?.min ?? null);
-      const max = influxTsToUnix(range[0]?.max ?? null);
-      let rows = 0;
-      if (from && max) {
-        // Borne haute EXCLUSIVE (time < to) → max + 1 pour inclure la dernière
-        // ligne (sinon la ligne à max(time) est perdue).
-        const to = max + 1;
-        const { csv, rows: n } = await this.tableCsv(db, table, from, to);
-        rows = n;
-        if (rows > 0) files[`${table}.csv`] = strToU8(csv);
-      }
-      // Table vide : dans le manifeste (rows: 0, sans CSV) — schéma préservé.
-      manifestTables.push({ name: table, rows, time: schema.time, tags: schema.tags, fields: schema.fields });
-      tableResults.push({ table, rows });
-      totalRows += rows;
+      prepared.push({
+        table,
+        schema: { name: table, rows: 0, time: schema.time, tags: schema.tags, fields: schema.fields },
+        from: influxTsToUnix(range[0]?.min ?? null),
+        max: influxTsToUnix(range[0]?.max ?? null),
+      });
     }
     const info = influx.getServerInfo ? await influx.getServerInfo().catch(() => null) : null;
     const version = info?.version ?? null;
-    const manifest: BackupManifest = {
-      db,
-      createdAt: new Date().toISOString(),
-      influxVersion: version,
-      tables: manifestTables,
-    };
-    files['manifest.json'] = strToU8(JSON.stringify(manifest, null, 2));
     const day = new Date().toISOString().slice(0, 10);
     const hhmmss = new Date().toISOString().slice(11, 19).replace(/:/g, '');
     const file = `backup-${db}-${day}-${hhmmss}.zip`;
     mkdirSync(backupDir, { recursive: true });
-    writeFileSync(path.join(backupDir, file), Buffer.from(zipSync(files, { level: 6 })));
+    const tableResults: Array<{ table: string; rows: number }> = [];
+    let totalRows = 0;
+    const manifest: BackupManifest = {
+      db,
+      createdAt: '', // posé juste avant sérialisation (heure de fin, comme la v1)
+      influxVersion: version,
+      tables: [],
+    };
+    // Phase 3 : écriture en flux — 1 entrée CSV par table (tranches poussées au
+    // fil de l'eau) + manifest.json en dernière entrée (ordre v1 conservé).
+    await this.streamZip(path.join(backupDir, file), async (makeEntry) => {
+      for (const p of prepared) {
+        let rows = 0;
+        if (p.from && p.max) {
+          // Borne haute EXCLUSIVE (time < to) → max + 1 pour inclure la dernière
+          // ligne (sinon la ligne à max(time) est perdue). Identique à la v1.
+          const to = p.max + 1;
+          let entry: ZipEntryWriter | null = null;
+          let columns: string[] = [];
+          rows = await influx.forEachSqlChunk<SqlRow>(
+            db,
+            (_f, _t) => `SELECT * FROM ${quoteIdent(p.table)} WHERE time >= '${_f}' AND time < '${_t}' ORDER BY time`,
+            p.from,
+            to,
+            async (chunkRows) => {
+              if (chunkRows.length === 0) return;
+              if (!entry) {
+                // En-tête = colonnes de la 1ʳᵉ ligne (identité v1 : Object.keys(rows[0])).
+                columns = Object.keys(chunkRows[0]);
+                entry = makeEntry(`${p.table}.csv`);
+                await entry.push(strToU8(columns.join(',') + '\n'));
+              }
+              const body = chunkRows.map((r) => columns.map((c) => csvEscape(r[c])).join(',')).join('\n');
+              await entry.push(strToU8(body + '\n'));
+            },
+            { chunkDays: ARCHIVE_CHUNK_DAYS },
+          );
+          // `entry` est assigné dans le callback forEachSqlChunk (invisible au
+          // CFA de TS, qui le croit toujours `null`) : assertion pour échapper
+          // au narrowing. Une entrée CSV n'existe que si ≥1 tranche non vide.
+          const written = entry as ZipEntryWriter | null;
+          if (written) await written.end();
+        }
+        // Table vide : dans le manifeste (rows: 0, sans CSV) — schéma préservé.
+        p.schema.rows = rows;
+        manifest.tables.push(p.schema);
+        tableResults.push({ table: p.table, rows });
+        totalRows += rows;
+      }
+      manifest.createdAt = new Date().toISOString();
+      const entry = makeEntry('manifest.json');
+      // UN seul final par entrée : les données en last=false, end() porte le final.
+      await entry.push(strToU8(JSON.stringify(manifest, null, 2)));
+      await entry.end();
+    });
+    // Compagnon I3 : MÊME JSON à côté du ZIP (écrit APRÈS le rename — le ZIP
+    // final est la preuve de succès). Best-effort : en cas d'échec, listBackups
+    // migre paresseusement (lit le ZIP une fois, puis crée le compagnon).
+    try {
+      writeFileSync(
+        path.join(backupDir, `${file.slice(0, -'.zip'.length)}.manifest.json`),
+        JSON.stringify(manifest, null, 2),
+      );
+    } catch (err) {
+      this.ctx.logger.warn(`archiver : manifeste compagnon non écrit (${(err as Error).message})`);
+    }
     return { file, tables: tableResults, totalRows };
   }
 
   /**
-   * Liste des sauvegardes (GET /api/influxdb/backups) : lit le manifest.json de
-   * chaque ZIP de `backupDir`. ZIP corrompu / sans manifeste → ignoré. Tri date
-   * décroissante. Défensif : dossier absent → [].
+   * Écrit un ZIP EN FLUX vers `full` (plan 20, INF-A) : `add` reçoit une usine
+   * à entrées (`makeEntry`) et pousse les données au fil de l'eau ; chaque push
+   * déverse le deflate de la tranche courante vers un `createWriteStream` avec
+   * BACKPRESSURE (drain) — seule la tranche courante vit en mémoire (avant :
+   * zipSync = tout en mémoire + boucle d'événements gelée). Écrit d'abord
+   * `<full>.part`, RENOMME à la fin (un plantage ne laisse jamais de ZIP
+   * tronqué apparent) ; en cas d'échec, le `.part` est supprimé. Le chunk
+   * final (répertoire central, final=true) est écrit avant stream.end() —
+   * motif validé par prototype (fflate 0.8.3).
+   */
+  private async streamZip(
+    full: string,
+    add: (makeEntry: (filename: string) => ZipEntryWriter) => Promise<void>,
+  ): Promise<void> {
+    const part = `${full}.part`;
+    const stream = createWriteStream(part);
+    const finished = new Promise<void>((resolve, reject) => {
+      stream.once('finish', () => resolve());
+      stream.once('error', (err: Error) => reject(err));
+    });
+    // Le chemin d'échec n'attend PAS `finished` : si le stream émet une erreur
+    // après destroy() (fd jamais ouvert, dossier supprimé entre-temps…), la
+    // revalidation sans consommateur serait une unhandled rejection. Le
+    // `await finished` du succès voit quand même la rejection.
+    void finished.catch(() => undefined);
+    const pending: Uint8Array[] = [];
+    let zipError: Error | null = null;
+    const z = new Zip((err, chunk) => {
+      if (err) {
+        zipError = err;
+        return;
+      }
+      if (chunk && chunk.length > 0) pending.push(chunk);
+    });
+    const waitForDrain = (): Promise<void> =>
+      new Promise((resolve, reject) => {
+        const onDrain = () => {
+          stream.removeListener('error', onError);
+          resolve();
+        };
+        const onError = (err: Error) => {
+          stream.removeListener('drain', onDrain);
+          reject(err);
+        };
+        stream.once('drain', onDrain);
+        stream.once('error', onError);
+      });
+    const pump = async (): Promise<void> => {
+      while (pending.length > 0) {
+        if (zipError) throw zipError;
+        const c = pending.shift()!;
+        if (!stream.write(Buffer.from(c))) await waitForDrain();
+      }
+      if (zipError) throw zipError;
+    };
+    const makeEntry = (filename: string): ZipEntryWriter => {
+      const f = new ZipDeflate(filename, { level: 6 });
+      z.add(f);
+      return {
+        async push(data: Uint8Array, last = false): Promise<void> {
+          f.push(data, last);
+          await pump();
+        },
+        async end(): Promise<void> {
+          f.push(new Uint8Array(0), true);
+          await pump();
+        },
+      };
+    };
+    try {
+      await add(makeEntry);
+      z.end(); // émet le répertoire central (chunk final) → pending
+      await pump();
+      stream.end();
+      await finished; // createWriteStream ouvre le fd ASYNCHRONEMENTE : attendre 'finish'
+      renameSync(part, full);
+    } catch (err) {
+      stream.destroy();
+      try {
+        unlinkSync(part);
+      } catch {
+        // déjà absent (stream jamais ouvert / déjà supprimé)
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Liste des sauvegardes (GET /api/influxdb/backups) : lit le manifeste
+   * COMPAGNON `<base>.manifest.json` de chaque ZIP de `backupDir` (I3, plan 20)
+   * — le ZIP n'est PLUS ouvert du tout pour les sauvegardes v2. ZIP v1 (sans
+   * compagnon) : lecture unique du ZIP (`unzipSync` filtré sur manifest.json)
+   * + création du compagnon = MIGRATION PARESSEUSE (les appels suivants lisent
+   * le compagnon ; un compagnon corrompu est réparé de la même façon).
+   * ZIP corrompu / sans manifeste → ignoré. Tri date décroissante. Défensif :
+   * dossier absent → [].
    */
   listBackups(): Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number }> {
     const backupDir = this.ctx.config.influx.backupDir;
@@ -470,22 +632,43 @@ export class InfluxArchiver {
       } catch {
         continue;
       }
+      const companion = path.join(backupDir, `${f.slice(0, -'.zip'.length)}.manifest.json`);
+      let manifest: BackupManifest | null = null;
+      // 1) compagnon (v2) — lecture d'un petit JSON, jamais le ZIP.
       try {
-        const zip = unzipSync(readFileSync(full));
-        const raw = zip['manifest.json'];
-        if (!raw) continue;
-        const m = JSON.parse(strFromU8(raw)) as BackupManifest;
-        out.push({
-          file: f,
-          db: m.db,
-          createdAt: m.createdAt,
-          size,
-          tables: m.tables.length,
-          rows: m.tables.reduce((s, t) => s + t.rows, 0),
-        });
+        const parsed = JSON.parse(readFileSync(companion, 'utf8')) as BackupManifest;
+        if (parsed && Array.isArray(parsed.tables)) manifest = parsed;
       } catch {
-        continue; // ZIP corrompu / manifeste illisible → ignoré
+        // absent (v1) ou illisible → repli sur le ZIP ci-dessous (répare).
       }
+      // 2) repli v1 : lit le ZIP UNE fois (filter → ne décompresse que le
+      // manifeste), puis crée le compagnon (migration paresseuse).
+      if (!manifest) {
+        try {
+          const zip = unzipSync(readFileSync(full), { filter: (file) => file.name === 'manifest.json' });
+          const raw = zip['manifest.json'];
+          if (!raw) continue;
+          const parsed = JSON.parse(strFromU8(raw)) as BackupManifest;
+          if (!parsed || !Array.isArray(parsed.tables)) continue;
+          manifest = parsed;
+          try {
+            writeFileSync(companion, JSON.stringify(manifest, null, 2));
+          } catch {
+            // best-effort : sans compagnon, le prochain appel refait la même
+            // lecture du ZIP (comportement v1) — pas bloquant.
+          }
+        } catch {
+          continue; // ZIP corrompu / manifeste illisible → ignoré
+        }
+      }
+      out.push({
+        file: f,
+        db: manifest.db,
+        createdAt: manifest.createdAt,
+        size,
+        tables: manifest.tables.length,
+        rows: manifest.tables.reduce((s, t) => s + t.rows, 0),
+      });
     }
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }

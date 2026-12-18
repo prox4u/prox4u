@@ -389,6 +389,44 @@ export class InfluxClient {
   }
 
   /**
+   * Requête SQL chunkée (P2) AVEC DÉVERSEMENT PAR TRANCHE (plan 20, INF-A) :
+   * même découpage [from, to) en tranches de `chunkDays` que querySqlChunked,
+   * mais chaque tranche est remise à `onChunk` AU FUR ET À MESURE — le caller
+   * traite/écrit une tranche à la fois (mémoire bornée). querySqlChunked
+   * ACCUMULE tout (insuffisant pour les sauvegardes volumineuses : C1).
+   * Sémantique d'erreur identique : tranche « table/champ absent » ignorée
+   * (TABLE_ABSENT_RE), tout autre échec (requête OU onChunk) propagé.
+   * Renvoie le nombre total de lignes remises.
+   */
+  async forEachSqlChunk<T extends SqlRow = SqlRow>(
+    db: string,
+    buildSql: (fromIso: string, toIso: string) => string,
+    from: number,
+    to: number,
+    onChunk: (rows: T[], chunkFrom: number, chunkTo: number) => void | Promise<void>,
+    opts?: { chunkDays?: number },
+  ): Promise<number> {
+    const chunkSec = (opts?.chunkDays ?? this.cfg.queryChunkDays) * 86_400;
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    let total = 0;
+    let cursor = from;
+    while (cursor < to) {
+      const end = Math.min(cursor + chunkSec, to);
+      try {
+        const chunk = await this.querySql<T>(db, buildSql(iso(cursor), iso(end)));
+        await onChunk(chunk, cursor, end);
+        total += chunk.length;
+      } catch (err) {
+        if (!TABLE_ABSENT_RE.test((err as Error).message ?? '')) {
+          throw err;
+        }
+      }
+      cursor = end;
+    }
+    return total;
+  }
+
+  /**
    * Requête SQL renvoyant les octets bruts de la réponse (export Parquet,
    * GitHub #15). Le format est demandé via le header `Accept` (l'API InfluxDB 3
    * Core ignore le paramètre `format`) : `application/vnd.apache.parquet`,

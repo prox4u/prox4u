@@ -1,4 +1,4 @@
-import { mkdtempSync, existsSync, readFileSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -144,7 +144,7 @@ describe('InfluxArchiver', () => {
     const archiver = new InfluxArchiver(
       makeCtx(
         dir,
-        async (_db, buildSql) => (buildSql('x', 'y').includes('"cpu"') ? rows : []),
+        async () => [], // querySqlChunked : plus appelé par backupDatabase (plan 20 → forEachSqlChunk)
         {
           listTables: async () => ['cpu', 'empty_t'],
           tableSchema: async (_db: string, table: string) =>
@@ -154,6 +154,19 @@ describe('InfluxArchiver', () => {
           querySql: async (_db: string, sql: string) =>
             sql.includes('"cpu"') ? [{ min: rows[0].time, max: rows[1].time }] : [{ min: null, max: null }],
           getServerInfo: async () => ({ version: '3.11.5', raw: {} }),
+          // Déversement en une tranche (le découpage 30 j réel est testé dans
+          // influx.test.ts — cf. forEachSqlChunk).
+          forEachSqlChunk: async (
+            _db: string,
+            buildSql: (f: string, t: string) => string,
+            from: number,
+            to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            const data = buildSql('x', 'y').includes('"cpu"') ? rows : [];
+            if (data.length > 0) await onChunk(data, from, to);
+            return data.length;
+          },
         },
         backupDir,
       ),
@@ -184,6 +197,84 @@ describe('InfluxArchiver', () => {
     expect(csv.split('\n')[0]).toBe('time,node,usage,label');
     expect(csv.split('\n')[1]).toContain('"a,b"'); // échappement CSV (virgule)
     expect(csv.split('\n')[2]).toBe(`${iso(t0 + 300)},n1,2.5,`); // label null → vide
+    // Compagnon I3 (plan 20) : MÊME JSON à côté du ZIP, écrit après le rename.
+    const companion = path.join(backupDir, r.file.slice(0, -'.zip'.length) + '.manifest.json');
+    expect(existsSync(companion)).toBe(true);
+    expect(JSON.parse(readFileSync(companion, 'utf8'))).toEqual(JSON.parse(strFromU8(zip['manifest.json'])));
+    // Pas de résidu .part.
+    expect(existsSync(`${full}.part`)).toBe(false);
+  });
+
+  it('backupDatabase : plusieurs tranches → en-tête une seule fois, CSV identique à la v1', async () => {
+    const t0 = 1767225600; // 2026-01-01T00:00:00Z
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    const chunk1: SqlRow[] = [{ time: iso(t0), node: 'n1', usage: 1.5 }];
+    const chunk2: SqlRow[] = [{ time: iso(t0 + 300), node: 'n1', usage: 2.5 }];
+    const backupDir = path.join(dir, 'backups');
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['cpu'],
+          tableSchema: async () => ({ time: 'time', tags: ['node'], fields: [{ name: 'usage', type: 'float64' }] }),
+          querySql: async () => [{ min: chunk1[0].time, max: chunk2[0].time }],
+          // Deux tranches déversées successivement (le découpage 30 j réel est
+          // testé dans influx.test.ts) : l'entrée CSV doit valoir la concaténation
+          // des tranches AVEC un seul en-tête — identité octet pour octet v1.
+          forEachSqlChunk: async (
+            _db: string,
+            _b: (f: string, t: string) => string,
+            from: number,
+            to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            await onChunk(chunk1, from, from + 100);
+            await onChunk(chunk2, from + 100, to);
+            return 2;
+          },
+        },
+        backupDir,
+      ),
+    );
+    const r = await archiver.backupDatabase('raw');
+    expect(r.totalRows).toBe(2);
+    const zip = unzipSync(readFileSync(path.join(backupDir, r.file)));
+    expect(strFromU8(zip['cpu.csv'])).toBe(`time,node,usage\n${iso(t0)},n1,1.5\n${iso(t0 + 300)},n1,2.5\n`);
+  });
+
+  it('backupDatabase : échec en cours → .part supprimé, ni ZIP ni compagnon', async () => {
+    const t0 = 1767225600;
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    const backupDir = path.join(dir, 'backups');
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['ok_t', 'bad_t'],
+          tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }),
+          querySql: async () => [{ min: iso(t0), max: iso(t0 + 300) }],
+          forEachSqlChunk: async (
+            _db: string,
+            buildSql: (f: string, t: string) => string,
+            from: number,
+            to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            if (buildSql('x', 'y').includes('"bad_t"')) {
+              throw new Error('InfluxDB query_sql raw → HTTP 500: boom'); // ≠ table absente → propagé
+            }
+            await onChunk([{ time: iso(t0), f: 1 }], from, to);
+            return 1;
+          },
+        },
+        backupDir,
+      ),
+    );
+    await expect(archiver.backupDatabase('raw')).rejects.toThrow(/boom/);
+    // Rien de visible : ni ZIP final, ni .part, ni compagnon.
+    expect(readdirSync(backupDir).filter((f) => f.startsWith('backup-'))).toEqual([]);
   });
 
   it('listBackups : manifestes lus + tri décroissant + non-backup ignoré', async () => {
@@ -200,6 +291,52 @@ describe('InfluxArchiver', () => {
     const list = archiver.listBackups();
     expect(list.map((b) => b.file)).toEqual(['backup-raw-2026-11-25-190000.zip', 'backup-raw-2026-11-24-100000.zip']);
     expect(list[0]).toMatchObject({ db: 'raw', tables: 1, rows: 10 });
+    // Migration paresseuse I3 : les ZIP v1 (sans compagnon) ont été migrés.
+    expect(existsSync(path.join(backupDir, 'backup-raw-2026-11-25-190000.manifest.json'))).toBe(true);
+    expect(existsSync(path.join(backupDir, 'backup-raw-2026-11-24-100000.manifest.json'))).toBe(true);
+  });
+
+  it('listBackups : compagnon valide → ZIP corrompu quand même listé (ZIP jamais ouvert)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-12-01T10:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't', rows: 7, time: 'time', tags: [], fields: [] }],
+    };
+    // ZIP illisible + compagnon valide (cas v2 : listBackups lit le compagnon seul).
+    writeFileSync(path.join(backupDir, 'backup-raw-2026-12-01-100000.zip'), 'PAS UN ZIP');
+    writeFileSync(path.join(backupDir, 'backup-raw-2026-12-01-100000.manifest.json'), JSON.stringify(manifest));
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, backupDir));
+    const list = archiver.listBackups();
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ file: 'backup-raw-2026-12-01-100000.zip', db: 'raw', tables: 1, rows: 7 });
+  });
+
+  it('listBackups : ZIP v1 sans compagnon → listé + compagnon créé, puis ZIP plus ouvert', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-11-25T18:41:23.000Z',
+      influxVersion: '3.11.5',
+      tables: [{ name: 't', rows: 10, time: 'time', tags: [], fields: [] }],
+    };
+    const zipFile = path.join(backupDir, 'backup-raw-2026-11-25-184123.zip');
+    writeFileSync(
+      zipFile,
+      Buffer.from(zipSync({ 'manifest.json': strToU8(JSON.stringify(manifest)), 't.csv': strToU8('time\n') })),
+    );
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, backupDir));
+    // 1ᵉr appel : ZIP v1 lu UNE fois (filter manifest.json), compagnon créé.
+    expect(archiver.listBackups()).toHaveLength(1);
+    const companion = path.join(backupDir, 'backup-raw-2026-11-25-184123.manifest.json');
+    expect(existsSync(companion)).toBe(true);
+    expect(JSON.parse(readFileSync(companion, 'utf8'))).toEqual(manifest);
+    // 2ᵉ appel : le compagnon suffit — le ZIP est corrompu entre-temps, toujours listé.
+    writeFileSync(zipFile, 'corrompu');
+    expect(archiver.listBackups()).toHaveLength(1);
   });
 
   it('listBackups : dossier absent → []', async () => {
@@ -218,12 +355,23 @@ describe('InfluxArchiver', () => {
     const archiver = new InfluxArchiver(
       makeCtx(
         dir,
-        async (_db, buildSql) => (buildSql('x', 'y').includes('"cpu"') ? rows : []),
+        async () => [], // querySqlChunked : plus appelé par backupDatabase (plan 20)
         {
           listTables: async () => ['cpu'],
           tableSchema: async () => ({ time: 'time', tags: ['node'], fields: [{ name: 'usage', type: 'float64' }, { name: 'label', type: 'utf8' }] }),
           querySql: async (_db: string, sql: string) =>
             sql.includes('"cpu"') ? [{ min: rows[0].time, max: rows[1].time }] : [{ min: null, max: null }],
+          forEachSqlChunk: async (
+            _db: string,
+            buildSql: (f: string, t: string) => string,
+            from: number,
+            to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            const data = buildSql('x', 'y').includes('"cpu"') ? rows : [];
+            if (data.length > 0) await onChunk(data, from, to);
+            return data.length;
+          },
         },
         backupDir,
       ),

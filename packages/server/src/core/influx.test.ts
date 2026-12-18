@@ -424,6 +424,73 @@ describe('InfluxClient P2 — querySqlChunked', () => {
   });
 });
 
+describe('InfluxClient plan 20 — forEachSqlChunk (dévèrement par tranche, INF-A)', () => {
+  it('découpe [from,to) en tranches et déverse chaque tranche à onChunk (bornes contiguës)', async () => {
+    const bounds: Array<[string, string]> = [];
+    mockFetch((_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { q: string };
+      const m = body.q.match(/time >= '([^']+)' AND time < '([^']+)'/);
+      if (m) bounds.push([m[1], m[2]]);
+      return Response.json([{ t: m?.[1] ?? '?', n: 1 }]);
+    });
+    const client = new InfluxClient(cfg);
+    const from = 1_700_000_000;
+    const to = from + 90 * 86_400;
+    const seen: number[] = [];
+    const total = await client.forEachSqlChunk(
+      'raw',
+      (f, t) => `SELECT * FROM m WHERE time >= '${f}' AND time < '${t}'`,
+      from,
+      to,
+      (rows, cf, ct) => {
+        seen.push(rows.length);
+        expect(ct).toBeGreaterThan(cf);
+      },
+      { chunkDays: 30 },
+    );
+    expect(bounds.length).toBe(3); // 90 j / 30 j = 3 tranches
+    expect(seen).toEqual([1, 1, 1]); // une remise par tranche (rien d'accumulé)
+    expect(total).toBe(3); // total des lignes remises
+    expect(bounds[1][0]).toBe(bounds[0][1]); // bornes contiguës (comme querySqlChunked)
+    expect(bounds[2][0]).toBe(bounds[1][1]);
+  });
+
+  it('ignore une tranche « table absente » et déverse les autres', async () => {
+    let call = 0;
+    mockFetch(() => {
+      call++;
+      if (call === 2) return new Response('cannot find table m', { status: 400 });
+      return Response.json([{ t: `c${call}`, n: 1 }]);
+    });
+    const client = new InfluxClient(cfg);
+    const from = 1_700_000_000;
+    const to = from + 90 * 86_400; // 3 tranches de 30 j ; la 2ᵉ échoue
+    let chunks = 0;
+    const total = await client.forEachSqlChunk(
+      'raw',
+      (f, t) => `SELECT * FROM m WHERE time >= '${f}' AND time < '${t}'`,
+      from,
+      to,
+      () => {
+        chunks++;
+      },
+      { chunkDays: 30 },
+    );
+    expect(chunks).toBe(2); // tranches 1 et 3 déversées, la 2 ignorée
+    expect(total).toBe(2);
+  });
+
+  it('propage une erreur onChunk (pas seulement « table absente »)', async () => {
+    mockFetch(() => Response.json([{ t: 'x' }]));
+    const client = new InfluxClient(cfg);
+    await expect(
+      client.forEachSqlChunk('raw', (f, t) => `SELECT * FROM m WHERE time >= '${f}' AND time < '${t}'`, 1000, 2000, () => {
+        throw new Error('disk full');
+      }),
+    ).rejects.toThrow(/disk full/);
+  });
+});
+
 describe('InfluxClient P2 — querySqlRaw / querySqlChunkedRaw (Parquet, GitHub #15)', () => {
   const PQ = (s: string) => new TextEncoder().encode(s);
 
