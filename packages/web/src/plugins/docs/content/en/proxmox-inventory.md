@@ -14,7 +14,7 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 1. In the left menu, open **Proxmox inventory** (route `/proxmox-inventory`).
 2. The page shows :
    - a global **search** field (name, hostname, VMID, node, OS, IP, tag, note…) ;
-   - **9 summary cards** : Total, Shown, Running, Stopped, RAM alloc. / RAM used, CPU cores, CPU avg (%), and **Agent OK n/total** ;
+   - **9 summary cards** : Total, Shown, Running, Stopped, RAM alloc. / RAM used, CPU cores, CPU avg (%), and **Agent OK n/total** — the Running / Stopped / RAM / cores / Agent OK cards reflect the **filtered view** (they follow search and filters) ; **Total** stays the whole fleet, **Shown** the current view ;
    - the table : **one row per machine**, all endpoints combined (the **Host** column indicates the source endpoint).
 
 ![Proxmox inventory — consolidated multi-endpoint view](/screenshots/proxmox-inventory.png)
@@ -56,8 +56,10 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 
 ### 6. Custom columns and views
 
-1. The **"Columns"** button opens a checklist of the screen columns (21 inventory columns + **"Last backup"** and **"Links"** — the **Name** column always stays visible). The choice is **persisted** in your browser and **the CSV export follows it** (the "Problems" column is always exported ; "Last backup" and "Links" are never exported ; TXT and JSON keep their full structure).
-2. The **"Views"** button manages your **named views** ("Prod Windows", "Broken agents"…) : each view memorises the **complete view state** — search, filters, sort, Problems filter, grouping and columns. **Applying** a view restores that state (and the URL) ; **Save** captures the current state ; the cross deletes it. Up to 20 views, per browser.
+1. The **"Columns"** button opens a checklist of the screen columns (22 inventory columns + **"Last backup"** and **"Links"** — the **Name** column always stays visible). **By default** (first visit), only **16 readable columns** are shown — re-check the rest here on demand. The choice is **persisted** in your browser and **the CSV export follows it** (the "Problems" column is always exported ; "Last backup" and "Links" are never exported ; TXT and JSON keep their full structure).
+2. The **"Columns"** and **"Views"** panels open **under the button that triggers them** and stay fully visible (never clipped under the left menu, even in a narrow window) ; **Escape** or an outside click closes them.
+3. The **"Views"** button manages your **named views** ("Prod Windows", "Broken agents"…) : each view memorises the **complete view state** — search, filters, sort, Problems filter, grouping and columns. **Applying** a view restores that state (and the URL) ; **Save** captures the current state ; the cross deletes it. Up to 20 views, per browser.
+4. Readability : the **OS** column stays on one line (kernel and architecture on a sub-line) ; the **Notes** column truncates long text — hover it to read the full note.
 
 ### 7. Compliance checks (Problems)
 
@@ -68,7 +70,7 @@ The **"Problems (n)"** button (header) lists the machines with at least one devi
 | `os-eol` | 🔴 | OS **past end of support** (versioned table : Ubuntu, Debian, CentOS/Rocky/Alma, Windows Server) |
 | `os-eol-soon` | 🟠 | OS reaching end of support **within 6 months** |
 | `agent-down` | 🔴 | **Guest agent missing** on a running QEMU |
-| `ip-dup` / `mac-dup` | 🟠 | **Duplicate IP / MAC** (across the whole fleet, all endpoints) |
+| `ip-dup` / `mac-dup` | 🟠 | **Duplicate IP / MAC** (across the whole fleet, all endpoints) — **virtual interfaces** (Docker `docker0`/`br-*`, `veth*`, libvirt `virbr*`, `lxcbr*`, `tun*` tunnels) are **excluded** : their addresses are incidental collisions, not a physical identity |
 | `unowned` | 🟠 | **No tag and no note** — unknown owner |
 | `disk-full` | 🟠 | A filesystem used **over 90%** |
 

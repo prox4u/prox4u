@@ -4870,6 +4870,58 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — Plan 18 : Inventaire Proxmox — corrections UI + conformité (livré 2026-12-18)
+
+> **Phase 2 du 00-MASTER §6, plan 18 (validé « go »)** — chantier inventaire après
+> inspection autonome de l'app qui tourne (constats : panneaux « Vues »/« Colonnes »
+> rognés sous la sidebar en fenêtre étroite, faux positif « Duplicate IP » docker0,
+> « noyau »/unités codés en dur, tableau 23 colonnes illisible, KPIs ignorants des
+> filtres). Retour utilisateur : « repositionner le menu comme la case rouge… pour
+> tous les menus, surtout Vues ».
+> Commits : 18.1 `361f45d` · 18.2 `6f8032e` · 18.3 `24be316` · 18.4 `a95ab1b` · 18.5 `1a6cc6c`.
+
+- **18.1 — panneaux ancrés** : nouveau composant `AnchoredPanel`
+  (`components/ui/anchored-panel.tsx`) = **portal `document.body` + `position: fixed`**
+  (les `div.absolute` du flux étaient rognés par `<main overflow-y-auto>` et glissaient
+  sous la sidebar) : ouverture **sous le bouton vers la droite**, clamp viewport
+  [8, vw−w−8], flip au-dessus si manque la place, fermeture Échap + clic extérieur
+  (backdrop transparent), repositionnement scroll(capture)/resize, `role="dialog"`.
+  Logique de position extraite en fonction pure `computePanelPosition` (8 tests).
+  `Button` → `forwardRef` (ancre mesurable, add-only). Intégré : inventaire
+  (« Vues » w=288, « Colonnes » w=240), multi-select topologie, filtre node-sensors.
+- **18.2 — doublures IP/MAC sans interfaces virtuelles** : `invCompliance` exclut
+  `docker0`, `br-*`, `veth*`, `virbr*`, `lxcbr*`, `tun*` (exclusion par **nom**
+  d'interface, pas par sous-réseau) via `isVirtualIface` + `effectiveIps` (repli
+  `v.ips` si donnée agent partielle). Fin du faux positif 172.17.0.1 partagé par
+  toute VM Docker. Badge ia-u24-01 = 1 (disk-full seul) validé sur l'app réelle.
+- **18.3 — i18n** : `fmtSize(mb, locale?)` **add-only** (défaut fr = inchangé ;
+  préfixe « en » → MB/GB/TB, binaire 1024 conservé) ; clés `pxinv.kernel`
+  (« noyau »/« kernel ») + `pxinv.unit.gb` (« Go »/« GB ») — le « noyau » codé en
+  dur de la cellule OS et le suffixe « Go » du filtre plage traduits ; appels
+  inventaire passent `i18n.language`. Validé EN ↔ FR sur l'app réelle.
+- **18.4 — lisibilité** : cellule OS `whitespace-nowrap` + min-w 180 px (fin du
+  repli un mot par ligne, lignes 139–307 px → max 117 px restant = contenu
+  multi-valeurs légitime) ; Notes `max-w-[260px] truncate` + title ; **défaut
+  nouveau visiteur = 15 colonnes** (vs 23) via `INV_DEFAULT_COLUMNS` + résolution
+  pure `resolveInvColumns` (testée sans DOM) — choix persistés conservés, « Tout
+  cocher » inchangé, export CSV suit le choix (assumé, INV-F1).
+- **18.5 — KPIs filtrés + Uptime lisible** : KPIs = `invSummary(rows)` (vue
+  filtrée : Running/Stopped/RAM/cœurs/Agent suivent recherche + filtres +
+  Problems) ; « Total » (parc entier) et « Shown » (vue) restent les ancres ;
+  colonne « Uptime » lisible (`uptimeText`, rendu table + défaut 16 colonnes),
+  « Uptime (s) » brut reste via « Colonnes » ; migration INV-F7.3 **gelée** sur
+  les 21 clés écran historiques (`LEGACY_SCREEN_KEYS`) pour ne pas casser les
+  défauts complets persistés à l'ajout d'`uptimeText`.
+- **Validation « tout vu de mes yeux »** (Playwright, app réelle) : 641×519 (cas
+  utilisateur) + 1920×1080 — panneaux entièrement visibles sous le bouton
+  (Vues/Colonnes/topologie/node-sensors), Échap + clic extérieur ferment, 0 erreur
+  console ; badge ia-u24-01 = 1 ; EN « kernel »/« GB » ↔ FR « noyau »/« Go » ;
+  16 colonnes dont Uptime ; KPIs filtrés (Problems → Total 11 / Shown 10 /
+  Agent 5/10). **Régression** : 980 shared + 991 serveur + 23 web verts,
+  typecheck serveur = baseline (30), web tsc 0, builds OK.
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

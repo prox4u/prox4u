@@ -14,7 +14,7 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 1. Dans le menu de gauche, ouvrez **Inventaire Proxmox** (route `/proxmox-inventory`).
 2. La page affiche :
    - un champ de **recherche** globale (nom, hostname, VMID, nœud, OS, IP, tag, note…) ;
-   - **9 cartes de résumé** : total, affichées, running, stopped, RAM allouée / utilisée, cœurs CPU, CPU moyen, et **Agent OK n/total** ;
+   - **9 cartes de résumé** : total, affichées, running, stopped, RAM allouée / utilisée, cœurs CPU, CPU moyen, et **Agent OK n/total** — les cartes Running / Stopped / RAM / cœurs / Agent OK portent sur la **vue filtrée** (elles suivent la recherche et les filtres) ; « Total » reste le parc entier, « Affichées » la vue courante ;
    - la table : **une ligne par machine**, tous endpoints confondus (la colonne « Host » indique l'endpoint d'origine).
 
 ![Inventaire Proxmox — vue consolidée multi-endpoints](/screenshots/proxmox-inventory.png)
@@ -25,7 +25,7 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 2. Utilisez les **filtres par colonne** (dans le sommet de chaque colonne) :
    - **Nœud**, **Type**, **Statut** : liste des valeurs présentes dans l'inventaire (les listes restent complètes quelle que soit la sélection) ;
    - **Agent PVE** : valeurs fixes **actif** / **inactif** / **n-a** ;
-   - **CPU** : plage min / max en **%** ; **RAM** et **Disque** : plages min / max en **Go** ;
+   - **CPU** : plage min / max en **%** ; **RAM** et **Disque** : plages min / max en **Go** (interface française) ou **GB** (interface anglaise) ;
    - une machine dont la valeur est **inconnue** (arrêtée, agent muet…) est **exclue dès qu'une borne min/max est posée** sur cette colonne.
 3. **Triez** en cliquant sur un en-tête de colonne (nom, VMID, nœud, type, statut, agent, CPU, RAM, uptime, disques…) — le tri fonctionne aussi au **clavier** (Tab jusqu'à l'en-tête, puis Entrée).
 4. **L'URL est partageable (deep-link)** : la recherche, les filtres, les plages et le tri sont portés dans l'adresse (`?q=…&type=qemu&sort=vmid:desc&cpuMin=…`). Copiez-collez l'URL (ou signalez-la) : la vue est restaurée à l'identique. Les valeurs inconnues dans une URL modifiée à la main sont ignorées (retour à la vue par défaut).
@@ -56,8 +56,10 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 
 ### 6. Colonnes et vues personnalisées
 
-1. Le bouton **« Colonnes »** affiche une liste à cocher des colonnes écran (21 colonnes d'inventaire + **« Dernier backup »** et **« Liens »** — la colonne **Nom** reste toujours visible). Le choix est **persisté** dans votre navigateur et **l'export CSV suit le choix** (les colonnes « Problèmes », « Dernier backup » et « Liens » ne sont jamais exportées ; TXT et JSON gardent leur structure complète).
-2. Le bouton **« Vues »** gère vos **vues nommées** (« Prod Windows », « Agents KO »…) : chaque vue mémorise **l'état de vue complet** — recherche, filtres, tri, filtre Problèmes, groupement et colonnes. **Appliquer** une vue restaure cet état (et l'URL) ; **Enregistrer** capture l'état courant ; la croix supprime. Jusqu'à 20 vues, par navigateur.
+1. Le bouton **« Colonnes »** affiche une liste à cocher des colonnes écran (22 colonnes d'inventaire + **« Dernier backup »** et **« Liens »** — la colonne **Nom** reste toujours visible). **Par défaut** (première visite), seules **16 colonnes lisibles** sont affichées — le reste se recoche ici à la demande. Le choix est **persisté** dans votre navigateur et **l'export CSV suit le choix** (les colonnes « Problèmes », « Dernier backup » et « Liens » ne sont jamais exportées ; TXT et JSON gardent leur structure complète).
+2. Les panneaux **« Colonnes »** et **« Vues »** s'ouvrent **sous le bouton qui les déclenche** et restent entièrement visibles (jamais rognés sous le menu de gauche, même en fenêtre étroite) ; **Échap** ou un clic en dehors les ferme.
+3. Le bouton **« Vues »** gère vos **vues nommées** (« Prod Windows », « Agents KO »…) : chaque vue mémorise **l'état de vue complet** — recherche, filtres, tri, filtre Problèmes, groupement et colonnes. **Appliquer** une vue restaure cet état (et l'URL) ; **Enregistrer** capture l'état courant ; la croix supprime. Jusqu'à 20 vues, par navigateur.
+4. Lisibilité : la colonne **OS** tient sur une ligne (avec noyau et architecture en sous-ligne) ; la colonne **Notes** tronque le texte long — survolez-la pour lire la note complète.
 
 ### 7. Contrôles de conformité (Problèmes)
 
@@ -68,7 +70,7 @@ Le bouton **« Problèmes (n) »** (en-tête) liste les machines présentant au 
 | `os-eol` | 🔴 | OS en **fin de support** (table versionnée : Ubuntu, Debian, CentOS/Rocky/Alma, Windows Server) |
 | `os-eol-soon` | 🟠 | OS arrivant en fin de support **sous moins de 6 mois** |
 | `agent-down` | 🔴 | **Agent invité absent** sur une QEMU démarrée |
-| `ip-dup` / `mac-dup` | 🟠 | **IP / MAC en double** (au sein du parc, tous endpoints confondus) |
+| `ip-dup` / `mac-dup` | 🟠 | **IP / MAC en double** (au sein du parc, tous endpoints confondus) — les **interfaces virtuelles** (Docker `docker0`/`br-*`, `veth*`, libvirt `virbr*`, `lxcbr*`, tunnels `tun*`) sont **exclues** : leurs adresses sont des collisions parasites, pas une identité physique |
 | `unowned` | 🟠 | **Sans tag ni note** — propriétaire non identifié |
 | `disk-full` | 🟠 | Un filesystem utilisé à **plus de 90 %** |
 
