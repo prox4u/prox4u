@@ -1,11 +1,13 @@
 import { createReadStream, existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
 import { computeInfluxSizing } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
+import { TERMINAL_STATUSES, TaskBusyError, type SystemTask, type TaskStatus } from '../../core/task-store.js';
+import { INFLUX_TASK_KINDS } from './tasks.js';
 
 /**
  * Module « InfluxDB 3 Core » — vision + action (plan-module-influxdb.md).
@@ -53,6 +55,22 @@ import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '..
  * LECTURE sauvegardes (ouverte à toute session, comme /tables) :
  *  - GET /api/influxdb/backups                      : liste des sauvegardes (manifeste).
  *
+ * TÂCHES (lot 20.4, INF-A/I2 — socle K3) :
+ *  - POST /api/influxdb/tasks        : soumission { kind, params } → 202 { id, task }
+ *                                      (kinds : influxdb.backup|restore|export|archive.run —
+ *                                      400 bad-kind ; 409 busy/duplicate si une tâche est
+ *                                      déjà active ; 503 runner-missing en rôle edge).
+ *                                      ÉCRITURE : admin OU groupe INFLUX_ACTION_GROUPS.
+ *  - GET  /api/influxdb/tasks        : liste (filtres kind/status/limit) — ouvert session.
+ *  - GET  /api/influxdb/tasks/:id    : détail d'une tâche — ouvert session.
+ *  - POST /api/influxdb/tasks/:id/cancel : annulation coopérative (200 / 404 / 409).
+ *
+ * Les actions legacy (/actions/database/backup|restore, /actions/export,
+ * /actions/archive/run) PASSENT DÉSORMAIS PAR UNE TÂCHE (submitAndWait —
+ * poll 250 ms, borne 5 min) mais conservent EXACTEMENT leur JSON précédent
+ * (plan 07 A2.8 — actions-panel inchangé) ; l'audit `influxdb.action` est
+ * conservé + l'entrée tâche `influxdb.task` arrive via onTaskEvent (index.ts).
+ *
  * Chaque action est loggée dans l'audit admin (action `influxdb.action`).
  * Les noms db/table sont validés (`/^[a-zA-Z0-9_-]+$/`) avant toute interpolation.
  */
@@ -89,6 +107,115 @@ function auditAction(ctx: AppContext, req: FastifyRequest, target: string, detai
   if (!actorId) return;
   const username = ctx.auth.store.userById(actorId)?.username ?? actorId;
   ctx.auth.audit.append({ id: actorId, username }, 'influxdb.action', target, details);
+}
+
+// ---------- Attente de tâche (actions legacy via le socle K3, lot 20.4) ----------
+
+/**
+ * Limites d'attente de `submitAndWait` : poll du store toutes les `pollMs`,
+ * borne `timeoutMs` (5 min — un backup/restore/export légitime peut durer ;
+ * au-delà, 504 task-timeout). MUTABLE en test (voir routes.test.ts : un test
+ * resserre les bornes au lieu d'attendre 5 minutes réelles).
+ */
+export const TASK_WAIT = { pollMs: 250, timeoutMs: 5 * 60_000 };
+
+/** Statuts de tâche acceptés en query param de GET /api/influxdb/tasks. */
+const TASK_STATUSES = new Set<string>(['queued', 'running', 'succeeded', 'failed', 'cancelled']);
+
+/** Résumé d'une tâche active (réponses 409 busy/duplicate). */
+function activeBrief(t: SystemTask): { id: string; kind: string; status: string } {
+  return { id: t.id, kind: t.kind, status: t.status };
+}
+
+/**
+ * Clé de « même cible » pour le dédoublonnage : même kind ET params pertinents
+ * égaux (db / file / tables triées + plage + format). Deux soumissions de la
+ * même action sur la même cible → 409 `duplicate` (sinon le verrou store
+ * renverrait `busy` — le cas « même kind, cible différente »).
+ */
+function taskTargetKey(kind: string, params: unknown): string {
+  const p = (params && typeof params === 'object' ? params : {}) as Record<string, unknown>;
+  switch (kind) {
+    case 'influxdb.backup':
+      return JSON.stringify({ db: p.db ?? null });
+    case 'influxdb.restore':
+      return JSON.stringify({ file: p.file ?? null });
+    case 'influxdb.export': {
+      const tables = Array.isArray(p.tables) ? [...new Set(p.tables.map(String))].sort() : [];
+      return JSON.stringify({ tables, from: p.from ?? null, to: p.to ?? null, format: p.format ?? 'csv' });
+    }
+    default:
+      return ''; // archive.run : pas de cible — toute 2ᵉ soumission est un doublon
+  }
+}
+
+/** Sentinelle : `submitAndWait` a ENVOYÉ la réponse d'erreur, le caller rend null. */
+const WAIT_FAILED = Symbol('task-wait-failed');
+
+/**
+ * Soumet une tâche et attend sa fin (actions LEGACY — plan 07 A2.8 : le
+ * contrat JSON des routes /actions/* est inchangé, l'exécution passe par le
+ * socle K3). Poll du store toutes les TASK_WAIT.pollMs, borné
+ * TASK_WAIT.timeoutMs.
+ *
+ * Retourne le `result` de la tâche, ou WAIT_FAILED si la réponse d'erreur HTTP
+ * a déjà été envoyée : busy/doublon (409), tâche annulée (409), échec (500 —
+ * « backup not found » conservé en 404 file-not-found comme la route restore
+ * legacy), runner absent (503), timeout (504 task-timeout).
+ */
+async function submitAndWait(
+  ctx: AppContext,
+  req: FastifyRequest,
+  reply: FastifyReply,
+  kind: string,
+  params: unknown,
+): Promise<unknown | typeof WAIT_FAILED> {
+  const runner = ctx.tasksRunner;
+  const store = ctx.tasks;
+  if (!runner || !store) {
+    await reply.code(503).send({ error: 'unavailable', code: 'runner-missing' });
+    return WAIT_FAILED;
+  }
+  let task: SystemTask;
+  try {
+    task = runner.submit(kind, params, req.authUser?.id);
+  } catch (err) {
+    if (err instanceof TaskBusyError) {
+      await reply.code(409).send({ error: 'busy', code: 'busy', active: activeBrief(err.active) });
+      return WAIT_FAILED;
+    }
+    throw err;
+  }
+  const deadline = Date.now() + TASK_WAIT.timeoutMs;
+  for (;;) {
+    const cur = store.get(task.id);
+    if (!cur) {
+      await reply.code(500).send({ error: 'internal', code: 'task-lost', taskId: task.id });
+      return WAIT_FAILED;
+    }
+    if (cur.status === 'succeeded') return cur.result;
+    if (cur.status === 'cancelled') {
+      await reply.code(409).send({ error: 'conflict', code: 'task-cancelled', taskId: cur.id });
+      return WAIT_FAILED;
+    }
+    if (cur.status === 'failed') {
+      // Restore legacy : « backup not found » / ZIP sans manifeste → 404
+      // (comportement d'avant tâches, préserve le contrat de l'UI).
+      if (/backup not found|sans manifeste/i.test(cur.error ?? '')) {
+        await reply.code(404).send({ error: 'not-found', code: 'file-not-found' });
+      } else {
+        await reply
+          .code(500)
+          .send({ error: 'task-failed', code: 'task-failed', message: cur.error ?? null, taskId: cur.id });
+      }
+      return WAIT_FAILED;
+    }
+    if (Date.now() >= deadline) {
+      await reply.code(504).send({ error: 'timeout', code: 'task-timeout', taskId: cur.id });
+      return WAIT_FAILED;
+    }
+    await new Promise((resolve) => setTimeout(resolve, TASK_WAIT.pollMs));
+  }
 }
 
 /**
@@ -343,9 +470,11 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
 
   app.post('/api/influxdb/actions/archive/run', async (req, reply) => {
     if (!ctx.archiver) return reply.code(503).send({ error: 'unavailable', code: 'archiver-missing' });
-    const archived = await ctx.archiver.runNow();
-    auditAction(ctx, req, 'archive/run', { archived });
-    return { ok: true, archived };
+    // Lot 20.4 : passe par une tâche (socle K3) — JSON { ok, archived } inchangé.
+    const r = await submitAndWait(ctx, req, reply, 'influxdb.archive.run', {});
+    if (r === WAIT_FAILED) return;
+    auditAction(ctx, req, 'archive/run', { archived: r });
+    return { ok: true, archived: r };
   });
 
   app.post('/api/influxdb/actions/archive/reset', async (req, reply) => {
@@ -383,37 +512,41 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (format !== 'csv' && format !== 'parquet') {
       return reply.code(400).send({ error: 'invalid', code: 'bad-format' });
     }
+    // Lot 20.4 : les deux modes passent par une tâche `influxdb.export`
+    // (socle K3 — le handler écrit le ZIP en flux, 20.3, et dépose l'artefact
+    // K4). Le contrat JSON/binaire et les en-têtes sont inchangés.
+    const r = await submitAndWait(ctx, req, reply, 'influxdb.export', { tables, from, to, format });
+    if (r === WAIT_FAILED) return;
+    const res = r as { filename: string; file: string; exports: Array<{ table: string; rows: number | null; files: number }> };
     // ?download=1 : téléchargement direct. Lot 20.3 (INF-A, I1c) : le ZIP est
     // écrit sur disque par le builder EN FLUX puis streamé (plus de buffer
     // entier en mémoire) ; le fichier temporaire est supprimé après envoi
     // (événement 'close' du stream, émis après finish OU erreur/abort client).
     // Résumé dans X-Export-Summary (JSON), en-têtes et réponse inchangés.
     if ((req.query as { download?: string }).download === '1') {
-      const { filename, file, exports } = await ctx.archiver.buildTablesZip(tables, from, to, format);
-      const rows = exports.reduce((s, e) => s + (e.rows ?? 0), 0);
+      const rows = res.exports.reduce((s, e) => s + (e.rows ?? 0), 0);
       auditAction(ctx, req, 'export', { tables, from, to, rows, format, mode: 'download' });
       reply.header('Content-Type', 'application/zip');
-      reply.header('Content-Disposition', `attachment; filename="${filename}"`);
-      reply.header('X-Export-Summary', JSON.stringify({ tables: exports.length, rows, format, file: filename }));
-      const stream = createReadStream(file);
+      reply.header('Content-Disposition', `attachment; filename="${res.filename}"`);
+      reply.header('X-Export-Summary', JSON.stringify({ tables: res.exports.length, rows, format, file: res.filename }));
+      const stream = createReadStream(res.file);
       stream.on('close', () => {
         try {
-          unlinkSync(file);
+          unlinkSync(res.file);
         } catch {
           // déjà supprimé (double fermeture) — sans impact
         }
       });
       return reply.send(stream);
     }
-    const { file, exports } = await ctx.archiver.exportTablesZip(tables, from, to, format);
     auditAction(ctx, req, 'export', {
       tables,
       from,
       to,
-      rows: exports.reduce((s, e) => s + (e.rows ?? 0), 0),
+      rows: res.exports.reduce((s, e) => s + (e.rows ?? 0), 0),
       format,
     });
-    return { ok: true, file, exports };
+    return { ok: true, file: res.file, exports: res.exports };
   });
 
   app.get('/api/influxdb/actions/download', async (req, reply) => {
@@ -465,9 +598,13 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (!validName(body.db)) return reply.code(400).send({ error: 'invalid', code: 'bad-db' });
     const dbs = await ctx.influx.listDatabases();
     if (!dbs.some((d) => d.name === body.db)) return reply.code(404).send({ error: 'not-found', code: 'db-not-found' });
-    const r = await ctx.archiver.backupDatabase(body.db);
-    auditAction(ctx, req, 'database/backup', { db: body.db, file: r.file, tables: r.tables.length, rows: r.totalRows });
-    return { ok: true, db: body.db, file: r.file, dir: ctx.config.influx.backupDir, tables: r.tables, totalRows: r.totalRows };
+    // Lot 20.4 : passe par une tâche `influxdb.backup` (socle K3 — progression
+    // par table, annulable) ; JSON de réponse inchangé (plan 07 A2.8).
+    const r = await submitAndWait(ctx, req, reply, 'influxdb.backup', { db: body.db });
+    if (r === WAIT_FAILED) return;
+    const res = r as { file: string; tables: Array<{ table: string; rows: number }>; totalRows: number };
+    auditAction(ctx, req, 'database/backup', { db: body.db, file: res.file, tables: res.tables.length, rows: res.totalRows });
+    return { ok: true, db: body.db, file: res.file, dir: ctx.config.influx.backupDir, tables: res.tables, totalRows: res.totalRows };
   });
 
   app.post('/api/influxdb/actions/database/restore', async (req, reply) => {
@@ -478,22 +615,18 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (typeof body.file !== 'string' || !/^backup-[\w.-]+\.zip$/.test(body.file)) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-file' });
     }
-    let r: { db: string; tables: Array<{ table: string; rows: number; written: number; skipped: number }> };
-    try {
-      r = await ctx.archiver.restoreBackup(body.file);
-    } catch (err) {
-      if (/backup not found|sans manifeste/i.test((err as Error).message ?? '')) {
-        return reply.code(404).send({ error: 'not-found', code: 'file-not-found' });
-      }
-      throw err;
-    }
+    // Lot 20.4 : passe par une tâche `influxdb.restore` (signal 20.2). Le
+    // « backup not found » est mappé en 404 par submitAndWait (contrat legacy).
+    const r = await submitAndWait(ctx, req, reply, 'influxdb.restore', { file: body.file });
+    if (r === WAIT_FAILED) return;
+    const res = r as { db: string; tables: Array<{ table: string; rows: number; written: number; skipped: number }> };
     auditAction(ctx, req, 'database/restore', {
       file: body.file,
-      db: r.db,
-      tables: r.tables.length,
-      rows: r.tables.reduce((s, t) => s + t.written, 0),
+      db: res.db,
+      tables: res.tables.length,
+      rows: res.tables.reduce((s, t) => s + t.written, 0),
     });
-    return { ok: true, db: r.db, tables: r.tables };
+    return { ok: true, db: res.db, tables: res.tables };
   });
 
   app.post('/api/influxdb/actions/database/drop', async (req, reply) => {
@@ -521,5 +654,91 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     await ctx.influx.dropTable(body.db, body.table);
     auditAction(ctx, req, 'table/drop', { db: body.db, table: body.table });
     return { ok: true, db: body.db, table: body.table };
+  });
+
+  // ---------- TÂCHES (lot 20.4, INF-A/I2 — socle K3) ----------
+  //
+  // ÉCRITURE (POST) : guard = admin OU groupe INFLUX_ACTION_GROUPS (préfixe
+  // /api/influxdb/tasks, guard.ts). LECTURE (GET) : ouverte à toute session
+  // (comme /backups). Le verrou « une seule tâche active à la fois » est DANS
+  // le store (TaskBusyError) ; le doublon même cible est détecté avant submit.
+
+  app.post('/api/influxdb/tasks', async (req, reply) => {
+    if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
+    if (!ctx.archiver) return reply.code(503).send({ error: 'unavailable', code: 'archiver-missing' });
+    const runner = ctx.tasksRunner;
+    const store = ctx.tasks;
+    if (!runner || !store) return reply.code(503).send({ error: 'unavailable', code: 'runner-missing' });
+    const body = (req.body ?? {}) as { kind?: string; params?: unknown };
+    if (typeof body.kind !== 'string' || !(INFLUX_TASK_KINDS as readonly string[]).includes(body.kind)) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-kind' });
+    }
+    // Doublon : même kind ET mêmes params pertinents déjà actif → 409 duplicate
+    // (le cas « même kind, cible différente » tombe en 409 busy via le store).
+    const active = store.activeTask();
+    if (
+      active &&
+      active.kind === body.kind &&
+      taskTargetKey(body.kind, active.params) === taskTargetKey(body.kind, body.params)
+    ) {
+      return reply.code(409).send({ error: 'busy', code: 'duplicate', active: activeBrief(active) });
+    }
+    try {
+      const task = runner.submit(body.kind, body.params, req.authUser?.id);
+      return reply.code(202).send({ id: task.id, task });
+    } catch (err) {
+      if (err instanceof TaskBusyError) {
+        return reply.code(409).send({ error: 'busy', code: 'busy', active: activeBrief(err.active) });
+      }
+      throw err;
+    }
+  });
+
+  app.get('/api/influxdb/tasks', async (req, reply) => {
+    const store = ctx.tasks;
+    if (!store) return reply.code(503).send({ error: 'unavailable', code: 'tasks-missing' });
+    const q = req.query as { kind?: string; status?: string; limit?: string };
+    const status = q.status && TASK_STATUSES.has(q.status) ? (q.status as TaskStatus) : undefined;
+    const limitN = Number(q.limit);
+    const limit = Number.isFinite(limitN) && limitN > 0 ? Math.min(Math.floor(limitN), 500) : 50;
+    // Le store est GLOBAL (socle K3 partagé) : sans filtre kind, on ne liste
+    // que les tâches InfluxDB (préfixe) — le plafond du store (1000) est
+    // demandé, puis filtrage + slice à `limit`.
+    let tasks = store.list({ kind: q.kind, status, limit: 1000 });
+    if (!q.kind) tasks = tasks.filter((t) => t.kind.startsWith('influxdb.'));
+    return { tasks: tasks.slice(0, limit) };
+  });
+
+  app.get('/api/influxdb/tasks/:id', async (req, reply) => {
+    const store = ctx.tasks;
+    if (!store) return reply.code(503).send({ error: 'unavailable', code: 'tasks-missing' });
+    const id = (req.params as { id: string }).id;
+    const task = store.get(id);
+    if (!task || !task.kind.startsWith('influxdb.')) {
+      return reply.code(404).send({ error: 'not-found', code: 'task-not-found' });
+    }
+    return { task };
+  });
+
+  app.post('/api/influxdb/tasks/:id/cancel', async (req, reply) => {
+    const runner = ctx.tasksRunner;
+    const store = ctx.tasks;
+    if (!runner || !store) return reply.code(503).send({ error: 'unavailable', code: 'runner-missing' });
+    const id = (req.params as { id: string }).id;
+    const task = store.get(id);
+    if (!task || !task.kind.startsWith('influxdb.')) {
+      return reply.code(404).send({ error: 'not-found', code: 'task-not-found' });
+    }
+    if (TERMINAL_STATUSES.includes(task.status)) {
+      return reply.code(409).send({ error: 'conflict', code: 'task-finished', status: task.status });
+    }
+    // Annulation coopérative : statut cancelled + abort du signal (le handler
+    // surveille ; les writers .part se nettoient en échec — 20.1/20.2/20.3).
+    const ok = runner.cancel(id);
+    if (!ok) {
+      // race : la tâche est passée en terminal entre la lecture et le cancel.
+      return reply.code(409).send({ error: 'conflict', code: 'task-finished' });
+    }
+    return { ok: true };
   });
 }

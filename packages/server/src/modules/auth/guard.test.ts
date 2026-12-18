@@ -56,6 +56,10 @@ describe('registerAuthGuard', () => {
     app.post('/api/influxdb/actions/flush', async () => ({ ok: 'flush' }));
     app.post('/api/influxdb/actions/database/drop', async () => ({ ok: 'drop' }));
     app.get('/api/influxdb', async () => ({ ok: 'influx-read' }));
+    // Tâches InfluxDB (lot 20.4) : écritures restreintes, lecture ouverte.
+    app.post('/api/influxdb/tasks', async () => ({ ok: 'tasks-submit' }));
+    app.get('/api/influxdb/tasks', async () => ({ ok: 'tasks-list' }));
+    app.post('/api/influxdb/tasks/t1/cancel', async () => ({ ok: 'tasks-cancel' }));
     app.post('/api/auth/login', async () => ({ ok: 'login' }));
     app.get('/api/health', async () => ({ ok: 'health' }));
     app.get('/sample', async () => 'sample-page');
@@ -160,6 +164,29 @@ describe('registerAuthGuard', () => {
     it('la LECTURE (/api/influxdb) reste ouverte à toute session', async () => {
       expect((await app.inject({ method: 'GET', url: '/api/influxdb', headers: { cookie: cookie(user) } })).statusCode).toBe(200);
       expect((await app.inject({ method: 'GET', url: '/api/influxdb', headers: { cookie: cookie(userOther) } })).statusCode).toBe(200);
+    });
+
+    // Lot 20.4 : les ÉCRITURES de tâches suivent les mêmes groupes que les
+    // actions ; la LECTURE des tâches reste ouverte à toute session.
+    it('POST /api/influxdb/tasks : admin → 200', async () => {
+      expect((await app.inject({ method: 'POST', url: '/api/influxdb/tasks', headers: { cookie: cookie(admin) } })).statusCode).toBe(200);
+    });
+
+    it('POST /api/influxdb/tasks : membre d’un groupe autorisé → 200', async () => {
+      expect((await app.inject({ method: 'POST', url: '/api/influxdb/tasks', headers: { cookie: cookie(userAdmin) } })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'POST', url: '/api/influxdb/tasks/t1/cancel', headers: { cookie: cookie(userExp) } })).statusCode).toBe(200);
+    });
+
+    it('POST /api/influxdb/tasks : hors groupes autorisés → 403 influx-actions-group', async () => {
+      const res = await app.inject({ method: 'POST', url: '/api/influxdb/tasks', headers: { cookie: cookie(userOther) } });
+      expect(res.statusCode).toBe(403);
+      expect(res.json().code).toBe('influx-actions-group');
+      expect((await app.inject({ method: 'POST', url: '/api/influxdb/tasks/t1/cancel', headers: { cookie: cookie(user) } })).statusCode).toBe(403);
+    });
+
+    it('GET /api/influxdb/tasks : la LECTURE reste ouverte à toute session', async () => {
+      expect((await app.inject({ method: 'GET', url: '/api/influxdb/tasks', headers: { cookie: cookie(user) } })).statusCode).toBe(200);
+      expect((await app.inject({ method: 'GET', url: '/api/influxdb/tasks', headers: { cookie: cookie(userOther) } })).statusCode).toBe(200);
     });
   });
 

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import type { AppContext, Poller } from '../../core/poller.js';
 import { registerInfluxDbRoutes } from './routes.js';
 import { registerInfluxShardAdminRoutes } from './shard-routes.js';
+import { registerInfluxDbTasks } from './tasks.js';
 
 /**
  * Module « InfluxDB » (P4) — auto-monitoring d'InfluxDB 3 Core.
@@ -15,4 +16,5 @@ import { registerInfluxShardAdminRoutes } from './shard-routes.js';
 export function registerInfluxDbModule(app: FastifyInstance, ctx: AppContext, poller: Poller): void {
   registerInfluxDbRoutes(app, ctx, poller);
   registerInfluxShardAdminRoutes(app, ctx);
+  registerInfluxDbTasks(ctx);
 }

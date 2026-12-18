@@ -31,6 +31,8 @@ declare module 'fastify' {
  *   des groupes configurés (INFLUX_ACTION_GROUPS, défaut « Administrateurs,
  *   Exploitations »). La LECTURE (GET /api/influxdb, /history) reste ouverte à
  *   toute session : seul le module est visible par tous, les actions restreintes.
+ *   Idem pour les ÉCRITURES de tâches (POST /api/influxdb/tasks… — lot 20.4) ;
+ *   leur LECTURE (GET) reste ouverte à toute session.
  * - /sample (page de design) exige une session : plus de contenu public.
  * Les routes existantes des modules (dashboard, supervision…) ne sont pas modifiées :
  * la protection est transversale.
@@ -76,6 +78,17 @@ export function registerAuthGuard(
 
     // Actions InfluxDB : rôle admin OU membre d'un des groupes configurés.
     if (url.startsWith('/api/influxdb/actions/')) {
+      if (user.role !== 'admin' && !inAllowedGroup(groupIds, allowedGroups)) {
+        return reply.code(403).send({ error: 'forbidden', code: 'influx-actions-group' });
+      }
+    }
+
+    // Tâches InfluxDB (lot 20.4, INF-A/I2) : les ÉCRITURES (POST /api/influxdb/tasks
+    // et …/cancel — effets lourds : backup/restore/export/archivage) exigent le rôle
+    // admin OU l'appartenance à un des groupes INFLUX_ACTION_GROUPS (mêmes groupes
+    // que les actions). La LECTURE (GET liste/détail) reste ouverte à toute session,
+    // comme /backups.
+    if (url.startsWith('/api/influxdb/tasks') && req.method !== 'GET') {
       if (user.role !== 'admin' && !inAllowedGroup(groupIds, allowedGroups)) {
         return reply.code(403).send({ error: 'forbidden', code: 'influx-actions-group' });
       }

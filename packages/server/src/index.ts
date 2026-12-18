@@ -19,6 +19,7 @@ import { MemoryBus } from './core/bus.js';
 import { startWorkerServices } from './core/worker-services.js';
 import { JsonTaskStore } from './core/task-store.js';
 import { TaskRunner } from './core/task-runner.js';
+import { influxTaskAuditHook } from './modules/influxdb/tasks.js';
 import { LocalArtifactStore } from './core/artifact-store.js';
 import { PveLimiter } from './core/pve-limiter.js';
 import { InfluxQueryGate } from './core/influx-gate.js';
@@ -255,7 +256,13 @@ async function main(): Promise<void> {
   tasks.markInterruptedOnBoot();
   const artifacts = new LocalArtifactStore(path.join(path.dirname(config.authFile), 'artifacts'), logger);
   artifacts.deleteByTaskIds(tasks.prune());
-  const tasksRunner = new TaskRunner(tasks, { bus, logger });
+  const tasksRunner = new TaskRunner(tasks, {
+    bus,
+    logger,
+    // Audit des tâches InfluxDB (C9, lot 20.4) : entrée `influxdb.task` par
+    // tâche terminale (durée, params, erreur). Erreurs isolées par le runner.
+    onTaskEvent: influxTaskAuditHook(audit, (id) => authStore.userById(id)),
+  });
   // Limiteurs D7 (S4) : budget PVE global par endpoint (partagé entre modules)
   // + budget de requêtes InfluxDB (interactif > fond — branchement runtime = INF-B).
   const pveLimiter = new PveLimiter();

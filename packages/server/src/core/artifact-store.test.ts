@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LocalArtifactStore } from './artifact-store.js';
@@ -29,6 +29,46 @@ describe('LocalArtifactStore (K4 — S2.3)', () => {
     const file = store.filePath(ref.id)!;
     expect(statSync(file).mode & 0o777).toBe(0o600);
     expect(readFileSync(file).equals(data)).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('putFile : copie d’un fichier existant SANS chargement mémoire (lot 20.4)', () => {
+    const dir = tmpDir();
+    const store = new LocalArtifactStore(dir, logger);
+    // Source : gros « ZIP » sur disque (contenu ≠ chargé en mémoire par le store).
+    const srcDir = tmpDir();
+    const src = path.join(srcDir, 'export-2026-12-18.zip');
+    const data = Buffer.from(Array.from({ length: 100_000 }, (_, i) => (i * 31 + 7) % 256));
+    writeFileSync(src, data);
+    const ref = store.putFile('influxdb-export', 'export-2026-12-18.zip', src, {
+      contentType: 'application/zip',
+      createdBy: 'u1',
+      taskId: 't-9',
+    });
+    expect(ref.kind).toBe('influxdb-export');
+    expect(ref.filename).toBe('export-2026-12-18.zip');
+    expect(ref.sizeBytes).toBe(data.byteLength);
+    expect(ref.contentType).toBe('application/zip');
+    expect(ref.createdBy).toBe('u1');
+    expect(ref.taskId).toBe('t-9');
+    // Contenu identique (roundtrip via filePath = stream sans chargement).
+    const file = store.filePath(ref.id)!;
+    expect(readFileSync(file).equals(data)).toBe(true);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    // La source n'est PAS consumée (copie, pas move).
+    expect(readFileSync(src).equals(data)).toBe(true);
+    // Cascade K4 : deleteByTaskIds retire l'artefact.
+    expect(store.deleteByTaskIds(['t-9'])).toBe(1);
+    expect(store.stat(ref.id)).toBeNull();
+    rmSync(dir, { recursive: true, force: true });
+    rmSync(srcDir, { recursive: true, force: true });
+  });
+
+  it('putFile : fichier source absent → lève (pas de métadonnée orpheline)', () => {
+    const dir = tmpDir();
+    const store = new LocalArtifactStore(dir, logger);
+    expect(() => store.putFile('k', 'f.zip', path.join(dir, 'absent.zip'))).toThrow();
+    expect(store.list()).toEqual([]);
     rmSync(dir, { recursive: true, force: true });
   });
 

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { JsonDocStore } from './doc-store.js';
 
@@ -48,6 +48,13 @@ export interface ArtifactListFilter {
 export interface ArtifactStore {
   /** Écrit l'artefact (atomique) + sa métadonnée. Retourne la référence. */
   put(kind: string, filename: string, data: Buffer | Uint8Array, meta?: ArtifactPutMeta): ArtifactRef;
+  /**
+   * Idem `put` mais depuis un fichier DÉJÀ SUR DISQUE (copie atomique `.tmp` →
+   * rename) : les octets ne sont PAS chargés en mémoire — indispensable pour
+   * les artefacts volumineux (ZIP d'export InfluxDB, dizaines de Mo ; lot 20.4).
+   * `srcPath` doit exister (lève sinon).
+   */
+  putFile(kind: string, filename: string, srcPath: string, meta?: ArtifactPutMeta): ArtifactRef;
   /** Référence + contenu, ou null si inconnu/fichier disparu. */
   get(id: string): { ref: ArtifactRef; data: Buffer } | null;
   stat(id: string): ArtifactRef | null;
@@ -116,6 +123,30 @@ export class LocalArtifactStore implements ArtifactStore {
       kind,
       filename: path.basename(filename) || `${id}.${ext}`,
       sizeBytes: data.byteLength,
+      contentType: meta.contentType ?? CONTENT_TYPES[ext] ?? 'application/octet-stream',
+      createdAt: new Date().toISOString(),
+      createdBy: meta.createdBy,
+      taskId: meta.taskId,
+    };
+    this.meta.putDoc(id, ref);
+    return ref;
+  }
+
+  putFile(kind: string, filename: string, srcPath: string, meta: ArtifactPutMeta = {}): ArtifactRef {
+    mkdirSync(this.dir, { recursive: true });
+    const id = randomUUID();
+    const ext = safeExt(filename);
+    const file = path.join(this.dir, `${id}.${ext}`);
+    const tmp = file + '.tmp';
+    // Copie atomique SANS chargement mémoire (cf. put) : .tmp → rename, chmod 600.
+    copyFileSync(srcPath, tmp);
+    chmodSync(tmp, 0o600);
+    renameSync(tmp, file);
+    const ref: ArtifactRef = {
+      id,
+      kind,
+      filename: path.basename(filename) || `${id}.${ext}`,
+      sizeBytes: statSync(file).size,
       contentType: meta.contentType ?? CONTENT_TYPES[ext] ?? 'application/octet-stream',
       createdAt: new Date().toISOString(),
       createdBy: meta.createdBy,

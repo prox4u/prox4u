@@ -468,18 +468,25 @@ export class InfluxArchiver {
    * (`.part` → rename) ; header CSV = SCHÉMA (csvColumns, bug en-tête 20.2).
    * Bornes mémoire : tranche courante (csv) ; N tranches Parquet d'une table
    * (bytes bruts API par tranche — identique à avant, pas de régression).
+   *
+   * Lot 20.4 (INF-A, I2) — opts ADD-ONLY : `signal` (annulation coopérative,
+   * vérifiée ENTRE les tables — un abort lève, le `.part` est nettoyé par
+   * streamZip) ; `onTable(done, total, table)` après chaque table (progression
+   * TaskRunner). Sans opts : comportement identique à 20.3.
    */
   async buildTablesZip(
     tables: string[],
     from: number,
     to: number,
     format: 'csv' | 'parquet' = 'csv',
+    opts?: { signal?: AbortSignal; onTable?: (done: number, total: number, table: string) => void },
   ): Promise<{
     filename: string;
     file: string;
     exports: Array<{ table: string; rows: number | null; files: number }>;
   }> {
     const influx = this.ctx.influx;
+    const signal = opts?.signal;
     const day = (ts: number) => new Date(ts * 1000).toISOString().slice(0, 10);
     const hhmmss = new Date().toISOString().slice(11, 19).replace(/:/g, '');
     mkdirSync(this.ctx.config.influx.archiveDir, { recursive: true });
@@ -494,6 +501,9 @@ export class InfluxArchiver {
     const exports: Array<{ table: string; rows: number | null; files: number }> = [];
     await this.streamZip(full, async (makeEntry) => {
       for (const table of tables) {
+        // Annulation coopérative (lot 20.4) : vérifiée ENTRE les tables — un
+        // abort lève ici, streamZip détruit le stream et supprime le `.part`.
+        if (signal?.aborted) throw new Error('export annulé');
         if (format === 'parquet') {
           const { files: pqFiles } = await this.tableParquet(influx.aggDb, table, from, to);
           exports.push({ table, rows: null, files: pqFiles.length });
@@ -502,11 +512,13 @@ export class InfluxArchiver {
             await entry.push(f.data);
             await entry.end();
           }
+          opts?.onTable?.(exports.length, tables.length, table);
           continue;
         }
         const schema = await influx.tableSchema(influx.aggDb, table);
         if (!schema) {
           exports.push({ table, rows: 0, files: 0 }); // table absente : ZIP sans CSV
+          opts?.onTable?.(exports.length, tables.length, table);
           continue;
         }
         const columns = this.csvColumns(schema);
@@ -533,6 +545,7 @@ export class InfluxArchiver {
         const written = entry as ZipEntryWriter | null;
         if (written) await written.end();
         exports.push({ table, rows, files: rows > 0 ? 1 : 0 });
+        opts?.onTable?.(exports.length, tables.length, table);
       }
     });
     return { filename, file: full, exports };
@@ -570,18 +583,30 @@ export class InfluxArchiver {
    * n'ouvre plus le ZIP (migration paresseuse pour les v1). Contenu du ZIP et
    * du manifeste : identiques à la v1 SAUF l'en-tête CSV = colonnes du SCHÉMA (time + tags + champs) au lieu des colonnes de la
    * 1ʳᵉ ligne, csvEscape, manifest.json en dernière entrée — IOx omet les clés NULL des lignes JSON, l'ancien en-tête perdait des colonnes entières (bug v1 hérité, mesuré en live 20.2 sur vm_metrics/cluster).
+   *
+   * Lot 20.4 (INF-A, I2) — opts ADD-ONLY : `signal` (annulation coopérative :
+   * vérifié entre les tables des phases 1 et 3 — un abort lève, le `.part` est
+   * nettoyé par streamZip) ; `onTable(done, total, table)` appelé après chaque
+   * table déversée (progression vers le TaskRunner). Sans opts : comportement
+   * identique à 20.2.
    */
   async backupDatabase(
     db: string,
+    opts?: { signal?: AbortSignal; onTable?: (done: number, total: number, table: string) => void },
   ): Promise<{ file: string; tables: Array<{ table: string; rows: number }>; totalRows: number }> {
     const influx = this.ctx.influx;
     const backupDir = this.ctx.config.influx.backupDir;
+    const signal = opts?.signal;
+    const throwIfAborted = (): void => {
+      if (signal?.aborted) throw new Error(`sauvegarde de « ${db} » annulée`);
+    };
     const tables = await influx.listTables(db);
     // Phases 1+2 inchangées : schémas + plages réelles [min(time), max(time)]
     // (évite les chunks vides) AVANT l'écriture — le manifeste a besoin du nb
     // de lignes par table, connu seulement après le déversement de chaque table.
     const prepared: Array<{ table: string; schema: BackupTableManifest; from: number; max: number }> = [];
     for (const table of tables) {
+      throwIfAborted();
       const schema = await influx.tableSchema(db, table);
       if (!schema) continue; // table disparue entre-temps
       const range = await influx.querySql<{ min: string | number | null; max: string | number | null }>(
@@ -612,7 +637,9 @@ export class InfluxArchiver {
     // Phase 3 : écriture en flux — 1 entrée CSV par table (tranches poussées au
     // fil de l'eau) + manifest.json en dernière entrée (ordre v1 conservé).
     await this.streamZip(path.join(backupDir, file), async (makeEntry) => {
+      let done = 0;
       for (const p of prepared) {
+        throwIfAborted();
         let rows = 0;
         if (p.from && p.max) {
           // Borne haute EXCLUSIVE (time < to) → max + 1 pour inclure la dernière
@@ -656,6 +683,8 @@ export class InfluxArchiver {
         manifest.tables.push(p.schema);
         tableResults.push({ table: p.table, rows });
         totalRows += rows;
+        done += 1;
+        opts?.onTable?.(done, prepared.length, p.table);
       }
       manifest.createdAt = new Date().toISOString();
       const entry = makeEntry('manifest.json');

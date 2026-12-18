@@ -955,6 +955,132 @@ describe('InfluxArchiver', () => {
     }
   });
 
+  // ---------- Lot 20.4 (INF-A, I2) : opts add-only { signal, onTable } ----------
+
+  it('buildTablesZip : signal déjà aborté → lève « export annulé », aucun ZIP ni .part', async () => {
+    const from = 1767225600;
+    const ac = new AbortController();
+    ac.abort();
+    const archiver = new InfluxArchiver(
+      makeCtx(dir, async () => [], {
+        tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'v', type: 'float64' }] }),
+        forEachSqlChunk: async () => 0,
+      }),
+    );
+    await expect(archiver.buildTablesZip(['t1'], from, from + 86_400, 'csv', { signal: ac.signal })).rejects.toThrow(
+      /annulé/,
+    );
+    expect(readdirSync(dir).filter((f) => f.startsWith('export-'))).toEqual([]);
+  });
+
+  it('buildTablesZip : abort ENTRE les tables (via onTable) → lève, table suivante non déversée', async () => {
+    const from = 1767225600;
+    const ac = new AbortController();
+    const seen: string[] = [];
+    const archiver = new InfluxArchiver(
+      makeCtx(dir, async () => [], {
+        tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'v', type: 'float64' }] }),
+        forEachSqlChunk: async () => 0,
+      }),
+    );
+    await expect(
+      archiver.buildTablesZip(['t1', 't2'], from, from + 86_400, 'csv', {
+        signal: ac.signal,
+        // Après la 1ʳᵉ table : abort → la 2ᵉ itération lève en tête de boucle.
+        onTable: (_done, _total, table) => {
+          seen.push(table);
+          ac.abort();
+        },
+      }),
+    ).rejects.toThrow(/annulé/);
+    expect(seen).toEqual(['t1']); // t2 non traité
+    expect(readdirSync(dir).filter((f) => f.startsWith('export-'))).toEqual([]); // .part nettoyé
+  });
+
+  it('buildTablesZip : onTable publié par table (done/total/nom, format csv)', async () => {
+    const from = 1767225600;
+    const calls: Array<[number, number, string]> = [];
+    const archiver = new InfluxArchiver(
+      makeCtx(dir, async () => [], {
+        tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'v', type: 'float64' }] }),
+        forEachSqlChunk: async () => 0,
+      }),
+    );
+    await archiver.buildTablesZip(['t1', 't2'], from, from + 86_400, 'csv', {
+      onTable: (done, total, table) => calls.push([done, total, table]),
+    });
+    expect(calls).toEqual([
+      [1, 2, 't1'],
+      [2, 2, 't2'],
+    ]);
+  });
+
+  it('backupDatabase : signal déjà aborté → lève, aucun ZIP dans backupDir', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const ac = new AbortController();
+    ac.abort();
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['cpu'],
+          tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'v', type: 'float64' }] }),
+          querySql: async () => [{ min: null, max: null }],
+        },
+        backupDir,
+      ),
+    );
+    await expect(archiver.backupDatabase('raw', { signal: ac.signal })).rejects.toThrow(/annulée/);
+    expect(existsSync(backupDir)).toBe(false); // rien créé (abort avant écriture)
+  });
+
+  it('backupDatabase : onTable par table (done/total/nom)', async () => {
+    const t0 = 1767225600;
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    const backupDir = path.join(dir, 'backups');
+    const calls: Array<[number, number, string]> = [];
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['cpu', 'empty_t'],
+          tableSchema: async (_db: string, _table: string) => ({
+            time: 'time',
+            tags: [],
+            fields: [{ name: 'v', type: 'float64' }],
+          }),
+          querySql: async (_db: string, sql: string) =>
+            sql.includes('"cpu"') ? [{ min: iso(t0), max: iso(t0 + 300) }] : [{ min: null, max: null }],
+          forEachSqlChunk: async (
+            _db: string,
+            buildSql: (f: string, t: string) => string,
+            from: number,
+            to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            if (!buildSql('x', 'y').includes('"cpu"')) return 0;
+            await onChunk([{ time: iso(t0), v: 1 } as SqlRow], from, to);
+            return 1;
+          },
+        },
+        backupDir,
+      ),
+    );
+    const r = await archiver.backupDatabase('raw', {
+      onTable: (done, total, table) => calls.push([done, total, table]),
+    });
+    expect(r.tables).toEqual([
+      { table: 'cpu', rows: 1 },
+      { table: 'empty_t', rows: 0 },
+    ]);
+    expect(calls).toEqual([
+      [1, 2, 'cpu'],
+      [2, 2, 'empty_t'],
+    ]);
+  });
+
   it('exportTable : CSV en flux + en-tête schéma ; table vide → file "" et aucun fichier', async () => {
     const from = 1767225600;
     const mk = (rows: SqlRow[]): InfluxArchiver =>

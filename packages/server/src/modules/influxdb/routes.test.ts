@@ -7,7 +7,11 @@ import { describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { AppContext } from '../../core/poller.js';
 import type { Role } from '@prox4u/shared';
-import { registerInfluxDbRoutes } from './routes.js';
+import { JsonTaskStore, TERMINAL_STATUSES, type SystemTask } from '../../core/task-store.js';
+import { TaskRunner } from '../../core/task-runner.js';
+import { LocalArtifactStore } from '../../core/artifact-store.js';
+import { registerInfluxDbRoutes, TASK_WAIT } from './routes.js';
+import { registerInfluxDbTasks, influxTaskAuditHook } from './tasks.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -61,6 +65,10 @@ interface MockOpts {
   restoreResult?: { db: string; tables: Array<{ table: string; rows: number; written: number; skipped: number }> };
   /** erreur levée par archiver.restoreBackup (mock) */
   restoreError?: Error;
+  /** archiver.backupDatabase BLOQUE jusqu'à l'abort du signal (tests annulation/busy) */
+  hangBackup?: boolean;
+  /** ne pas câbler le socle tâches (tests 503 runner-missing, rôle edge) */
+  noTasks?: boolean;
 }
 
 function makeCtx(over: MockOpts = {}): AppContext {
@@ -119,7 +127,20 @@ function makeCtx(over: MockOpts = {}): AppContext {
         };
       }),
       getState: () => ({ lastArchivedTs: 1000, archiveDir: '/tmp/arch', fileCount: 3, totalBytes: 1234 }),
-      backupDatabase: vi.fn(async () => over.backupResult ?? { file: 'backup-raw-2026-11-25-190000.zip', tables: [{ table: 'node_metrics', rows: 5 }], totalRows: 5 }),
+      backupDatabase: vi.fn(async (_db: string, opts?: { signal?: AbortSignal }) => {
+        // hangBackup : bloque JUSQUÀ l'abort (tests annulation/busy/504) — pas
+        // de timer (une promesse non résolue ne retient pas la boucle d'événements).
+        if (over.hangBackup) {
+          await new Promise<void>((_resolve, reject) => {
+            opts?.signal?.addEventListener(
+              'abort',
+              () => reject(new Error('sauvegarde annulée')),
+              { once: true },
+            );
+          });
+        }
+        return over.backupResult ?? { file: 'backup-raw-2026-11-25-190000.zip', tables: [{ table: 'node_metrics', rows: 5 }], totalRows: 5 };
+      }),
       listBackups: () => over.backups ?? [],
       restoreBackup: vi.fn(async () => {
         if (over.restoreError) throw over.restoreError;
@@ -136,6 +157,17 @@ function makeCtx(over: MockOpts = {}): AppContext {
     userConfig: {} as AppContext['userConfig'],
     hub: {} as AppContext['hub'],
   } as AppContext;
+  // Lot 20.4 : socle tâches RÉEL (store tmpdir + runner démarré + artefacts
+  // tmpdir) — les actions legacy passent désormais par une tâche (submitAndWait),
+  // comme en production. `noTasks` : tests 503 runner-missing (rôle edge).
+  if (!over.noTasks) {
+    const taskDir = mkdtempSync(path.join(tmpdir(), 'influx-tasks-'));
+    ctx.tasks = JsonTaskStore.create(path.join(taskDir, 'tasks'), logger);
+    ctx.artifacts = new LocalArtifactStore(path.join(taskDir, 'artifacts'), logger);
+    ctx.tasksRunner = new TaskRunner(ctx.tasks, { logger });
+    registerInfluxDbTasks(ctx);
+    ctx.tasksRunner.start();
+  }
   (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql = querySql;
   return ctx;
 }
@@ -488,9 +520,12 @@ describe('POST /api/influxdb/actions/*', () => {
       payload: { tables: ['node_metrics', 'vm_metrics'], from: 1000, to: 2000 },
     });
     expect(res.statusCode).toBe(200);
+    // Lot 20.4 : le fichier vient du builder (mock = fichier tmpdir réel).
+    const build = (ctx.archiver as unknown as { buildTablesZip: ReturnType<typeof vi.fn> }).buildTablesZip;
+    const built = (await build.mock.results[0].value) as { file: string };
     expect(res.json()).toEqual({
       ok: true,
-      file: '/tmp/export.zip',
+      file: built.file,
       exports: [
         { table: 'node_metrics', rows: 5 },
         { table: 'vm_metrics', rows: 5 },
@@ -504,15 +539,18 @@ describe('POST /api/influxdb/actions/*', () => {
   });
 
   it('export : repli legacy table (string) → [table]', async () => {
-    const app = await boot(makeCtx(), admin);
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
     const res = await app.inject({
       method: 'POST', url: '/api/influxdb/actions/export',
       payload: { table: 'node_metrics', from: 1000, to: 2000 },
     });
     expect(res.statusCode).toBe(200);
+    const build = (ctx.archiver as unknown as { buildTablesZip: ReturnType<typeof vi.fn> }).buildTablesZip;
+    const built = (await build.mock.results[0].value) as { file: string };
     expect(res.json()).toEqual({
       ok: true,
-      file: '/tmp/export.zip',
+      file: built.file,
       exports: [{ table: 'node_metrics', rows: 5 }],
     });
     await app.close();
@@ -567,7 +605,8 @@ describe('POST /api/influxdb/actions/*', () => {
     });
     expect(res.payload).toBe('ZIPDATA');
     const build = (ctx.archiver as unknown as { buildTablesZip: ReturnType<typeof vi.fn> }).buildTablesZip;
-    expect(build).toHaveBeenCalledWith(['node_metrics', 'vm_metrics'], 1000, 2000, 'csv');
+    // Lot 20.4 : le 5ᵉ argument (opts signal/onTable) est ajouté par le handler.
+    expect(build.mock.calls[0].slice(0, 4)).toEqual([['node_metrics', 'vm_metrics'], 1000, 2000, 'csv']);
     // Lot 20.3 : le fichier temporaire écrit par le builder est supprimé après envoi.
     const file = (build.mock.results[0].value as { file: string }).file;
     await waitGone(file);
@@ -619,7 +658,7 @@ describe('POST /api/influxdb/actions/*', () => {
     const summary = JSON.parse(res.headers['x-export-summary'] as string);
     expect(summary.format).toBe('parquet');
     const build = (ctx.archiver as unknown as { buildTablesZip: ReturnType<typeof vi.fn> }).buildTablesZip;
-    expect(build).toHaveBeenCalledWith(['node_metrics'], 1000, 2000, 'parquet');
+    expect(build.mock.calls[0].slice(0, 4)).toEqual([['node_metrics'], 1000, 2000, 'parquet']);
     await app.close();
   });
 
@@ -769,7 +808,9 @@ describe('POST /api/influxdb/actions/*', () => {
       totalRows: 5,
     });
     const backup = (ctx.archiver as unknown as { backupDatabase: ReturnType<typeof vi.fn> }).backupDatabase;
-    expect(backup).toHaveBeenCalledWith('raw');
+    // Lot 20.4 : appelé par le handler de tâche avec { signal, onTable }.
+    expect(backup.mock.calls[0][0]).toBe('raw');
+    expect(backup.mock.calls[0][1]).toEqual(expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect((ctx.auth.audit.append as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
       { id: 'u1', username: 'tester' }, 'influxdb.action', 'database/backup',
       { db: 'raw', file: 'backup-raw-2026-11-25-190000.zip', tables: 1, rows: 5 },
@@ -815,7 +856,9 @@ describe('POST /api/influxdb/actions/*', () => {
       tables: [{ table: 'node_metrics', rows: 5, written: 5, skipped: 0 }],
     });
     const restore = (ctx.archiver as unknown as { restoreBackup: ReturnType<typeof vi.fn> }).restoreBackup;
-    expect(restore).toHaveBeenCalledWith('backup-raw-2026-11-25-190000.zip');
+    // Lot 20.4 : appelé par le handler de tâche avec { signal }.
+    expect(restore.mock.calls[0][0]).toBe('backup-raw-2026-11-25-190000.zip');
+    expect(restore.mock.calls[0][1]).toEqual(expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect((ctx.auth.audit.append as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
       { id: 'u1', username: 'tester' }, 'influxdb.action', 'database/restore',
       { file: 'backup-raw-2026-11-25-190000.zip', db: 'raw', tables: 1, rows: 5 },
@@ -990,5 +1033,311 @@ describe('GET /api/influxdb/actions/download', () => {
     expect(res.statusCode).toBe(404);
     expect(res.json().code).toBe('file-not-found');
     await app.close();
+  });
+});
+
+// ---------- Lot 20.4 : tâches InfluxDB (socle K3) + compat legacy ----------
+
+/** Attend qu'une tâche atteigne un statut terminal (poll 10 ms, borne 3 s). */
+async function waitTask(store: JsonTaskStore, id: string): Promise<SystemTask> {
+  const deadline = Date.now() + 3_000;
+  for (;;) {
+    const t = store.get(id);
+    if (!t) throw new Error('tâche perdue du store');
+    if (TERMINAL_STATUSES.includes(t.status)) return t;
+    if (Date.now() > deadline) throw new Error(`tâche ${id} non terminée après 3 s (${t.status})`);
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
+describe('POST/GET /api/influxdb/tasks (lot 20.4 — socle K3)', () => {
+  it('backup : 202 { id, task } puis tâche succeeded (résultat = retour archiver)', async () => {
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'raw' } },
+    });
+    expect(res.statusCode).toBe(202);
+    const body = res.json();
+    expect(typeof body.id).toBe('string');
+    expect(body.task.kind).toBe('influxdb.backup');
+    expect(['queued', 'running']).toContain(body.task.status);
+    expect(body.task.actor).toBe('u1');
+    const done = await waitTask(ctx.tasks as JsonTaskStore, body.id);
+    expect(done.status).toBe('succeeded');
+    expect(done.result).toEqual({ file: 'backup-raw-2026-11-25-190000.zip', tables: [{ table: 'node_metrics', rows: 5 }], totalRows: 5 });
+    await app.close();
+  });
+
+  it('kind inconnu → 400 bad-kind ; params invalides → tâche failed (message)', async () => {
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const bad = await app.inject({ method: 'POST', url: '/api/influxdb/tasks', payload: { kind: 'influxdb.drop', params: {} } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().code).toBe('bad-kind');
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'raw; DROP' } },
+    });
+    expect(res.statusCode).toBe(202);
+    const done = await waitTask(ctx.tasks as JsonTaskStore, res.json().id);
+    expect(done.status).toBe('failed');
+    expect(done.error).toContain('db');
+    await app.close();
+  });
+
+  it('export : artefact K4 copié (kind/taskId, contenu identique)', async () => {
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.export', params: { tables: ['node_metrics'], from: 1000, to: 2000 } },
+    });
+    expect(res.statusCode).toBe(202);
+    const id = res.json().id;
+    const done = await waitTask(ctx.tasks as JsonTaskStore, id);
+    expect(done.status).toBe('succeeded');
+    const result = done.result as { filename: string; file: string; artifactId?: string };
+    expect(result.artifactId).toBeTruthy();
+    const refs = (ctx.artifacts as LocalArtifactStore).list({ kind: 'influxdb-export', taskId: id });
+    expect(refs).toHaveLength(1);
+    expect(refs[0].filename).toBe(result.filename);
+    const data = (ctx.artifacts as LocalArtifactStore).get(refs[0].id);
+    expect(data?.data.toString()).toBe('ZIPDATA');
+    await app.close();
+  });
+
+  it('doublon même cible → 409 duplicate ; même kind autre cible → 409 busy', async () => {
+    const ctx = makeCtx({ hangBackup: true });
+    const app = await boot(ctx, admin);
+    const first = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'raw' } },
+    });
+    expect(first.statusCode).toBe(202);
+    // Même kind + même db → duplicate.
+    const dup = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'raw' } },
+    });
+    expect(dup.statusCode).toBe(409);
+    expect(dup.json().code).toBe('duplicate');
+    expect(dup.json().active.id).toBe(first.json().id);
+    // Même kind + autre db → busy (verrou store).
+    const busy = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'consolidated' } },
+    });
+    expect(busy.statusCode).toBe(409);
+    expect(busy.json().code).toBe('busy');
+    await app.close();
+  });
+
+  it('cancel : 200 puis statut cancelled ; id inconnu → 404 ; terminée → 409', async () => {
+    const ctx = makeCtx({ hangBackup: true });
+    const app = await boot(ctx, admin);
+    const first = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'raw' } },
+    });
+    const id = first.json().id as string;
+    // Attendre le passage en running (signal armé).
+    for (let i = 0; i < 100 && (ctx.tasks as JsonTaskStore).get(id)?.status !== 'running'; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const cancel = await app.inject({ method: 'POST', url: `/api/influxdb/tasks/${id}/cancel` });
+    expect(cancel.statusCode).toBe(200);
+    expect(cancel.json()).toEqual({ ok: true });
+    expect((ctx.tasks as JsonTaskStore).get(id)?.status).toBe('cancelled');
+    // Terminée (annulée) → 409 task-finished.
+    const again = await app.inject({ method: 'POST', url: `/api/influxdb/tasks/${id}/cancel` });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().code).toBe('task-finished');
+    // Inconnue → 404.
+    const unknown = await app.inject({ method: 'POST', url: '/api/influxdb/tasks/inexistante/cancel' });
+    expect(unknown.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('GET liste (filtres kind/status) + GET détail + 404', async () => {
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    await app.inject({ method: 'POST', url: '/api/influxdb/tasks', payload: { kind: 'influxdb.archive.run', params: {} } });
+    await app.inject({ method: 'POST', url: '/api/influxdb/tasks', payload: { kind: 'influxdb.backup', params: { db: 'raw' } } });
+    // Les deux ne peuvent pas être actives en même temps (verrou) : la 2ᵉ est 409.
+    const list = await app.inject({ method: 'GET', url: '/api/influxdb/tasks' });
+    expect(list.statusCode).toBe(200);
+    const tasks = list.json().tasks as SystemTask[];
+    expect(tasks.length).toBeGreaterThanOrEqual(1);
+    for (const t of tasks) expect(t.kind.startsWith('influxdb.')).toBe(true);
+    const onlyBackup = await app.inject({ method: 'GET', url: '/api/influxdb/tasks?kind=influxdb.backup' });
+    for (const t of onlyBackup.json().tasks as SystemTask[]) expect(t.kind).toBe('influxdb.backup');
+    const first = tasks[0];
+    const detail = await app.inject({ method: 'GET', url: `/api/influxdb/tasks/${first.id}` });
+    expect(detail.statusCode).toBe(200);
+    expect(detail.json().task.id).toBe(first.id);
+    const missing = await app.inject({ method: 'GET', url: '/api/influxdb/tasks/inexistante' });
+    expect(missing.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('runner absent (rôle edge) → 503 runner-missing (POST + cancel) ; store absent → 503 (GET)', async () => {
+    const ctx = makeCtx({ noTasks: true });
+    const app = await boot(ctx, admin);
+    const post = await app.inject({ method: 'POST', url: '/api/influxdb/tasks', payload: { kind: 'influxdb.backup', params: { db: 'raw' } } });
+    expect(post.statusCode).toBe(503);
+    expect(post.json().code).toBe('runner-missing');
+    const cancel = await app.inject({ method: 'POST', url: '/api/influxdb/tasks/x/cancel' });
+    expect(cancel.statusCode).toBe(503);
+    const list = await app.inject({ method: 'GET', url: '/api/influxdb/tasks' });
+    expect(list.statusCode).toBe(503);
+    expect(list.json().code).toBe('tasks-missing');
+    await app.close();
+  });
+
+  it('InfluxDB désactivé → 404 influx-disabled ; archiver absent → 503', async () => {
+    const off = await boot(makeCtx({ enabled: false }), admin);
+    const res = await off.inject({ method: 'POST', url: '/api/influxdb/tasks', payload: { kind: 'influxdb.backup', params: { db: 'raw' } } });
+    expect(res.statusCode).toBe(404);
+    await off.close();
+    const ctx = makeCtx();
+    delete (ctx as { archiver?: unknown }).archiver;
+    const app = await boot(ctx, admin);
+    const res2 = await app.inject({ method: 'POST', url: '/api/influxdb/tasks', payload: { kind: 'influxdb.backup', params: { db: 'raw' } } });
+    expect(res2.statusCode).toBe(503);
+    expect(res2.json().code).toBe('archiver-missing');
+    await app.close();
+  });
+});
+
+describe('compat legacy via tâches (plan 07 A2.8) — submitAndWait', () => {
+  it('archive/run : runner absent → 503 runner-missing', async () => {
+    const app = await boot(makeCtx({ noTasks: true }), admin);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/archive/run' });
+    expect(res.statusCode).toBe(503);
+    expect(res.json().code).toBe('runner-missing');
+    await app.close();
+  });
+
+  it('backup legacy : tâche active sur la même cible → 409 busy', async () => {
+    const ctx = makeCtx({ hangBackup: true });
+    const app = await boot(ctx, admin);
+    const first = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'raw' } },
+    });
+    expect(first.statusCode).toBe(202);
+    const legacy = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/backup', payload: { db: 'raw' } });
+    expect(legacy.statusCode).toBe(409);
+    expect(legacy.json().code).toBe('busy');
+    expect(legacy.json().active.id).toBe(first.json().id);
+    await app.close();
+  });
+
+  it('archive/run bloquée → 504 task-timeout (bornes resserées)', async () => {
+    const ctx = makeCtx();
+    (ctx.archiver as unknown as { runNow: unknown }).runNow = vi.fn(() => new Promise(() => undefined));
+    const prev = { ...TASK_WAIT };
+    TASK_WAIT.pollMs = 5;
+    TASK_WAIT.timeoutMs = 40;
+    try {
+      const app = await boot(ctx, admin);
+      const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/archive/run' });
+      expect(res.statusCode).toBe(504);
+      expect(res.json().code).toBe('task-timeout');
+      await app.close();
+    } finally {
+      Object.assign(TASK_WAIT, prev);
+    }
+  });
+
+  it('restore legacy : échec « backup not found » → 404 (contrat préservé)', async () => {
+    const ctx = makeCtx({ restoreError: new Error('backup not found: backup-x.zip') });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/restore',
+      payload: { file: 'backup-x.zip' },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe('file-not-found');
+    await app.close();
+  });
+
+  it('restore legacy : autre échec → 500 task-failed (message)', async () => {
+    const ctx = makeCtx({ restoreError: new Error('disk full') });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/restore',
+      payload: { file: 'backup-x.zip' },
+    });
+    expect(res.statusCode).toBe(500);
+    expect(res.json().code).toBe('task-failed');
+    expect(res.json().message).toBe('disk full');
+    await app.close();
+  });
+
+  it('progression publiée pendant la tâche (report → store + bus optionnel)', async () => {
+    const ctx = makeCtx();
+    // backupDatabase mock : 3 tables, report via onTable.
+    (ctx.archiver as unknown as { backupDatabase: unknown }).backupDatabase = vi.fn(
+      async (_db: string, opts?: { onTable?: (done: number, total: number, table: string) => void }) => {
+        for (const t of ['a', 'b', 'c']) opts?.onTable?.(['a', 'b', 'c'].indexOf(t) + 1, 3, t);
+        return { file: 'f.zip', tables: [], totalRows: 0 };
+      },
+    );
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'raw' } },
+    });
+    const done = await waitTask(ctx.tasks as JsonTaskStore, res.json().id);
+    expect(done.status).toBe('succeeded');
+    // La progression FINALE est dans le store (la suivante peut avoir écrasé
+    // les intermédiaires — le contrat est « dernier rapport connu »).
+    expect(done.progress).toEqual({ current: 3, total: 3, label: 'c' });
+    await app.close();
+  });
+});
+
+describe('influxTaskAuditHook (C9)', () => {
+  const baseTask = (over: Partial<SystemTask>): SystemTask => ({
+    id: 't1',
+    kind: 'influxdb.backup',
+    status: 'succeeded',
+    createdAt: '2026-12-18T10:00:00.000Z',
+    finishedAt: '2026-12-18T10:00:02.500Z',
+    params: { db: 'raw' },
+    ...over,
+  });
+
+  it('tâche terminale → append influxdb.task (durée, params)', () => {
+    const append = vi.fn();
+    const hook = influxTaskAuditHook({ append }, (id) => (id === 'u1' ? { username: 'tester' } : undefined));
+    hook(baseTask({ actor: 'u1' }));
+    expect(append).toHaveBeenCalledWith(
+      { id: 'u1', username: 'tester' },
+      'influxdb.task',
+      'influxdb.backup',
+      { taskId: 't1', status: 'succeeded', durationMs: 2500, params: { db: 'raw' } },
+    );
+  });
+
+  it('failed → erreur incluse ; sans actor → system', () => {
+    const append = vi.fn();
+    const hook = influxTaskAuditHook({ append }, () => undefined);
+    hook(baseTask({ status: 'failed', error: 'boom' }));
+    const call = append.mock.calls[0];
+    expect(call[0]).toEqual({ id: 'system', username: 'system' });
+    expect(call[3]).toMatchObject({ status: 'failed', error: 'boom', durationMs: 2500 });
+  });
+
+  it('non terminale ou hors influxdb.* → rien', () => {
+    const append = vi.fn();
+    const hook = influxTaskAuditHook({ append }, () => undefined);
+    hook(baseTask({ status: 'running', finishedAt: undefined }));
+    hook(baseTask({ status: 'queued', finishedAt: undefined }));
+    hook(baseTask({ kind: 'other.job' }));
+    expect(append).not.toHaveBeenCalled();
   });
 });
