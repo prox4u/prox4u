@@ -92,8 +92,8 @@ export { buildStorageInventory, buildStorageInventoryAll, filterStorageRows, sto
 export { buildStorageVolumes } from './storage-volumes.js';
 export type { StorageVolumesResult, LunSizes } from './storage-volumes.js';
 export type { StorageRow, StorageRowAll, StorageVmRef, StorageKind, StorageInventoryFilter, StorageInventoryEndpoint, StorageInventoryResponse, StorageSortKey, StorageSortDir, StorageSort, DatastorePoint, DatastoreHistoryEntry, DatastoreHistoryResponse, DatastoreRange } from './storage-inventory.js';
-export { buildVmTree, DEFAULT_VM_FILTER, filterVmRows, sortVmRows } from './vm-view.js';
-export type { VmTreeNode, VmViewFilter, VmSortKey, VmSortDir } from './vm-view.js';
+export { buildVmTree, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, sortVmRows, sortVmRowsWithEp } from './vm-view.js';
+export type { VmTreeNode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
 export { DEFAULT_INV_FILTER, filterInvRows, invSearchHay, sortInvRows, invSummary, invTotalDiskMb, fmtSize, fmtUptime, invFilterSummary, INV_COLUMNS, invToTxt, invToCsv, invToJson, invToFormat, invCompliance, invWorstSeverity, groupInvRows, osFamilyFromId, ostypeFamily, osPrettyFromOstype, osDisplay, archLabel } from './proxmox-inventory.js';

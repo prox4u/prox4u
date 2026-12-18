@@ -626,6 +626,7 @@ export const fr: Record<string, string> = {
   'vm.disk.tooltipStoppedLxc': 'LXC arrêtée ou en pause — occupation disque inconnue (PVE ne la mesure qu’en marche)',
   'vm.stats': '{{running}} en marche · {{stopped}} arrêtées · {{total}} au total',
   'vm.empty': 'Aucune VM ne correspond à la recherche',
+  'vm.ambiguous': 'Cette VM (vmid {{vmid}}) existe dans plusieurs clusters — laquelle ouvrir ?',
   'vm.status.running': 'En marche',
   'vm.status.stopped': 'Arrêtée',
   'vm.status.paused': 'En pause',

@@ -3,8 +3,8 @@ import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_VM_FILTER,
-  filterVmRows,
-  sortVmRows,
+  filterVmRowsWithEp,
+  sortVmRowsWithEp,
   type VmSortDir,
   type VmSortKey,
   type VmSummary,
@@ -30,7 +30,11 @@ interface Props {
   sortKey: VmSortKey;
   sortDir: VmSortDir;
   onSortChange: (key: VmSortKey, dir: VmSortDir) => void;
-  selectedVmid: number | null;
+  /**
+   * Ligne surlignée (19.1) : identité COMPLÈTE (endpoint + vmid) — un vmid seul
+   * surlignerait les deux lignes d'un doublon inter-clusters.
+   */
+  selectedVm: { endpointId: string; vmid: number } | null;
   onSelectVm: (row: VmRow) => void;
 }
 
@@ -38,13 +42,15 @@ const STATUS_TONE = { running: 'ok', paused: 'warn', stopped: 'default', unknown
 
 export function VmTable(props: Props) {
   const { t } = useTranslation();
-  const { rows, query, onQueryChange, statusSel, onStatusChange, typeSel, onTypeChange, sortKey, sortDir, onSortChange, selectedVmid, onSelectVm } = props;
+  const { rows, query, onQueryChange, statusSel, onStatusChange, typeSel, onTypeChange, sortKey, sortDir, onSortChange, selectedVm, onSelectVm } = props;
 
+  // 19.1 (V2) : filtre + tri DIRECTEMENT sur les lignes `{ vm, endpointId }` —
+  // plus de jointure par vmid (`byVmid`), qui écrasait les doublons inter-clusters.
   const filtered = useMemo(
     () =>
-      sortVmRows(
-        filterVmRows(
-          rows.map((r) => r.vm),
+      sortVmRowsWithEp(
+        filterVmRowsWithEp(
+          rows,
           query,
           { ...DEFAULT_VM_FILTER, status: (statusSel || 'all') as typeof DEFAULT_VM_FILTER.status, type: (typeSel || 'all') as typeof DEFAULT_VM_FILTER.type },
         ),
@@ -54,8 +60,7 @@ export function VmTable(props: Props) {
     [rows, query, statusSel, typeSel, sortKey, sortDir],
   );
 
-  const byVmid = useMemo(() => new Map(rows.map((r) => [r.vm.vmid, r])), [rows]);
-  const running = filtered.filter((v) => v.status === 'running').length;
+  const running = filtered.filter((r) => r.vm.status === 'running').length;
   const stopped = filtered.length - running;
 
   const header = (label: string, key: VmSortKey, className?: string) => (
@@ -139,13 +144,12 @@ export function VmTable(props: Props) {
                 </TableCell>
               </TableRow>
             ) : (
-              filtered.map((v) => {
-                const row = byVmid.get(v.vmid);
-                if (!row) return null;
-                const selected = selectedVmid === v.vmid;
+              filtered.map((row) => {
+                const v = row.vm;
+                const selected = selectedVm != null && selectedVm.endpointId === row.endpointId && selectedVm.vmid === v.vmid;
                 return (
                   <TableRow
-                    key={v.vmid}
+                    key={`${row.endpointId}/${v.vmid}`}
                     onClick={() => onSelectVm(row)}
                     className={cn('cursor-pointer', selected && 'bg-accent')}
                   >

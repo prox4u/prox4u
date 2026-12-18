@@ -16,25 +16,60 @@ export const DEFAULT_VM_FILTER: VmViewFilter = { node: 'all', status: 'all', typ
 export type VmSortKey = 'name' | 'vmid' | 'node' | 'type' | 'status' | 'cpuPct' | 'memBytes' | 'diskBytes' | 'agentActive';
 export type VmSortDir = 'asc' | 'desc';
 
+/**
+ * Ligne de tableau VM **avec son endpoint** (19.1 — identité complète) : un vmid
+ * n'existe qu'au sein d'un endpoint ; les lignes du tableau et la sélection du
+ * détail portent `(endpointId, vmid)`, jamais le vmid seul (bug V1/V2).
+ */
+export interface VmRowEntry {
+  vm: VmSummary;
+  endpointId: string;
+}
+
+/** Filtre brut sur une VM (cœur partagé — add-only, 19.1). */
+function matchVm(v: VmSummary, q: string, filter: VmViewFilter): boolean {
+  if (filter.node !== 'all' && v.node !== filter.node) return false;
+  if (filter.status !== 'all' && v.status !== filter.status) return false;
+  if (filter.type !== 'all' && v.type !== filter.type) return false;
+  if (q && !v.name.toLowerCase().includes(q) && String(v.vmid) !== q) return false;
+  return true;
+}
+
 /** Recherche textuelle (nom ou vmid, insensible à la casse) + filtres nœud/statut/type. */
 export function filterVmRows(vms: VmSummary[], query: string, filter: VmViewFilter): VmSummary[] {
   const q = query.trim().toLowerCase();
-  return vms.filter((v) => {
-    if (filter.node !== 'all' && v.node !== filter.node) return false;
-    if (filter.status !== 'all' && v.status !== filter.status) return false;
-    if (filter.type !== 'all' && v.type !== filter.type) return false;
-    if (q && !v.name.toLowerCase().includes(q) && String(v.vmid) !== q) return false;
-    return true;
-  });
+  return vms.filter((v) => matchVm(v, q, filter));
+}
+
+/**
+ * Variante **endpoint-aware** du filtre (19.1/V2) : filtre/trie des lignes
+ * `{ vm, endpointId }` SANS jointure par vmid — deux clusters avec le vmid 100
+ * produisent deux lignes distinctes (l'ancienne jointure `byVmid` les écrasait).
+ */
+export function filterVmRowsWithEp<T extends { vm: VmSummary }>(rows: T[], query: string, filter: VmViewFilter): T[] {
+  const q = query.trim().toLowerCase();
+  return rows.filter((r) => matchVm(r.vm, q, filter));
+}
+
+/**
+ * Toutes les lignes correspondant à un vmid (19.1/V1) — détection d'ambiguïté
+ * des liens legacy `?vm=<vmid>` : plus d'une correspondance → choix explicite
+ * au lieu d'ouvrir la première trouvée.
+ */
+export function findVmMatches(rows: VmRowEntry[], vmid: number): VmRowEntry[] {
+  return rows.filter((r) => r.vm.vmid === vmid);
 }
 
 /** Ordre d'affichage des statuts (le plus « vivant » d'abord). */
 const STATUS_ORDER: Record<VmSummary['status'], number> = { running: 0, paused: 1, stopped: 2, unknown: 3 };
 
-/** Tri stable ; les valeurs null (diskBytes) restent en fin de liste quel que soit le sens. */
-export function sortVmRows(vms: VmSummary[], key: VmSortKey, dir: VmSortDir): VmSummary[] {
+/**
+ * Cœur du tri (add-only, 19.1) — partagé entre `sortVmRows` et
+ * `sortVmRowsWithEp` (variante endpoint-aware). Tri stable ; les valeurs null
+ * (diskBytes) restent en fin de liste quel que soit le sens.
+ */
+function cmpVm(a: VmSummary, b: VmSummary, key: VmSortKey, dir: VmSortDir): number {
   const sign = dir === 'asc' ? 1 : -1;
-  return [...vms].sort((a, b) => {
     // Cas particulier diskBytes : le « nulls last » s'applique APRÈS le sens du tri.
     if (key === 'diskBytes') {
       const an = a.diskBytes == null;
@@ -80,7 +115,19 @@ export function sortVmRows(vms: VmSummary[], key: VmSortKey, dir: VmSortDir): Vm
     }
     if (cmp === 0) cmp = a.vmid - b.vmid; // dédoublonnage déterministe
     return cmp * sign;
-  });
+}
+
+/** Tri stable ; les valeurs null (diskBytes) restent en fin de liste quel que soit le sens. */
+export function sortVmRows(vms: VmSummary[], key: VmSortKey, dir: VmSortDir): VmSummary[] {
+  return [...vms].sort((a, b) => cmpVm(a, b, key, dir));
+}
+
+/**
+ * Variante **endpoint-aware** du tri (19.1/V2) : trie des lignes
+ * `{ vm, endpointId }` (même cœur que `sortVmRows`).
+ */
+export function sortVmRowsWithEp<T extends { vm: VmSummary }>(rows: T[], key: VmSortKey, dir: VmSortDir): T[] {
+  return [...rows].sort((a, b) => cmpVm(a.vm, b.vm, key, dir));
 }
 
 // --- Arborescence Datacenter → endpoint → nœud -------------------------------------------

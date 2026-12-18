@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VmSummary } from './types';
-import { buildVmTree, DEFAULT_VM_FILTER, filterVmRows, sortVmRows } from './vm-view';
+import { buildVmTree, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, sortVmRows, sortVmRowsWithEp } from './vm-view';
 
 function vm(partial: Partial<VmSummary> & Pick<VmSummary, 'vmid' | 'name'>): VmSummary {
   return {
@@ -51,6 +51,51 @@ describe('filterVmRows', () => {
   it('combine recherche + filtres', () => {
     const rows = filterVmRows(vms, 'mail', { ...DEFAULT_VM_FILTER, node: 'n1', type: 'lxc' });
     expect(rows.map((v) => v.vmid)).toEqual([200]);
+  });
+});
+
+// 19.1 (plan 19, V1+V2) — identité complète (endpoint + vmid) : les lignes du
+// tableau portent leur endpoint ; filtre/tri sans jointure par vmid ; détection
+// d'ambiguïté des liens legacy `?vm=<vmid>`.
+describe('19.1 — filterVmRowsWithEp / sortVmRowsWithEp / findVmMatches', () => {
+  // Deux clusters partageant le vmid 100 (cas réel du labo : ia-u24-01 @ep-a,
+  // debian13 @ep-b) — l'ancienne jointure byVmid les écrasait en une seule ligne.
+  const rows = [
+    { endpointId: 'ep-a', vm: vm({ vmid: 100, name: 'ia-u24-01', node: 'n-a', status: 'running', cpuPct: 1 }) },
+    { endpointId: 'ep-b', vm: vm({ vmid: 100, name: 'debian13', node: 'n-b', status: 'stopped', cpuPct: 0 }) },
+    { endpointId: 'ep-b', vm: vm({ vmid: 101, name: 'ct-x', node: 'n-b', type: 'lxc' as const }) },
+  ];
+
+  it('deux clusters vmid 100 → DEUX lignes distinctes conservées (endpoint inclus)', () => {
+    const out = filterVmRowsWithEp(rows, '', DEFAULT_VM_FILTER);
+    expect(out).toHaveLength(3);
+    expect(out.map((r) => `${r.endpointId}/${r.vm.vmid}`)).toEqual(['ep-a/100', 'ep-b/100', 'ep-b/101']);
+  });
+
+  it('filtre + tri portent les lignes (endpoint conservé, ordre par vmid)', () => {
+    const out = sortVmRowsWithEp(filterVmRowsWithEp(rows, '100', DEFAULT_VM_FILTER), 'vmid', 'asc');
+    expect(out.map((r) => `${r.endpointId}/${r.vm.name}`)).toEqual(['ep-a/ia-u24-01', 'ep-b/debian13']);
+  });
+
+  it('recherche par nom ne mélange pas les endpoints', () => {
+    expect(filterVmRowsWithEp(rows, 'debian', DEFAULT_VM_FILTER).map((r) => r.endpointId)).toEqual(['ep-b']);
+    expect(filterVmRowsWithEp(rows, 'ia-', DEFAULT_VM_FILTER).map((r) => r.endpointId)).toEqual(['ep-a']);
+  });
+
+  it('nulls last diskBytes conservé en variante endpoint-aware', () => {
+    const mixed = [
+      { endpointId: 'e1', vm: vm({ vmid: 1, name: 'a', diskBytes: 50 }) },
+      { endpointId: 'e2', vm: vm({ vmid: 2, name: 'b', diskBytes: null }) },
+    ];
+    expect(sortVmRowsWithEp(mixed, 'diskBytes', 'desc').map((r) => r.vm.vmid)).toEqual([1, 2]);
+    expect(sortVmRowsWithEp(mixed, 'diskBytes', 'asc').map((r) => r.vm.vmid)).toEqual([1, 2]);
+  });
+
+  it('findVmMatches : 1 correspondance (ouvert) vs 2 (ambigu → choix)', () => {
+    expect(findVmMatches(rows, 101)).toHaveLength(1);
+    expect(findVmMatches(rows, 100)).toHaveLength(2);
+    expect(findVmMatches(rows, 999)).toHaveLength(0);
+    expect(findVmMatches(rows, 100).map((r) => r.endpointId)).toEqual(['ep-a', 'ep-b']);
   });
 });
 

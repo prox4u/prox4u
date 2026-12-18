@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { VmSortDir, VmSortKey, VmSummary } from '@prox4u/shared';
-import { buildVmTree, parseVmRef } from '@prox4u/shared';
+import { buildVmTree, findVmMatches, parseVmRef } from '@prox4u/shared';
+import { Button } from '../../../components/ui/button';
 import { useMulti } from '../../../core/data/use-endpoint';
 import { useUserConfig } from '../../../store/user-config';
 import { VmTree } from '../components/vm-tree';
@@ -57,7 +58,9 @@ export function VmViewPage() {
       (p) => {
         if (m) {
           p.set('tree', `${m[1]}/${m[2]}`);
-          p.set('vm', m[3]);
+          // 19.1 (V1) : identité COMPLÈTE — le vmid seul rouvrait la mauvaise VM
+          // quand deux clusters partagent le même numéro.
+          p.set('vm', `${m[1]}/${m[3]}`);
           // on garde le détail nœud si la VM vient de ce nœud, sinon on le ferme
           if (p.get('node') !== `${m[1]}/${m[2]}`) p.delete('node');
         } else {
@@ -110,13 +113,21 @@ export function VmViewPage() {
   }, [endpoints, treeSel]);
 
   // VM détaillée — deux formats acceptés (socle S9 / règle D5) :
-  // 1. **canonique** `?vm=<endpointId>/<vmid>` (émis par `vmLink()`) : résolution EXACTE
-  //    dans le snapshot de cet endpoint — plus d'ambiguïté inter-endpoints (le bug V1 :
-  //    `?vm=101` seul se résolvait sur le mauvais endpoint). Malformé → pas de détail.
-  // 2. **legacy** `?vm=<vmid>` (optionnellement scopé par `tree`) : inchangé — liens
-  //    bookmarqués + clics arborescence/tableau de cette page. `tree` identifie un
-  //    endpoint (et un nœud), la recherche y est restreinte d'abord ; `tree` absent
-  //    (= « dc ») → globale (comportement historique).
+  // 1. **canonique** `?vm=<endpointId>/<vmid>` (émis par `vmLink()` ET par tous les
+  //    clics de cette page depuis 19.1) : résolution EXACTE dans le snapshot de cet
+  //    endpoint — plus d'ambiguïté inter-endpoints (bug V1). Malformé → pas de détail.
+  // 2. **legacy** `?vm=<vmid>` (bookmarks, liens externes) : résolu dans le périmètre
+  //    `tree` ; **une seule** correspondance → ouverte (comportement historique) ;
+  //    **plusieurs** (19.1/V1) → CHOIX explicite « Cette VM existe dans : … » au lieu
+  //    d'ouvrir la première trouvée (le mauvais cluster sans le dire).
+  const legacyMatches = useMemo(() => {
+    if (!vmSel || vmSel.includes('/')) return null;
+    const vmid = Number(vmSel);
+    if (!Number.isFinite(vmid)) return null;
+    return findVmMatches(scopedRows, vmid);
+  }, [vmSel, scopedRows]);
+  const vmAmbiguous = legacyMatches != null && legacyMatches.length > 1;
+
   const selectedRow = useMemo<VmRow | null>(() => {
     if (!vmSel) return null;
     if (vmSel.includes('/')) {
@@ -126,29 +137,9 @@ export function VmViewPage() {
       const v = (ep?.snapshot?.vms ?? []).find((x) => x.vmid === ref.vmid);
       return v ? { vm: v, endpointId: ep!.id } : null;
     }
-    const vmid = Number(vmSel);
-    const scopes: { epId?: string; node?: string }[] = [];
-    if (treeSel !== 'dc') {
-      const parts = treeSel.split('/');
-      const epId = parts[0];
-      if (epId) {
-        if (parts.length >= 2) scopes.push({ epId, node: parts[1] });
-        scopes.push({ epId });
-      }
-    } else {
-      scopes.push({}); // pas de périmètre → recherche globale (comportement historique)
-    }
-    for (const scope of scopes) {
-      for (const ep of endpoints) {
-        if (scope.epId && ep.id !== scope.epId) continue;
-        let vms = ep.snapshot?.vms ?? [];
-        if (scope.node) vms = vms.filter((x) => x.node === scope.node);
-        const v = vms.find((x) => x.vmid === vmid);
-        if (v) return { vm: v, endpointId: ep.id };
-      }
-    }
-    return null;
-  }, [endpoints, vmSel, treeSel]);
+    const matches = legacyMatches ?? [];
+    return matches.length === 1 ? matches[0] : null;
+  }, [endpoints, vmSel, legacyMatches]);
 
   // Infos de l'endpoint de la VM détaillée (URL API PVE pour la console, nom, horodatage live).
   const selectedEndpoint = useMemo(
@@ -168,6 +159,12 @@ export function VmViewPage() {
     if (!ep || !node) return null;
     return { ep, node, vms: (ep.snapshot?.vms ?? []).filter((v) => v.node === nodeName) };
   }, [endpoints, nodeSel]);
+
+  // Surlignage du tableau (19.1) : identité complète — calculé HORS du JSX car
+  // dans la branche « tableau » le narrowing TS sait déjà selectedRow = null.
+  const selectedIdentity = selectedRow
+    ? { endpointId: selectedRow.endpointId, vmid: selectedRow.vm.vmid }
+    : null;
 
   // Surlignage de l'arborescence : la feuille VM si une VM est détaillée, sinon le nœud.
   const treeSelectedId = selectedRow
@@ -223,12 +220,33 @@ export function VmViewPage() {
                 vms={selectedNode.vms}
                 onClose={() => setParam('node', null)}
                 onOpenVm={(vmid) =>
+                  // 19.1 (V1) : identité complète depuis le détail nœud aussi.
                   setSearchParams((p) => {
-                    p.set('vm', String(vmid));
+                    p.set('vm', `${selectedNode.ep.id}/${vmid}`);
                     return p;
                   }, { replace: true })
                 }
               />
+            </div>
+          ) : vmAmbiguous ? (
+            // 19.1 (V1) : lien legacy ambigu (`?vm=100` sans cluster, vmid présent
+            // dans plusieurs endpoints) → choix explicite au lieu d'ouvrir au hasard.
+            <div className="min-w-0 flex-1">
+              <div className="rounded-xl border bg-card p-4 text-sm">
+                <p className="font-medium">{t('vm.ambiguous', { vmid: vmSel })}</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {(legacyMatches ?? []).map((r) => (
+                    <Button
+                      key={r.endpointId}
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setParam('vm', `${r.endpointId}/${r.vm.vmid}`)}
+                    >
+                      {endpoints.find((e) => e.id === r.endpointId)?.name ?? r.endpointId}
+                    </Button>
+                  ))}
+                </div>
+              </div>
             </div>
           ) : (
             <div className="min-w-0 flex-1">
@@ -243,8 +261,8 @@ export function VmViewPage() {
                 sortKey={sort.key}
                 sortDir={sort.dir}
                 onSortChange={(key, dir) => setSort({ key, dir })}
-                selectedVmid={null}
-                onSelectVm={(row) => setParam('vm', String(row.vm.vmid))}
+                selectedVm={selectedIdentity}
+                onSelectVm={(row) => setParam('vm', `${row.endpointId}/${row.vm.vmid}`)}
               />
             </div>
           )}

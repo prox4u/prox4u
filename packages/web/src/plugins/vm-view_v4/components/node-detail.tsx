@@ -398,7 +398,7 @@ export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpe
                 sortKey={sort.key}
                 sortDir={sort.dir}
                 onSortChange={(key, dir) => setSort({ key, dir })}
-                selectedVmid={null}
+                selectedVm={null}
                 onSelectVm={(row) => onOpenVm(row.vm.vmid)}
               />
             </>

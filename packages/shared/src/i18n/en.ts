@@ -627,6 +627,7 @@ export const en: Record<string, string> = {
   'vm.disk.tooltipStoppedLxc': 'stopped or paused LXC — disk usage unknown (PVE only measures it while running)',
   'vm.stats': '{{running}} running · {{stopped}} stopped · {{total}} total',
   'vm.empty': 'No VM matches the search',
+  'vm.ambiguous': 'This VM (vmid {{vmid}}) exists in several clusters — which one to open?',
   'vm.status.running': 'Running',
   'vm.status.stopped': 'Stopped',
   'vm.status.paused': 'Paused',
