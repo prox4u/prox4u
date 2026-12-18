@@ -1,6 +1,6 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2026-12-17**
+> **Dernière mise à jour : 2026-12-18**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
 
@@ -5021,6 +5021,66 @@ shared 988/988, web 23/23, typecheck 30/0. Live « tout vu de mes yeux » :
 backup/export/annulation depuis l'UI, carte en « En cours » 4/10 puis « Annulée »,
 banner 409 honnête, audit ×1 entrée, K10, artefact sha256 == source, bascule
 FR/EN (formats Intl : virgule décimale, dates locales).
+
+## ✅ Fait — Hotfix v5 : sélecteur cluster de l'overview + configs user par version (livré 2026-12-18)
+
+**Signalé par l'utilisateur** : (1) le sélecteur de cluster a disparu de la vue
+d'ensemble v5 ; (2) crainte que les changements v5 « aient fuité » vers les
+versions antérieures (interdites — gelées).
+
+**Diagnostic** (git + source + live) :
+- Pas de fuite de code : v1–v4 intactes (vérifié live). En revanche **toutes les
+  versions partagent la même clé user-config** (`overview`/`endpointView`/
+  `nodePage`) — un réglage v5 s'appliquait partout (option (a) du plan 02 G.4).
+- Le sélecteur d'en-tête v5 avait été supprimé par S6.3 (`75ff6df`) au profit
+  des sélecteurs **par graphique** — conséquence d'implémentation non anticipée :
+  avec les 3 graphiques res retirés de la grille, plus AUCUN sélecteur visible.
+- Les 3 graphiques res (CPU/RAM/Disque) étaient passés en **bibliothèque** dans
+  la config admin — retrait manuel pendant les tests v5 du 17/12 au soir
+  (aucune raison documentée dans les plans ; `defaultInLibrary` ne visait que
+  les cartes `ep-<id>` ; aucun backup user-config n'existait).
+
+**Corrections** :
+- **A. Données** : config admin (`data/user-configs/`, cache serveur mémoire →
+  édition pendant l'arrêt du serveur, relance systemd auto) — les 3 graphiques
+  ré-insérés en tête de grille (positions par défaut x 0/4/8, w4 h3, reste
+  décalé de 3 rangées), bibliothèque vidée. Backup avant édition dans
+  /tmp/opencode. Validé avec le parseur serveur (`parseUserConfig`).
+- **B. Sélecteur d'en-tête v5 rétabli** (parité v4) : pilote les 3 graphiques
+  res **à la fois** (écrit le réglage `endpoint` des 3 cartes) ; si les 3
+  divergent (réglage fin par carte conservé, S6.3) → option « Personnalisé par
+  graphique » désactivée, ré-sync au choix d'une valeur. Valeur **dérivée** des
+  3 settings (pas de persistance supplémentaire) ; pensé pour ne pas entrer en
+  conflit avec le futur filtre global C1 (plan 02).
+- **C. Configs user par version** (plan 02 G.4 « option b », décision
+  2026-12-18) : nouvelles clés **`overviewV5` / `endpointViewV5` /
+  `nodePageV5`** (add-only, schéma 2 inchangé) lues/écrites UNIQUEMENT par v5 ;
+  v2/v3/v4 continuent de lire `overview`/`endpointView`/`nodePage` (gelées).
+  Seed **une fois** au premier accès v5 via `useLegacyConfigSeed` (copie
+  défensive de la clé legacy, marqueur `localStorage` par page/scope → un
+  « Réinitialiser la disposition » v5 ne re-seed PAS, garde-fous : écrit
+  seulement si clé propre absente + legacy présente, attend `status='ready'`).
+- **Bug trouvé par l'E2E et corrigé** : `useWidgetSetting.set` construisait sa
+  base depuis le `stored` **capturé** — des écritures consécutives dans le même
+  tick (le sélecteur d'en-tête écrit les 3 cartes d'un coup) **s'écrasaient
+  mutuellement** (seule la dernière survivait ; bug latent de S6.3 invisible
+  jusqu'ici car les sélecteurs par carte n'écrivaient jamais 2 fois dans le
+  même tick). Le setter lit désormais l'état COURANT du store
+  (`useUserConfig.getState()`, `set` zustand synchrone) → les écritures
+  cumulent.
+
+**Vérifié E2E (test-admin, Playwright)** : sélecteur d'en-tête présent +
+synchronise les 3 graphiques ; divergence → « Personnalisé par graphique » ;
+persistance relogin ; côté serveur SEULE `overviewV5` écrite (legacy intacte) ;
+seed overview + endpointView (scope par scope) ; reset → défauts sans re-seed ;
+v4 lit toujours la clé legacy et son en-tête est intact. Config test-admin
+remise à zéro après les tests.
+
+**Régression** : shared 990/990 (+2 tests clés v5 round-trip/isolation,
++2 tests parse), web 23/23, server 1047/1047 ; typecheck web/server sans
+erreur nouvelle (30 erreurs préexistantes dans des fichiers de tests serveur,
+identiques sur arbre propre) ; builds shared/web/serveur OK ; serveur redémarré
+(nouveau dist shared chargé), health OK.
 
 ## ⏳ Suivi des tâches (GitHub)
 

@@ -65,9 +65,9 @@ Provides a **real-time view of the entire fleet** (all Proxmox clusters) and let
 
 1. On the overview, cluster and node pages, each block is a **widget** that you can **move** and **resize** (drag the header).
 2. Click on **Chart library** to add or remove widgets, and on **Reset layout** (with confirmation) to go back to the default layout.
-3. The layout is **saved per account and per page** — each user has their own view.
+3. The layout is **saved per account and per page** — each user has their own view. The **version 5** overview has its **own layout**, independent from the older versions (v2/v3/v4): changing v5 never changes the previous versions, and vice versa. The first time you open v5, your existing layout is carried over as-is.
 
-**Per-card settings (version 5)** : on the overview (version 5), the 3 CPU, RAM and disk charts each have **their own cluster selector and time range** (5 min → all) in the card header — the 3 charts' settings are **independent and saved per account** (kept after reload and re-login). A removed widget **comes back with its settings** when you re-add it. The library is **grouped by family** (Resources, KPIs, Nodes, PRA, Security, Modules, Endpoints). Beyond 6 clusters, endpoint cards move to the library by default (re-addable one by one).
+**Per-card settings (version 5)** : on the overview (version 5), the **page header** carries a **cluster selector** that drives the 3 CPU, RAM and disk charts **at once**; each of these charts also has **its own cluster selector and time range** (5 min → all) in its card header, for a fine-grained **independent setting saved per account** (kept after reload and re-login). If the 3 charts use different clusters, the header selector shows « Custom per chart » — pick a value to resynchronise them. A removed widget **comes back with its settings** when you re-add it. The library is **grouped by family** (Resources, KPIs, Nodes, PRA, Security, Modules, Endpoints). Beyond 6 clusters, endpoint cards move to the library by default (re-addable one by one).
 
 ---
 
