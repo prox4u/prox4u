@@ -438,7 +438,8 @@ const DISK_FULL_PCT = 90;
  * Contrôles de conformité du parc (INV-F3) — fonction PURE :
  * - `os-eol` / `os-eol-soon` : table `os-eol.ts` sur `osPretty` (EOL < 6 mois = soon) ;
  * - `agent-down` : QEMU running + agent invité KO ;
- * - `ip-dup` / `mac-dup` : valeurs en double intra + inter-endpoints (O(n), Map) ;
+ * - `ip-dup` / `mac-dup` : valeurs en double intra + inter-endpoints (O(n), Map),
+ *   interfaces virtuelles exclues (docker0, veth, … — 18.2) ;
  * - `unowned` : sans tag ni note ;
  * - `disk-full` : un filesystem > 90 %.
  *
@@ -446,6 +447,31 @@ const DISK_FULL_PCT = 90;
  * pas porter `agent-down` ; un OS hors table = `unknown` → aucun finding (jamais de
  * faux positif) ; `now` injectable pour des tests déterministes.
  */
+/**
+ * Interfaces virtuelles ÉXCLUES des doublures ip-dup / mac-dup (18.2 — plan 18) :
+ * docker0 (172.17.0.1 présent sur toute machine avec Docker → chaque VM Docker
+ * se signalait mutuellement en doublure), br-* (réseaux Docker/libvirt),
+ * veth* (paires hôte↔conteneur), virbr* (libvirt NAT), lxcbr* (pont LXC),
+ * tun* (tunnels VPN). Exclusion par NOM d'interface (pas par sous-réseau —
+ * 172.16/12 peut être un vrai LAN).
+ */
+const VIRTUAL_IFACE_RE = /^(docker|br-|veth|virbr|lxcbr|tun)/i;
+
+/** true si le nom d'interface désigne une interface virtuelle (exclusion conformité). */
+export function isVirtualIface(name: string): boolean {
+  return VIRTUAL_IFACE_RE.test(name.trim());
+}
+
+/**
+ * IPs « effectives » pour la détection de doublure : les IPs des interfaces NON
+ * virtuelles. Repli sur `v.ips` quand aucune interface n'est connue (donnée
+ * agent partielle → comportement historique conservé).
+ */
+function effectiveIps(v: InvVm): string[] {
+  if (v.interfaces.length === 0) return v.ips;
+  return v.interfaces.filter((i) => !isVirtualIface(i.name)).flatMap((i) => i.ips);
+}
+
 export function invCompliance(vms: InvVm[], opts: { now?: number } = {}): InvComplianceResult {
   const now = opts.now ?? Date.now();
   const out: InvComplianceResult = new Map();
@@ -456,11 +482,13 @@ export function invCompliance(vms: InvVm[], opts: { now?: number } = {}): InvCom
   };
 
   // Doublures IP/MAC : parcours unique (Map valeur → machines), O(n).
+  // 18.2 : les interfaces virtuelles (docker0, veth*, …) sont exclues —
+  // leurs IPs/MAC sont des collisions parasites, pas une identité physique.
   const byIp = new Map<string, InvVm[]>();
   const byMac = new Map<string, InvVm[]>();
   for (const v of vms) {
     if (v.template) continue;
-    for (const ip of v.ips) {
+    for (const ip of effectiveIps(v)) {
       const key = ip.trim().toLowerCase();
       if (!key) continue;
       const list = byIp.get(key);
@@ -468,6 +496,7 @@ export function invCompliance(vms: InvVm[], opts: { now?: number } = {}): InvCom
       else byIp.set(key, [v]);
     }
     for (const it of v.interfaces) {
+      if (isVirtualIface(it.name)) continue;
       const mac = it.mac?.trim().toLowerCase();
       if (!mac) continue;
       const list = byMac.get(mac);
@@ -514,7 +543,8 @@ export function invCompliance(vms: InvVm[], opts: { now?: number } = {}): InvCom
 
     // Doublures IP / MAC — contre les AUTRES machines (une VM qui répète sa propre
     // valeur dans sa liste n'est pas une doublure inter-machines).
-    for (const ip of new Set(v.ips.map((s) => s.trim().toLowerCase()).filter(Boolean))) {
+    // 18.2 : mêmes exclusions (interfaces virtuelles) que la construction des Map.
+    for (const ip of new Set(effectiveIps(v).map((s) => s.trim().toLowerCase()).filter(Boolean))) {
       const group = byIp.get(ip);
       const o = group ? others(v, group) : '';
       if (o) {
@@ -522,7 +552,12 @@ export function invCompliance(vms: InvVm[], opts: { now?: number } = {}): InvCom
         break; // une seule occurrence par VM
       }
     }
-    const macs = new Set(v.interfaces.map((it) => it.mac?.trim().toLowerCase()).filter((m): m is string => Boolean(m)));
+    const macs = new Set(
+      v.interfaces
+        .filter((it) => !isVirtualIface(it.name))
+        .map((it) => it.mac?.trim().toLowerCase())
+        .filter((m): m is string => Boolean(m)),
+    );
     for (const mac of macs) {
       const group = byMac.get(mac);
       const o = group ? others(v, group) : '';

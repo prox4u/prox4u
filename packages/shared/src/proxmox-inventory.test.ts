@@ -23,6 +23,7 @@ import {
   sortInvRows,
   invCompliance,
   invWorstSeverity,
+  isVirtualIface,
 } from './proxmox-inventory';
 
 function inv(partial: Partial<InvVm> & Pick<InvVm, 'vmid' | 'name'>): InvVm {
@@ -188,6 +189,69 @@ describe('invCompliance (INV-F3.1)', () => {
     const r1 = invCompliance([x, y], { now: NOW });
     const r2 = invCompliance([y, x], { now: NOW });
     expect(r1.get(x)?.map((f) => f.code)).toEqual(r2.get(x)?.map((f) => f.code));
+  });
+
+  // 18.2 (plan 18) — interfaces virtuelles exclues des doublures : docker0 partage
+  // 172.17.0.1 sur toute machine avec Docker → faux positif « Duplicate IP » systématique.
+  it('18.2 : IP partagée sur docker0 (172.17.0.1) → AUCUN ip-dup', () => {
+    const a = inv({ vmid: 1, name: 'ia-u24-01', tags: ['x'], ips: ['192.168.1.50', '172.17.0.1'], interfaces: [
+      { name: 'eth0', mac: 'aa:bb:cc:dd:ee:01', ips: ['192.168.1.50'], ipv4: ['192.168.1.50'], ipv6: [] },
+      { name: 'docker0', mac: 'aa:bb:cc:dd:ee:02', ips: ['172.17.0.1'], ipv4: ['172.17.0.1'], ipv6: [] },
+    ] });
+    const b = inv({ vmid: 2, name: 'amd-ia', host: 'ep2', tags: ['x'], ips: ['192.168.1.51', '172.17.0.1'], interfaces: [
+      { name: 'eth0', mac: 'aa:bb:cc:dd:ee:03', ips: ['192.168.1.51'], ipv4: ['192.168.1.51'], ipv6: [] },
+      { name: 'docker0', mac: 'aa:bb:cc:dd:ee:04', ips: ['172.17.0.1'], ipv4: ['172.17.0.1'], ipv6: [] },
+    ] });
+    const res = invCompliance([a, b], { now: NOW });
+    expect((res.get(a) ?? []).filter((f) => f.code === 'ip-dup')).toHaveLength(0);
+    expect((res.get(b) ?? []).filter((f) => f.code === 'ip-dup')).toHaveLength(0);
+  });
+
+  it('18.2 : IP partagée sur eth0 → ip-dup conservé (pas de sur-exclusion)', () => {
+    const a = inv({ vmid: 1, name: 'a', tags: ['x'], ips: ['192.168.1.50'], interfaces: [
+      { name: 'eth0', mac: 'aa:bb:cc:dd:ee:01', ips: ['192.168.1.50'], ipv4: ['192.168.1.50'], ipv6: [] },
+    ] });
+    const b = inv({ vmid: 2, name: 'b', host: 'ep2', tags: ['x'], ips: ['192.168.1.50'], interfaces: [
+      { name: 'eth0', mac: 'aa:bb:cc:dd:ee:02', ips: ['192.168.1.50'], ipv4: ['192.168.1.50'], ipv6: [] },
+    ] });
+    const res = invCompliance([a, b], { now: NOW });
+    expect(res.get(a)?.find((f) => f.code === 'ip-dup')?.detail).toBe('b');
+    expect(res.get(b)?.find((f) => f.code === 'ip-dup')?.detail).toBe('a');
+  });
+
+  it('18.2 : MAC docker0 identiques → pas de mac-dup ; MAC veth en double ignorées', () => {
+    const a = inv({ vmid: 1, name: 'a', tags: ['x'], ips: ['10.0.0.1'], interfaces: [
+      { name: 'eth0', mac: 'aa:bb:cc:dd:ee:01', ips: ['10.0.0.1'], ipv4: ['10.0.0.1'], ipv6: [] },
+      { name: 'docker0', mac: '99:88:77:66:55:44', ips: [], ipv4: [], ipv6: [] },
+    ] });
+    const b = inv({ vmid: 2, name: 'b', host: 'ep2', tags: ['x'], ips: ['10.0.0.2'], interfaces: [
+      { name: 'eth0', mac: 'aa:bb:cc:dd:ee:02', ips: ['10.0.0.2'], ipv4: ['10.0.0.2'], ipv6: [] },
+      { name: 'docker0', mac: '99:88:77:66:55:44', ips: [], ipv4: [], ipv6: [] },
+      { name: 'veth12ab', mac: '11:22:33:44:55:66', ips: [], ipv4: [], ipv6: [] },
+    ] });
+    const res = invCompliance([a, b], { now: NOW });
+    expect((res.get(a) ?? []).filter((f) => f.code === 'mac-dup')).toHaveLength(0);
+    expect((res.get(b) ?? []).filter((f) => f.code === 'mac-dup')).toHaveLength(0);
+  });
+
+  it('18.2 : repli v.ips quand interfaces vide (donnée agent partielle — non-régression)', () => {
+    const a = inv({ vmid: 1, name: 'a', tags: ['x'], ips: ['10.0.0.5'], interfaces: [] });
+    const b = inv({ vmid: 2, name: 'b', host: 'ep2', tags: ['x'], ips: ['10.0.0.5'], interfaces: [] });
+    const res = invCompliance([a, b], { now: NOW });
+    expect(res.get(a)?.find((f) => f.code === 'ip-dup')?.detail).toBe('b');
+  });
+
+  it('18.2 : isVirtualIface — préfixes docker/br-/veth/virbr/lxcbr/tun, insensible casse/espaces', () => {
+    expect(isVirtualIface('docker0')).toBe(true);
+    expect(isVirtualIface('br-a1b2c3')).toBe(true);
+    expect(isVirtualIface('veth7f2a1b')).toBe(true);
+    expect(isVirtualIface('virbr0')).toBe(true);
+    expect(isVirtualIface('lxcbr0')).toBe(true);
+    expect(isVirtualIface(' tun0 ')).toBe(true);
+    expect(isVirtualIface('eth0')).toBe(false);
+    expect(isVirtualIface('ens18')).toBe(false);
+    expect(isVirtualIface('enp0s31f6')).toBe(false);
+    expect(isVirtualIface('wlp2s0')).toBe(false);
   });
 
   it('invWorstSeverity : crit > warn > null', () => {
