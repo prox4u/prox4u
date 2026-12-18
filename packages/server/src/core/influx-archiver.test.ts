@@ -5,8 +5,8 @@ import { fileURLToPath } from 'node:url';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { AppContext } from './poller.js';
-import type { SqlRow } from './influx.js';
-import { InfluxArchiver } from './influx-archiver.js';
+import { escapeFieldString, type SqlRow } from './influx.js';
+import { InfluxArchiver, createCsvRowParser, parseCsv } from './influx-archiver.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -452,6 +452,342 @@ describe('InfluxArchiver', () => {
     const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, path.join(dir, 'backups')));
     await expect(archiver.restoreBackup('backup-x.zip')).rejects.toThrow(/backup not found/);
   });
+
+  // ---------- Lot 20.2 : restauration EN FLUX (plan 20a) ----------
+
+  it('restoreBackup : ZIP v1 sans compagnon → manifeste extrait en passe 1 streaming, round-trip identique', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    const t0 = 1767225600;
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    const file = 'backup-raw-2026-01-01-000000.zip';
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: '3.11.5',
+      tables: [
+        { name: 'cpu', rows: 2, time: 'time', tags: ['node'], fields: [{ name: 'usage', type: 'float64' }, { name: 'label', type: 'utf8' }] },
+      ],
+    };
+    // v1 : manifest.json en DERNIÈRE entrée (ordre legacy), AUCUN compagnon →
+    // le manifeste doit être extrait par une passe 1 streaming du ZIP.
+    writeFileSync(
+      path.join(backupDir, file),
+      Buffer.from(
+        zipSync({
+          'cpu.csv': strToU8(`time,node,usage,label\n${iso(t0)},n1,1.5,"a,b"\n${iso(t0 + 300)},n1,2.5,\n`),
+          'manifest.json': strToU8(JSON.stringify(manifest)),
+        }),
+      ),
+    );
+    const lp: string[][] = [];
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          createDatabase: async () => undefined,
+          createTable: async () => undefined,
+          writeLp: async (_db: string, lines: string[]) => {
+            lp.push([...lines]);
+          },
+        },
+        backupDir,
+      ),
+    );
+    const res = await archiver.restoreBackup(file);
+    expect(res.db).toBe('raw');
+    expect(res.tables).toEqual([{ table: 'cpu', rows: 2, written: 2, skipped: 0 }]);
+    expect(lp.flat()).toEqual([
+      `cpu,node=n1 usage=1.5,label="a,b" ${t0}`,
+      `cpu,node=n1 usage=2.5 ${t0 + 300}`,
+    ]);
+  });
+
+  it('restoreBackup : valeurs piégeantes (virgule, newline, guillemets) → lp identique (round-trip complet)', async () => {
+    const t0 = 1767225600;
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    const rows: SqlRow[] = [
+      { time: iso(t0), s: 'a,b', n: 1 },
+      { time: iso(t0 + 1), s: 'line1\nline2', n: 2 }, // NEWLINE dans champ cité CSV
+      { time: iso(t0 + 2), s: 'say "hi"', n: 3 }, // guillemets échappés "" côté CSV
+    ];
+    const backupDir = path.join(dir, 'backups');
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['t1'],
+          tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 's', type: 'utf8' }, { name: 'n', type: 'float64' }] }),
+          querySql: async (_db: string, sql: string) =>
+            sql.includes('"t1"') ? [{ min: rows[0].time, max: rows[2].time }] : [{ min: null, max: null }],
+          forEachSqlChunk: async (
+            _db: string,
+            buildSql: (f: string, t: string) => string,
+            from: number,
+            to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            const data = buildSql('x', 'y').includes('"t1"') ? rows : [];
+            if (data.length > 0) await onChunk(data, from, to);
+            return data.length;
+          },
+        },
+        backupDir,
+      ),
+    );
+    const r = await archiver.backupDatabase('raw');
+    const lp: string[][] = [];
+    const archiver2 = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          createDatabase: async () => undefined,
+          createTable: async () => undefined,
+          writeLp: async (_db: string, lines: string[]) => {
+            lp.push([...lines]);
+          },
+        },
+        backupDir,
+      ),
+    );
+    const res = await archiver2.restoreBackup(r.file);
+    expect(res.tables).toEqual([{ table: 't1', rows: 3, written: 3, skipped: 0 }]);
+    // Valeurs reconstruites à l'identique : le round-trip CSV (cités, "" échappés,
+    // newlines) restitue exactement la valeur d'origine, re-échappée par
+    // escapeFieldString (règles d'échappement testées dans influx.test.ts — ici
+    // on vérifie le CSV, pas l'échappement).
+    expect(lp.flat()).toEqual([
+      `t1 s=${escapeFieldString('a,b')},n=1 ${t0}`,
+      `t1 s=${escapeFieldString('line1\nline2')},n=2 ${t0 + 1}`,
+      `t1 s=${escapeFieldString('say "hi"')},n=3 ${t0 + 2}`,
+    ]);
+  });
+
+  it('createCsvRowParser : toutes les tailles de morceau ≡ parseCsv (piège : "" coupé, cités multi-lignes)', () => {
+    const csv = [
+      'time,node,label,note', // en-tête
+      '2026-01-01T00:00:00Z,n1,simple,ok', // ligne simple
+      '2026-01-01T00:05:00Z,n1,"a,b","has,comma"', // virgules dans champs cités
+      '2026-01-01T00:10:00Z,n2,"line1\nline2",multi', // NEWLINE dans champ cité
+      '2026-01-01T00:15:00Z,n2,"say ""hi""",quote', // "" échappé dans champ cité
+      '2026-01-01T00:20:00Z,n3,,empty', // champ vide
+      '',
+    ].join('\n');
+    const ref = parseCsv(csv);
+    expect(ref).toHaveLength(6);
+    for (const chunkSize of [1, 2, 3, 5, 7, 13, 64, 997, 1000]) {
+      const p = createCsvRowParser();
+      const rows: string[][] = [];
+      for (let i = 0; i < csv.length; i += chunkSize) {
+        rows.push(...p.push(csv.slice(i, i + chunkSize)));
+      }
+      rows.push(...p.flush());
+      expect(rows).toEqual(ref); // identique au parseur texte complet, y compris octet par octet
+    }
+  });
+
+  it('restoreBackup : annulation (signal) → « restore cancelled », writeLp stoppé au lot courant', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    const file = 'backup-big-2026-01-01-000000.zip';
+    const manifest = {
+      db: 'big',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 2500, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    let csv = 'time,f\n';
+    for (let i = 0; i < 2500; i++) csv += `2026-01-01T00:00:00Z,${i}\n`;
+    writeFileSync(
+      path.join(backupDir, file),
+      Buffer.from(zipSync({ 't1.csv': strToU8(csv), 'manifest.json': strToU8(JSON.stringify(manifest)) })),
+    );
+    const ac = new AbortController();
+    const lp: string[][] = [];
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          createDatabase: async () => undefined,
+          createTable: async () => undefined,
+          writeLp: async (_db: string, lines: string[]) => {
+            lp.push([...lines]);
+            ac.abort(); // annulation APRÈS le 1er lot : le reste ne doit pas partir
+          },
+        },
+        backupDir,
+      ),
+    );
+    await expect(archiver.restoreBackup(file, { signal: ac.signal })).rejects.toThrow(/cancelled/);
+    expect(lp).toHaveLength(1); // seulement le 1er lot (1000 lignes) déjà vidangé
+    expect(lp[0]).toHaveLength(1000);
+  });
+
+  it('restoreBackup : tag NULL / colonne absente du CSV → tag omis (valeur vide = lp invalide)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    const file = 'backup-t-2026-01-01-000000.zip';
+    const manifest = {
+      db: 't',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 'vm_metrics', rows: 3, time: 'time', tags: ['cluster', 'node'], fields: [{ name: 'cpu_pct', type: 'float64' }] }],
+    };
+    // Colonne `cluster` ABSENTE du header (IOx omet les colonnes tout-NULL du
+    // SELECT) + cellule `node` vide sur la 3ᵉ ligne (NULL dans une colonne
+    // existante). Les deux → tag OMITTED (une valeur de tag vide est invalide
+    // en line-protocol — IOx 400 « Expected tag value »).
+    const csv = 'time,node,cpu_pct\n2026-01-01T00:00:00Z,proxmox,1.5\n2026-01-01T00:00:01Z,pve2,2.5\n2026-01-01T00:00:02Z,,3.5\n';
+    writeFileSync(
+      path.join(backupDir, file),
+      Buffer.from(zipSync({ 'vm_metrics.csv': strToU8(csv), 'manifest.json': strToU8(JSON.stringify(manifest)) })),
+    );
+    const lp: string[][] = [];
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          createDatabase: async () => undefined,
+          createTable: async () => undefined,
+          writeLp: async (_db: string, lines: string[]) => {
+            lp.push([...lines]);
+          },
+        },
+        backupDir,
+      ),
+    );
+    const res = await archiver.restoreBackup(file);
+    expect(res.tables).toEqual([{ table: 'vm_metrics', rows: 3, written: 3, skipped: 0 }]);
+    expect(lp.flat()).toEqual([
+      `vm_metrics,node=proxmox cpu_pct=1.5 ${1767225600}`, // cluster absent du CSV → omis
+      `vm_metrics,node=pve2 cpu_pct=2.5 ${1767225601}`,
+      `vm_metrics cpu_pct=3.5 ${1767225602}`, // node vide → omis ; 1 champ suffisant
+    ]);
+  });
+
+  it('backupDatabase : en-tête = SCHÉMA (IOx omet les clés NULL des lignes JSON)', async () => {
+    const t0 = 1767225600;
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    const backupDir = path.join(dir, 'backups');
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['vm_metrics'],
+          tableSchema: async () => ({ time: 'time', tags: ['cluster'], fields: [{ name: 'cpu_pct', type: 'float64' }] }),
+          querySql: async (_db: string, sql: string) =>
+            sql.includes('"vm_metrics"') ? [{ min: iso(t0), max: iso(t0 + 300) }] : [{ min: null, max: null }],
+          // 1ʳᵉ tranche : clés SANS « cluster » (IOx omet les NULL — lignes
+          // anciennes) ; 2ᵉ tranche : avec. L'ancien en-tête (Object.keys de la
+          // 1ʳᵉ ligne) aurait perdu la colonne cluster et ses valeurs.
+          forEachSqlChunk: async (
+            _db: string,
+            _b: (f: string, t: string) => string,
+            from: number,
+            to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            await onChunk([{ time: iso(t0), cpu_pct: 1.5 } as SqlRow], from, from + 100);
+            await onChunk([{ time: iso(t0 + 300), cluster: 'proxmox', cpu_pct: 2.5 } as SqlRow], from + 100, to);
+            return 2;
+          },
+        },
+        backupDir,
+      ),
+    );
+    const r = await archiver.backupDatabase('raw');
+    const zip = unzipSync(readFileSync(path.join(backupDir, r.file)));
+    // En-tête = schéma (time, cluster, cpu_pct) ; cellule NULL → vide.
+    expect(strFromU8(zip['vm_metrics.csv'])).toBe(`time,cluster,cpu_pct\n${iso(t0)},,1.5\n${iso(t0 + 300)},proxmox,2.5\n`);
+  });
+
+  it('backup 200 k lignes + restore + export : bloc synchrone max de la boucle < 100 ms', async () => {
+    const t0 = 1767225600;
+    const N = 200_000;
+    const SLICE = 5_000; // tranches bornées : un seul gros deflate fausserait la mesure
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    const rowsOf = (from: number, count: number): SqlRow[] =>
+      Array.from({ length: count }, (_, i) => ({ time: iso(from + i), node: 'n1', usage: i % 100 }));
+    const backupDir = path.join(dir, 'backups');
+    // Les mocks simulent l'I/O RÉSEAU par une macrotask (setTimeout 0) : en
+    // production chaque tranche (backup) et chaque lot writeLp (restore) arrive
+    // par le réseau — sans ce yield, une chaîne de microtasks affamerait les
+    // phases de la boucle même avec du code 100 % en flux.
+    const yieldIO = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [], // export : volume négligeable (le CSV complet en mémoire est la cible du lot 20.3)
+        {
+          listTables: async () => ['cpu'],
+          tableSchema: async () => ({ time: 'time', tags: ['node'], fields: [{ name: 'usage', type: 'float64' }] }),
+          querySql: async (_db: string, sql: string) =>
+            sql.includes('"cpu"') ? [{ min: iso(t0), max: iso(t0 + N - 1) }] : [{ min: null, max: null }],
+          forEachSqlChunk: async (
+            _db: string,
+            _b: (f: string, t: string) => string,
+            from: number,
+            to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            for (let sent = 0; sent < N; sent += SLICE) {
+              await onChunk(rowsOf(t0 + sent, Math.min(SLICE, N - sent)), from, to);
+              await yieldIO(); // tranche suivante = réponse réseau (macrotask)
+            }
+            return N;
+          },
+        },
+        backupDir,
+      ),
+    );
+    // Retard MAXIMAL CONTIGÜ de la boucle : tick toutes les 10 ms, retard =
+    // (heure réelle − heure attendue), puis RESYNCHRO (expected = now + 10) —
+    // sous charge continue les ticks ratés ne sont pas rattrapés (un seul tick
+    // par phase), donc sans resynchro la dérive s'accumule artificiellement.
+    // (monitorEventLoopDelay non utilisable ici : en Node 24.20 ses valeurs
+    // restent ≈ la résolution même quand la boucle est bloquée — vérifié.)
+    let expected = Date.now() + 10;
+    let maxDelayMs = 0;
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const delay = now - expected;
+      if (delay > maxDelayMs) maxDelayMs = delay;
+      expected = now + 10; // resynchro : on mesure le pire RETARD UNIQUE, pas l'accumulation
+    }, 10);
+    try {
+      const r = await archiver.backupDatabase('raw');
+      expect(r.totalRows).toBe(N);
+      const archiver2 = new InfluxArchiver(
+        makeCtx(
+          dir,
+          async () => [],
+          {
+            createDatabase: async () => undefined,
+            createTable: async () => undefined,
+            writeLp: async () => {
+              await yieldIO(); // simulation I/O réseau (macrotask)
+            },
+          },
+          backupDir,
+        ),
+      );
+      const res = await archiver2.restoreBackup(r.file);
+      expect(res.tables).toEqual([{ table: 'cpu', rows: N, written: N, skipped: 0 }]);
+      // Export : chemin couvert (volume négligeable — zipSync en mémoire = cible 20.3).
+      await archiver.buildTablesZip(['cpu'], t0, t0 + 86_400);
+    } finally {
+      clearInterval(timer);
+    }
+    // L'ancien code (zipSync + unzipSync totaux sur 200 k lignes) bloquerait la
+    // boucle de SECONDES en un seul bloc synchrone → ce test échouerait.
+    expect(maxDelayMs).toBeLessThan(100);
+  }, 30_000);
 
   // ---------- Export Parquet (GitHub #15) ----------
 

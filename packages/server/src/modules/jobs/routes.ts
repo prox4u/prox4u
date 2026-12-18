@@ -1,3 +1,4 @@
+import { createReadStream } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../../core/poller.js';
 import type { SystemTask, TaskStatus } from '../../core/task-store.js';
@@ -50,11 +51,14 @@ export function registerJobs(app: FastifyInstance, ctx: AppContext): void {
     // Artefact le plus récent de la tâche (tri desc du store).
     const [ref] = ctx.artifacts.list({ taskId: id, limit: 1 });
     if (!ref) return reply.code(404).send({ error: 'not-found', code: 'artefact-absent' });
-    const got = ctx.artifacts.get(ref.id);
-    if (!got) return reply.code(404).send({ error: 'not-found', code: 'artefact-absent' });
-    reply.header('Content-Type', got.ref.contentType);
-    reply.header('Content-Disposition', `attachment; filename="${got.ref.filename.replace(/"/g, '')}"`);
-    reply.send(got.data);
+    // En flux (plan 20, lot 20.2 — INF-A/I1b) : filePath (stat sans lire les
+    // données) + createReadStream au lieu de get() qui charge tout en mémoire.
+    // null (fichier purgé) → 404 comme avant ; en-têtes inchangés.
+    const file = ctx.artifacts.filePath(ref.id);
+    if (!file) return reply.code(404).send({ error: 'not-found', code: 'artefact-absent' });
+    reply.header('Content-Type', ref.contentType);
+    reply.header('Content-Disposition', `attachment; filename="${ref.filename.replace(/"/g, '')}"`);
+    return reply.send(createReadStream(file));
   });
 
   app.get('/api/artifacts', async (req, reply) => {

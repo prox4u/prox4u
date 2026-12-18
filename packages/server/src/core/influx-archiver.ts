@@ -1,7 +1,7 @@
-import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { Zip, ZipDeflate, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { Unzip, UnzipInflate, Zip, ZipDeflate, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { escapeFieldString, escapeTag, influxTsToUnix, type InfluxClient, type InfluxFieldType, type SqlRow } from './influx.js';
 import { shardClientsWithIds } from './influx-shards.js';
 import type { AppContext } from './poller.js';
@@ -102,42 +102,89 @@ interface ZipEntryWriter {
 }
 
 /**
- * Parseur CSV RFC4180 minimal (champ cité : virgules, guillemets doublés,
- * retours à la ligne). Compatible avec l'échappement de csvEscape.
+ * Parseur CSV RFC4180 incrémental (plan 20, lot 20.2 — INF-A/I1b) : même
+ * machine à états que parseCsv mais alimentée morceau par morceau (rend les
+ * lignes complétées par chaque morceau). Robuste à TOUTE coupure de chunk —
+ * dont un `"` en FIN de morceau qui peut être le 1ᵉʳ d'un `""` échappé
+ * (différé via `pendingQuote`, tranché au morceau suivant). Champs cités
+ * multi-lignes et virgules citées : `inQuotes` persiste. Validé octet par
+ * octet (prototype 2026-12-18, plan 20a P3).
  */
-function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
+export function createCsvRowParser(): { push(text: string): string[][]; flush(): string[][] } {
   let row: string[] = [];
   let field = '';
   let inQuotes = false;
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (inQuotes) {
-      if (c === '"') {
-        if (text[i + 1] === '"') {
+  let pendingQuote = false;
+  const out: string[][] = [];
+  return {
+    push(text: string): string[][] {
+      out.length = 0;
+      let i = 0;
+      if (pendingQuote) {
+        // `"` diffééré du morceau précédent : doublé → échappé ; sinon citant
+        // fermé et 1ᵉʳ caractère de ce morceau re-traité HORS citation.
+        if (text.length === 0) return out; // rien de nouveau : on garde en attente
+        if (text[0] === '"') {
           field += '"';
-          i++;
-        } else inQuotes = false;
-      } else field += c;
-    } else if (c === '"') {
-      inQuotes = true;
-    } else if (c === ',') {
-      row.push(field);
-      field = '';
-    } else if (c === '\n') {
-      row.push(field);
-      field = '';
-      rows.push(row);
-      row = [];
-    } else if (c !== '\r') {
-      field += c;
-    }
-  }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field);
-    rows.push(row);
-  }
-  return rows;
+          i = 1;
+          pendingQuote = false;
+        } else {
+          inQuotes = false;
+          pendingQuote = false;
+        }
+      }
+      for (; i < text.length; i++) {
+        const c = text[i];
+        if (inQuotes) {
+          if (c === '"') {
+            if (i + 1 === text.length) {
+              pendingQuote = true; // `"` en fin de morceau → indécidable pour l'instant
+              break;
+            }
+            if (text[i + 1] === '"') {
+              field += '"';
+              i++;
+            } else inQuotes = false;
+          } else field += c;
+        } else if (c === '"') {
+          inQuotes = true;
+        } else if (c === ',') {
+          row.push(field);
+          field = '';
+        } else if (c === '\n') {
+          row.push(field);
+          field = '';
+          out.push(row);
+          row = [];
+        } else if (c !== '\r') {
+          field += c;
+        }
+      }
+      return out;
+    },
+    flush(): string[][] {
+      // Rangée finale sans `\n` clôturent (défensif : nos CSV finissent toujours par \n).
+      const res: string[][] = [];
+      if (field.length > 0 || row.length > 0) {
+        row.push(field);
+        res.push(row);
+        row = [];
+        field = '';
+      }
+      return res;
+    },
+  };
+}
+
+/**
+ * Parseur CSV RFC4180 minimal (champ cité : virgules, guillemets doublés,
+ * retours à la ligne). Compatible avec l'échappement de csvEscape. Réexprimé
+ * sur le parseur incrémental (une seule machine à états — plan 20, lot 20.2).
+ * Exporté pour les tests (référence du parseur incrémental, plan 20a §4.4).
+ */
+export function parseCsv(text: string): string[][] {
+  const p = createCsvRowParser();
+  return [...p.push(text), ...p.flush()];
 }
 
 export class InfluxArchiver {
@@ -414,8 +461,8 @@ export class InfluxArchiver {
    * tous les CSV + zipSync = boucle d'événements gelée, C1). Un manifeste
    * compagnon `<base>.manifest.json` est écrit À CÔTÉ du ZIP (I3) — listBackups
    * n'ouvre plus le ZIP (migration paresseuse pour les v1). Contenu du ZIP et
-   * du manifeste : STRICTEMENT identiques à la v1 (en-tête = colonnes de la
-   * 1ʳᵉ ligne, csvEscape, manifest.json en dernière entrée).
+   * du manifeste : identiques à la v1 SAUF l'en-tête CSV = colonnes du SCHÉMA (time + tags + champs) au lieu des colonnes de la
+   * 1ʳᵉ ligne, csvEscape, manifest.json en dernière entrée — IOx omet les clés NULL des lignes JSON, l'ancien en-tête perdait des colonnes entières (bug v1 hérité, mesuré en live 20.2 sur vm_metrics/cluster).
    */
   async backupDatabase(
     db: string,
@@ -465,7 +512,18 @@ export class InfluxArchiver {
           // ligne (sinon la ligne à max(time) est perdue). Identique à la v1.
           const to = p.max + 1;
           let entry: ZipEntryWriter | null = null;
-          let columns: string[] = [];
+          // En-tête = SCHÉMA (time + tags + champs), PAS Object.keys(1ʳᵉ ligne) :
+          // IOx omet les clés NULL des lignes JSON → la 1ʳᵉ tranche (lignes les
+          // plus anciennes, ex. sans « cluster ») donnerait un en-tête incomplet
+          // et TOUTES les valeurs ultérieures de cette colonne seraient perdues
+          // (bug mesuré en live 20.2 : vm_metrics/cluster — 20 652 valeurs).
+          // Les colonnes du schéma sont le contrat de la table (même manifeste) ;
+          // cellule NULL → vide (la restauration omet le tag — round-trip fidèle).
+          const columns = [
+            ...(p.schema.time ? [p.schema.time] : []),
+            ...p.schema.tags,
+            ...p.schema.fields.map((f) => f.name),
+          ];
           rows = await influx.forEachSqlChunk<SqlRow>(
             db,
             (_f, _t) => `SELECT * FROM ${quoteIdent(p.table)} WHERE time >= '${_f}' AND time < '${_t}' ORDER BY time`,
@@ -474,8 +532,6 @@ export class InfluxArchiver {
             async (chunkRows) => {
               if (chunkRows.length === 0) return;
               if (!entry) {
-                // En-tête = colonnes de la 1ʳᵉ ligne (identité v1 : Object.keys(rows[0])).
-                columns = Object.keys(chunkRows[0]);
                 entry = makeEntry(`${p.table}.csv`);
                 await entry.push(strToU8(columns.join(',') + '\n'));
               }
@@ -605,6 +661,91 @@ export class InfluxArchiver {
   }
 
   /**
+   * Lecture d'un ZIP EN FLUX (plan 20, lot 20.2 — INF-A/I1b) : le fichier est
+   * poussé à un `Unzip` incrémental morceau borné par morceau (avec
+   * `register(UnzipInflate)` — OBLIGATOIRE, nos ZIP sont en deflate ; l'`Unzip`
+   * nu n'enregistre que le pass-through 0). Pour chaque entrée rencontrée,
+   * `onEntry(name, subscribe)` est appelé SYNCHRONEMENTE : elle branche son
+   * handler de données via `subscribe(onData)` (onData est appelé de façon
+   * synchrone avec les morceaux décompressés pendant le push — P2).
+   *
+   * Backpressure : `awaitCredit` est appelé (et attendu) après chaque push — il
+   * laisse le consommateur rattraper (vidange de la file line-protocol) sans
+   * quoi elle déborderait. `signal` vérifié entre les morceaux (annulation
+   * coopérative). Mémoire bornée : un morceau décompressé + ce que le
+   * consommateur rétient (plus jamais le ZIP entier).
+   */
+  private async streamZipEntries(
+    full: string,
+    onEntry: (name: string, subscribe: (onData: (chunk: Uint8Array, final: boolean) => void) => void) => void,
+    opts?: { signal?: AbortSignal; awaitCredit?: () => Promise<void> | void },
+  ): Promise<void> {
+    const signal = opts?.signal;
+    const awaitCredit = opts?.awaitCredit;
+    const uz = new Unzip((file) => {
+      onEntry(file.name, (onData) => {
+        file.ondata = (err, chunk, final) => {
+          if (err) throw err;
+          onData(chunk ?? new Uint8Array(0), final);
+        };
+        file.start();
+      });
+    });
+    uz.register(UnzipInflate); // deflate (compression 8) — requis pour les ZIP ZipDeflate (P1)
+    const size = statSync(full).size;
+    let read = 0;
+    // Morceaux de LECTURE bornés à 16 Ko (défaut 64 Ko) : un push de 64 Ko
+    // décompresse ~400 Ko → un seul bloc synchrone inflate+parse de ~90 ms
+    // (mesuré, test dérive 20.2). 16 Ko → ~100 Ko décompressés → blocs ~20 ms :
+    // la boucle d'événements reste responsive (< 100 ms) quel que soit le ZIP.
+    const stream = createReadStream(full, { highWaterMark: 16 * 1024 });
+    try {
+      for await (const chunk of stream) {
+        if (signal?.aborted) throw new Error('restore cancelled');
+        read += chunk.length;
+        uz.push(chunk as Uint8Array, read >= size); // final=true sur le morceau qui clôt le fichier
+        await awaitCredit?.(); // consommateur : vidange de la file + yield boucle d'événements
+      }
+    } finally {
+      stream.destroy();
+    }
+  }
+
+  /**
+   * Passe 1 (v1 sans compagnon, P4) : extrait `manifest.json` du ZIP en flux,
+   * en COULANT les autres entrées (décompressées puis jetées — mémoire bornée,
+   * CPU uniquement). Renvoie null si absent / illisible (le caller lève
+   * « backup sans manifeste »). Les v2 (compagnon présent) n'appellent pas ceci.
+   */
+  private async extractManifestStreamed(full: string, signal?: AbortSignal): Promise<BackupManifest | null> {
+    let manifest: BackupManifest | null = null;
+    await this.streamZipEntries(
+      full,
+      (name, subscribe) => {
+        if (name !== 'manifest.json') {
+          subscribe(() => undefined); // coule : décompresse puis jette (mémoire bornée)
+          return;
+        }
+        const decoder = new TextDecoder('utf-8'); // UTF-8 scindé entre morceaux (P3 bis)
+        let text = '';
+        subscribe((chunk, final) => {
+          text += decoder.decode(chunk, { stream: !final });
+          if (final) {
+            try {
+              const parsed = JSON.parse(text) as BackupManifest;
+              if (parsed && Array.isArray(parsed.tables)) manifest = parsed;
+            } catch {
+              // manifeste illisible → null
+            }
+          }
+        });
+      },
+      { signal },
+    );
+    return manifest;
+  }
+
+  /**
    * Liste des sauvegardes (GET /api/influxdb/backups) : lit le manifeste
    * COMPAGNON `<base>.manifest.json` de chaque ZIP de `backupDir` (I3, plan 20)
    * — le ZIP n'est PLUS ouvert du tout pour les sauvegardes v2. ZIP v1 (sans
@@ -674,70 +815,145 @@ export class InfluxArchiver {
   }
 
   /**
-   * Restaure une sauvegarde (POST /api/influxdb/actions/database/restore) :
-   * unzip → createDatabase (idempotent) → pour chaque table du manifeste :
-   * createTable (idempotent, schéma du manifeste) + réinjection line-protocol
-   * par lots de 1000 lignes (writeLp, précision seconde). Cible = base d'origine
-   * du manifeste ; table existante → append (doublons possibles).
-   * Lève si le fichier est absent ou le manifeste illisible.
+   * Restaure une sauvegarde (POST /api/influxdb/actions/database/restore),
+   * version EN FLUX (plan 20, lot 20.2 — INF-A/I1b) : le ZIP n'est JAMAIS
+   * chargé en entier — lecture par morceaux bornés via streamZipEntries
+   * (Unzip incrémental), chaque CSV parsé ligne par ligne (parseur
+   * incrémental), réinjection line-protocol par lots de 1000 (writeLp,
+   * précision seconde). Mémoire bornée à un morceau décompressé + un lot lp.
+   * Cible = base d'origine du manifeste ; table existante → append
+   * (doublons possibles). Conversion ligne → lp STRICTEMENT identique à la
+   * v1. `signal` optionnel (annulation coopérative, branchée aux tâches en
+   * 20.4) : vérifié entre les morceaux et avant chaque lot.
+   * Lève si le fichier est absent, le manifeste illisible ou l'annulation.
    */
   async restoreBackup(
     file: string,
+    opts?: { signal?: AbortSignal },
   ): Promise<{ db: string; tables: Array<{ table: string; rows: number; written: number; skipped: number }> }> {
     const influx = this.ctx.influx;
+    const signal = opts?.signal;
     const full = path.join(this.ctx.config.influx.backupDir, file);
     if (!existsSync(full)) throw new Error(`backup not found: ${file}`);
-    const zip = unzipSync(readFileSync(full));
-    const raw = zip['manifest.json'];
-    if (!raw) throw new Error(`backup sans manifeste: ${file}`);
-    const manifest = JSON.parse(strFromU8(raw)) as BackupManifest;
-    await influx.createDatabase(manifest.db);
-    const results: Array<{ table: string; rows: number; written: number; skipped: number }> = [];
-    for (const t of manifest.tables) {
-      await influx.createTable(manifest.db, t.name, t.tags, t.fields);
-      let written = 0;
-      let skipped = 0;
-      const csvRaw = zip[`${t.name}.csv`];
-      if (csvRaw) {
-        const lines = parseCsv(strFromU8(csvRaw));
-        const header = lines[0] ?? [];
-        const timeIdx = t.time ? header.indexOf(t.time) : -1;
-        const tagIdxs = t.tags.map((tag) => header.indexOf(tag));
-        const fieldIdxs = t.fields.map((f) => ({ f, idx: header.indexOf(f.name) }));
-        const batch: string[] = [];
-        for (const row of lines.slice(1)) {
-          const ts = timeIdx >= 0 ? influxTsToUnix(row[timeIdx] ?? null) : 0;
-          if (!ts) {
-            skipped++;
-            continue;
-          }
-          const tagPart = t.tags
-            .map((tag, i) => `${tag}=${escapeTag(row[tagIdxs[i]] ?? '')}`)
-            .join(',');
-          const fieldParts: string[] = [];
-          for (const { f, idx } of fieldIdxs) {
-            const v = row[idx];
-            if (v === null || v === undefined || v === '') continue; // champ absent
-            fieldParts.push(
-              f.type === 'utf8' ? `${escapeTag(f.name)}=${escapeFieldString(v)}` : `${escapeTag(f.name)}=${v}`,
-            );
-          }
-          if (fieldParts.length === 0) {
-            skipped++; // line-protocol exige ≥ 1 champ
-            continue;
-          }
-          batch.push([t.name, tagPart].filter(Boolean).join(',') + ` ${fieldParts.join(',')} ${ts}`);
-          written++;
-          if (batch.length >= 1000) {
-            await influx.writeLp(manifest.db, batch);
-            batch.length = 0;
-          }
-        }
-        if (batch.length > 0) await influx.writeLp(manifest.db, batch);
+    // (1) Manifeste AVANT les CSV (P4 : il est en DERNIÈRE entrée du ZIP) :
+    //     compagnon `<base>.manifest.json` (v2) si lisible, sinon passe 1
+    //     streaming du ZIP (v1 sans compagnon).
+    let manifest: BackupManifest | null = null;
+    const companion = full.slice(0, -'.zip'.length) + '.manifest.json';
+    if (existsSync(companion)) {
+      try {
+        const parsed = JSON.parse(readFileSync(companion, 'utf8')) as BackupManifest;
+        if (parsed && Array.isArray(parsed.tables)) manifest = parsed;
+      } catch {
+        // compagnon corrompu → repli sur le manifeste interne du ZIP
       }
-      results.push({ table: t.name, rows: t.rows, written, skipped });
     }
-    return { db: manifest.db, tables: results };
+    if (!manifest) manifest = await this.extractManifestStreamed(full, signal);
+    if (!manifest) throw new Error(`backup sans manifeste: ${file}`);
+    const m = manifest; // const (narrowing capturé par les closures)
+    // (2) TOUTES les tables du manifeste créées AVANT le flux (P5 : les lignes
+    //     lp sont auto-porteuses → vidange de lots table-agnostique possible).
+    await influx.createDatabase(m.db);
+    for (const t of m.tables) {
+      await influx.createTable(m.db, t.name, t.tags, t.fields);
+    }
+    // (3) File line-protocol + vidange table-agnostique (P2 : ondata est
+    //     SYNCHRONE, writeLp est ASYNCHRONE → la vidange se fait dans
+    //     awaitCredit, après chaque morceau poussé à l'Unzip).
+    const queue: string[] = [];
+    const counters = new Map<string, { written: number; skipped: number }>();
+    const drain = async (): Promise<void> => {
+      while (queue.length > 0) {
+        if (signal?.aborted) throw new Error('restore cancelled'); // annulation entre les lots
+        const batch = queue.splice(0, 1000);
+        await influx.writeLp(m.db, batch);
+      }
+    };
+    // (4) Passe 2 : CSV de chaque table, parsés ligne par ligne en flux.
+    const schemaByTable = new Map<string, BackupTableManifest>(
+      m.tables.map((t) => [t.name, t] as [string, BackupTableManifest]),
+    );
+    await this.streamZipEntries(
+      full,
+      (name, subscribe) => {
+        if (name === 'manifest.json') {
+          subscribe(() => undefined); // déjà lu en amont → coule
+          return;
+        }
+        const tableName = name.endsWith('.csv') ? name.slice(0, -'.csv'.length) : null;
+        const t = tableName != null ? schemaByTable.get(tableName) : undefined;
+        if (tableName == null || !t) {
+          subscribe(() => undefined); // entrée inconnue → coule
+          return;
+        }
+        const parser = createCsvRowParser();
+        const decoder = new TextDecoder('utf-8'); // UTF-8 scindé entre morceaux
+        let header: string[] | null = null;
+        let timeIdx = -1;
+        let tagIdxs: number[] = [];
+        let fieldIdxs: Array<{ f: { name: string; type: InfluxFieldType }; idx: number }> = [];
+        let written = 0;
+        let skipped = 0;
+        subscribe((chunk, final) => {
+          const rows = parser.push(decoder.decode(chunk, { stream: !final }));
+          if (final) rows.push(...parser.flush());
+          for (const row of rows) {
+            if (header === null) {
+              header = row; // 1ʳᵉ ligne = en-tête
+              const h = row; // const : narrowing capturé par les flèches ci-dessous
+              timeIdx = t.time ? h.indexOf(t.time) : -1;
+              tagIdxs = t.tags.map((tag) => h.indexOf(tag));
+              fieldIdxs = t.fields.map((f) => ({ f, idx: h.indexOf(f.name) }));
+              continue;
+            }
+            const ts = timeIdx >= 0 ? influxTsToUnix(row[timeIdx] ?? null) : 0;
+            if (!ts) {
+              skipped++;
+              continue;
+            }
+            // Tag NULL/absent (cellule CSV vide — IOx omet les clés NULL des
+            // lignes JSON, et une colonne tout-NULL peut manquer du SELECT) →
+            // tag OMITTED : un point sans ce tag est stocké NULL, à l'identique
+            // de la ligne source. Une valeur de tag VIDE serait invalide en
+            // line-protocol (IOx 400 « Expected tag value » — bug mesuré en
+            // live 20.2 sur vm_metrics/cluster).
+            const tagParts: string[] = [];
+            for (let i = 0; i < t.tags.length; i++) {
+              const v = row[tagIdxs[i]];
+              if (v === null || v === undefined || v === '') continue;
+              tagParts.push(`${t.tags[i]}=${escapeTag(v)}`);
+            }
+            const tagPart = tagParts.join(',');
+            const fieldParts: string[] = [];
+            for (const { f, idx } of fieldIdxs) {
+              const v = row[idx];
+              if (v === null || v === undefined || v === '') continue; // champ absent
+              fieldParts.push(
+                f.type === 'utf8' ? `${escapeTag(f.name)}=${escapeFieldString(v)}` : `${escapeTag(f.name)}=${v}`,
+              );
+            }
+            if (fieldParts.length === 0) {
+              skipped++; // line-protocol exige ≥ 1 champ
+              continue;
+            }
+            queue.push([t.name, tagPart].filter(Boolean).join(',') + ` ${fieldParts.join(',')} ${ts}`);
+            written++;
+          }
+          if (final) counters.set(t.name, { written, skipped });
+        });
+      },
+      { signal, awaitCredit: drain },
+    );
+    await drain(); // résiduel (dernier lot < 1000)
+    return {
+      db: m.db,
+      tables: m.tables.map((t) => ({
+        table: t.name,
+        rows: t.rows,
+        written: counters.get(t.name)?.written ?? 0,
+        skipped: counters.get(t.name)?.skipped ?? 0,
+      })),
+    };
   }
 
   /** Archive [from, to) de `consolidated` vers CSV (1 fichier / table / jour). */

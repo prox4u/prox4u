@@ -51,6 +51,8 @@ export interface ArtifactStore {
   /** Référence + contenu, ou null si inconnu/fichier disparu. */
   get(id: string): { ref: ArtifactRef; data: Buffer } | null;
   stat(id: string): ArtifactRef | null;
+  /** Chemin du fichier de données, ou null si inconnu/purgé (stream sans chargement). */
+  filePath(id: string): string | null;
   /** Triées de la plus récente à la plus ancienne. */
   list(filter?: ArtifactListFilter): ArtifactRef[];
   delete(id: string): boolean;

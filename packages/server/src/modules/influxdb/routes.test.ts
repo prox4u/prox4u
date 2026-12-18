@@ -1,4 +1,5 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
@@ -897,6 +898,29 @@ describe('GET /api/influxdb/actions/download', () => {
     expect(res.headers['content-type']).toBe('application/zip');
     expect(res.headers['content-disposition']).toBe('attachment; filename="backup-raw-2026-11-25-190000.zip"');
     expect(res.payload).toBe('BACKUPZIP');
+    await app.close();
+  });
+
+  it('streaming (lot 20.2) : octets identiques (sha256) sur fichier binaire 300 Ko', async () => {
+    const backupDir = '/tmp/prox4u-influx-backup-download-stream-test';
+    mkdirSync(backupDir, { recursive: true });
+    // Octets pseudo-aléatoires déterministes (300 Ko → plusieurs morceaux de stream).
+    const bytes = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 7919 + 13) % 256));
+    writeFileSync(path.join(backupDir, 'backup-raw-2026-12-18-120000.zip'), bytes);
+    const app = await boot(makeCtx({ archiveDir: dir, backupDir }), admin);
+    // VRAI serveur HTTP : light-my-request (app.inject) TRONQUE les streams
+    // (artefact mesuré : 282 422/300 000 octets), alors que le vrai HTTP pipe
+    // le stream intégralement — c'est le comportement production à couvrir.
+    await app.listen({ port: 0, host: '127.0.0.1' });
+    const address = app.server.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
+    const res = await fetch(`http://127.0.0.1:${port}/api/influxdb/actions/download?file=backup-raw-2026-12-18-120000.zip`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('application/zip');
+    const payload = Buffer.from(await res.arrayBuffer());
+    expect(payload.length).toBe(300_000);
+    expect(createHash('sha256').update(payload).digest('hex'))
+      .toBe(createHash('sha256').update(bytes).digest('hex'));
     await app.close();
   });
 

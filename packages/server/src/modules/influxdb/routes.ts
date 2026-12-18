@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import type { InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
@@ -426,7 +426,10 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (!existsSync(full)) return reply.code(404).send({ error: 'not-found', code: 'file-not-found' });
     reply.header('Content-Type', file.endsWith('.zip') ? 'application/zip' : 'text/csv; charset=utf-8');
     reply.header('Content-Disposition', `attachment; filename="${file}"`);
-    return reply.send(readFileSync(full));
+    // En flux (plan 20, lot 20.2 — INF-A/I1b) : plus de lecture mémoire du
+    // fichier entier ; Fastify pipe le stream (backpressure géré). octets,
+    // en-têtes et statuts inchangés.
+    return reply.send(createReadStream(full));
   });
 
   app.post('/api/influxdb/actions/database/recreate', async (req, reply) => {
