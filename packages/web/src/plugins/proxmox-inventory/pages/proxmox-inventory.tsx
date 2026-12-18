@@ -115,7 +115,20 @@ const INV_COLUMNS_KEY = 'prox4u.inv.columns';
 
 const INV_ALL_KEYS: string[] = [...INV_SCREEN_COLUMNS.map((c) => c.key), ...INV_EXTRA_COLUMNS.map((e) => e.key)];
 
-/** Défaut = TOUTES les colonnes écran (aucune valeur persistée). */
+/**
+ * Défaut pour un NOUVEL visiteur (18.4 — plan 18) : 15 colonnes lisibles au
+ * lieu des 23 (tableau de 2 484 px, scroll horizontal permanent). Le reste
+ * reste accessible via « Colonnes » (persisté) ; « Tout cocher » / « Rien »
+ * inchangés ; un choix DÉJÀ persisté est conservé tel quel.
+ * ⚠ L'export CSV suit le choix écran (INV-F1) → export par défaut épuré aussi
+ * (assumé — « Whole inventory » existe pour l'audit complet).
+ */
+export const INV_DEFAULT_COLUMNS: string[] = [
+  'name', 'hostname', 'vmid', 'host', 'node', 'type', 'status', 'agentActive',
+  'osType', 'cpuPct', 'ramUsedPct', 'disks', 'ips', 'lastBackup', 'links',
+];
+
+/** Défaut = TOUTES les colonnes écran (« Tout cocher » du panneau). */
 function allInvColumns(): string[] {
   return [...INV_ALL_KEYS];
 }
@@ -130,17 +143,30 @@ function migrateInvColumnKeys(keys: string[]): string[] {
   return full ? [...keys, ...INV_EXTRA_COLUMNS.map((e) => e.key)] : keys;
 }
 
-function loadInvColumns(): string[] {
+/**
+ * Résolution PURE du choix de colonnes à partir du brut localStorage (18.4 —
+ * testable sans DOM) : absence / JSON invalide / liste vide → défaut épuré
+ * (INV_DEFAULT_COLUMNS) ; liste persistée valide → conservée telle quelle
+ * (migration INV-F7.3 des 21 historiques → + extras) ; « name » garanti.
+ */
+export function resolveInvColumns(raw: string | null): string[] {
+  if (raw == null) return [...INV_DEFAULT_COLUMNS];
   try {
-    const raw = localStorage.getItem(INV_COLUMNS_KEY);
-    if (!raw) return allInvColumns();
     const arr: unknown = JSON.parse(raw);
-    if (!Array.isArray(arr)) return allInvColumns();
+    if (!Array.isArray(arr)) return [...INV_DEFAULT_COLUMNS];
     const valid = arr.filter((k): k is string => typeof k === 'string' && INV_ALL_KEYS.includes(k));
-    if (valid.length === 0) return allInvColumns(); // stockage vide/invalide → défaut
+    if (valid.length === 0) return [...INV_DEFAULT_COLUMNS]; // stockage vide/invalide → défaut
     return migrateInvColumnKeys(valid.includes('name') ? valid : ['name', ...valid]);
   } catch {
-    return allInvColumns();
+    return [...INV_DEFAULT_COLUMNS];
+  }
+}
+
+function loadInvColumns(): string[] {
+  try {
+    return resolveInvColumns(localStorage.getItem(INV_COLUMNS_KEY));
+  } catch {
+    return [...INV_DEFAULT_COLUMNS];
   }
 }
 
@@ -264,7 +290,8 @@ export function ProxmoxInventoryPage() {
   const applyView = useCallback((v: InvSavedView): void => {
     setSearchParams(new URLSearchParams(v.params), { replace: true });
     const valid = migrateInvColumnKeys(v.columns.filter((k) => INV_ALL_KEYS.includes(k)));
-    setCols(valid.length ? valid : allInvColumns());
+    // 18.4 : vue sans colonnes valides → défaut épuré (pas « tout cocher »).
+    setCols(valid.length ? valid : [...INV_DEFAULT_COLUMNS]);
   }, [setSearchParams, setCols]);
 
   const saveCurrentView = useCallback((): void => {

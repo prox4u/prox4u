@@ -254,8 +254,11 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
           ? <Badge tone="ok">{t('pxinv.agent.active')}</Badge>
           : <Badge tone="crit">{t('pxinv.agent.down')}</Badge>;
       case 'osType':
+        // 18.4 : nowrap + min-width — sans cela la colonne écrasée (~60 px)
+        // repliait « Debian GNU/Linux 13 (trixie) » un mot par ligne (lignes
+        // de 139 à 307 px mesurées sur le labo).
         return (
-          <div className="leading-tight">
+          <div className="min-w-[180px] whitespace-nowrap leading-tight">
             <div className="font-medium">{osDisplay(v)}</div>
             {(v.osArch || v.osKernel) && (
               <div className="text-[10px] text-muted-foreground">
@@ -298,7 +301,11 @@ export function ProxmoxInventoryTable({ vms, display, optionVms, compliance, col
         return v.tags.length
           ? <div className="flex flex-wrap gap-1">{v.tags.map((tag) => <Badge key={tag} tone="primary">{tag}</Badge>)}</div>
           : na(t);
-      case 'notes': return v.notes ?? na(t);
+      // 18.4 : truncate + title (texte complet au survol) — les notes longues
+      // (config hostpci…) gonflaient les lignes sans limite.
+      case 'notes': return v.notes
+        ? <span className="block max-w-[260px] truncate" title={v.notes}>{v.notes}</span>
+        : na(t);
       case 'template': return v.template ? t('pxinv.col.template') : '—';
       default: return null;
     }
