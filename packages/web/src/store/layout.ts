@@ -41,12 +41,21 @@ interface LayoutState {
   overviewLayout: Record<string, Layout>;
   /** incrémenté au reset → force le remontage des grilles */
   version: number;
-  /** menu latéral : sous-arbre Proxmox (endpoints/nœuds) déplié sous « Vue d'ensemble ». Défaut replié. */
+  /** menu latéral : sous-arbre Proxmox (endpoints/nœuds) sous « Vue d'ensemble ».
+   *  **Déplié par défaut** (demande utilisateur 2026-12-18 — la liste des
+   *  clusters/nœuds doit être visible sans clic ; le chevron était illisible
+   *  dans la colonne étroite). Le choix utilisateur (replier) est persisté. */
   navTreeExpanded: boolean;
+  /** Marqueur de migration 2026-12-18 (déplié par défaut) : absent des états
+   *  persistés antérieurs → forcés dépliés UNE fois, puis le choix est respecté. */
+  navTreeExpandedV2?: boolean;
   setLayouts: (all: Record<string, Layout>) => void;
   setOverviewLayouts: (all: Record<string, Layout>) => void;
   resetLayout: () => void;
   toggleNavTree: () => void;
+  /** Fixe l'état de l'arbre de nav (clic sur la ligne « Vue d'ensemble » depuis
+   *  une autre page → naviguer ET déplier, demande utilisateur 2026-12-18). */
+  setNavTreeExpanded: (v: boolean) => void;
 }
 
 export const useLayout = create<LayoutState>()(
@@ -55,19 +64,32 @@ export const useLayout = create<LayoutState>()(
       layout: {},
       overviewLayout: {},
       version: 0,
-      navTreeExpanded: false,
+      navTreeExpanded: true,
+      navTreeExpandedV2: true,
       setLayouts: (all) => set({ layout: all }),
       setOverviewLayouts: (all) => set({ overviewLayout: all }),
       resetLayout: () => set((s) => ({ layout: {}, overviewLayout: {}, version: s.version + 1 })),
       toggleNavTree: () => set((s) => ({ navTreeExpanded: !s.navTreeExpanded })),
+      setNavTreeExpanded: (v) => set({ navTreeExpanded: v }),
     }),
     {
       name: 'proxmox-dashboard-layout',
-      partialize: (s) => ({ layout: s.layout, overviewLayout: s.overviewLayout, layoutVersion: LAYOUT_VERSION, navTreeExpanded: s.navTreeExpanded }),
-      // Layouts persistés d'une version antérieure → jetés (grille restructurée)
+      partialize: (s) => ({
+        layout: s.layout,
+        overviewLayout: s.overviewLayout,
+        layoutVersion: LAYOUT_VERSION,
+        navTreeExpanded: s.navTreeExpanded,
+        navTreeExpandedV2: s.navTreeExpandedV2,
+      }),
+      // Layouts persistés d'une version antérieure → jetés (grille restructurée).
+      // Migration 2026-12-18 : l'arbre de nav passe « déplié par défaut » — un
+      // état persisté antérieur (sans marqueur `navTreeExpandedV2`, donc avec
+      // éventuellement `navTreeExpanded:false`) est forcé déplié UNE fois ; le
+      // choix utilisateur ultérieur (replier) est ensuite respecté.
       merge: (persisted, current) => {
-        const p = persisted as { layoutVersion?: number } | undefined;
+        const p = persisted as { layoutVersion?: number; navTreeExpandedV2?: boolean } | undefined;
         if (!p || p.layoutVersion !== LAYOUT_VERSION) return current;
+        if (!p.navTreeExpandedV2) return { ...current, ...p, navTreeExpanded: true };
         return { ...current, ...p };
       },
     },

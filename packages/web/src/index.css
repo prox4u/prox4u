@@ -128,6 +128,30 @@
   }
 }
 
+/* ---------- Menu latéral : barre de défilement fine + gouttière stable ----------
+ * L'arbre Proxmox déplié allonge le menu → la barre de défilement apparaît.
+ * Fine (6 px) pour ne pas rogner le contenu, gouttière RÉSERVÉE (scrollbar-gutter)
+ * pour qu'aucun décalage ne se produise quand elle apparaît/disparaît.
+ * `scrollbar-width` couvre Firefox + Chromium 121+ ; les ::-webkit-scrollbar
+ * couvrent Safari/WebKit. */
+.nav-scroll {
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+.nav-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.nav-scroll::-webkit-scrollbar-thumb {
+  background: hsl(var(--border));
+  border-radius: 3px;
+}
+.nav-scroll::-webkit-scrollbar-thumb:hover {
+  background: hsl(var(--muted-foreground) / 0.5);
+}
+.nav-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
 /* ---------- react-grid-layout : overrides sombre + poignée ---------- */
 .react-grid-item.react-grid-placeholder {
   background: rgba(129, 140, 248, 0.2) !important;

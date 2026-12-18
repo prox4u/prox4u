@@ -8,7 +8,7 @@ export function Sidebar() {
   const wsConnected = useDashboard((s) => s.wsConnected);
 
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r bg-card transition-colors print:hidden">
+    <aside className="flex w-68 shrink-0 flex-col border-r bg-card transition-colors print:hidden">
       <div className="flex h-14 items-center gap-2.5 border-b px-4">
         {/* Emblème Prox4u sur fond blanc : les parties noires du bouclier
             restent visibles en thème sombre comme en thème clair. */}
@@ -21,7 +21,7 @@ export function Sidebar() {
         <div className="text-sm font-semibold tracking-tight">{t('app.title')}</div>
       </div>
 
-      <nav className="flex-1 overflow-y-auto p-3">
+      <nav className="nav-scroll flex-1 overflow-y-auto p-3">
         {/* #64 — favoris du menu (pages épinglées via l'étoile des lignes du
             menu), HORS de la liste draggable → la réorganisation des modules
             n'est jamais affectée. */}

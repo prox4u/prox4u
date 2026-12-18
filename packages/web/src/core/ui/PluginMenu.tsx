@@ -34,9 +34,12 @@ const linkClass = ({ isActive, withChevron = false }: { isActive: boolean; withC
  * la liste complète de leurs clés (débounce 800 ms dans le store).
  *
  * Entrées avec `submenu` (ex. « Vue d'ensemble » → arbre endpoints/nœuds) :
- * un chevron dédié bascule le sous-menu (état persisté, replié par défaut) —
- * le clic sur le label navigue toujours, sans basculer. Le sous-menu reste
- * attaché à son entrée quand celle-ci est réordonnée.
+ * déplié par défaut + clic INTUITIF sur toute la ligne (demande utilisateur
+ * 2026-12-18 — le chevron seul était illisible dans la colonne étroite) :
+ * déjà sur la page → clic = bascule déplié/replié ; depuis une autre page →
+ * clic = naviguer ET déplier (clusters visibles à l'arrivée). Le chevron reste
+ * (indicateur visuel + cible de clic dédiée, accessible au clavier). Le
+ * sous-menu reste attaché à son entrée quand celle-ci est réordonnée.
  */
 export function PluginMenu() {
   const { t } = useTranslation();
@@ -46,6 +49,7 @@ export function PluginMenu() {
   const location = useLocation();
   const navTreeExpanded = useLayout((s) => s.navTreeExpanded);
   const toggleNavTree = useLayout((s) => s.toggleNavTree);
+  const setNavTreeExpanded = useLayout((s) => s.setNavTreeExpanded);
   // #60 — ordre personnalisé du menu (null/absent = ordre par défaut).
   const menuOrder = useUserConfig((s) => s.config?.menu);
   const setMenu = useUserConfig((s) => s.setMenu);
@@ -163,6 +167,19 @@ export function PluginMenu() {
           <NavLink
             to={to}
             draggable={false}
+            onClick={(e) => {
+              // Entrée avec sous-arbre Proxmox : clic intuitif sur toute la ligne
+              // (demande utilisateur 2026-12-18). Déjà sur la page → bascule
+              // déplié/replié (pas de re-navigation) ; depuis une autre page →
+              // naviguer ET déplier pour que les clusters soient visibles.
+              if (!item.submenu) return;
+              if (isActive) {
+                e.preventDefault();
+                toggleNavTree();
+              } else {
+                setNavTreeExpanded(true);
+              }
+            }}
             className={linkClass({ isActive, withChevron: !!item.submenu })}
           >
             {/* #60 — poignée visuelle (au survol uniquement) : le drag part de la ligne entière. */}
@@ -202,9 +219,10 @@ export function PluginMenu() {
                 onClick={toggleNavTree}
                 aria-expanded={navTreeExpanded}
                 aria-label={navTreeExpanded ? t('nav.tree.collapse') : t('nav.tree.expand')}
-                className="rounded-r-lg p-2 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                title={navTreeExpanded ? t('nav.tree.collapse') : t('nav.tree.expand')}
+                className="shrink-0 rounded-r-lg p-2 text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
               >
-                {navTreeExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                {navTreeExpanded ? <ChevronDown className="h-[18px] w-[18px]" /> : <ChevronRight className="h-[18px] w-[18px]" />}
               </button>
             </div>
             {navTreeExpanded && (
