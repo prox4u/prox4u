@@ -4922,6 +4922,58 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 
 ---
 
+## ✅ Fait — Plan 19 : Vue VM V1–V5 — identité, résumé vivant, état URL, courbes par endpoint (livré 2026-12-18)
+
+> **Phase 3 du 00-MASTER §7 (piste P1), plan 19 (validé « go »)** — correctifs VMS-A
+> dans `vm-view_v4` (canonique) ; `vm-view_v5` réservé au chantier B (Phase 4,
+> restructuration multi-clusters) — déviation notée dans le MASTER. Source : plan 06
+> « Chantier A » (V1–V6, V6 livré plan 06a). Labo : 2 clusters avec vmid 100 DANS
+> LES DEUX (ia-u24-01 @proxmox, debian13 @clusterproxmox) → cas V1/V2 naturel.
+> Commits : 19.1 `e9f15ae` · 19.2 `77a6182` · 19.3 `04afc7f` · 19.4 `48b527a`.
+
+- **19.1 — identité complète `(endpointId, vmid)`** : URL canonique `?vm=<ep>/<vmid>`
+  aux TROIS émissions (clic tableau, feuille de l'arbre, ligne du détail nœud) ;
+  `vm-table` filtre/trie sur les lignes `{ vm, endpointId }` (clé `${ep}/${vmid}`,
+  plus de Map par vmid qui écrasait les doublons inter-clusters) ; lien legacy
+  `?vm=<vmid>` ambigu → **choix explicite** (bandeau listant les clusters,
+  `findVmMatches` shared) au lieu d'ouvrir le premier. Shared : `matchVm`, `cmpVm`,
+  `filterVmRowsWithEp`, `sortVmRowsWithEp`, `findVmMatches` (+5 tests). Validé :
+  les deux vmid 100 s'ouvrent chacun chez eux ; tableau → détail → retour.
+- **19.2 — résumé vivant** : le détail VM reçoit le `VmSummary` LIVE du snapshot WS
+  (prop `liveVm`, push 5 s) pour TOUTES les valeurs dynamiques (état, CPU, RAM,
+  disque, uptime, IPs) ; `fetchVmDetail` = statique uniquement (config 1 h,
+  snapshots, interfaces agent) rechargé au montage + bouton « Actualiser » +
+  5 min + changement d'état/nœud ; échec de refresh en arrière-plan GARDE les
+  données ; pied « temps réel : HH:MM:SS » ≠ « configuration lue à HH:MM ».
+  Validé AMD-IA (vmid 103, occupée) : CPU 12,0 % → 3,7 % sans rouvrir,
+  uptime +1 min, Actualiser → config 11:06 → 11:07, 0 erreur console.
+- **19.3 — état de navigation en URL** : tri PARTAGÉ `?sort=<key>&dir=` entre le
+  tableau principal et le tableau du détail nœud (défaut name/asc = params retirés) ;
+  onglets VM `?tab` (5 jeux de valeurs) / nœud `?ntab` (3 jeux distincts — déviation
+  assumée, commentée) ; dernière VM ouverte mémorisée (`lastVm`, comparaison par
+  valeur) → au retour du détail la ligne est surlignée (`tr.bg-accent`) et
+  `scrollIntoView` (TableRow → `forwardRef`, add-only). Validé : tri vmid desc
+  persisté au rechargement, onglet Monitor actif après reload, `ntab=vms` + tri
+  partagé conservés.
+- **19.4 — courbes hôte par endpoint** : **étape 0 — tags Telegraf vérifiés LIVE**
+  (les tables `diskio`/`system`/`net` portent `host`/`node`/`node_source`,
+  AUCUN tag cluster/endpoint → homonymes indissociables sans shard). Paramètre
+  `endpoint` OPTIONNEL sur les 6 routes hôte (`node-diskio`, `node-net`,
+  `node-temps`, `smart-temps`, `zfs-arc`, `node-system-history`) : shard InfluxDB
+  de l'endpoint configuré → requête bornée à ce shard (ambiguïté levée) ; sinon nom
+  de nœud dans ≥2 snapshots → `ambiguous: true` + `ambiguousEndpoints` (shared
+  `NodeScopeInfo`, add-only) avec données best-effort — jamais de courbe fausse en
+  silence ; cache préfixé par endpoint ; `node-net` : source PVE de l'endpoint
+  demandé prioritaire. Web : 6 fetchers `&endpoint=`, `useTfFetch` avec `scopeKey`,
+  NodeMonitor émet l'endpoint + **bandeau d'ambiguïté** (`node.monitor.ambiguous`).
+  6 tests serveur (ambigu / endpoint-sans-shard / nœud unique / cache 3 clés + hit /
+  shard borné / node-system-history). Validé live : `&endpoint=proxmox` émis ×6,
+  24 graphiques, `ambiguous` absent (noms uniques au labo), 0 erreur console.
+- **Régression** : 985 shared + 997 serveur + 23 web verts, typecheck serveur =
+  baseline (30), web tsc 0, builds OK ; serveur rebuildé + redémarré (19.4).
+
+---
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

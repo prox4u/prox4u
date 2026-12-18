@@ -1,6 +1,6 @@
 ---
 name: vm-inventory
-description: Base de connaissance du plugin Inventaire VM de Prox4u — page /vms : arborescence vCenter (Datacenter → cluster → nœud), tableau multi-endpoints filtrable/triable (VMs + LXC, live 5 s), panneau détail VM à onglets (Résumé / Monitor / Configuration / Réseau / Snapshots) via GET /api/vm-config, ET détail NŒUD plein écran (Résumé / Monitor / VMs — le Monitor nœud croise l'historique PVE /api/metrics?node= et les métriques agent hôte Telegraf : système, CPU par cœur, I/O disques par device, réseau par interface — et le Monitor VM ajoute I/O par disque de la VM + réseau par carte). Lecture seule (pas d'actions power). Quatre versions : v1 (id vm-view), v2 (vm-view_v2, + bouton « Console web » vers l'UI PVE, + détail nœud), v3 (vm-view_v3, + monitors VM/nœud en grilles personnalisables par user — drag/resize/bibliothèque, persistance /api/user-config par VM et par nœud) et v4 (vm-view_v4, + 6 widgets Monitor nœud : températures chips/disques SMART, santé SMART, ZFS ARC, charge moyenne, swap + **onglet Résumé du détail VM en grille personnalisable** (11 widgets : 7 panneaux vSphere + PSI par VM « Pression (PSI) » — some/full CPU/mémoire/I/O, GitHub #44 — + 3 capacity planning par élément au niveau cluster, drag/resize/bibliothèque, persistance /api/user-config par VM, réemploi cross-plugin de CapacityChartBody hypervision_v4) + **onglet Résumé du détail NŒUD en grille personnalisable** (7 widgets : 4 KPIs live + 3 capacity planning par élément au **niveau nœud** — disk = rootfs du nœud, drag/resize/bibliothèque, persistance /api/user-config par nœud, réemploi cross-plugin de CapacityChartBody hypervision_v4, nouvel endpoint serveur GET /api/node-capacity?endpoint=&node=)). Use when working on the vm-view plugin family (packages/web/src/plugins/vm-view/, vm-view_v2/, vm-view_v3/ ou vm-view_v4/), the /vms page, its components (vm-tree, vm-table, vm-detail, vm-monitor, node-detail, node-monitor), the node Monitor tab (system / per-core CPU / per-device disk I/O / temps / ZFS ARC / load / swap sections), the node Résumé grid (nodeSummary) or the /api/vm-config and /api/node-capacity endpoints.
+description: Base de connaissance du plugin Inventaire VM de Prox4u — page /vms : arborescence vCenter (Datacenter → cluster → nœud), tableau multi-endpoints filtrable/triable (VMs + LXC, live 5 s), panneau détail VM à onglets (Résumé / Monitor / Configuration / Réseau / Snapshots) via GET /api/vm-config, ET détail NŒUD plein écran (Résumé / Monitor / VMs — le Monitor nœud croise l'historique PVE /api/metrics?node= et les métriques agent hôte Telegraf : système, CPU par cœur, I/O disques par device, réseau par interface — et le Monitor VM ajoute I/O par disque de la VM + réseau par carte). Lecture seule (pas d'actions power). Quatre versions : v1 (id vm-view), v2 (vm-view_v2, + bouton « Console web » vers l'UI PVE, + détail nœud), v3 (vm-view_v3, + monitors VM/nœud en grilles personnalisables par user — drag/resize/bibliothèque, persistance /api/user-config par VM et par nœud) et v4 (vm-view_v4, + 6 widgets Monitor nœud : températures chips/disques SMART, santé SMART, ZFS ARC, charge moyenne, swap + **onglet Résumé du détail VM en grille personnalisable** (11 widgets : 7 panneaux vSphere + PSI par VM « Pression (PSI) » — some/full CPU/mémoire/I/O, GitHub #44 — + 3 capacity planning par élément au niveau cluster, drag/resize/bibliothèque, persistance /api/user-config par VM, réemploi cross-plugin de CapacityChartBody hypervision_v4) + **onglet Résumé du détail NŒUD en grille personnalisable** (7 widgets : 4 KPIs live + 3 capacity planning par élément au **niveau nœud** — disk = rootfs du nœud, drag/resize/bibliothèque, persistance /api/user-config par nœud, réemploi cross-plugin de CapacityChartBody hypervision_v4, nouvel endpoint serveur GET /api/node-capacity?endpoint=&node=) — + plan 19 dans v4 (identité complète ?vm=<ep>/<vmid> + choix legacy ambigu, résumé VM vivant via snapshot WS, tri/onglets en URL ?sort/?dir + ?tab/?ntab, courbes hôte par endpoint &endpoint= avec ambiguïté signalée). Use when working on the vm-view plugin family (packages/web/src/plugins/vm-view/, vm-view_v2/, vm-view_v3/ ou vm-view_v4/), the /vms page, its components (vm-tree, vm-table, vm-detail, vm-monitor, node-detail, node-monitor), the node Monitor tab (system / per-core CPU / per-device disk I/O / temps / ZFS ARC / load / swap sections), the node Résumé grid (nodeSummary), the /api/vm-config and /api/node-capacity endpoints, or the host-routes endpoint scoping (19.4).
 ---
 
 # Inventaire VM — Base de connaissance
@@ -48,13 +48,16 @@ Page `/vms` : **inventaire des VMs et conteneurs LXC** du parc multi-endpoints, 
 - **Détail = REST** : `fetchVmDetail(endpointId, vmid)` → `GET /api/vm-config?endpoint=&vmid=` → `VmDetailResponse { vm (live), config (cache 1 h), snapshots (appel PVE à la demande, cache 5 min) }`. La pseudo-entrée PVE `current` est filtrée côté serveur.
 - Périmètre du tableau selon la sélection tree : `'dc'` = tout · `<epId>` = l'endpoint · `<epId>/<node>` = le nœud. Les VMs sont taggées `{ vm, endpointId }` (le détail a besoin de l'endpoint).
 
-## 4. Fonctions pures (`@proxmox/shared/vm-view.ts`, 13 tests)
+## 4. Fonctions pures (`@proxmox/shared/vm-view.ts`, 19 tests)
 - `filterVmRows(vms, query, filter)` : recherche nom (contient, insensible à la casse) **ou vmid exact** + filtres nœud/statut/type.
 - `sortVmRows(vms, key, dir)` : 8 clés (`name`, `vmid`, `node`, `type`, `status` [ordre running→paused→stopped→unknown], `cpuPct`, `memBytes`, `diskBytes`) ; **diskBytes null → fin de liste quel que soit le sens** (appliqué après le signe) ; dédoublonnage par vmid.
 - `buildVmTree(rootLabel, endpoints, vmsByEndpoint)` : `VmTreeNode { id ('dc' | epId | 'epId/node'), kind, vmCount, runningCount, children? }`.
+- **19.1 (variante endpoint-aware, D6 add-only)** : `matchVm(row, query)` + `cmpVm` sur les lignes `{ vm, endpointId }` (clé d'unicité `${endpointId}/${vmid}` — un vmid n'est PAS unique inter-clusters) ; `filterVmRowsWithEp` / `sortVmRowsWithEp` ; `findVmMatches(rows, vmid)` → TOUTES les correspondances d'un vmid (détection d'ambiguïté pour les liens legacy) ; `parseVmParam` (consommé par la page v4).
 
 ## 5. Conventions spécifiques
-- **Sync URL** (deep-links) : `tree` (absent = 'dc') · `q` · `status` · `type` · `vm` (vmid détaillé) · `node`. **La résolution de `vm` est restreinte au `tree`** quand celui-ci identifie un endpoint (et optionnellement un nœud) : passes `<ep>/<nœud>` strict → `<ep>` seul → **global uniquement si `tree` absent** ('dc', comportement historique) — un vmid n'est **pas unique inter-endpoints** (deep-link `/vms?tree=<ep>/<nœud>&vm=<vmid>` émis par la topologie réseau et le panneau d'audit ; sans cette restriction, un vmid dupliqué ouvrait la VM du premier endpoint). Code identique v1→v4. Le tri est en état local (non synchronisé).
+- **Sync URL** (deep-links) : `tree` (absent = 'dc') · `q` · `status` · `type` · `vm` (vmid détaillé) · `node`. **La résolution de `vm` est restreinte au `tree`** quand celui-ci identifie un endpoint (et optionnellement un nœud) : passes `<ep>/<nœud>` strict → `<ep>` seul → **global uniquement si `tree` absent** ('dc', comportement historique) — un vmid n'est **pas unique inter-endpoints** (deep-link `/vms?tree=<ep>/<nœud>&vm=<vmid>` émis par la topologie réseau et le panneau d'audit ; sans cette restriction, un vmid dupliqué ouvrait la VM du premier endpoint). Code identique v1→v4.
+- **URL canonique (19.1, v4 uniquement)** : `vm` = `<endpointId>/<vmid>` (ex. `?vm=proxmox/100`) — les TROIS émissions (clic tableau, feuille de l'arbre, ligne du détail nœud) posent l'identité COMPLÈTE ; lien legacy `?vm=<vmid>` seul → résolution restreinte par `tree` + si encore ambigu → **bandeau de choix** « Cette VM existe dans : … » (`vm.ambiguous`), jamais d'ouverture aveugle.
+- **État en URL (19.3, v4 uniquement)** : tri PARTAGÉ `?sort=<key>&dir=<asc|desc>` entre le tableau principal et le tableau VMs du détail nœud (défaut name/asc = params absents) ; onglet du détail VM `?tab` (`summary|monitor|config|network|snapshots`) ; onglet du détail nœud `?ntab` (`summary|monitor|vms` — clé DISTINCTE car jeux de valeurs distincts) ; toute valeur invalide → défaut. Dernière VM ouverte mémorisée (`lastVm`) → surlignage `bg-accent` + `scrollIntoView` au retour du détail (TableRow = `forwardRef`).
 - **i18n** : préfixe `vm.*` + `nav.vmView` (fr/en dans `@proxmox/shared/i18n`). Libellés VM/LXC du tableau non traduits (termes techniques).
 - **Code couleur statuts** : running = ok (vert) · paused = warn (ambre) · stopped/unknown = default. Barres d'utilisation détail : <80 % primary, ≥80 % warn, ≥90 % crit.
 - **Limite données connue** : PVE 9 renvoie `disk=0` dans `/cluster/resources` selon le stockage → « 0 o / X To » au tableau (pas de crash) ; le détail affiche la même valeur live.
@@ -275,6 +278,66 @@ Nouvel endpoint dans `packages/server/src/modules/dashboard/routes.ts` (calqué 
   — **même forme que le cluster** → `CapacityChartBody` se réemploie tel quel.
 - **Échappement SQL** : `sqlQuote(nodeName)` (helper existant) pour le `WHERE node = '…'`.
 
-## 14. Hors périmètre
+## 14. `vm-view_v4` — Plan 19 (2026-12-18) : V1–V5 — identité, résumé vivant, état URL, courbes par endpoint
+
+Correctifs « Chantier A » (VMS-A) **en place dans `vm-view_v4`** (canonique) ; `vm-view_v5`
+est réservé au chantier B (restructuration multi-clusters, Phase 4). Commits 19.1 `e9f15ae` ·
+19.2 `77a6182` · 19.3 `04afc7f` · 19.4 `48b527a`.
+
+### 14.1. V1+V2 — identité complète `(endpointId, vmid)` (19.1)
+- URL canonique `?vm=<endpointId>/<vmid>` aux trois émissions ; shared add-only (§4).
+- `vm-table` : plus de `Map` par vmid (écrasait les doublons inter-clusters — cas labo :
+  vmid 100 dans DEUX clusters) ; `key` = `${ep}/${vmid}` ; filtre/tri sur les lignes ;
+  clic → ligne complète `{ vm, endpointId }`.
+- Lien legacy `?vm=<vmid>` ambigu → bandeau de choix (i18n `vm.ambiguous`) listant les
+  endpoints correspondants — `findVmMatches` shared.
+- **v1–v3 GELÉES** : ces versions gardent l'ancien comportement (vmid seul) ; v4 = canonique.
+
+### 14.2. V3 — détail VM vivant (19.2)
+- Prop `liveVm` (= `selectedRow.vm`, snapshot WS push 5 s) → TOUTES les valeurs dynamiques
+  (état, CPU, RAM, disque, uptime, IPs, nœud) ; `vm = liveVm ?? data?.vm` (repli).
+- `fetchVmDetail` = STATIQUE (config cache 1 h, snapshots, interfaces agent) : cycle
+  `refreshNonce` (montage + bouton « Actualiser » + intervalle 5 min + changement
+  d'état/nœud via refs `statusRef`/`nodeRef`) ; reset au changement de VM.
+- Échec de rechargement en arrière-plan **garde les données** (bannière seulement si
+  `error && !data`) ; snapshots null-safe tant que la config n'est pas chargée.
+- Pied du détail : DEUX horodatages — « temps réel : HH:MM:SS » (`lastUpdated`, WS) ≠
+  « configuration lue à HH:MM » (`configAt`) + bouton RefreshCw. i18n : `vm.detail.liveAt`,
+  `vm.detail.configAt`, `vm.detail.configLoading`, `vm.detail.refresh`.
+
+### 14.3. V5 — état de navigation en URL (19.3)
+- Voir §5 « État en URL ». Déviation assumée : onglet du détail nœud = `ntab` (pas `tab`)
+  car jeux de valeurs distincts ; la paire tri est PARTAGÉE (une seule par page).
+- `NodeDetail`/`VmDetail` : onglets + tri en PROPS validées (`VM_TAB_IDS`/`NODE_TAB_IDS`,
+  invalide → summary) ; la page porte l'état (lecture au montage + `setParam`).
+
+### 14.4. V4 — courbes hôte par endpoint (19.4)
+- **Contrainte structurelle (vérifiée live 2026-12-18)** : les tables Telegraf
+  (`diskio`/`system`/`net`/…) portent uniquement `host`/`node`/`node_source` — **AUCUN tag
+  cluster/endpoint** (`host` = `node` = hostname via `NODE_TAG="$(hostname)"`, script
+  `deploiement/60-telegraf-nodes.sh`) → deux nœuds homonymes dans deux clusters sont
+  indissociables au niveau SQL. Les snapshots PVE sont la seule source de vérité sur
+  l'ambiguïté (`nodeEndpointsFor`, itère `ctx.endpoints`).
+- **Serveur** (`nodesensors/system-routes.ts`) : param `endpoint` OPTIONNEL sur les 6
+  routes hôte (`node-diskio`, `node-net`, `node-temps`, `smart-temps`, `zfs-arc`,
+  `node-system-history`) via `resolveNodeScope` (exporté, testé) :
+  - shard InfluxDB configuré pour l'endpoint (`ctx.influxShards.shardEndpointIds()`) →
+    `scopedQuery` ne touche QUE ce client (`dbOf`) → ambiguïté LEVÉE ;
+  - sinon nom de nœud dans ≥2 snapshots → `ambiguous: true` + `ambiguousEndpoints` dans la
+    réponse (shared `NodeScopeInfo`, add-only — les 6 réponses l'étendent), données
+    best-effort (fan-out) — **jamais de courbe fausse silencieuse** ;
+  - clés de cache PRÉFIXÉES par endpoint (`${endpoint ?? ''}/${node}/${tf}`) ;
+  - `node-net` : la source PVE (liste d'interfaces) est celle de l'endpoint DEMANDÉ en
+    priorité (repli `nodeEndpoint`).
+- **Web** : 6 fetchers `apiClient` avec `endpoint?` (3e param, `&endpoint=`) ;
+  `useTfFetch` gagne `scopeKey` (4e param, dans les deps de l'effet) ; les 6 hooks
+  wrappers (`useNodeDiskio` etc.) prennent `endpointId?` ; `NodeMonitor` passe l'endpoint
+  + bandeau `node.monitor.ambiguous` (AlertTriangle, `border-warn`) si `byTf.day` porte
+  `ambiguous`. Les AUTRES consommateurs (hypervision node v4/v5, vm-view_v2/v3, cartes
+  diskio/net) gardent la signature courte — param optionnel, non-régression.
+- Tests serveur : describe « 19.4 » (6 cas — ambigu best-effort, endpoint sans shard,
+  nœud unique, cache 3 clés + hit, shard borné + global non interrogé, node-system-history).
+
+## 15. Hors périmètre
 - Actions power (start/stop/reboot) — reportées (« plus tard »), token PVE écriture requis.
 - Création/migration/suppression de VM.

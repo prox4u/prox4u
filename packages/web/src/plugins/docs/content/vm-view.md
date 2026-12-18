@@ -20,6 +20,8 @@ Inventaire des **VMs et conteneurs LXC** de tout le parc multi-clusters Proxmox,
    - la colonne **Agent PVE** signale l'agent invité : badge vert **actif**, badge rouge **inactif** (VM en cours sans agent — à traiter), ou « — » si non applicable.
 4. Cliquez sur une **VM** → son détail plein écran. Cliquez sur un **nœud** → son détail plein écran.
 5. La sélection est dans l'URL (`?vm=`, `?node=`, `?tree=`, `?q=`, `?status=`, `?type=`) : le lien est partageable et se recharge tel quel.
+6. **Tri et onglets aussi** : le tri du tableau (`?sort=`/`?dir=`) est partagé entre le tableau principal et le tableau « VMs » du détail d'un nœud ; l'onglet ouvert du détail d'une VM (`?tab=`) et du détail d'un nœud (`?ntab=`) est conservé au rechargement et au partage. Au retour du détail, la dernière VM consultée est **surlignée et défilée jusqu'à elle**.
+7. Un même numéro de VM (ex. 100) peut exister dans **deux clusters** : l'URL identifie la machine par `cluster/vmid` (ex. `?vm=proxmox/100`) — plus aucun risque d'ouvrir la mauvaise. Un **ancien lien** limité au vmid seul, s'il est ambigu, affiche un choix explicite du cluster au lieu d'ouvrir une VM au hasard.
 
 ![Inventaire VM — arborescence + tableau](/screenshots/vm-inventory.png)
 
@@ -29,7 +31,8 @@ Inventaire des **VMs et conteneurs LXC** de tout le parc multi-clusters Proxmox,
 2. Le détail plein écran s'ouvre : en-tête (état, bouton **Console web**) + onglets **Résumé / Monitor / Configuration / Réseau / Snapshots**.
 3. Onglet **Résumé** : 10 widgets — OS invité, détails, matériel, interfaces réseau, utilisation (barres CPU/RAM/disque), objets liés, et 3 graphiques de **capacity planning au niveau du cluster** (CPU / RAM / disque : quand la ressource sera saturée si la tendance continue).
 4. Onglet **Monitor** : historiques CPU, RAM, disque, réseau (timeframes **1 h / 24 h / 7 j / 30 j**), occupation disque **par filesystem** (via l'agent invité), I/O **par disque** de la VM et trafic **par carte réseau** (un graphique par carte). Export **CSV** du timeframe affiché, par graphe.
-5. Bouton **Console web** : ouvre la console de la VM **dans l'UI PVE** (nouvel onglet du navigateur).
+5. **Les valeurs « Résumé » sont en temps réel** : état, CPU, RAM, disque, uptime et IPs suivent le flux live (push 5 s) — le détail ne fige plus l'état à l'ouverture. Le **pied du détail** distingue deux horodatages : « temps réel » (flux live) et « configuration lue à … » (dernier appel à Proxmox, cache 1 h) avec un bouton **Actualiser** pour relire la configuration à la demande ; la configuration est aussi rechargée toutes les 5 min et quand l'état ou le nœud de la VM change.
+6. Bouton **Console web** : ouvre la console de la VM **dans l'UI PVE** (nouvel onglet du navigateur).
 
 ![Détail VM — onglets Résumé / Monitor / Configuration / Réseau / Snapshots](/screenshots/vm-detail.png)
 
@@ -41,6 +44,8 @@ Inventaire des **VMs et conteneurs LXC** de tout le parc multi-clusters Proxmox,
 4. Onglet **Monitor** : deux sources indépendantes, mêmes timeframes et export CSV —
    - **historique PVE** : CPU, RAM, disque rootfs, réseau ;
    - **agent hôte Telegraf** : système (load 1/5/15, iowait, swap, uptime), CPU **par cœur** (barres en temps réel), I/O disques **par device physique**, réseau **par interface hôte** (les interfaces pare-feu PVE `fw*` sont décryptées), températures CPU/chips, températures et **santé des disques SMART**, **ZFS ARC**, charge moyenne, swap.
+   
+   Les courbes de l'agent hôte sont demandées **pour le cluster de ce nœud** : si votre parc comporte deux nœuds **au même nom** dans deux clusters et qu'aucune base InfluxDB dédiée n'est configurée par cluster, un **bandeau d'avertissement** signale que les données peuvent provenir des deux sources — aucune courbe trompeuse n'est affichée en silence.
 5. Onglet **VMs** : le tableau filtré sur ce nœud — cliquez sur une ligne pour passer au détail VM.
 
 ![Monitor nœud — widgets v4 (températures, SMART, ZFS ARC, load, swap)](/screenshots/node-monitor-v4-widgets.png)
@@ -95,6 +100,7 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 - **Réseau par carte de la VM** : si la VM est arrêtée ou sur SDN (carte sans `tap` hôte), le graphique reste vide — jamais de valeur inventée.
 - **Réseau du Monitor nœud** : `vnet*` / `tap*` / `veth*` / `lo` sont exclus (leur trafic est déjà dans le Monitor de chaque VM — double-comptage sinon).
 - **Capacity planning** : nécessite ≥ 7 jours d'historique, sinon « données insuffisantes ».
+- **Nœuds homonymes entre clusters** : les métriques de l'agent hôte (Telegraf) ne portent pas d'identifiant de cluster — deux nœuds au même nom dans deux clusters sont indissociables à la source. Le Monitor affiche alors un **bandeau d'avertissement** (données possiblement mélangées) plutôt que de taire l'ambiguïté ; la solution propre est une base InfluxDB par cluster (routage des metrics agents).
 
 ---
 

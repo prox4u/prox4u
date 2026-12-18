@@ -20,6 +20,8 @@ Inventory of **VMs and LXC containers** across the entire multi-cluster Proxmox 
    - the **PVE agent** column flags the guest agent: green **active** badge, red **inactive** badge (VM running without an agent — to be addressed), or "—" if not applicable.
 4. Click a **VM** → its full-screen detail. Click a **node** → its full-screen detail.
 5. The selection is in the URL (`?vm=`, `?node=`, `?tree=`, `?q=`, `?status=`, `?type=`): the link is shareable and reloads exactly as-is.
+6. **Sort and tabs too**: the table sort (`?sort=`/`?dir=`) is shared between the main table and the "VMs" table of a node detail; the open tab of a VM detail (`?tab=`) and of a node detail (`?ntab=`) survives reload and sharing. When you come back from a detail, the last VM you viewed is **highlighted and scrolled into view**.
+7. The same VM number (e.g. 100) can exist in **two clusters**: the URL identifies the machine by `cluster/vmid` (e.g. `?vm=proxmox/100`) — no more risk of opening the wrong one. An **old link** carrying only the VMID, if ambiguous, shows an explicit cluster choice instead of opening a VM at random.
 
 ![VM inventory — tree + table](/screenshots/vm-inventory.png)
 
@@ -29,7 +31,8 @@ Inventory of **VMs and LXC containers** across the entire multi-cluster Proxmox 
 2. The full-screen detail opens: header (state, **Web console** button) + tabs **Summary / Monitor / Configuration / Network / Snapshots**.
 3. **Summary** tab: 10 widgets — guest OS, details, hardware, network interfaces, usage (CPU/RAM/disk bars), related objects, and 3 **cluster-level capacity planning** charts (CPU / RAM / disk: when the resource will be saturated if the trend continues).
 4. **Monitor** tab: CPU, RAM, disk, network histories (timeframes **1 h / 24 h / 7 d / 30 d**), disk usage **per filesystem** (via the guest agent), I/O **per disk** of the VM and traffic **per network card** (one chart per card). **CSV** export of the displayed timeframe, per chart.
-5. **Web console** button: opens the VM's console **in the PVE UI** (new browser tab).
+5. **"Summary" values are live**: state, CPU, RAM, disk, uptime and IPs follow the live stream (5 s push) — the detail no longer freezes the state at opening. The **detail footer** distinguishes two timestamps: "Live" (live stream) and "Configuration read at …" (last call to Proxmox, 1 h cache) with a **Refresh** button to re-read the configuration on demand; the configuration is also reloaded every 5 min and when the VM's state or node changes.
+6. **Web console** button: opens the VM's console **in the PVE UI** (new browser tab).
 
 ![VM detail — Summary / Monitor / Configuration / Network / Snapshots tabs](/screenshots/vm-detail.png)
 
@@ -41,6 +44,8 @@ Inventory of **VMs and LXC containers** across the entire multi-cluster Proxmox 
 4. **Monitor** tab: two independent sources, same timeframes and CSV export —
    - **PVE history**: CPU, RAM, rootfs disk, network;
    - **Telegraf host agent**: system (load 1/5/15, iowait, swap, uptime), CPU **per core** (real-time bars), disk I/O **per physical device**, network **per host interface** (PVE firewall interfaces `fw*` are decoded), CPU/chip temperatures, temperatures and **SMART disk health**, **ZFS ARC**, load average, swap.
+   
+   The host-agent charts are requested **for this node's cluster**: if your fleet has two nodes with the **same name** in two clusters and no dedicated InfluxDB database is configured per cluster, a **warning banner** flags that the data may come from both sources — no misleading chart is shown silently.
 5. **VMs** tab: the table filtered to this node — click a row to go to the VM detail.
 
 ![Node monitor — v4 widgets (temperatures, SMART, ZFS ARC, load, swap)](/screenshots/node-monitor-v4-widgets.png)
@@ -95,6 +100,7 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 - **Per-card network of the VM**: if the VM is stopped or on SDN (card without a host `tap`), the chart stays empty — never an invented value.
 - **Node Monitor network**: `vnet*` / `tap*` / `veth*` / `lo` are excluded (their traffic is already in each VM's Monitor — double-counting otherwise).
 - **Capacity planning**: requires ≥ 7 days of history, otherwise "insufficient data".
+- **Duplicate node names across clusters**: host-agent metrics (Telegraf) carry no cluster identifier — two nodes with the same name in two clusters are indistinguishable at the source. The Monitor then displays a **warning banner** (data possibly mixed) instead of hiding the ambiguity; the clean fix is one InfluxDB database per cluster (routing of agent metrics).
 
 ---
 
