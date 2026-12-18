@@ -176,6 +176,18 @@ export class JsonTaskStore implements TaskStore {
   update(id: string, patch: TaskPatch): SystemTask {
     const task = this.tasks.get(id);
     if (!task) throw new Error(`tâche inconnue : ${id}`);
+    if (TERMINAL_STATUSES.includes(task.status)) {
+      // Invariant « un statut terminal est définitif » (plan 01b §S2.1) : AUCUN
+      // patch ne passe — ni changement de statut, ni MÊME statut, ni
+      // progression/résultat/erreur. Constat live 20.5 : un report() de
+      // progression en course avec une annulation émettait la tâche déjà
+      // terminée → doublon d'audit `influxdb.task` (le catch de report() dans
+      // TaskRunner est conçu pour absorber cette levée « sans bruit »).
+      if (patch.status !== undefined && patch.status !== task.status) {
+        throw new Error(`transition interdite : ${task.status} → ${patch.status} (tâche ${id})`);
+      }
+      throw new Error(`tâche déjà terminée (${task.status}) — patch refusé (tâche ${id})`);
+    }
     if (patch.status !== undefined && patch.status !== task.status) {
       if (!ALLOWED[task.status].includes(patch.status)) {
         throw new Error(`transition interdite : ${task.status} → ${patch.status} (tâche ${id})`);

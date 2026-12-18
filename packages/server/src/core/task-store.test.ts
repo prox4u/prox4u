@@ -69,6 +69,27 @@ describe('JsonTaskStore (K3 — S2.1)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('patch REFUSÉ sur tâche terminée : progression/résultat/erreur/même statut (bug doublon audit 20.5)', () => {
+    const dir = tmpDir();
+    const store = JsonTaskStore.create(dir, logger);
+    const t = store.enqueue('k');
+    store.update(t.id, { status: 'running' });
+    store.update(t.id, { status: 'succeeded', result: { ok: true } });
+    // Un patch SANS changement de statut passait auparavant silencieusement
+    // (report() de progression en course avec une annulation → tâche terminée
+    // ré-émise → doublon d'audit). Désormais : levée, absorbée par report().
+    expect(() => store.update(t.id, { progress: { current: 1, total: 2 } })).toThrow(/déjà terminée/);
+    expect(() => store.update(t.id, { result: { nope: true } })).toThrow(/déjà terminée/);
+    expect(() => store.update(t.id, { error: 'trop tard' })).toThrow(/déjà terminée/);
+    expect(() => store.update(t.id, { status: 'succeeded' })).toThrow(/déjà terminée/);
+    // Le document terminal est INTACT (ni écriture, ni corruption) :
+    const after = store.get(t.id)!;
+    expect(after.status).toBe('succeeded');
+    expect(after.progress).toBeUndefined();
+    expect(after.result).toEqual({ ok: true });
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('K10 : markInterruptedOnBoot — queued/running → failed « interrompue » ; terminées intactes', () => {
     const dir = tmpDir();
     const store = JsonTaskStore.create(dir, logger);

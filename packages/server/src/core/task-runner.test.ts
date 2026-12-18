@@ -117,6 +117,33 @@ describe('TaskRunner (K3 — S2.2)', () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
+  it('report() en course avec l’annulation → UN SEUL événement terminal (doublon audit, live 20.5)', async () => {
+    const { dir, store, runner, events } = makeRunner();
+    let release: (() => void) | undefined;
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    runner.register('test.race', async ({ report }) => {
+      report({ current: 1, total: 2 });
+      await gate; // tenu pendant l'annulation…
+      report({ current: 2, total: 2 }); // …puis progression EN COURSE : la tâche est déjà cancelled
+      return 'tardif';
+    });
+    const task = runner.submit('test.race');
+    await waitFor(() => store.get(task.id)?.status === 'running');
+    expect(runner.cancel(task.id)).toBe(true);
+    release?.();
+    await new Promise((r) => setTimeout(r, 120)); // laisse la course se résoudre
+    // Le hook d'audit (onTaskEvent) ne voit qu'UN seul « cancelled » — le
+    // report tardif est refusé par le store (terminal définitif) et absorbé
+    // par report().
+    expect(events.filter((e) => e === 'test.race:cancelled')).toHaveLength(1);
+    // Le document terminal est intact : progression figée au dernier palier légal.
+    expect(store.get(task.id)?.progress).toEqual({ current: 1, total: 2 });
+    expect(store.get(task.id)?.result).toBeUndefined();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
   it('submit pendant une tâche en cours → TaskBusyError (verrou store)', () => {
     const { dir, runner } = makeRunner();
     runner.register('test.lourd', () => new Promise((r) => setTimeout(r, 50)));
