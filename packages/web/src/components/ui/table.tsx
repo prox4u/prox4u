@@ -1,4 +1,4 @@
-import type { HTMLAttributes, TdHTMLAttributes, ThHTMLAttributes } from 'react';
+import { forwardRef, type HTMLAttributes, type TdHTMLAttributes, type ThHTMLAttributes } from 'react';
 import { cn } from '../../lib/utils';
 
 export function Table({ className, ...props }: HTMLAttributes<HTMLTableElement>) {
@@ -17,9 +17,14 @@ export function TableBody({ className, ...props }: HTMLAttributes<HTMLTableSecti
   return <tbody className={cn('[&_tr:last-child]:border-0', className)} {...props} />;
 }
 
-export function TableRow({ className, ...props }: HTMLAttributes<HTMLTableRowElement>) {
-  return <tr className={cn('border-b transition-colors hover:bg-muted/50', className)} {...props} />;
-}
+// forwardRef (19.3/V5 — ref sur la ligne surlignée pour le scrollIntoView au
+// retour du détail ; même approche que `Button`, add-only).
+export const TableRow = forwardRef<HTMLTableRowElement, HTMLAttributes<HTMLTableRowElement>>(function TableRow(
+  { className, ...props },
+  ref,
+) {
+  return <tr ref={ref} className={cn('border-b transition-colors hover:bg-muted/50', className)} {...props} />;
+});
 
 export function TableHead({ className, ...props }: ThHTMLAttributes<HTMLTableCellElement>) {
   return (

@@ -31,9 +31,19 @@ interface Props {
   onClose: () => void;
   /** Onglet VMs : ouverture du détail d'une VM. */
   onOpenVm: (vmid: number) => void;
+  /** V5 (19.3) — onglet actif (URL `ntab` portée par la page) ; valeur invalide → Résumé. */
+  tab?: string;
+  onTabChange: (tab: string) => void;
+  /** V5 (19.3) — tri du tableau VMs (URL `sort`/`dir`, pair partagé avec le tableau principal). */
+  sortKey: VmSortKey;
+  sortDir: VmSortDir;
+  onSortChange: (key: VmSortKey, dir: VmSortDir) => void;
 }
 
 type Tab = 'summary' | 'monitor' | 'vms';
+
+/** Valeurs valides du paramètre d'URL `ntab` (19.3/V5) — invalide → Résumé. */
+const NODE_TAB_IDS: readonly string[] = ['summary', 'monitor', 'vms'];
 
 // Cache module de la capacity planning par NŒUD (TTL 5 min) — la capacity est au
 // niveau NŒUD (disk = rootfs du nœud) → pas de re-fetch en changeant d'onglet.
@@ -89,10 +99,11 @@ function KpiBody({ value, sub, pct }: { value: string; sub: string; pct?: number
  * (4 KPIs + 3 capacity planning niveau nœud, drag/resize/bibliothèque, persistance
  * /api/user-config par compte). Données : live (snapshot WS 5 s) + InfluxDB (Monitor).
  */
-export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpenVm }: Props) {
+export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpenVm, tab, onTabChange, sortKey, sortDir, onSortChange }: Props) {
   const { t } = useTranslation();
   const config = useOvercommitConfig();
-  const [tab, setTab] = useState<Tab>('summary');
+  // V5 (19.3) — onglet = URL de la page (`ntab`) ; valeur invalide → Résumé.
+  const activeTab: Tab = NODE_TAB_IDS.includes(tab ?? '') ? (tab as Tab) : 'summary';
   // Capacity planning du NŒUD (disk = rootfs) — section « Capacité du nœud » du Résumé.
   const capacity = useNodeCapacity(endpointId, node.node);
 
@@ -113,11 +124,12 @@ export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpe
     ? (node.ramAllocBytes + (config.hostRamProvisionPct / 100) * node.memTotalBytes) / node.memTotalBytes
     : null;
 
-  // Filtres du tableau VMs (locaux — le deep-link porte sur le nœud, pas sur ce tableau).
+  // Filtres du tableau VMs (locaux — le deep-link porte sur le nœud, pas sur ce
+  // tableau) ; le TRI est porté par l'URL de la page (19.3/V5, partagé avec le
+  // tableau principal).
   const [query, setQuery] = useState('');
   const [statusSel, setStatusSel] = useState('');
   const [typeSel, setTypeSel] = useState('');
-  const [sort, setSort] = useState<{ key: VmSortKey; dir: VmSortDir }>({ key: 'name', dir: 'asc' });
 
   const rows: VmRow[] = vms.map((vm) => ({ vm, endpointId }));
   const runningCount = vms.filter((v) => v.status === 'running').length;
@@ -326,10 +338,10 @@ export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpe
         {tabs.map((tb) => (
           <button
             key={tb.id}
-            onClick={() => setTab(tb.id)}
+            onClick={() => onTabChange(tb.id)}
             className={cn(
               'rounded-t-md border-b-2 px-2.5 py-1.5 text-xs font-medium transition-colors',
-              tab === tb.id
+              activeTab === tb.id
                 ? 'border-primary text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
@@ -340,7 +352,7 @@ export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpe
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {tab === 'summary' && (
+        {activeTab === 'summary' && (
           <div className="flex flex-col gap-3">
             {/* Barre d'outils : bibliothèque + réinitialiser + indicateur de sauvegarde. */}
             <div className="flex items-center justify-end">
@@ -375,9 +387,9 @@ export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpe
         )}
 
         {/* Montage lazy : le Monitor (et ses requêtes InfluxDB) n'existe que quand l'onglet est ouvert. */}
-        {tab === 'monitor' && <NodeMonitor endpointId={endpointId} node={node.node} />}
+        {activeTab === 'monitor' && <NodeMonitor endpointId={endpointId} node={node.node} />}
 
-        {tab === 'vms' && (
+        {activeTab === 'vms' && (
           vms.length === 0 ? (
             <div className="rounded-lg border px-3 py-6 text-center text-xs text-muted-foreground">
               {t('node.vms.none')}
@@ -395,9 +407,9 @@ export function NodeDetail({ endpointId, endpointName, node, vms, onClose, onOpe
                 onStatusChange={setStatusSel}
                 typeSel={typeSel}
                 onTypeChange={setTypeSel}
-                sortKey={sort.key}
-                sortDir={sort.dir}
-                onSortChange={(key, dir) => setSort({ key, dir })}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSortChange={onSortChange}
                 selectedVm={null}
                 onSelectVm={(row) => onOpenVm(row.vm.vmid)}
               />

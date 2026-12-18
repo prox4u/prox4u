@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { VmSortDir, VmSortKey, VmSummary } from '@prox4u/shared';
@@ -14,6 +14,9 @@ import { VersionBadge } from '../../../components/ui/version-badge';
 
 /** Id d'une feuille VM dans l'arborescence : `<endpointId>/<node>/<vmid>`. */
 const VM_LEAF_RE = /^([^/]+)\/([^/]+)\/(\d+)$/;
+
+/** Valeurs valides du paramètre d'URL `sort` (19.3/V5) — invalide → name/asc. */
+const VM_SORT_KEYS: readonly VmSortKey[] = ['name', 'vmid', 'node', 'type', 'status', 'cpuPct', 'memBytes', 'diskBytes', 'agentActive'];
 
 /**
  * Inventaire des VMs — approche vCenter (v2) : arborescence Datacenter → cluster → nœud → VM
@@ -77,7 +80,22 @@ export function VmViewPage() {
     );
   };
 
-  const [sort, setSort] = useState<{ key: VmSortKey; dir: VmSortDir }>({ key: 'name', dir: 'asc' });
+  // V5 (19.3) — tri en URL : une paire `sort`/`dir` PARTAGÉE entre le tableau
+  // principal et le tableau du détail nœud (défaut name/asc = params absents).
+  const sortParam = searchParams.get('sort');
+  const sortKey: VmSortKey = VM_SORT_KEYS.includes(sortParam as VmSortKey) ? (sortParam as VmSortKey) : 'name';
+  const sortDir: VmSortDir = searchParams.get('dir') === 'desc' ? 'desc' : 'asc';
+  const handleSortChange = (key: VmSortKey, dir: VmSortDir) =>
+    setSearchParams((p) => {
+      if (key === 'name' && dir === 'asc') {
+        p.delete('sort');
+        p.delete('dir');
+      } else {
+        p.set('sort', key);
+        p.set('dir', dir);
+      }
+      return p;
+    }, { replace: true });
 
   const vmsByEndpoint = useMemo(() => {
     const m: Record<string, VmSummary[]> = {};
@@ -160,11 +178,17 @@ export function VmViewPage() {
     return { ep, node, vms: (ep.snapshot?.vms ?? []).filter((v) => v.node === nodeName) };
   }, [endpoints, nodeSel]);
 
-  // Surlignage du tableau (19.1) : identité complète — calculé HORS du JSX car
-  // dans la branche « tableau » le narrowing TS sait déjà selectedRow = null.
-  const selectedIdentity = selectedRow
-    ? { endpointId: selectedRow.endpointId, vmid: selectedRow.vm.vmid }
-    : null;
+  // V5 (19.3) — mémorise la DERNIÈRE VM ouverte (identité complète) : au retour
+  // au tableau (détail fermé), sa ligne est surlignée et défilée jusqu'à elle
+  // (la prop `selectedVm` du tableau était morte jusqu'ici). Comparaison par
+  // valeur → pas de re-render sur les push WS 5 s.
+  const [lastVm, setLastVm] = useState<{ endpointId: string; vmid: number } | null>(null);
+  useEffect(() => {
+    if (!selectedRow) return;
+    const ep = selectedRow.endpointId;
+    const vmid = selectedRow.vm.vmid;
+    setLastVm((prev) => (prev && prev.endpointId === ep && prev.vmid === vmid ? prev : { endpointId: ep, vmid }));
+  }, [selectedRow]);
 
   // Surlignage de l'arborescence : la feuille VM si une VM est détaillée, sinon le nœud.
   const treeSelectedId = selectedRow
@@ -208,6 +232,8 @@ export function VmViewPage() {
                 endpointUrl={selectedEndpoint?.url}
                 lastUpdated={selectedEndpoint?.snapshot?.generatedAt}
                 liveVm={selectedRow.vm}
+                tab={searchParams.get('tab') ?? undefined}
+                onTabChange={(tb) => setParam('tab', tb === 'summary' ? null : tb)}
                 onClose={() => setParam('vm', null)}
               />
             </div>
@@ -219,6 +245,11 @@ export function VmViewPage() {
                 endpointName={selectedNode.ep.name}
                 node={selectedNode.node}
                 vms={selectedNode.vms}
+                tab={searchParams.get('ntab') ?? undefined}
+                onTabChange={(tb) => setParam('ntab', tb === 'summary' ? null : tb)}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSortChange={handleSortChange}
                 onClose={() => setParam('node', null)}
                 onOpenVm={(vmid) =>
                   // 19.1 (V1) : identité complète depuis le détail nœud aussi.
@@ -259,10 +290,10 @@ export function VmViewPage() {
                 onStatusChange={(s) => setParam('status', s)}
                 typeSel={typeSel}
                 onTypeChange={(ty) => setParam('type', ty)}
-                sortKey={sort.key}
-                sortDir={sort.dir}
-                onSortChange={(key, dir) => setSort({ key, dir })}
-                selectedVm={selectedIdentity}
+                sortKey={sortKey}
+                sortDir={sortDir}
+                onSortChange={handleSortChange}
+                selectedVm={lastVm}
                 onSelectVm={(row) => setParam('vm', `${row.endpointId}/${row.vm.vmid}`)}
               />
             </div>

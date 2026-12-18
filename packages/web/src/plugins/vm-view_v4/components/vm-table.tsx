@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { ArrowDown, ArrowUp, ArrowUpDown, Search } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -43,6 +43,14 @@ const STATUS_TONE = { running: 'ok', paused: 'warn', stopped: 'default', unknown
 export function VmTable(props: Props) {
   const { t } = useTranslation();
   const { rows, query, onQueryChange, statusSel, onStatusChange, typeSel, onTypeChange, sortKey, sortDir, onSortChange, selectedVm, onSelectVm } = props;
+
+  // V5 (19.3) — au retour du détail, faire défiler jusqu'à la ligne surlignée
+  // (TableRow est forwardRef depuis 19.3).
+  const selectedRowRef = useRef<HTMLTableRowElement>(null);
+  useEffect(() => {
+    if (!selectedVm) return;
+    selectedRowRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [selectedVm?.endpointId, selectedVm?.vmid]);
 
   // 19.1 (V2) : filtre + tri DIRECTEMENT sur les lignes `{ vm, endpointId }` —
   // plus de jointure par vmid (`byVmid`), qui écrasait les doublons inter-clusters.
@@ -150,6 +158,7 @@ export function VmTable(props: Props) {
                 return (
                   <TableRow
                     key={`${row.endpointId}/${v.vmid}`}
+                    ref={selected ? selectedRowRef : undefined}
                     onClick={() => onSelectVm(row)}
                     className={cn('cursor-pointer', selected && 'bg-accent')}
                   >

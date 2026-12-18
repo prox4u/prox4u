@@ -34,12 +34,18 @@ interface Props {
    * interfaces agent), rechargé à la demande / 5 min / changement d'état.
    */
   liveVm?: VmSummary;
+  /** V5 (19.3) — onglet actif (URL `tab` portée par la page) ; valeur invalide → Résumé. */
+  tab?: string;
+  onTabChange: (tab: string) => void;
   onClose: () => void;
 }
 
 type Tab = 'summary' | 'monitor' | 'config' | 'network' | 'snapshots';
 
 const STATUS_TONE = { running: 'ok', paused: 'warn', stopped: 'default', unknown: 'default' } as const;
+
+/** Valeurs valides du paramètre d'URL `tab` (19.3/V5) — invalide → Résumé. */
+const VM_TAB_IDS: readonly string[] = ['summary', 'monitor', 'config', 'network', 'snapshots'];
 
 // Cache module de la capacity planning par endpoint (TTL 5 min) — la capacity est au
 // niveau CLUSTER (identique pour toutes les VMs de l'endpoint) → pas de re-fetch en
@@ -148,11 +154,12 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
  * rechargé au montage, via le bouton « Actualiser », toutes les 5 min et quand
  * l'état / le nœud de la VM change. Pied : « temps réel » ≠ « configuration lue à ».
  */
-export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpdated, liveVm, onClose }: Props) {
+export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpdated, liveVm, tab, onTabChange, onClose }: Props) {
   const { t } = useTranslation();
   const [data, setData] = useState<VmDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('summary');
+  // V5 (19.3) — onglet = URL de la page (`tab`) ; valeur invalide → Résumé.
+  const activeTab: Tab = VM_TAB_IDS.includes(tab ?? '') ? (tab as Tab) : 'summary';
   // 19.2 (V3) — cycle de rechargement de la CONFIGURATION : nonce (bouton
   // « Actualiser », intervalle 5 min, changement d'état/nœud) + horodatage de
   // la dernière lecture réussie (« configuration lue à HH:MM » du pied).
@@ -598,10 +605,10 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
         {tabs.map((tb) => (
           <button
             key={tb.id}
-            onClick={() => setTab(tb.id)}
+            onClick={() => onTabChange(tb.id)}
             className={cn(
               'rounded-t-md border-b-2 px-2.5 py-1.5 text-xs font-medium transition-colors',
-              tab === tb.id
+              activeTab === tb.id
                 ? 'border-primary text-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground',
             )}
@@ -622,7 +629,7 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
           </div>
         ) : (
           <>
-            {tab === 'summary' && (
+            {activeTab === 'summary' && (
               <div className="flex flex-col gap-3">
                 {/* Barre d'outils : bibliothèque + réinitialiser + indicateur de sauvegarde. */}
                 <div className="flex items-center justify-end">
@@ -657,11 +664,11 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
             )}
 
             {/* Monitor : lazy — le composant n'est monté que quand l'onglet est ouvert. */}
-            {tab === 'monitor' && (
+            {activeTab === 'monitor' && (
               <VmMonitor endpointId={endpointId} vmid={vmid} vmName={vm.name} maxmemBytes={vm.maxmemBytes} maxdiskBytes={vm.maxdiskBytes} />
             )}
 
-            {tab === 'config' && (
+            {activeTab === 'config' && (
               <div className="space-y-4">
                 <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
                   <div>
@@ -718,7 +725,7 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
               </div>
             )}
 
-            {tab === 'network' && (
+            {activeTab === 'network' && (
               <div className="space-y-1.5">
                 {/* IPs live détectées par PVE (/cluster/resources) — liste plate, en complément
                     des IPs par interface fournies par le guest agent (jointure par MAC). */}
@@ -753,7 +760,7 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
               </div>
             )}
 
-            {tab === 'snapshots' && (
+            {activeTab === 'snapshots' && (
               <div className="space-y-1.5">
                 {!data ? (
                   <div className="py-6 text-center text-xs text-muted-foreground">{t('vm.detail.configLoading')}</div>
