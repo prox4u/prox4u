@@ -21,8 +21,8 @@ import type {
   ZfsArcResponse,
 } from '@prox4u/shared';
 import { isPhysicalDevice, zfsHitRatePct } from '@prox4u/shared';
-import { influxTsToUnix } from '../../core/influx.js';
-import { fanOutQuery } from '../../core/influx-shards.js';
+import { influxTsToUnix, type InfluxClient } from '../../core/influx.js';
+import { dbOf, fanOutQuery } from '../../core/influx-shards.js';
 import type { NodeNetwork } from '../../core/data-source.js';
 import type { AppContext, EndpointRuntime, Poller } from '../../core/poller.js';
 
@@ -425,6 +425,60 @@ export function nodeEndpoint(ctx: AppContext, poller: Poller, node: string): End
 }
 
 /**
+ * V4 (19.4) — TOUS les endpoints dont le dernier snapshot connaît ce nom de nœud
+ * (contrairement à `nodeEndpoint`, qui ne renvoie que le premier). Les tables
+ * Influx Telegraf ne portent aucun tag cluster/endpoint (vérifié live le
+ * 2026-12-18 : `host`/`node`/`node_source`) → les snapshots PVE sont la seule
+ * source de vérité sur l'ambiguïté d'un nom entre endpoints.
+ */
+export function nodeEndpointsFor(ctx: AppContext, poller: Poller, node: string): EndpointRuntime[] {
+  const multi = poller.getMulti();
+  if (!multi) return [];
+  const out: EndpointRuntime[] = [];
+  for (const e of ctx.endpoints) {
+    const snap = multi.endpoints.find((m) => m.id === e.id)?.snapshot ?? null;
+    if (snap?.nodes.some((n) => n.node === node)) out.push(e);
+  }
+  return out;
+}
+
+/** Périmètre résolu pour une requête nœud (19.4/V4). */
+export interface NodeScope {
+  /** non-null = requêter UNIQUEMENT ce client (shard InfluxDB de l'endpoint → source bornée). */
+  client: InfluxClient | null;
+  /** true = nom de nœud ambigu (≥2 endpoints) et non désambiguïsé (pas de shard). */
+  ambiguous: boolean;
+  /** IDs des endpoints connaissant ce nom de nœud (quand ambigu). */
+  ambiguousEndpoints: string[];
+}
+
+/**
+ * V4 (19.4) — résolution du paramètre `endpoint` optionnel des 6 routes hôte :
+ *  - `endpoint` + shard configuré pour cet endpoint → la requête ne touche QUE
+ *    ce shard (il ne contient que les données de son endpoint) → ambiguïté LEVÉE ;
+ *  - sinon, nom de nœud présent dans ≥2 snapshots → `ambiguous: true` + IDs :
+ *    les données restent renvoyées en best-effort (fan-out), le front affiche un
+ *    bandeau — jamais de courbe fausse en silence ;
+ *  - sinon → fan-out (toutes les sources), non ambigu.
+ */
+export function resolveNodeScope(ctx: AppContext, poller: Poller, node: string, endpoint?: string): NodeScope {
+  const matches = nodeEndpointsFor(ctx, poller, node);
+  const shards = ctx.influxShards;
+  const sharded = !!endpoint && !!shards && shards.shardEndpointIds().includes(endpoint);
+  const ambiguous = !sharded && matches.length > 1;
+  return {
+    client: sharded && shards && endpoint ? shards.forEndpoint(endpoint) : null,
+    ambiguous,
+    ambiguousEndpoints: ambiguous ? matches.map((e) => e.id) : [],
+  };
+}
+
+/** Requête sur le périmètre résolu : shard de l'endpoint (si configuré) sinon fan-out (toutes les sources). */
+export async function scopedQuery(ctx: AppContext, client: InfluxClient | null, sql: string): Promise<InfluxRow[]> {
+  return client ? client.querySql<InfluxRow>(dbOf(client, 'raw'), sql) : fanOutQuery<InfluxRow>(ctx, 'raw', sql);
+}
+
+/**
  * GET /api/node-system — dernier point par nœud : load 1/5/15 + nb cœurs +
  * uptime (`system`), swap (`mem`), usage CPU global + par cœur (`cpu`).
  * Les 3 requêtes sont isolées (une table absente ne fait pas perdre les
@@ -581,7 +635,7 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
    * partitions filtrées côté TS (isPhysicalDevice).
    */
   app.get('/api/node-diskio', async (req, reply) => {
-    const q = req.query as { node?: string; timeframe?: string };
+    const q = req.query as { node?: string; timeframe?: string; endpoint?: string };
     const node = q.node?.trim();
     if (!node) {
       reply.code(400).send({ error: 'node requis' });
@@ -592,7 +646,11 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
       reply.code(400).send({ error: `timeframe must be one of ${Object.keys(HOST_DISKIO_TF).join(', ')}` });
       return;
     }
-    const key = `${node}/${tf}`;
+    // V4 (19.4) — périmètre optionnel par endpoint (shard si configuré, sinon
+    // ambiguïté signalée) ; la clé de cache inclut l'endpoint.
+    const endpoint = q.endpoint?.trim() || undefined;
+    const scope = resolveNodeScope(ctx, poller, node, endpoint);
+    const key = `${endpoint ?? ''}/${node}/${tf}`;
     const cached = diskioCache.get(key);
     if (cached && Date.now() - cached.at < DISKIO_CACHE_TTL_MS) {
       reply.send(cached.value);
@@ -604,12 +662,16 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
         const { bucket, bucketSec, window } = HOST_DISKIO_TF[tf];
         const where = `node = ${sqlStr(node)} AND name NOT LIKE 'dm-%' AND name NOT LIKE 'loop%'
           AND name NOT LIKE 'md%' AND name NOT LIKE 'sr%' AND name NOT LIKE 'ram%' AND name NOT LIKE 'zram%'`;
-        const rows = await fanOutQuery<InfluxRow>(ctx, 'raw', diskioRateSql(where, bucket, bucketSec, window));
+        const rows = await scopedQuery(ctx, scope.client, diskioRateSql(where, bucket, bucketSec, window));
         const devices = diskioRowsToDevices(rows);
         body = { timeframe: tf, node, devices, source: devices.length > 0 ? 'influx' : 'insufficientData' };
       } catch (err) {
         ctx.logger.warn(`node-diskio(${key}) : InfluxDB indisponible (${(err as Error).message})`);
       }
+    }
+    if (scope.ambiguous) {
+      body.ambiguous = true;
+      body.ambiguousEndpoints = scope.ambiguousEndpoints;
     }
     diskioCache.set(key, { at: Date.now(), value: body });
     reply.send(body);
@@ -623,7 +685,7 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
    * de chaque VM (vue /api/vm-net), pas ici (double-comptage).
    */
   app.get('/api/node-net', async (req, reply) => {
-    const q = req.query as { node?: string; timeframe?: string };
+    const q = req.query as { node?: string; timeframe?: string; endpoint?: string };
     const node = q.node?.trim();
     if (!node) {
       reply.code(400).send({ error: 'node requis' });
@@ -634,7 +696,10 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
       reply.code(400).send({ error: `timeframe must be one of ${Object.keys(HOST_DISKIO_TF).join(', ')}` });
       return;
     }
-    const key = `net:${node}/${tf}`;
+    // V4 (19.4) — périmètre optionnel par endpoint (resolveNodeScope).
+    const endpoint = q.endpoint?.trim() || undefined;
+    const scope = resolveNodeScope(ctx, poller, node, endpoint);
+    const key = `net:${endpoint ?? ''}/${node}/${tf}`;
     const cached = netCache.get(key);
     if (cached && Date.now() - cached.at < DISKIO_CACHE_TTL_MS) {
       reply.send(cached.value);
@@ -646,7 +711,7 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
         const { bucket, bucketSec, window } = HOST_DISKIO_TF[tf];
         const where = `node = ${sqlStr(node)} AND "interface" NOT LIKE 'vnet%' AND "interface" NOT LIKE 'tap%'
           AND "interface" NOT LIKE 'veth%' AND "interface" <> 'lo'`;
-        const rows = await fanOutQuery<InfluxRow>(ctx, 'raw', netRateSql(where, bucket, bucketSec, window));
+        const rows = await scopedQuery(ctx, scope.client, netRateSql(where, bucket, bucketSec, window));
         const out: NodeNetRow[] = [];
         for (const r of rows) {
           const iface = String(r.iface ?? '');
@@ -665,12 +730,18 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
     // redéploiement de l'agent : joint nom PVE ↔ noyau (altnames) + union des
     // devices noyau vus seulement dans les mesures (kind:'other').
     try {
-      const ep = nodeEndpoint(ctx, poller, node);
+      // V4 (19.4) — `endpoint` demandé → sa source PVE prime (la liste des
+      // interfaces doit venir du BON endpoint, pas du premier connu).
+      const ep = (endpoint && ctx.endpoints.find((e) => e.id === endpoint)) || nodeEndpoint(ctx, poller, node);
       let net: NodeNetwork | null = null;
       if (ep) net = (await ep.source.getNetwork()).find((n) => n.node === node) ?? null;
       body.interfaces = buildNodeNetIfaces(net, body.rows);
     } catch (err) {
       ctx.logger.warn(`node-net(${key}) : réseau PVE indisponible (${(err as Error).message})`);
+    }
+    if (scope.ambiguous) {
+      body.ambiguous = true;
+      body.ambiguousEndpoints = scope.ambiguousEndpoints;
     }
     netCache.set(key, { at: Date.now(), value: body });
     reply.send(body);
@@ -688,7 +759,7 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
    * nœud (équivalent prox4u du graphique « Température » + historique ProxMenux).
    */
   app.get('/api/node-temps', async (req, reply) => {
-    const q = req.query as { node?: string; timeframe?: string };
+    const q = req.query as { node?: string; timeframe?: string; endpoint?: string };
     const node = q.node?.trim();
     if (!node) {
       reply.code(400).send({ error: 'node requis' });
@@ -699,7 +770,10 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
       reply.code(400).send({ error: `timeframe must be one of ${Object.keys(HOST_DISKIO_TF).join(', ')}` });
       return;
     }
-    const key = `temps:${node}/${tf}`;
+    // V4 (19.4) — périmètre optionnel par endpoint (resolveNodeScope).
+    const endpoint = q.endpoint?.trim() || undefined;
+    const scope = resolveNodeScope(ctx, poller, node, endpoint);
+    const key = `temps:${endpoint ?? ''}/${node}/${tf}`;
     const cached = tempsCache.get(key);
     if (cached && Date.now() - cached.at < DISKIO_CACHE_TTL_MS) {
       reply.send(cached.value);
@@ -709,12 +783,16 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
     if (influxReady(ctx)) {
       try {
         const { bucket, window } = HOST_DISKIO_TF[tf];
-        const rows = await fanOutQuery<InfluxRow>(ctx, 'raw', tempsSql(`node = ${sqlStr(node)}`, bucket, window));
+        const rows = await scopedQuery(ctx, scope.client, tempsSql(`node = ${sqlStr(node)}`, bucket, window));
         const series = tempsRowsToSeries(rows);
         body = { timeframe: tf, node, series, source: series.length > 0 ? 'influx' : 'insufficientData' };
       } catch (err) {
         ctx.logger.warn(`node-temps(${key}) : InfluxDB indisponible (${(err as Error).message})`);
       }
+    }
+    if (scope.ambiguous) {
+      body.ambiguous = true;
+      body.ambiguousEndpoints = scope.ambiguousEndpoints;
     }
     tempsCache.set(key, { at: Date.now(), value: body });
     reply.send(body);
@@ -727,7 +805,7 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
    * joint (dernier point connu, 1 h) — non bloquant en cas d'échec.
    */
   app.get('/api/smart-temps', async (req, reply) => {
-    const q = req.query as { node?: string; timeframe?: string };
+    const q = req.query as { node?: string; timeframe?: string; endpoint?: string };
     const node = q.node?.trim();
     if (!node) {
       reply.code(400).send({ error: 'node requis' });
@@ -738,7 +816,10 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
       reply.code(400).send({ error: `timeframe must be one of ${Object.keys(HOST_DISKIO_TF).join(', ')}` });
       return;
     }
-    const key = `smarttemps:${node}/${tf}`;
+    // V4 (19.4) — périmètre optionnel par endpoint (resolveNodeScope).
+    const endpoint = q.endpoint?.trim() || undefined;
+    const scope = resolveNodeScope(ctx, poller, node, endpoint);
+    const key = `smarttemps:${endpoint ?? ''}/${node}/${tf}`;
     const cached = smartTempsCache.get(key);
     if (cached && Date.now() - cached.at < DISKIO_CACHE_TTL_MS) {
       reply.send(cached.value);
@@ -749,11 +830,11 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
       try {
         const where = `node = ${sqlStr(node)}`;
         const { bucket, window } = HOST_DISKIO_TF[tf];
-        const rows = await fanOutQuery<InfluxRow>(ctx, 'raw', smartTempsSql(where, bucket, window));
+        const rows = await scopedQuery(ctx, scope.client, smartTempsSql(where, bucket, window));
         const series = smartTempsRowsToSeries(rows);
         if (series.length > 0) {
           try {
-            const modelRows = await fanOutQuery<InfluxRow>(ctx, 'raw',
+            const modelRows = await scopedQuery(ctx, scope.client,
               `SELECT device, model, time FROM smart_device WHERE ${where} AND time >= now() - INTERVAL '1h' ORDER BY time DESC`,
             );
             const models = new Map<string, string | null>();
@@ -771,6 +852,10 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
         ctx.logger.warn(`smart-temps(${key}) : InfluxDB indisponible (${(err as Error).message})`);
       }
     }
+    if (scope.ambiguous) {
+      body.ambiguous = true;
+      body.ambiguousEndpoints = scope.ambiguousEndpoints;
+    }
     smartTempsCache.set(key, { at: Date.now(), value: body });
     reply.send(body);
   });
@@ -783,7 +868,7 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
    * « memoryZfsArc » du graphique mémoire ProxMenux).
    */
   app.get('/api/zfs-arc', async (req, reply) => {
-    const q = req.query as { node?: string; timeframe?: string };
+    const q = req.query as { node?: string; timeframe?: string; endpoint?: string };
     const node = q.node?.trim();
     if (!node) {
       reply.code(400).send({ error: 'node requis' });
@@ -794,7 +879,10 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
       reply.code(400).send({ error: `timeframe must be one of ${Object.keys(HOST_DISKIO_TF).join(', ')}` });
       return;
     }
-    const key = `zfsarc:${node}/${tf}`;
+    // V4 (19.4) — périmètre optionnel par endpoint (resolveNodeScope).
+    const endpoint = q.endpoint?.trim() || undefined;
+    const scope = resolveNodeScope(ctx, poller, node, endpoint);
+    const key = `zfsarc:${endpoint ?? ''}/${node}/${tf}`;
     const cached = zfsArcCache.get(key);
     if (cached && Date.now() - cached.at < DISKIO_CACHE_TTL_MS) {
       reply.send(cached.value);
@@ -804,12 +892,16 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
     if (influxReady(ctx)) {
       try {
         const { bucket, window } = HOST_DISKIO_TF[tf];
-        const rows = await fanOutQuery<InfluxRow>(ctx, 'raw', zfsArcSql(`node = ${sqlStr(node)}`, bucket, window));
+        const rows = await scopedQuery(ctx, scope.client, zfsArcSql(`node = ${sqlStr(node)}`, bucket, window));
         const points = zfsArcRowsToPoints(rows);
         body = { timeframe: tf, node, points, source: points.length > 0 ? 'influx' : 'insufficientData' };
       } catch (err) {
         ctx.logger.warn(`zfs-arc(${key}) : InfluxDB indisponible (${(err as Error).message})`);
       }
+    }
+    if (scope.ambiguous) {
+      body.ambiguous = true;
+      body.ambiguousEndpoints = scope.ambiguousEndpoints;
     }
     zfsArcCache.set(key, { at: Date.now(), value: body });
     reply.send(body);
@@ -823,7 +915,7 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
    * table absente ne fait pas perdre l'autre (champs null).
    */
   app.get('/api/node-system-history', async (req, reply) => {
-    const q = req.query as { node?: string; timeframe?: string };
+    const q = req.query as { node?: string; timeframe?: string; endpoint?: string };
     const node = q.node?.trim();
     if (!node) {
       reply.code(400).send({ error: 'node requis' });
@@ -834,7 +926,10 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
       reply.code(400).send({ error: `timeframe must be one of ${Object.keys(HOST_DISKIO_TF).join(', ')}` });
       return;
     }
-    const key = `hosthist:${node}/${tf}`;
+    // V4 (19.4) — périmètre optionnel par endpoint (resolveNodeScope).
+    const endpoint = q.endpoint?.trim() || undefined;
+    const scope = resolveNodeScope(ctx, poller, node, endpoint);
+    const key = `hosthist:${endpoint ?? ''}/${node}/${tf}`;
     const cached = hostHistCache.get(key);
     if (cached && Date.now() - cached.at < DISKIO_CACHE_TTL_MS) {
       reply.send(cached.value);
@@ -848,17 +943,21 @@ export function registerNodeSystemRoutes(app: FastifyInstance, ctx: AppContext, 
       let sysRows: InfluxRow[] = [];
       let memRows: InfluxRow[] = [];
       try {
-        sysRows = await fanOutQuery<InfluxRow>(ctx, 'raw', hostHistorySystemSql(where, bucket, window));
+        sysRows = await scopedQuery(ctx, scope.client, hostHistorySystemSql(where, bucket, window));
       } catch (err) {
         ctx.logger.warn(`node-system-history(${key}) : table system indisponible (${(err as Error).message})`);
       }
       try {
-        memRows = await fanOutQuery<InfluxRow>(ctx, 'raw', hostHistoryMemSql(where, bucket, window));
+        memRows = await scopedQuery(ctx, scope.client, hostHistoryMemSql(where, bucket, window));
       } catch (err) {
         ctx.logger.warn(`node-system-history(${key}) : table mem indisponible (${(err as Error).message})`);
       }
       const points = mergeHostHistory(sysRows, memRows);
       body = { timeframe: tf, node, points, source: points.length > 0 ? 'influx' : 'insufficientData' };
+    }
+    if (scope.ambiguous) {
+      body.ambiguous = true;
+      body.ambiguousEndpoints = scope.ambiguousEndpoints;
     }
     hostHistCache.set(key, { at: Date.now(), value: body });
     reply.send(body);

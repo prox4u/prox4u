@@ -86,7 +86,22 @@ export interface NodeDiskioRow {
   awaitMs: number | null;
 }
 
-export interface NodeDiskioResponse {
+/**
+ * Périmètre de nœud des routes hôte (19.4/V4) — les tables Influx Telegraf ne
+ * portent AUCUN tag cluster/endpoint (vérifié live le 2026-12-18 : tags
+ * `host`/`node`/`node_source`, `host` = `node` = hostname) : deux nœuds homonymes
+ * dans deux clusters sont indissociables au niveau de la requête, sauf si
+ * l'endpoint possède son propre shard InfluxDB (la requête est alors limitée à ce
+ * shard et l'ambiguïté levée).
+ */
+export interface NodeScopeInfo {
+  /** true = nom de nœud présent dans ≥2 snapshots d'endpoints et non désambiguïsé. */
+  ambiguous?: boolean;
+  /** IDs des endpoints dont le dernier snapshot connaît ce nom de nœud (quand ambigu). */
+  ambiguousEndpoints?: string[];
+}
+
+export interface NodeDiskioResponse extends NodeScopeInfo {
   timeframe: MetricsTimeframe;
   node: string;
   devices: NodeDiskioRow[];
@@ -206,7 +221,7 @@ export interface NodeNetIface {
  * `insufficientData` : aucune mesure sur la fenêtre (agent pas encore
  * (re)déployé ou interfaces inactives) — `interfaces` reste renseigné.
  */
-export interface NodeNetResponse {
+export interface NodeNetResponse extends NodeScopeInfo {
   timeframe: MetricsTimeframe;
   node: string;
   interfaces: NodeNetIface[];
@@ -294,7 +309,7 @@ export interface NodeTempSeries {
   points: NodeTempPoint[];
 }
 
-export interface NodeTempsResponse {
+export interface NodeTempsResponse extends NodeScopeInfo {
   timeframe: MetricsTimeframe;
   node: string;
   /** une série par chip avec au moins une lecture — triée par nom. */
@@ -320,7 +335,7 @@ export interface SmartTempSeries {
   points: SmartTempPoint[];
 }
 
-export interface SmartTempsResponse {
+export interface SmartTempsResponse extends NodeScopeInfo {
   timeframe: MetricsTimeframe;
   node: string;
   series: SmartTempSeries[];
@@ -341,7 +356,7 @@ export interface ZfsArcPoint {
   hitRatePct: number | null;
 }
 
-export interface ZfsArcResponse {
+export interface ZfsArcResponse extends NodeScopeInfo {
   timeframe: MetricsTimeframe;
   node: string;
   points: ZfsArcPoint[];
@@ -367,7 +382,7 @@ export interface NodeHostHistoryPoint {
   swapTotalBytes: number | null;
 }
 
-export interface NodeHostHistoryResponse {
+export interface NodeHostHistoryResponse extends NodeScopeInfo {
   timeframe: MetricsTimeframe;
   node: string;
   points: NodeHostHistoryPoint[];

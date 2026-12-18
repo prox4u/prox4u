@@ -847,3 +847,132 @@ describe('GET /api/node-system-history', () => {
     await app2.close();
   });
 });
+
+// --- V4 (19.4) — paramètre `endpoint`, ambiguïté, cache par endpoint (plan 19) -----------------
+
+/** Poller mock : PLUSIEURS endpoints, chacun avec ses nœuds (noms possibles en doublon). */
+function makePollerMulti(list: Array<{ id: string; nodes: string[] }>): Poller {
+  return {
+    getMulti: () =>
+      ({
+        generatedAt: 0,
+        mock: true,
+        defaultEndpointId: list[0]?.id ?? 'ep1',
+        overcommit: {},
+        endpoints: list.map((e) => ({
+          id: e.id,
+          name: e.id,
+          ok: true,
+          snapshot: { nodes: e.nodes.map((node) => ({ node, online: true })) },
+        })),
+      } as never),
+  } as unknown as Poller;
+}
+
+describe('19.4 (V4) — paramètre endpoint & ambiguïté', () => {
+  let dir: string;
+  const diskioRows = [
+    { t: '2026-12-18T10:00:00Z', name: 'sda', read_bps: 100, write_bps: 0, iops: 1, busy_pct: 1, await_ms: 0 },
+  ];
+  /** Deux endpoints partageant le nom de nœud « dup » (cas V4 : homonymie inter-clusters). */
+  const multi = [
+    { id: 'ep-a', nodes: ['dup', 'only-a'] },
+    { id: 'ep-b', nodes: ['dup', 'only-b'] },
+  ];
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'scope-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function withApp(routes: Record<string, (sql: string) => unknown[]>, sqlLog?: string[]) {
+    const app = Fastify();
+    // `endpoints` du ctx = les EndpointRuntime parcourus par nodeEndpointsFor.
+    const eps = multi.map((e) => ({ id: e.id }) as unknown as EndpointRuntime);
+    registerNodeSystemRoutes(app, makeCtx(dir, routes, sqlLog, eps), makePollerMulti(multi));
+    await app.ready();
+    return app;
+  }
+
+  it('nom de nœud dans 2 snapshots → ambiguous: true + endpoints, données quand même renvoyées (best-effort)', async () => {
+    const app = await withApp({ 'FROM diskio': () => diskioRows });
+    const res = await app.inject({ method: 'GET', url: '/api/node-diskio?node=dup&timeframe=day' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as NodeDiskioResponse;
+    expect(body.ambiguous).toBe(true);
+    expect(body.ambiguousEndpoints).toEqual(['ep-a', 'ep-b']);
+    expect(body.devices).toHaveLength(1); // pas de donnée perdue — le front affiche un bandeau
+    await app.close();
+  });
+
+  it('endpoint demandé SANS shard → ambiguïté restante (aucun tag cluster dans Influx)', async () => {
+    const app = await withApp({ 'FROM diskio': () => diskioRows });
+    const res = await app.inject({ method: 'GET', url: '/api/node-diskio?node=dup&timeframe=day&endpoint=ep-a' });
+    const body = res.json() as NodeDiskioResponse;
+    expect(body.ambiguous).toBe(true);
+    expect(body.ambiguousEndpoints).toEqual(['ep-a', 'ep-b']);
+    await app.close();
+  });
+
+  it('nœud unique → pas de champ ambiguïté, données renvoyées', async () => {
+    const app = await withApp({ 'FROM diskio': () => diskioRows });
+    const res = await app.inject({ method: 'GET', url: '/api/node-diskio?node=only-a&timeframe=day' });
+    const body = res.json() as NodeDiskioResponse;
+    expect(body.ambiguous).toBeUndefined();
+    expect(body.ambiguousEndpoints).toBeUndefined();
+    expect(body.devices).toHaveLength(1);
+    await app.close();
+  });
+
+  it('cache par endpoint : 2 paramètres endpoint → 2 requêtes ; sans endpoint → 3e clé ;repeat → cache', async () => {
+    const sqlLog: string[] = [];
+    const app = await withApp({ 'FROM diskio': () => diskioRows }, sqlLog);
+    const url = '/api/node-diskio?node=dup&timeframe=day';
+    await app.inject({ method: 'GET', url: `${url}&endpoint=ep-a` });
+    await app.inject({ method: 'GET', url: `${url}&endpoint=ep-b` });
+    expect(sqlLog).toHaveLength(2); // deux clés de cache distinctes
+    await app.inject({ method: 'GET', url }); // sans endpoint → 3e clé
+    expect(sqlLog).toHaveLength(3);
+    await app.inject({ method: 'GET', url: `${url}&endpoint=ep-a` });
+    expect(sqlLog).toHaveLength(3); // cache hit
+    await app.close();
+  });
+
+  it('shard configuré pour l’endpoint → requête ULTIMEMENT au shard, ambiguïté levée', async () => {
+    const sqlLog: string[] = [];
+    const shardCalls: string[] = [];
+    const app = Fastify();
+    const ctx = makeCtx(dir, { 'FROM diskio': () => diskioRows }, sqlLog, multi.map((e) => ({ id: e.id }) as unknown as EndpointRuntime));
+    const shardClient = {
+      rawDb: 'raw',
+      querySql: async (_db: string, sql: string) => {
+        shardCalls.push(sql);
+        return diskioRows;
+      },
+    };
+    (ctx as unknown as { influxShards: unknown }).influxShards = {
+      shardEndpointIds: () => ['ep-b'],
+      forEndpoint: (id?: string) => (id === 'ep-b' ? shardClient : (ctx.influx as never)),
+    };
+    registerNodeSystemRoutes(app, ctx, makePollerMulti(multi));
+    await app.ready();
+    const res = await app.inject({ method: 'GET', url: '/api/node-diskio?node=dup&timeframe=day&endpoint=ep-b' });
+    const body = res.json() as NodeDiskioResponse;
+    expect(body.ambiguous).toBeUndefined(); // shard = source bornée → ambiguïté levée
+    expect(shardCalls).toHaveLength(1);
+    expect(sqlLog).toHaveLength(0); // le global n'a pas été interrogé
+    await app.close();
+  });
+
+  it('node-system-history : même contrat d’ambiguïté (2 snapshots partageant un nom)', async () => {
+    const app = await withApp({ 'FROM system': () => [], 'FROM mem': () => [] });
+    const res = await app.inject({ method: 'GET', url: '/api/node-system-history?node=dup&timeframe=day' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as NodeHostHistoryResponse;
+    expect(body.ambiguous).toBe(true);
+    expect(body.ambiguousEndpoints).toEqual(['ep-a', 'ep-b']);
+    await app.close();
+  });
+});

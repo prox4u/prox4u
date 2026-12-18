@@ -396,9 +396,16 @@ export function fetchNodeHardware(): Promise<NodeHardwareResponse> {
   return getJson<NodeHardwareResponse>('/api/node-hardware');
 }
 
-/** I/O disque par device PHYSIQUE d'un nœud (counters diskio → débits, buckets) — Vue d'ensemble. */
-export function fetchNodeDiskio(node: string, timeframe: MetricsTimeframe): Promise<NodeDiskioResponse> {
-  return getJson<NodeDiskioResponse>(`/api/node-diskio?node=${encodeURIComponent(node)}&timeframe=${timeframe}`);
+/**
+ * I/O disque par device PHYSIQUE d'un nœud (counters diskio → débits, buckets) — Vue d'ensemble.
+ * `endpoint` (19.4/V4, optionnel) : périmètre du nœud — si l'endpoint possède son
+ * shard InfluxDB, la requête est bornée à ce shard ; sinon l'ambiguïté éventuelle
+ * d'un nom de nœud homonyme entre clusters est signalée (`ambiguous` dans la réponse).
+ */
+export function fetchNodeDiskio(node: string, timeframe: MetricsTimeframe, endpoint?: string): Promise<NodeDiskioResponse> {
+  return getJson<NodeDiskioResponse>(
+    `/api/node-diskio?node=${encodeURIComponent(node)}&timeframe=${timeframe}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}`,
+  );
 }
 
 /** I/O disque PAR DISQUE d'une VM (agent hôte + mapping device-mapper) — Monitor VM. */
@@ -409,28 +416,42 @@ export function fetchVmDiskio(endpoint: string, vmid: number, timeframe: Metrics
 }
 
 /** Trafic réseau PAR INTERFACE d'un nœud hôte (Telegraf net, tap des VMs exclus) — Monitor nœud. */
-export function fetchNodeNet(node: string, timeframe: MetricsTimeframe): Promise<NodeNetResponse> {
-  return getJson<NodeNetResponse>(`/api/node-net?node=${encodeURIComponent(node)}&timeframe=${timeframe}`);
+export function fetchNodeNet(node: string, timeframe: MetricsTimeframe, endpoint?: string): Promise<NodeNetResponse> {
+  return getJson<NodeNetResponse>(
+    `/api/node-net?node=${encodeURIComponent(node)}&timeframe=${timeframe}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}`,
+  );
 }
 
 /** Températures PAR CHIP (Telegraf sensors, max du chip par bucket) — Monitor nœud v4. */
-export function fetchNodeTemps(node: string, timeframe: MetricsTimeframe): Promise<NodeTempsResponse> {
-  return getJson<NodeTempsResponse>(`/api/node-temps?node=${encodeURIComponent(node)}&timeframe=${timeframe}`);
+export function fetchNodeTemps(node: string, timeframe: MetricsTimeframe, endpoint?: string): Promise<NodeTempsResponse> {
+  return getJson<NodeTempsResponse>(
+    `/api/node-temps?node=${encodeURIComponent(node)}&timeframe=${timeframe}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}`,
+  );
 }
 
 /** Températures PAR DISQUE (Telegraf smart_device, temp_c > 0) — Monitor nœud v4. */
-export function fetchSmartTemps(node: string, timeframe: MetricsTimeframe): Promise<SmartTempsResponse> {
-  return getJson<SmartTempsResponse>(`/api/smart-temps?node=${encodeURIComponent(node)}&timeframe=${timeframe}`);
+export function fetchSmartTemps(node: string, timeframe: MetricsTimeframe, endpoint?: string): Promise<SmartTempsResponse> {
+  return getJson<SmartTempsResponse>(
+    `/api/smart-temps?node=${encodeURIComponent(node)}&timeframe=${timeframe}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}`,
+  );
 }
 
 /** ZFS ARC (taille + max + hit rate) — Monitor nœud v4. */
-export function fetchZfsArc(node: string, timeframe: MetricsTimeframe): Promise<ZfsArcResponse> {
-  return getJson<ZfsArcResponse>(`/api/zfs-arc?node=${encodeURIComponent(node)}&timeframe=${timeframe}`);
+export function fetchZfsArc(node: string, timeframe: MetricsTimeframe, endpoint?: string): Promise<ZfsArcResponse> {
+  return getJson<ZfsArcResponse>(
+    `/api/zfs-arc?node=${encodeURIComponent(node)}&timeframe=${timeframe}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}`,
+  );
 }
 
 /** Charge 1/5/15 + swap (Telegraf system + mem) — Monitor nœud v4 (widgets « Charge moyenne » et « Swap »). */
-export function fetchNodeSystemHistory(node: string, timeframe: MetricsTimeframe): Promise<NodeHostHistoryResponse> {
-  return getJson<NodeHostHistoryResponse>(`/api/node-system-history?node=${encodeURIComponent(node)}&timeframe=${timeframe}`);
+export function fetchNodeSystemHistory(
+  node: string,
+  timeframe: MetricsTimeframe,
+  endpoint?: string,
+): Promise<NodeHostHistoryResponse> {
+  return getJson<NodeHostHistoryResponse>(
+    `/api/node-system-history?node=${encodeURIComponent(node)}&timeframe=${timeframe}${endpoint ? `&endpoint=${encodeURIComponent(endpoint)}` : ''}`,
+  );
 }
 
 /** Trafic réseau PAR INTERFACE d'une VM (agent hôte + joint MAC → tap) — Monitor VM. */

@@ -93,6 +93,9 @@ export const en: Record<string, string> = {
   'node.vms.none': 'No VM on this node',
   'node.vms.col.vm': 'Name',
   'node.vms.col.type': 'Type',
+  // 19.4 (V4) — host-routes scope ambiguity (duplicate node name).
+  'node.monitor.ambiguous':
+    'Node name present in several clusters — host-agent data comes from all sources and may be mixed.',
   // v4: "Capacity & usage" card (used vs capacity bars) + "Host details" card
   // (host identification + hardware).
   'node.capacity.title': 'Capacity & usage',

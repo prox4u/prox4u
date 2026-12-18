@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { AlertTriangle } from 'lucide-react';
 import type { EChartsOption } from 'echarts';
 import type {
   MetricsPoint,
@@ -88,8 +89,17 @@ interface Props {
  * Fetch PAR échelle de temps — une entrée par échelle DISTINCTE présente dans la
  * vue (chaque graphique a sa propre échelle ; les serveurs cachent 5 min par clé).
  * Les anciennes données restent affichées pendant un re-fetch.
+ *
+ * `scopeKey` (19.4/V4, optionnel) : périmètre additionnel (ex. id de l'endpoint) —
+ * présent dans les dépendances de l'effet, un changement relance le fetch même si
+ * le fetcher est une arrow inline à identité neuve à chaque render.
  */
-export function useTfFetch<T>(node: string, tfsKey: string, fetcher: (node: string, tf: MetricsTimeframe) => Promise<T>) {
+export function useTfFetch<T>(
+  node: string,
+  tfsKey: string,
+  fetcher: (node: string, tf: MetricsTimeframe) => Promise<T>,
+  scopeKey = '',
+) {
   const [byTf, setByTf] = useState<Record<string, T | null>>({});
   const [loading, setLoading] = useState(true);
   const [done, setDone] = useState(false);
@@ -133,40 +143,48 @@ export function useTfFetch<T>(node: string, tfsKey: string, fetcher: (node: stri
     return () => {
       cancelled = true;
     };
-  }, [node, tfsKey, tick]);
+  }, [node, tfsKey, scopeKey, tick]);
 
   return { byTf, loading, done };
 }
 
+/**
+ * Les 6 hooks ci-dessous acceptent `endpointId` (19.4/V4, optionnel) : passé aux
+ * routes hôte en paramètre `&endpoint=` — le serveur borne la requête au shard
+ * InfluxDB de cet endpoint s'il en a un, sinon renvoie `ambiguous: true` quand le
+ * nom du nœud apparaît dans ≥2 snapshots (bandeau d'avertissement dans NodeMonitor).
+ * `endpointId` est aussi la `scopeKey` de useTfFetch (changement d'endpoint → re-fetch).
+ */
+
 /** I/O disques du nœud (Telegraf) — PAR échelle. */
-export function useNodeDiskio(node: string, tfsKey: string) {
-  return useTfFetch<NodeDiskioResponse>(node, tfsKey, fetchNodeDiskio);
+export function useNodeDiskio(node: string, tfsKey: string, endpointId?: string) {
+  return useTfFetch<NodeDiskioResponse>(node, tfsKey, (n, tf) => fetchNodeDiskio(n, tf, endpointId), endpointId ?? '');
 }
 
 /** Réseau par interface du nœud — PAR échelle (la LISTE DES INTERFACES sert au
  *  catalogue `netif-*` via la source « day »). */
-export function useNodeNet(node: string, tfsKey: string) {
-  return useTfFetch<NodeNetResponse>(node, tfsKey, fetchNodeNet);
+export function useNodeNet(node: string, tfsKey: string, endpointId?: string) {
+  return useTfFetch<NodeNetResponse>(node, tfsKey, (n, tf) => fetchNodeNet(n, tf, endpointId), endpointId ?? '');
 }
 
 /** Températures par chip (Telegraf sensors) — PAR échelle. */
-export function useNodeTemps(node: string, tfsKey: string) {
-  return useTfFetch<NodeTempsResponse>(node, tfsKey, fetchNodeTemps);
+export function useNodeTemps(node: string, tfsKey: string, endpointId?: string) {
+  return useTfFetch<NodeTempsResponse>(node, tfsKey, (n, tf) => fetchNodeTemps(n, tf, endpointId), endpointId ?? '');
 }
 
 /** Températures disques SMART — PAR échelle. */
-export function useSmartTemps(node: string, tfsKey: string) {
-  return useTfFetch<SmartTempsResponse>(node, tfsKey, fetchSmartTemps);
+export function useSmartTemps(node: string, tfsKey: string, endpointId?: string) {
+  return useTfFetch<SmartTempsResponse>(node, tfsKey, (n, tf) => fetchSmartTemps(n, tf, endpointId), endpointId ?? '');
 }
 
 /** ZFS ARC — PAR échelle. */
-export function useZfsArc(node: string, tfsKey: string) {
-  return useTfFetch<ZfsArcResponse>(node, tfsKey, fetchZfsArc);
+export function useZfsArc(node: string, tfsKey: string, endpointId?: string) {
+  return useTfFetch<ZfsArcResponse>(node, tfsKey, (n, tf) => fetchZfsArc(n, tf, endpointId), endpointId ?? '');
 }
 
 /** Charge 1/5/15 + swap — PAR échelle (widgets « Charge moyenne » et « Swap »). */
-export function useNodeHostHistory(node: string, tfsKey: string) {
-  return useTfFetch<NodeHostHistoryResponse>(node, tfsKey, fetchNodeSystemHistory);
+export function useNodeHostHistory(node: string, tfsKey: string, endpointId?: string) {
+  return useTfFetch<NodeHostHistoryResponse>(node, tfsKey, (n, tf) => fetchNodeSystemHistory(n, tf, endpointId), endpointId ?? '');
 }
 
 /** Métriques locales Telegraf LIVE (SMART, capteurs, ZFS, unités) — sans timeframe
@@ -1116,12 +1134,20 @@ export function NodeMonitor({ endpointId, node }: Props) {
   const setTfOf = (id: string, r: MetricsTimeframe) => setTfMap((m) => ({ ...m, [id]: r }));
   const tfsKey = useMemo(() => [...new Set([...Object.values(tfMap), 'day'])].join(','), [tfMap]);
   const metrics = useTfFetch<MetricsResponse>(node, tfsKey, (n, tf) => fetchMetrics(tf, endpointId, n));
-  const diskio = useNodeDiskio(node, tfsKey);
-  const net = useNodeNet(node, tfsKey);
-  const temps = useNodeTemps(node, tfsKey);
-  const smartTemps = useSmartTemps(node, tfsKey);
-  const zfsArc = useZfsArc(node, tfsKey);
-  const hostHist = useNodeHostHistory(node, tfsKey);
+  // 19.4 (V4) — les 6 routes hôte reçoivent l'endpoint (param `&endpoint=`) :
+  // shard InfluxDB de l'endpoint si configuré (source bornée), sinon ambigüité
+  // signalée par le serveur quand le nom de nœud apparaît dans ≥2 clusters.
+  const diskio = useNodeDiskio(node, tfsKey, endpointId);
+  const net = useNodeNet(node, tfsKey, endpointId);
+  const temps = useNodeTemps(node, tfsKey, endpointId);
+  const smartTemps = useSmartTemps(node, tfsKey, endpointId);
+  const zfsArc = useZfsArc(node, tfsKey, endpointId);
+  const hostHist = useNodeHostHistory(node, tfsKey, endpointId);
+  // Bandeau d'ambiguïté : n'importe laquelle des réponses « day » qui portent le
+  // champ `ambiguous` suffit (les 6 routes partagent la même résolution de périmètre).
+  const ambiguous = [diskio, net, temps, smartTemps, zfsArc, hostHist].some(
+    (h) => (h.byTf.day as { ambiguous?: boolean } | null | undefined)?.ambiguous === true,
+  );
   const { data: sensorsData, loading: sensorsLoading } = useNodeSensorsLive();
   const [sysRows, setSysRows] = useState<NodeSystemRow[]>([]);
   const [sysLoading, setSysLoading] = useState(true);
@@ -1587,6 +1613,16 @@ export function NodeMonitor({ endpointId, node }: Props) {
           />
         </div>
       </div>
+
+      {/* 19.4 (V4) — ambigüité de périmètre : le nom de ce nœud existe dans plusieurs
+          clusters et les tables Telegraf ne portent aucun tag cluster (vérifié live) :
+          les courbes agent hôte sont mélangées au pire → on le DIT, jamais en silence. */}
+      {ambiguous && (
+        <div className="flex items-start gap-2 rounded-lg border border-warn/40 bg-warn/10 px-3 py-2 text-xs text-warn">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>{t('node.monitor.ambiguous')}</span>
+        </div>
+      )}
 
       {!ready ? (
         /* Premier chargement : squelette (interfaces encore inconnues). */

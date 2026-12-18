@@ -92,6 +92,9 @@ export const fr: Record<string, string> = {
   'node.vms.none': 'Aucune VM sur ce nœud',
   'node.vms.col.vm': 'Nom',
   'node.vms.col.type': 'Type',
+  // 19.4 (V4) — ambigüité de périmètre des routes hôte (nom de nœud homonyme).
+  'node.monitor.ambiguous':
+    "Nom de nœud présent dans plusieurs clusters — les données agent hôte proviennent de toutes les sources et peuvent être mélangées.",
   // v4 : carte « Capacité et utilisation » (barres used vs capacité) +
   // carte « Détails hôte » (identification hôte + matériel).
   'node.capacity.title': 'Capacité et utilisation',
