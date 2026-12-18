@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Container, MonitorSmartphone } from 'lucide-react';
+import { ArrowLeft, Container, MonitorSmartphone, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { VmDetailResponse, WidgetItem } from '@prox4u/shared';
+import type { VmDetailResponse, VmSummary, WidgetItem } from '@prox4u/shared';
 import { addWidget, matchAgentNetsByMac, mergePageConfig, psiSeverity, pveConsoleUrl, removeWidget } from '@prox4u/shared';
 import { fetchCapacity, fetchVmDetail } from '../../../core/api/apiClient';
 import type { CapacityResponse } from '../../../core/api/types';
@@ -27,6 +27,13 @@ interface Props {
   endpointUrl?: string;
   /** Horodatage (ms) du dernier snapshot live — « Dernière mise à jour » du panneau Utilisation. */
   lastUpdated?: number;
+  /**
+   * 19.2 (V3) — résumé LIVE du snapshot WS (push 5 s) : TOUTES les valeurs
+   * dynamiques (état, CPU, RAM, disque, uptime, IPs, nœud) viennent de là ;
+   * `fetchVmDetail` ne fournit plus que le STATIQUE (configuration, snapshots,
+   * interfaces agent), rechargé à la demande / 5 min / changement d'état.
+   */
+  liveVm?: VmSummary;
   onClose: () => void;
 }
 
@@ -136,13 +143,23 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
  * Page détail d'une VM — approche vCenter (v2) : en-tête (nom, état, console web),
  * onglets Résumé / Configuration / Réseau / Snapshots. Le Résumé est une grille de
  * panneaux type vSphere (OS invité, Détails VM, Matériel, Utilisation, Objets liés…).
- * Données : live (snapshot 5 s) + config (cache 1 h) + snapshots (cache 5 min).
+ * Données (19.2/V3) : valeurs DYNAMIQUES = snapshot WS live (prop `liveVm`, push 5 s) ;
+ * `fetchVmDetail` = STATIQUE uniquement (config 1 h, snapshots, interfaces agent),
+ * rechargé au montage, via le bouton « Actualiser », toutes les 5 min et quand
+ * l'état / le nœud de la VM change. Pied : « temps réel » ≠ « configuration lue à ».
  */
-export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpdated, onClose }: Props) {
+export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpdated, liveVm, onClose }: Props) {
   const { t } = useTranslation();
   const [data, setData] = useState<VmDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('summary');
+  // 19.2 (V3) — cycle de rechargement de la CONFIGURATION : nonce (bouton
+  // « Actualiser », intervalle 5 min, changement d'état/nœud) + horodatage de
+  // la dernière lecture réussie (« configuration lue à HH:MM » du pied).
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [configAt, setConfigAt] = useState<number | null>(null);
+  const statusRef = useRef<VmSummary['status'] | null>(null);
+  const nodeRef = useRef<string | null>(null);
   // Capacity planning du cluster (endpoint) — section « Capacité du cluster » du Résumé.
   const capacity = useClusterCapacity(endpointId);
 
@@ -160,15 +177,35 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
   // PVE elle-même (cf. packages/shared/src/pve-console.ts). L'ancien hash
   // `#next;` n'existe pas dans l'UI classique PVE 9 → ouvrait le dashboard.
   // Absent en mode démo (endpoint sans URL) → bouton désactivé.
-  const consoleUrl = data ? pveConsoleUrl(endpointUrl, data.vm.type, vmid, data.vm.node) : null;
+  // 19.2 (V3) : valeurs dynamiques = résumé LIVE (snapshot WS) avec repli sur la
+  // réponse serveur ; la configuration (data) ne sert plus qu'au statique
+  // (OS famille, interfaces, snapshots, pool, stockage…).
+  const vm = liveVm ?? data?.vm ?? null;
+  const consoleUrl = vm ? pveConsoleUrl(endpointUrl, vm.type, vmid, vm.node) : null;
 
+  // Changement de VM → reset complet (données, horodatage, références état/nœud).
   useEffect(() => {
-    let alive = true;
     setData(null);
     setError(null);
+    setConfigAt(null);
+    statusRef.current = liveVm?.status ?? null;
+    nodeRef.current = liveVm?.node ?? null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [endpointId, vmid]);
+
+  // Fetch initial + rechargements déclenchés par le nonce (bouton « Actualiser »,
+  // 5 min, changement d'état). Un échec de rechargement en arrière-plan GARDE les
+  // données précédentes — la bannière d'erreur n'apparaît que si rien n'a jamais
+  // été chargé (le résumé live, lui, reste affiché).
+  useEffect(() => {
+    let alive = true;
     fetchVmDetail(endpointId, vmid)
       .then((d) => {
-        if (alive) setData(d);
+        if (alive) {
+          setData(d);
+          setConfigAt(Date.now());
+          setError(null);
+        }
       })
       .catch((e) => {
         if (alive) setError((e as Error).message);
@@ -176,7 +213,25 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
     return () => {
       alive = false;
     };
-  }, [endpointId, vmid]);
+  }, [endpointId, vmid, refreshNonce]);
+
+  // (a) Rechargement périodique de la configuration — 5 min.
+  useEffect(() => {
+    const id = window.setInterval(() => setRefreshNonce((n) => n + 1), 5 * 60 * 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  // (c) Changement d'état (stopped → running…) ou de nœud (migration) → la
+  // configuration lue peut avoir changé → rechargement.
+  useEffect(() => {
+    const st = liveVm?.status ?? null;
+    const nd = liveVm?.node ?? null;
+    if (statusRef.current != null && (st !== statusRef.current || nd !== nodeRef.current)) {
+      setRefreshNonce((n) => n + 1);
+    }
+    statusRef.current = st;
+    nodeRef.current = nd;
+  }, [liveVm?.status, liveVm?.node]);
 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'summary', label: t('vm.tab.summary') },
@@ -186,7 +241,6 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
     { id: 'snapshots', label: t('vm.tab.snapshots') },
   ];
 
-  const vm = data?.vm;
   const config = data?.config ?? null;
   const isLxc = vm?.type === 'lxc';
   const VmIcon = isLxc ? Container : MonitorSmartphone;
@@ -522,10 +576,10 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
             #{vmid} · {endpointName} / {vm?.node ?? '—'}
           </div>
         </div>
-        {data && (
-          <Badge tone={STATUS_TONE[data.vm.status]}>
-            <StatusDot status={data.vm.status} />
-            {t(`vm.status.${data.vm.status}`)}
+        {vm && (
+          <Badge tone={STATUS_TONE[vm.status]}>
+            <StatusDot status={vm.status} />
+            {t(`vm.status.${vm.status}`)}
           </Badge>
         )}
         <button
@@ -558,9 +612,9 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        {error ? (
+        {error && !data ? (
           <div className="rounded-lg border border-crit/40 bg-crit/10 px-3 py-2 text-xs text-crit">{t('vm.detail.error', { error })}</div>
-        ) : !data || !vm ? (
+        ) : !vm ? (
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {Array.from({ length: 6 }).map((_, i) => (
               <Skeleton key={i} className="h-32 w-full rounded-lg" />
@@ -701,7 +755,9 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
 
             {tab === 'snapshots' && (
               <div className="space-y-1.5">
-                {data.snapshots.length === 0 ? (
+                {!data ? (
+                  <div className="py-6 text-center text-xs text-muted-foreground">{t('vm.detail.configLoading')}</div>
+                ) : data.snapshots.length === 0 ? (
                   <div className="py-6 text-center text-xs text-muted-foreground">{t('vm.snap.none')}</div>
                 ) : (
                   data.snapshots.map((s) => (
@@ -725,6 +781,32 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
             )}
           </>
         )}
+      </div>
+
+      {/* Pied (19.2/V3) : DEUX horodatages distincts — flux live WS (push 5 s,
+          « temps réel : HH:MM:SS ») ≠ dernière lecture de la configuration
+          (« configuration lue à HH:MM ») + bouton « Actualiser ». */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-4 py-2 text-[11px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1.5">
+          <span className={cn('h-1.5 w-1.5 rounded-full', lastUpdated ? 'bg-ok' : 'bg-muted-foreground/40')} />
+          {t('vm.detail.liveAt', { time: lastUpdated ? new Date(lastUpdated).toLocaleTimeString() : '—' })}
+        </span>
+        <span className="inline-flex items-center gap-1">
+          {configAt
+            ? t('vm.detail.configAt', {
+                time: new Date(configAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+              })
+            : t('vm.detail.configLoading')}
+          <button
+            type="button"
+            onClick={() => setRefreshNonce((n) => n + 1)}
+            title={t('vm.detail.refresh')}
+            aria-label={t('vm.detail.refresh')}
+            className="rounded p-1 transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <RefreshCw className="h-3 w-3" />
+          </button>
+        </span>
       </div>
     </div>
   );

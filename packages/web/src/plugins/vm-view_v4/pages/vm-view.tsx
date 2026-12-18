@@ -207,6 +207,7 @@ export function VmViewPage() {
                 vmid={selectedRow.vm.vmid}
                 endpointUrl={selectedEndpoint?.url}
                 lastUpdated={selectedEndpoint?.snapshot?.generatedAt}
+                liveVm={selectedRow.vm}
                 onClose={() => setParam('vm', null)}
               />
             </div>
