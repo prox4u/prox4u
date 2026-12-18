@@ -1855,3 +1855,199 @@ describe('AlarmEngine — R2 envoi groupé + disjoncteur (ALM-A.2)', () => {
     expect(callCount()).toBe(6);
   });
 });
+
+/**
+ * R4 (ALM-B.1, plan 17) — « pas de donnée » JUSTIFIÉ : au-delà de
+ * `noDataSeconds` sans échantillon, la règle bascule en état Inconnu (trame
+ * code 3 — ou code 2 si `noDataState='crit'`) avec sa RAISON ; `keep` = état
+ * figé (historique) ; 0 = désactivé. Retour de donnée = réévaluation normale.
+ */
+describe('ALM-B.1 — R4 état Inconnu « pas de donnée »', () => {
+  const T0 = Date.parse('2026-11-27T12:00:00Z');
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let vm: VmSummary;
+  let vms: VmSummary[];
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(T0));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-r4-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    vm = { vmid: 100, name: 'vm-100', status: 'running', cpuPct: 10 } as unknown as VmSummary;
+    vms = [vm];
+    const multi = {
+      endpoints: [{ id: 'e1', snapshot: { vms, nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }],
+    } as unknown as MultiDashboardSnapshot;
+    const poller = { getMulti: () => multi } as unknown as Poller;
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createRule(over: Record<string, unknown> = {}) {
+    return store.createRule({
+      name: 'CPU R4',
+      target: { kind: 'vm', endpointId: 'e1', vmid: 100, label: 'vm-100' },
+      metric: 'cpu_pct',
+      operator: '>',
+      threshold: 90,
+      confirmSeconds: 0,
+      severity: 'crit',
+      pollerId: 'linux',
+      centreonHost: 'vm-100',
+      centreonService: 'Prox4u-Alarm-CPU-R4',
+      messageTemplate: '{{vm}} CPU {{value}}%',
+      active: true,
+      recoveryThreshold: 80,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+      ...over,
+    });
+  }
+
+  /** Un tick ; `v` null = pas d'échantillon (métrique indisponible). */
+  async function tickCpu(v: number | null, advanceMs = 15_000) {
+    vm.cpuPct = v as number;
+    vi.advanceTimersByTime(advanceMs);
+    await engine.tick();
+  }
+
+  /** Bascule en Inconnu (noDataSeconds=60) — échantillon puis 5 ticks sans donnée. */
+  async function gotoUnknown(over: Record<string, unknown> = {}) {
+    const rule = createRule({ noDataSeconds: 60, ...over });
+    await tickCpu(10); // T15 : échantillon (lastSampleSeen = T15)
+    for (let i = 0; i < 5; i++) await tickCpu(null); // T30…T90 — bascule à T90
+    expect(store.ruleById(rule.id)!.lastUnknownReason).not.toBeNull();
+    return rule;
+  }
+
+  it('bascule en Inconnu après noDataSeconds : trame code 3 + raison metric-unavailable', async () => {
+    const rule = createRule({ noDataSeconds: 60 });
+    await tickCpu(10); // T15 — échantillon
+    expect(framesSent()).toHaveLength(0);
+    for (let i = 0; i < 4; i++) await tickCpu(null); // T30…T75 — pas encore
+    expect(framesSent()).toHaveLength(0);
+    await tickCpu(null); // T90 — 60 s sans échantillon → bascule
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('vm-100\tProx4u-Alarm-CPU-R4\t3\t');
+    expect(framesSent()[0]).toContain('PAS DE DONNÉE');
+    expect(framesSent()[0]).toContain('métrique indisponible');
+    const r = store.ruleById(rule.id)!;
+    expect(r.currentState).toBe('unknown');
+    expect(r.lastUnknownReason).toBe('metric-unavailable');
+    expect(r.lastSampleAt).toBe(T0 + 15_000); // dernier échantillon vu (T15)
+  });
+
+  it('noDataSeconds = 0 → désactivé : jamais de bascule (comportement historique)', async () => {
+    const rule = createRule({ noDataSeconds: 0 });
+    await tickCpu(10);
+    for (let i = 0; i < 10; i++) await tickCpu(null); // 150 s sans donnée
+    expect(framesSent()).toHaveLength(0);
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+    expect(store.ruleById(rule.id)!.lastUnknownReason).toBeNull();
+  });
+
+  it("noDataState = 'keep' → état figé (aucune trame, comportement historique)", async () => {
+    const rule = createRule({ noDataSeconds: 60, noDataState: 'keep' });
+    await tickCpu(10);
+    for (let i = 0; i < 10; i++) await tickCpu(null);
+    expect(framesSent()).toHaveLength(0);
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it("noDataState = 'crit' → trame code 2 (état CRITIQUE) + raison", async () => {
+    const rule = createRule({ noDataSeconds: 60, noDataState: 'crit' });
+    await tickCpu(10);
+    for (let i = 0; i < 5; i++) await tickCpu(null);
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t2\t');
+    const r = store.ruleById(rule.id)!;
+    expect(r.currentState).toBe('crit');
+    expect(r.lastUnknownReason).toBe('metric-unavailable');
+  });
+
+  it('raison target-missing : VM absente du snapshot (endpoint joignable)', async () => {
+    const rule = createRule({ noDataSeconds: 60, target: { kind: 'vm', endpointId: 'e1', vmid: 999, label: 'vm-999' } });
+    for (let i = 0; i < 5; i++) await tickCpu(null);
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('PAS DE DONNÉE');
+    expect(store.ruleById(rule.id)!.lastUnknownReason).toBe('target-missing');
+  });
+
+  it('raison endpoint-down : endpoint absent du snapshot multi', async () => {
+    const multiEmpty = { endpoints: [] } as unknown as MultiDashboardSnapshot;
+    const pollerEmpty = { getMulti: () => multiEmpty } as unknown as Poller;
+    const eng = new AlarmEngine(store, pollerEmpty, dir, logger, 3_600_000);
+    createRule({ noDataSeconds: 60 });
+    for (let i = 0; i < 5; i++) {
+      vi.advanceTimersByTime(15_000);
+      await eng.tick();
+    }
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t3\t');
+    expect(store.listRules()[0]!.lastUnknownReason).toBe('endpoint-down');
+  });
+
+  it('retour de donnée sain → RÉCUPÉRATION code 0 + état « pas de donnée » levé', async () => {
+    const rule = await gotoUnknown();
+    expect(framesSent()).toHaveLength(1);
+    await tickCpu(10); // données revenues (10 < 90)
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t');
+    expect(framesSent()[1]).toContain('pas de donnée');
+    const r = store.ruleById(rule.id)!;
+    expect(r.currentState).toBe('ok');
+    expect(r.lastUnknownReason).toBeNull();
+  });
+
+  it('retour de donnée ENCORE EN VIOLATION → ALARME immédiate (pas de fenêtre d\'attente)', async () => {
+    const rule = await gotoUnknown();
+    expect(framesSent()).toHaveLength(1);
+    await tickCpu(95); // 95 > 90 → alarme dès le retour
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t2\t');
+    const r = store.ruleById(rule.id)!;
+    expect(r.currentState).toBe('crit');
+    expect(r.lastUnknownReason).toBeNull();
+  });
+
+  it('état Inconnu persistant → re-annoncé par le heartbeat d\'état (R1)', async () => {
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, stateHeartbeatSeconds: 60, hostCheckSeconds: 0 });
+    await gotoUnknown(); // bascule à T90 (stateLastSend = T90)
+    expect(framesSent()).toHaveLength(1);
+    for (let i = 0; i < 3; i++) await tickCpu(null); // T105, T120, T135
+    expect(framesSent()).toHaveLength(1); // pas encore (60 s non écoulées)
+    await tickCpu(null); // T150 — 60 s après la bascule → re-annonce
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t3\t');
+    expect(framesSent()[1]).toContain('PAS DE DONNÉE');
+  });
+
+  it('règle désactivée → la période sans échantillon est PURGÉE (pas de bascule au réveil)', async () => {
+    const rule = createRule({ noDataSeconds: 60 });
+    await tickCpu(null); // T15 — noDataSince armé
+    store.updateRule(rule.id, { active: false });
+    for (let i = 0; i < 10; i++) await tickCpu(null); // désactivée : rien
+    store.updateRule(rule.id, { active: true });
+    await tickCpu(null); // T180 — réveil : la période repart de ZÉRO (pas de bascule)
+    expect(framesSent()).toHaveLength(0);
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+});

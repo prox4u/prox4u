@@ -12,6 +12,7 @@ import {
   isEventMetric,
   isSensorMetric,
   nscaReturnCode,
+  noDataReasonLabel,
   renderOutput,
   resolveSensorThresholds,
   sensorMetricValue,
@@ -19,12 +20,15 @@ import {
   snapshotAgeValue,
   RestartTracker,
   RESTART_LOOP_MIN_RESETS,
+  NO_DATA_SECONDS_DEFAULT,
   type AlarmRule,
+  type AlarmSeverity,
   type AlarmTarget,
   type CentreonConfig,
   type EndpointSnapshot,
   type MetricSample,
   type MultiDashboardSnapshot,
+  type NoDataReason,
   type SensorAlarmData,
   type SensorThresholds,
 } from '@prox4u/shared';
@@ -177,6 +181,17 @@ export class AlarmEngine {
   /** R1 (ALM-A.1) — règles déjà logguées « target.kind non géré » (anti-spam). */
   private warnedKinds = new Set<string>();
   /**
+   * R4 (ALM-B.1) — début de la période SANS échantillon par règle (mémoire) :
+   * armé au premier tick sans donnée, purgé au premier échantillon. La bascule
+   * « pas de donnée » se fait à `now - noDataSince ≥ noDataSeconds`.
+   */
+  private noDataSince = new Map<string, number>();
+  /**
+   * R4 (ALM-B.1) — dernier échantillon non-null vu par règle (mémoire) :
+   * persisté dans le runtime à la bascule (« pas de donnée depuis … »).
+   */
+  private lastSampleSeen = new Map<string, number>();
+  /**
    * R2 (ALM-A.2) — disjoncteur PAR DESTINATION (mémoire, pas persisté) :
    * échecs consécutifs (lots) + fin de suspension. Une destination suspendue
    * ne reçoit AUCUN processus send_nsca pendant NSCA_BREAKER_SUSPEND_MS — ses
@@ -267,7 +282,12 @@ export class AlarmEngine {
       // renvois différés (R1) sont des trames comme les autres.
       const outbox: OutboxFrame[] = [];
       for (const rule of rules) {
-        if (!rule.active) continue;
+        if (!rule.active) {
+          // R4 (ALM-B.1) : une règle désactivée n'arme jamais de bascule —
+          // la période sans échantillon est purgée (le réarmement repart de zéro).
+          this.noDataSince.delete(rule.id);
+          continue;
+        }
         await this.collectFrames(rule, cfg, multi, now, sensorData, outbox);
       }
       // Check hôte (PROCESS_HOST_CHECK_RESULT) — indépendant des règles.
@@ -446,7 +466,9 @@ export class AlarmEngine {
       threshold = t.threshold;
       recoveryThreshold = t.recoveryThreshold;
     } else if (!snap) {
-      return; // endpoint indisponible → pas d'échantillon
+      // Endpoint indisponible → pas d'échantillon ce tick — R4 (ALM-B.1) : la
+      // raison sera « endpoint-down » (plus de return nu : l'absence de donnée
+      // est signalée, pas silencieuse).
     } else if (rule.target.kind === 'vm') {
       const vm = snap.vms.find((v) => v.vmid === rule.target.vmid);
       if (vm) value = vmMetricValue(rule.metric, vm);
@@ -468,6 +490,78 @@ export class AlarmEngine {
       this.buffers.set(rule.id, buf);
     }
 
+    // ── R4 (ALM-B.1, plan 17) — PAS DE DONNÉE JUSTIFIÉ ─────────────────────
+    // Pas d'échantillon ce tick : l'absence de donnée n'est JAMAIS silencieuse.
+    // Au-delà de `noDataSeconds` sans échantillon → transition vers l'état
+    // « pas de donnée » (trame code 3, ou code 2 si noDataState='crit') avec la
+    // RAISON (target-missing / endpoint-down / source-silent /
+    // metric-unavailable). `keep` = état figé (comportement historique).
+    // Retour de donnée → réévaluation normale (voir `wasNoData` plus bas).
+    const wasNoData = rule.lastUnknownReason != null;
+    if (value === null) {
+      const since = this.noDataSince.get(rule.id) ?? now;
+      this.noDataSince.set(rule.id, since);
+      const ndSeconds = rule.noDataSeconds ?? NO_DATA_SECONDS_DEFAULT;
+      const ndState = rule.noDataState ?? 'unknown';
+      if (ndSeconds > 0 && ndState !== 'keep' && !wasNoData && now - since >= ndSeconds * 1000) {
+        const reason = this.noDataReason(rule, ep, sensorData);
+        const effSeverity: AlarmSeverity = ndState === 'crit' ? 'crit' : 'unknown';
+        const silentFor = Math.round((now - since) / 1000);
+        const output = `PAS DE DONNÉE — ${rule.name} : ${rule.metric} — ${noDataReasonLabel(reason)} (${silentFor} s, seuil ${ndSeconds} s)`;
+        const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(effSeverity), output);
+        const fromState = rule.currentState;
+        // Transition CONSOMMÉE immédiatement (même sémantique que l'alarme, R2) :
+        // store ici, statut d'envoi + renvoi différé éventuel par l'onResult.
+        this.store.updateRule(rule.id, {
+          currentState: effSeverity,
+          lastOutput: output,
+          lastUnknownReason: reason,
+          lastSampleAt: this.lastSampleSeen.get(rule.id) ?? null,
+        });
+        this.stateLastSend.set(rule.id, now); // le heartbeat d'état re-annoncera ce code
+        outbox.push({
+          ruleId: rule.id,
+          destination,
+          frame,
+          kind: 'transition',
+          onResult: (send) => {
+            this.store.updateRule(rule.id, {
+              lastSendState: send.ok ? 'ok' : 'error',
+              lastSendMessage: send.message,
+              pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
+            });
+            this.logger.warn(`alarm : PAS DE DONNÉE « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} code ${nscaReturnCode(effSeverity)} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message}) — ${reason}`);
+            // Timeline unifiée (piste C1) — transition RÉELLE archivée (R4).
+            this.timeline?.append({
+              t: now,
+              kind: 'alarm',
+              ruleId: rule.id,
+              ruleName: rule.name,
+              metric: rule.metric,
+              targetKind: rule.target.kind,
+              endpointId: rule.target.endpointId,
+              ...(rule.target.vmid !== undefined ? { vmid: rule.target.vmid } : {}),
+              ...(rule.target.node ? { node: rule.target.node } : {}),
+              label: rule.target.label,
+              from: fromState,
+              to: effSeverity,
+              value: null,
+              threshold,
+            });
+            // Fan-out webhook (piste A1) — l'état « pas de donnée » mérite une
+            // notification (fire-and-forget, kind 'alarm', valeur null).
+            this.fanout(rule, 'alarm', output, null, threshold, now);
+          },
+        });
+      }
+      // Un état « pas de donnée » persistant est re-annoncé par le heartbeat
+      // d'état (R1) comme une alarme — le central Centreon reste juste.
+      if (wasNoData) this.maybeStateHeartbeat(rule, destination, cfg, rule.currentState, now, outbox);
+      return;
+    }
+    this.noDataSince.delete(rule.id);
+    this.lastSampleSeen.set(rule.id, now);
+
     const { trigger, recover, value: latest } = evaluateAlarmHysteresis(
       rule.operator,
       threshold,
@@ -484,8 +578,8 @@ export class AlarmEngine {
     let state: AlarmRule['currentState'] = rule.currentState;
     let lastOkSendAt = rule.lastOkSendAt ?? 0;
 
-    if (trigger && rule.currentState === 'ok') {
-      // --- ALARME : ok → firing ---
+    if (trigger && (rule.currentState === 'ok' || wasNoData)) {
+      // --- ALARME : ok (ou retour d'un état « pas de donnée ») → firing ---
       const output = renderOutput(rule.messageTemplate, {
         vm: rule.target.label,
         metric: rule.metric,
@@ -502,6 +596,8 @@ export class AlarmEngine {
         currentState: nextState,
         lastAlarmAt: now,
         lastOutput: output,
+        // R4 : la règle a de la donnée — l'état « pas de donnée » est levé.
+        lastUnknownReason: null,
       });
       state = nextState;
       // R1 : la transition porte la trame d'alarme → le heartbeat d'état ne la
@@ -542,16 +638,19 @@ export class AlarmEngine {
           this.fanout(rule, 'alarm', output, latest, threshold, now);
         },
       });
-    } else if (recover && rule.currentState !== 'ok' && this.minFiringElapsed(rule, now)) {
-      // --- RÉCUPÉRATION : firing → ok (toujours code 0) + AUTO-RÉSOLUTION
-      // (l'alarme se ferme → l'ack est réinitialisé). La durée minimale de
-      // firing (suppressSeconds) casse la boucle alarme→récup→alarme.
+    } else if ((recover || wasNoData) && rule.currentState !== 'ok' && (wasNoData || this.minFiringElapsed(rule, now))) {
+      // --- RÉCUPÉRATION : firing (ou retour d'un état « pas de donnée ») → ok
+      // (toujours code 0) + AUTO-RÉSOLUTION (l'alarme se ferme → l'ack est
+      // réinitialisé). La durée minimale de firing (suppressSeconds) casse la
+      // boucle alarme→récup→alarme — SANS objet pour un retour de donnée
+      // (l'état « pas de donnée » n'est pas une alarme : on normalise tout de
+      // suite, R4).
       const output = `Récupération — ${renderOutput(rule.messageTemplate, {
         vm: rule.target.label,
         metric: rule.metric,
         value: latest,
         threshold,
-      })}`;
+      })}${wasNoData ? ' (état « pas de donnée » levé — évaluation normale reprise)' : ''}`;
       const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, 0, output);
       const fromState = rule.currentState;
       this.store.updateRule(rule.id, {
@@ -562,6 +661,8 @@ export class AlarmEngine {
         // Auto-résolution : l'ack est réinitialisé.
         acknowledgedAt: null,
         acknowledgedBy: null,
+        // R4 : l'état « pas de donnée » est levé.
+        lastUnknownReason: null,
       });
       state = 'ok';
       lastOkSendAt = now;
@@ -632,32 +733,47 @@ export class AlarmEngine {
     // perdue. Défaut = okHeartbeatSeconds (normalisé store) ; 0 = off.
     // Jamais de nouvel événement (ni timeline, ni webhook). Suspendu tant qu'un
     // renvoi différé est en attente (il porte la même trame — pas de doublon).
+    // R4 (ALM-B.1) : la même mécanique re-annonce l'état « pas de donnée »
+    // (code 3 / 2) — voir l'appel sur le chemin null plus haut.
+    this.maybeStateHeartbeat(rule, destination, cfg, state, now, outbox);
+  }
+
+  /**
+   * R1.2 / R4 — heartbeat d'état : renvoi périodique de la DERNIÈRE trame
+   * (alarme firing OU état « pas de donnée ») tant que la règle n'est pas saine.
+   * L'intervalle est armé QUEL QUE SOIT le résultat : en cas d'échec, c'est le
+   * renvoi différé (backoff R1) qui reprend la main.
+   */
+  private maybeStateHeartbeat(
+    rule: AlarmRule,
+    destination: string,
+    cfg: CentreonConfig,
+    state: AlarmRule['currentState'],
+    now: number,
+    outbox: OutboxFrame[],
+  ): void {
     const shb = cfg.stateHeartbeatSeconds ?? cfg.okHeartbeatSeconds;
-    if (shb > 0 && state !== 'ok' && !rule.pendingResend) {
-      const last = this.stateLastSend.get(rule.id) ?? 0;
-      if (now - last >= shb * 1000) {
-        const output = rule.lastOutput || `${rule.name} : ${rule.metric} en alarme — heartbeat Prox4u`;
-        const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(state), output);
-        // L'intervalle est armé QUEL QUE SOIT le résultat : en cas d'échec,
-        // c'est le renvoi différé (backoff) qui reprend la main.
-        this.stateLastSend.set(rule.id, now);
-        outbox.push({
-          ruleId: rule.id,
-          destination,
-          frame,
-          kind: 'heartbeat-state',
-          onResult: (send) => {
-            this.store.updateRule(rule.id, {
-              lastOutput: output,
-              lastSendState: send.ok ? 'ok' : 'error',
-              lastSendMessage: send.message,
-              pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
-            });
-            this.logger.info(`alarm : heartbeat d'état « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} code ${nscaReturnCode(state)} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
-          },
+    if (shb <= 0 || state === 'ok' || rule.pendingResend) return;
+    const last = this.stateLastSend.get(rule.id) ?? 0;
+    if (now - last < shb * 1000) return;
+    const output = rule.lastOutput || `${rule.name} : ${rule.metric} — heartbeat d'état Prox4u`;
+    const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(state), output);
+    this.stateLastSend.set(rule.id, now);
+    outbox.push({
+      ruleId: rule.id,
+      destination,
+      frame,
+      kind: 'heartbeat-state',
+      onResult: (send) => {
+        this.store.updateRule(rule.id, {
+          lastOutput: output,
+          lastSendState: send.ok ? 'ok' : 'error',
+          lastSendMessage: send.message,
+          pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
         });
-      }
-    }
+        this.logger.info(`alarm : heartbeat d'état « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} code ${nscaReturnCode(state)} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+      },
+    });
   }
 
   /**
@@ -772,8 +888,9 @@ export class AlarmEngine {
    * Webhook fan-out (piste A1, GitHub #46) — construit le snapshot d'événement
    * et délègue au Notifier (fire-and-forget : `void`, le Notifier n'envoie
    * JAMAIS d'exception). Sévérité 'ok' (dérive défensive) → 'unknown'.
+   * R4 (ALM-B.1) : `value` peut être null (transition « pas de donnée »).
    */
-  private fanout(rule: AlarmRule, kind: 'alarm' | 'recovery', message: string, value: number, threshold: number | null, now: number): void {
+  private fanout(rule: AlarmRule, kind: 'alarm' | 'recovery', message: string, value: number | null, threshold: number | null, now: number): void {
     if (!this.notifier) return;
     const ev: NotifyEvent = {
       kind,
@@ -788,6 +905,22 @@ export class AlarmEngine {
       timestamp: now,
     };
     void this.notifier.fanoutForRule(rule, ev);
+  }
+
+  /**
+   * R4 (ALM-B.1) — RAISON de l'absence de donnée (calculée à la bascule) :
+   * sensor sans données InfluxDB → `source-silent` ; endpoint sans snapshot →
+   * `endpoint-down` ; cible absente du snapshot → `target-missing` ; cible
+   * présente mais valeur null (VM arrêtée, agent absent, capteur inconnu…) →
+   * `metric-unavailable`.
+   */
+  private noDataReason(rule: AlarmRule, ep: EndpointSnapshot | undefined, sensorData: SensorAlarmData | null): NoDataReason {
+    if (isSensorMetric(rule.metric)) return sensorData ? 'metric-unavailable' : 'source-silent';
+    const snap = ep?.snapshot;
+    if (!snap) return 'endpoint-down';
+    if (rule.target.kind === 'vm' && !snap.vms.some((v) => v.vmid === rule.target.vmid)) return 'target-missing';
+    if (rule.target.kind === 'node' && !snap.nodes.some((n) => n.node === rule.target.node)) return 'target-missing';
+    return 'metric-unavailable';
   }
 
   /**

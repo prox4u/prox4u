@@ -29,6 +29,7 @@ import {
   type AlarmTarget,
   type MetricSample,
 } from './centreon-nsca.js';
+import { clampNoDataSeconds, noDataReasonLabel } from './centreon-nsca.js';
 import type { FailedUnit, SensorAlarmData, SensorReading, SmartDevice, ZfsStatus } from './node-sensors.js';
 
 describe('nscaReturnCode', () => {
@@ -636,5 +637,36 @@ describe('RestartTracker (A3 lot 2, GitHub #66)', () => {
     tr.observe('k', 10, 1_000); // reset @1 s
     expect(tr.resetsFor('k', 5_000, 10_000)).toBe(1); // début fenêtre -5 s → conservé
     expect(tr.resetsFor('k', 70_000, 10_000)).toBe(0); // début fenêtre 60 s → évacué
+  });
+});
+
+// --- R4 (ALM-B.1, plan 17) : bornes « pas de donnée » + libellés des raisons ---
+describe('clampNoDataSeconds (R4)', () => {
+  it('0 et négatif → 0 (désactivé)', () => {
+    expect(clampNoDataSeconds(0)).toBe(0);
+    expect(clampNoDataSeconds(-5)).toBe(0);
+  });
+  it('borné à [60, 86400] et arrondi', () => {
+    expect(clampNoDataSeconds(30)).toBe(60);
+    expect(clampNoDataSeconds(600)).toBe(600);
+    expect(clampNoDataSeconds(99_999)).toBe(86_400);
+    expect(clampNoDataSeconds(120.6)).toBe(121);
+  });
+  it('valeurs non finies → 0 (défensif)', () => {
+    expect(clampNoDataSeconds(Number.NaN)).toBe(0);
+    expect(clampNoDataSeconds(Number.POSITIVE_INFINITY)).toBe(0);
+  });
+});
+
+describe('noDataReasonLabel (R4)', () => {
+  it('chaîne chaque raison connue', () => {
+    expect(noDataReasonLabel('target-missing')).toContain('cible absente');
+    expect(noDataReasonLabel('endpoint-down')).toContain('injoignable');
+    expect(noDataReasonLabel('source-silent')).toContain('silencieuse');
+    expect(noDataReasonLabel('metric-unavailable')).toContain('indisponible');
+    expect(noDataReasonLabel('target-replaced')).toContain('remplacée');
+  });
+  it('raison inconnue → texte brut (défensif)', () => {
+    expect(noDataReasonLabel('autre-chose')).toBe('autre-chose');
   });
 });

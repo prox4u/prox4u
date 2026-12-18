@@ -164,6 +164,9 @@ export {
   isEventMetric,
   REPLICATION_STALE_SENTINEL_HOURS,
   ALARM_RUNTIME_KEYS,
+  NO_DATA_SECONDS_DEFAULT,
+  clampNoDataSeconds,
+  noDataReasonLabel,
   filterFailedTasks,
   failedTaskCount,
   replicationStaleValue,
@@ -333,6 +336,8 @@ export type {
   MetricSample,
   AlarmEvalResult,
   AlarmHysteresisResult,
+  NoDataReason,
+  NoDataState,
 } from './centreon-nsca.js';
 // Contrat des cibles d'alarme (socle S10 — conception + types, engine inchangé).
 export { TARGET_KIND_SPECS, isKnownTargetKind, assertTargetKindHandled } from './alarm-target.js';

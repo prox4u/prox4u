@@ -6,6 +6,7 @@ import {
   ALARM_RUNTIME_KEYS,
   DEFAULT_POLLERS,
   defaultCenteronConfig,
+  NO_DATA_SECONDS_DEFAULT,
   type AlarmRule,
   type AlarmRuntimeFile,
   type AlarmRuntimeState,
@@ -64,6 +65,9 @@ function defaultRuntimeState(): AlarmRuntimeState {
     lastSendState: null,
     lastSendMessage: '',
     pendingResend: null,
+    // R4 (ALM-B.1) — état « pas de donnée » (add-only).
+    lastSampleAt: null,
+    lastUnknownReason: null,
   };
 }
 
@@ -125,6 +129,10 @@ export class NscaStore {
         // Migration canaux webhook (piste A1, GitHub #46) : règle créée avant
         // → pas de canal → NSCA uniquement.
         if (r.notifyChannels === undefined) { r.notifyChannels = []; migrated = true; }
+        // Migration R4 (ALM-B.1, plan 17) : délai + comportement « pas de
+        // donnée » des règles créées avant → défauts (600 s, bascule Inconnu).
+        if (r.noDataSeconds === undefined) { r.noDataSeconds = NO_DATA_SECONDS_DEFAULT; migrated = true; }
+        if (r.noDataState === undefined) { r.noDataState = 'unknown'; migrated = true; }
       }
       // Migration gestion des orphelins : `managedHosts` absent (fichier créé
       // avant) → défaut vide (aucun hôte auto-supprimable).
@@ -192,6 +200,12 @@ export class NscaStore {
         if (!alive.has(id)) { delete states[id]; purged = true; }
       }
       if (purged) { this.writeRuntimeFileSync(states); this.logger.info('nsca : alarm-runtime.json purgé (règles disparues)'); }
+    }
+    // R4 (ALM-B.1) — backfill tolérant : les fichiers runtime antérieurs n'ont
+    // pas les champs « pas de donnée » → défauts null (jamais undefined).
+    for (const st of Object.values(states)) {
+      if (st.lastSampleAt === undefined) st.lastSampleAt = null;
+      if (st.lastUnknownReason === undefined) st.lastUnknownReason = null;
     }
     this.runtime = new Map(Object.entries(states));
   }

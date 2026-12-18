@@ -138,6 +138,38 @@ describe('NscaStore', () => {
     expect(migrated.pendingDeletionAt).toBeNull();
   });
 
+  it('migration R4 (ALM-B.1) : une règle sans noDataSeconds/noDataState reçoit les défauts (600 s / unknown)', () => {
+    const s1 = fresh();
+    const r = s1.createRule(rule());
+    // Simule un fichier écrit avant le plan 17 (champs absents).
+    const raw = JSON.parse(readFileSync(file, 'utf8'));
+    delete raw.rules[0].noDataSeconds;
+    delete raw.rules[0].noDataState;
+    writeFileSync(file, JSON.stringify(raw, null, 2));
+    const s2 = new NscaStore(file, logger);
+    s2.init();
+    const migrated = s2.ruleById(r.id)!;
+    expect(migrated.noDataSeconds).toBe(600);
+    expect(migrated.noDataState).toBe('unknown');
+  });
+
+  it('backfill R4 : un alarm-runtime.json antérieur (champs absents) → lastSampleAt/lastUnknownReason null', async () => {
+    const s1 = fresh();
+    const r = s1.createRule(rule());
+    await s1.flushRuntime(); // l'écriture du runtime est async (R3)
+    // Simule un runtime écrit avant le plan 17 (champs absents).
+    const rtPath = path.join(dir, 'alarm-runtime.json');
+    const rt = JSON.parse(readFileSync(rtPath, 'utf8'));
+    delete rt.states[r.id].lastSampleAt;
+    delete rt.states[r.id].lastUnknownReason;
+    writeFileSync(rtPath, JSON.stringify(rt, null, 2));
+    const s2 = new NscaStore(file, logger);
+    s2.init();
+    const merged = s2.ruleById(r.id)!;
+    expect(merged.lastSampleAt).toBeNull();
+    expect(merged.lastUnknownReason).toBeNull();
+  });
+
   it('markPendingDeletion pose l’état (error + timestamp) et listPendingDeletions le renvoie', () => {
     const s = fresh();
     const r = s.createRule(rule());

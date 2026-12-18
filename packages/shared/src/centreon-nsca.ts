@@ -26,6 +26,60 @@ export type AlarmSeverity = 'ok' | 'warn' | 'crit' | 'unknown';
 
 export type AlarmOperator = '>' | '<' | '=' | '!=';
 
+/**
+ * R4 (ALM-B.1, plan 17) — raison JUSTIFIÉE d'un état « pas de donnée » :
+ * l'absence de donnée n'est jamais silencieuse, elle est expliquée.
+ * - `target-missing` : VM / nœud absent du snapshot (endpoint joignable) ;
+ * - `endpoint-down` : endpoint Proxmox injoignable (pas de snapshot) ;
+ * - `source-silent` : source InfluxDB / Telegraf silencieuse (métriques capteurs) ;
+ * - `metric-unavailable` : cible présente mais valeur indisponible (VM arrêtée,
+ *   agent invité absent, capteur inconnu…) ;
+ * - `target-replaced` : VM remplacée — empreinte (nom) différente (R5, ALM-B.3).
+ */
+export type NoDataReason =
+  | 'target-missing'
+  | 'endpoint-down'
+  | 'source-silent'
+  | 'metric-unavailable'
+  | 'target-replaced';
+
+/**
+ * R4 (ALM-B.1) — comportement d'une règle quand la donnée manque au-delà de
+ * `noDataSeconds` :
+ * - `unknown` : bascule en état Inconnu (trame NSCA code 3) — défaut ;
+ * - `keep` : état figé (comportement historique — ex. « ignorer les VM sans
+ *   agent » pour les règles disque) ;
+ * - `crit` : considéré comme CRITIQUE (trame code 2 — ex. « VM doit tourner »).
+ */
+export type NoDataState = 'unknown' | 'keep' | 'crit';
+
+/** R4 — délai par défaut avant l'état « pas de donnée » (secondes). */
+export const NO_DATA_SECONDS_DEFAULT = 600;
+
+/**
+ * R4 — borne le délai « pas de donnée » : 0 (ou négatif) = désactivé ; sinon
+ * borné à [60, 86400] s (1 min … 1 jour) — évite une bascule instantanée
+ * accidentelle et les délais déraisonnables. Valeurs non finies → défaut.
+ */
+export function clampNoDataSeconds(n: number): number {
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.min(Math.max(Math.round(n), 60), 86_400);
+}
+
+/** Libellés FR des raisons « pas de donnée » (plugin_output + UI). */
+const NO_DATA_REASON_LABELS: Record<NoDataReason, string> = {
+  'target-missing': 'cible absente du snapshot (VM/nœud introuvable)',
+  'endpoint-down': 'endpoint Proxmox injoignable',
+  'source-silent': 'source InfluxDB/Telegraf silencieuse',
+  'metric-unavailable': 'métrique indisponible (VM arrêtée, agent invité absent…)',
+  'target-replaced': 'cible remplacée (nom différent)',
+};
+
+/** Libellé lisible d'une raison « pas de donnée » (inconnu → texte brut). */
+export function noDataReasonLabel(reason: NoDataReason | string): string {
+  return NO_DATA_REASON_LABELS[reason as NoDataReason] ?? String(reason);
+}
+
 /** Cible de la règle : une VM (vmid), un nœud Proxmox, ou le cluster (quorum). */
 export type TargetKind = 'vm' | 'node' | 'cluster';
 
@@ -333,6 +387,27 @@ export interface AlarmRule {
   pendingDeletionError?: string | null;
   /** timestamp (ms) de la dernière tentative de suppression (throttle du réessai). */
   pendingDeletionAt?: number | null;
+  /**
+   * R4 (ALM-B.1, plan 17) — délai SANS échantillon (secondes) avant la bascule
+   * « pas de donnée » : 0 = désactivé, défaut `NO_DATA_SECONDS_DEFAULT` (600 s),
+   * borné [60, 86400] (`clampNoDataSeconds`). Optional (D6 — add-only) : le
+   * store migre les règles existantes vers ce défaut au chargement.
+   */
+  noDataSeconds?: number;
+  /**
+   * R4 (ALM-B.1) — comportement en l'absence de donnée : `unknown` (défaut,
+   * trame code 3) · `keep` (état figé — comportement historique) · `crit`
+   * (trame code 2). Optional (D6 — add-only).
+   */
+  noDataState?: NoDataState;
+  /**
+   * R4 (ALM-B.1) — champs d'ÉTAT « pas de donnée » lus sur la règle fusionnée
+   * (R3 — stockés dans alarm-runtime.json, jamais dans la définition) :
+   * dernier échantillon non-null vu + raison de l'état courant (null = donnée
+   * présente). Optional (D6 — add-only).
+   */
+  lastSampleAt?: number | null;
+  lastUnknownReason?: NoDataReason | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -353,6 +428,19 @@ export interface AlarmRuntimeState {
   lastSendState: NscaSendState | null;
   lastSendMessage: string;
   pendingResend: PendingResend | null;
+  /**
+   * R4 (ALM-B.1) — timestamp (ms) du DERNIER échantillon non-null vu (persisté
+   * à la bascule « pas de donnée » — sert au badge « pas de donnée depuis … »).
+   * Optional (D6 — add-only) : absent sur les fichiers runtime antérieurs →
+   * défaut `null` au chargement.
+   */
+  lastSampleAt?: number | null;
+  /**
+   * R4 (ALM-B.1) — raison de l'état « pas de donnée » COURANT (null = la règle
+   * a de la donnée). Non-null ⇒ la règle est en état justifié Inconnu/crit.
+   * Optional (D6 — add-only).
+   */
+  lastUnknownReason?: NoDataReason | null;
 }
 
 /** Fichier data/alarm-runtime.json (chmod 600, gitignoré) — état par règle. */
@@ -370,6 +458,8 @@ export const ALARM_RUNTIME_KEYS = [
   'lastSendState',
   'lastSendMessage',
   'pendingResend',
+  'lastSampleAt',
+  'lastUnknownReason',
 ] as const;
 
 /** Fichier data/centreon-nsca.json (gitignoré, chmod 600). */
