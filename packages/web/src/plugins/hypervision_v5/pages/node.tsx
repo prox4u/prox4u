@@ -15,6 +15,7 @@ import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
 import { pctOption, rateOption } from '../../../lib/monitor-charts';
 import { useUserConfig } from '../../../store/user-config';
+import { useLegacyConfigSeed } from '../../../core/widgets/use-legacy-config-seed';
 import { WidgetGridLayout } from '../../../core/widgets/widget-grid';
 import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
@@ -65,7 +66,7 @@ const REFRESH_MS = 60_000;
  * les 4 KPIs d'état courant + la table VMs + TOUS les graphiques du Monitor nœud
  * (système, CPU par cœur, I/O par disque, réseau par interface, températures,
  * SMART, ZFS ARC, charge, swap — réemployés depuis vm-view_v4) sont
- * déplaçables/retraitables. Persistance par compte, scope « nodePage »
+ * déplaçables/retraitables. Persistance par compte, clé v5 « nodePageV5 »
  * (un layout par « endpointId/nomDuNœud »).
  *
  * Le nom du NŒUD est le sous-titre de chaque carte de graphique.
@@ -110,10 +111,18 @@ export function NodePage() {
   const smartDevices = sensorsData?.smart ?? [];
 
   // Personnalisation par utilisateur : scope « endpointId/nomDuNœud ».
+  // CLÉ PROPRE v5 (`nodePageV5` — plan 02 G.4 option b) : indépendance des
+  // dispositions v5 ↔ v4 gelée (seed une fois depuis `nodePage` au premier accès).
   const scope = `${endpointId}/${nodeId}`;
-  const stored = useUserConfig((s) => s.config?.pages.nodePage?.[scope] ?? null);
+  const stored = useUserConfig((s) => s.config?.pages.nodePageV5?.[scope] ?? null);
   const updatePage = useUserConfig((s) => s.updatePage);
   const clearPage = useUserConfig((s) => s.clearPage);
+  useLegacyConfigSeed({
+    page: 'nodePageV5',
+    legacyPage: 'nodePage',
+    scope,
+    marker: `prox4u.seed.nodePageV5:${scope}`,
+  });
   const [libraryOpen, setLibraryOpen] = useState(false);
 
   useEffect(() => {
@@ -641,18 +650,18 @@ export function NodePage() {
   const onLayoutChange = (layout: WidgetItem[]) => {
     if (!merged) return;
     if (layoutsEqual(layout, merged.layout)) return;
-    updatePage('nodePage', scope, { layout, library: merged.library });
+    updatePage('nodePageV5', scope, { layout, library: merged.library });
   };
   const onRemove = (widgetId: string) => {
     if (!merged) return;
-    updatePage('nodePage', scope, removeWidget(merged, widgetId));
+    updatePage('nodePageV5', scope, removeWidget(merged, widgetId));
   };
   const onAdd = (widgetId: string) => {
     if (!merged) return;
     const def = catalog.find((c) => c.id === widgetId);
-    if (def) updatePage('nodePage', scope, addWidget(merged, def));
+    if (def) updatePage('nodePageV5', scope, addWidget(merged, def));
   };
-  const onReset = () => clearPage('nodePage', scope);
+  const onReset = () => clearPage('nodePageV5', scope);
 
   // ── Early returns (APRÈS tous les hooks) ──
   if (!multiLoaded) {

@@ -239,6 +239,30 @@ describe('scopes (vmView / nodeView)', () => {
     expect(cfg.pages.nodeSummary).toBeUndefined();
     expect(getScopePage(cfg, 'nodeView', 'ep1/pve1')).toEqual({ layout: [item('cpu')], library: [] });
   });
+
+  it('clés PROPREMENT v5 (overviewV5 / endpointViewV5 / nodePageV5) : round-trip + indépendance des clés legacy (plan 02 G.4 option b)', () => {
+    // overviewV5 : layout unique comme overview, mais clé distincte.
+    let cfg: UserConfig = setScopePage(null, 'overviewV5', undefined, { layout: [item('res-cpu')], library: ['res-ram'] });
+    expect(getScopePage(cfg, 'overviewV5')).toEqual({ layout: [item('res-cpu')], library: ['res-ram'] });
+    // Écriture v5 → la clé legacy v2/v3/v4 n'est PAS touchée.
+    cfg = setScopePage(cfg, 'overview', undefined, { layout: [item('kpi-row')], library: [] });
+    expect(getScopePage(cfg, 'overviewV5')).toEqual({ layout: [item('res-cpu')], library: ['res-ram'] });
+    expect(getScopePage(cfg, 'overview')).toEqual({ layout: [item('kpi-row')], library: [] });
+    // Pages scopées v5 : round-trip + isolation scope par scope.
+    cfg = setScopePage(cfg, 'endpointViewV5', 'ep1', { layout: [item('res-cpu')], library: [] });
+    cfg = setScopePage(cfg, 'nodePageV5', 'ep1/pve1', { layout: [item('kpi-cpu')], library: ['vms'] });
+    expect(getScopePage(cfg, 'endpointViewV5', 'ep1')).toEqual({ layout: [item('res-cpu')], library: [] });
+    expect(getScopePage(cfg, 'nodePageV5', 'ep1/pve1')).toEqual({ layout: [item('kpi-cpu')], library: ['vms'] });
+    // Les clés legacy (endpointView / nodePage) restent intactes.
+    cfg = setScopePage(cfg, 'endpointView', 'ep1', { layout: [item('kpi-row')], library: [] });
+    cfg = setScopePage(cfg, 'nodePage', 'ep1/pve1', { layout: [item('kpi-row')], library: [] });
+    expect(getScopePage(cfg, 'endpointViewV5', 'ep1')).toEqual({ layout: [item('res-cpu')], library: [] });
+    expect(getScopePage(cfg, 'nodePageV5', 'ep1/pve1')).toEqual({ layout: [item('kpi-cpu')], library: ['vms'] });
+    // clearScopePage sur les clés v5 → seulement la clé v5 disparaît.
+    cfg = clearScopePage(cfg, 'overviewV5', undefined);
+    expect(getScopePage(cfg, 'overviewV5')).toBeNull();
+    expect(getScopePage(cfg, 'overview')).toEqual({ layout: [item('kpi-row')], library: [] });
+  });
 });
 
 describe('parseUserConfig (validation serveur)', () => {
@@ -285,6 +309,23 @@ describe('parseUserConfig (validation serveur)', () => {
     expect(parsed.pages.nodeSummary?.['ep1/pve1']).toEqual({ layout: [item('kpi-cpu')], library: ['capacity-disk'] });
     expect(parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { nodeSummary: 'nope' } })).toBeNull();
     expect(parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { nodeSummary: { 'a/b': 'nope' } } })).toBeNull();
+  });
+
+  it('parse les clés PROPREMENT v5 (overviewV5 / endpointViewV5 / nodePageV5) et rejette une forme invalide', () => {
+    const raw = JSON.parse(JSON.stringify(valid));
+    raw.pages.overviewV5 = { layout: [item('res-cpu')], library: ['res-ram'] };
+    raw.pages.endpointViewV5 = { ep1: { layout: [item('res-cpu')], library: [] } };
+    raw.pages.nodePageV5 = { 'ep1/pve1': { layout: [item('kpi-cpu')], library: ['vms'] } };
+    const parsed = parseUserConfig(raw)!;
+    expect(parsed.pages.overviewV5).toEqual({ layout: [item('res-cpu')], library: ['res-ram'] });
+    expect(parsed.pages.endpointViewV5?.['ep1']).toEqual({ layout: [item('res-cpu')], library: [] });
+    expect(parsed.pages.nodePageV5?.['ep1/pve1']).toEqual({ layout: [item('kpi-cpu')], library: ['vms'] });
+    // Les clés legacy restent parsées indépendamment (coexistence).
+    expect(parsed.pages.overview).toEqual({ layout: [item('res-cpu')], library: ['alerts'] });
+    // Formes invalides → rejet (400).
+    expect(parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { overviewV5: 'nope' } })).toBeNull();
+    expect(parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { endpointViewV5: { ep1: 'nope' } } })).toBeNull();
+    expect(parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { nodePageV5: 'nope' } })).toBeNull();
   });
 
   it('accepte une config valide et clame la géométrie', () => {

@@ -10,6 +10,7 @@ import { Badge } from '../../../components/ui/badge';
 import { useUserConfig } from '../../../store/user-config';
 import { DEFAULT_LAYOUT } from '../../../store/layout';
 import { WidgetGridLayout } from '../../../core/widgets/widget-grid';
+import { useLegacyConfigSeed } from '../../../core/widgets/use-legacy-config-seed';
 import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
 import { RangeSelectorInline } from '../../../core/widgets/range-selector';
@@ -67,8 +68,8 @@ const ENDPOINT_DEFAULT_LAYOUT: WidgetItem[] = [
  * Page CLUSTER v4 — dashboard personnalisable par utilisateur :
  * les 17 blocs du dashboard (graphes ressources, KPIs, métriques, health, PRA,
  * capacité, stockage, réseau, alertes, top consommateurs, nœuds, surallocation)
- * sont des widgets déplaçables/retraitables. Persistance par compte, scope
- * « endpointView » (un layout par cluster).
+ * sont des widgets déplaçables/retraitables. Persistance par compte, clé v5
+ * « endpointViewV5 » (un layout par cluster).
  *
  * Données inchangées : snapshot WS (5 s) + loadHeavy/loadRisk (5 min).
  *
@@ -88,10 +89,18 @@ export function EndpointPage() {
   const loadRisk = useDashboard((s) => s.loadRisk);
 
   // Personnalisation par utilisateur : scope « endpointId » (un layout par cluster).
+  // CLÉ PROPRE v5 (`endpointViewV5` — plan 02 G.4 option b) : indépendance des
+  // dispositions v5 ↔ v4 gelée (seed une fois depuis `endpointView` au premier accès).
   const scope = endpointId ?? '';
-  const stored = useUserConfig((s) => s.config?.pages.endpointView?.[scope] ?? null);
+  const stored = useUserConfig((s) => s.config?.pages.endpointViewV5?.[scope] ?? null);
   const updatePage = useUserConfig((s) => s.updatePage);
   const clearPage = useUserConfig((s) => s.clearPage);
+  useLegacyConfigSeed({
+    page: 'endpointViewV5',
+    legacyPage: 'endpointView',
+    scope,
+    marker: `prox4u.seed.endpointViewV5:${scope}`,
+  });
   const [libraryOpen, setLibraryOpen] = useState(false);
 
   // Échelles de temps des 3 graphiques ressource (UNE par métrique — sélecteur
@@ -252,14 +261,14 @@ export function EndpointPage() {
 
   const onLayoutChange = (layout: WidgetItem[]) => {
     if (layoutsEqual(layout, merged.layout)) return;
-    updatePage('endpointView', scope, { layout, library: merged.library });
+    updatePage('endpointViewV5', scope, { layout, library: merged.library });
   };
-  const onRemove = (widgetId: string) => updatePage('endpointView', scope, removeWidget(merged, widgetId));
+  const onRemove = (widgetId: string) => updatePage('endpointViewV5', scope, removeWidget(merged, widgetId));
   const onAdd = (widgetId: string) => {
     const def = catalog.find((c) => c.id === widgetId);
-    if (def) updatePage('endpointView', scope, addWidget(merged, def));
+    if (def) updatePage('endpointViewV5', scope, addWidget(merged, def));
   };
-  const onReset = () => clearPage('endpointView', scope);
+  const onReset = () => clearPage('endpointViewV5', scope);
 
   if (!multiLoaded) {
     return (

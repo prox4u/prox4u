@@ -15,34 +15,42 @@ import { useUserConfig } from '../../store/user-config';
  * mergePageConfig reconnaît ce cas (layout vide + bibliothèque vide) et retombe
  * sur le layout par défaut design : la grille ne devient pas une pile verticale.
  *
- * Portée : pages À SCOPE UNIQUE (aujourd'hui `overview` — Vue d'ensemble).
- * Les pages scopées (endpointView/nodePage/vmView…) passeront par une
- * surcharge avec `scope` quand un réglage par carte en aura besoin.
+ * Portée : pages À SCOPE UNIQUE (Vue d'ensemble — `overview` pour v2/v3/v4,
+ * `overviewV5` pour v5 : clés PROPREMENT v5, indépendance des dispositions
+ * v5 ↔ versions gelées — plan 02 G.4 option b). Les pages scopées
+ * (endpointView/nodePage…) passeront par une surcharge avec `scope` quand un
+ * réglage par carte en aura besoin.
  *
- * @param page     page à scope unique ('overview')
+ * @param page     page à scope unique ('overview' | 'overviewV5')
  * @param widgetId id du widget dans le catalogue de la page (ex. 'res-cpu')
  * @param key      clé du réglage (ex. 'timeframe', 'endpoint')
  * @param defaut   valeur par défaut (détermine aussi le type attendu)
  */
 export function useWidgetSetting<T extends WidgetSettingValue>(
-  page: 'overview',
+  page: 'overview' | 'overviewV5',
   widgetId: string,
   key: string,
   defaut: T,
 ): [T, (v: T) => void] {
-  const stored = useUserConfig((s) => s.config?.pages.overview);
+  const stored = useUserConfig((s) => (page === 'overviewV5' ? s.config?.pages.overviewV5 : s.config?.pages.overview));
   const updatePage = useUserConfig((s) => s.updatePage);
   const raw: unknown = stored?.settings?.[widgetId]?.[key];
   // Type inattendu (corruption / ancien schéma) → défaut (jamais de valeur fausse).
   const value = (typeof raw === typeof defaut ? raw : defaut) as T;
   const set = useCallback(
     (v: T) => {
-      const base: PageConfig = stored ?? { layout: [], library: [] };
+      // Lecture de l'état COURANT du store (pas le `stored` capturé) : des
+      // écritures consécutives dans le même tick (ex. le sélecteur d'en-tête
+      // écrit les 3 graphiques res d'un coup) doivent CUMULER, pas s'écraser
+      // mutuellement (zustand `set` est synchrone → getState() est à jour).
+      const cfg = useUserConfig.getState().config;
+      const storedNow = page === 'overviewV5' ? cfg?.pages.overviewV5 : cfg?.pages.overview;
+      const base: PageConfig = storedNow ?? { layout: [], library: [] };
       const settings: NonNullable<PageConfig['settings']> = { ...(base.settings ?? {}) };
       settings[widgetId] = { ...(settings[widgetId] ?? {}), [key]: v };
       updatePage(page, undefined, { ...base, settings });
     },
-    [stored, updatePage, page, widgetId, key],
+    [updatePage, page, widgetId, key],
   );
   return [value, set];
 }

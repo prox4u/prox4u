@@ -37,18 +37,22 @@ import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
 import { RangeSelectorInline, TIME_RANGES } from '../../../core/widgets/range-selector';
 import { useWidgetSetting } from '../../../core/widgets/use-widget-setting';
+import { useLegacyConfigSeed } from '../../../core/widgets/use-legacy-config-seed';
 import { overviewSpecs } from '../../../core/widgets/catalog';
 import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
 
 /**
  * Vue d'ensemble v3 — grilles personnalisables par utilisateur :
  * drag/resize des cartes, retrait → bibliothèque, réinsertion, reset ;
- * persistance par user (GET/PUT/DELETE /api/user-config, page « overview »).
+ * persistance par user (GET/PUT/DELETE /api/user-config, page « overviewV5 »).
  *
  * Catalogue de widgets :
- *  - res-cpu / res-ram / res-storage : graphes ressources 7 j — SÉLECTEUR DE
- *    CLUSTER dans l'en-tête de page (« Tous les clusters » / un cluster) :
- *    courbes, valeur courante et ligne d'allocation suivent le cluster choisi
+ *  - res-cpu / res-ram / res-storage : graphes ressources 7 j — DEUX niveaux de
+ *    sélection de cluster (« Tous les clusters » / un cluster) :
+ *    · EN-TÊTE DE PAGE (rétabli 2026-12-18 — parité v4) : pilote les 3
+ *      graphiques à la fois ; « Personnalisé par graphique » si les 3 divergent ;
+ *    · EN-TÊTE DE CHAQUE graphe (S6.3, persistés par carte) : réglage fin indépendant.
+ *    Courbes, valeur courante et ligne d'allocation suivent le cluster choisi
  *    (API /api/metrics?endpoint=<id> déjà supportée — 100 % frontend) ;
  *  - kpi-nodes / kpi-cpu / kpi-storage / kpi-vms : cartes KPI ;
  *  - NOUVEAUTÉ v4 (production multi-clusters) :
@@ -171,6 +175,9 @@ function healthTone(label: 'nominal' | 'degraded' | 'critical'): 'ok' | 'warn' |
 
 /** Teinte de la sévérité PRA (badge du widget « PRA global »). */
 const PRA_SEV_TONE = { ok: 'ok', warn: 'warn', crit: 'crit', na: 'default' } as const;
+
+/** Valeur interne du sélecteur d'en-tête quand les 3 graphiques divergent. */
+const HEADER_EP_CUSTOM = '__custom__';
 
 /** Teinte du score de configuration (audit) : ≥80 ok · 50–79 warn · <50 crit. */
 function auditScoreTone(score: number): 'ok' | 'warn' | 'crit' {
@@ -489,10 +496,14 @@ export function OverviewPage() {
   const config = useOvercommitConfig();
 
   // Personnalisation par utilisateur : config stockée (null = jamais personnalisé)
-  // + actions sur la page « overview » (un seul layout, pas de scope).
-  const stored = useUserConfig((s) => s.config?.pages.overview ?? null);
+  // + actions sur la page « overviewV5 » (layout unique, pas de scope).
+  // CLÉ PROPRE v5 (plan 02 G.4 option b — décision 2026-12-18) : les réglages
+  // v5 n'écrivent PLUS la clé `overview` partagée avec v2/v3/v4 (gelées) —
+  // initialisée une fois depuis `overview` au premier accès (seed ci-dessous).
+  const stored = useUserConfig((s) => s.config?.pages.overviewV5 ?? null);
   const updatePage = useUserConfig((s) => s.updatePage);
   const clearPage = useUserConfig((s) => s.clearPage);
+  useLegacyConfigSeed({ page: 'overviewV5', legacyPage: 'overview', marker: 'prox4u.seed.overviewV5' });
   const [libraryOpen, setLibraryOpen] = useState(false);
 
   const eps = multi?.endpoints ?? [];
@@ -512,12 +523,12 @@ export function OverviewPage() {
   // (auparavant : useState non persistés — perdus au rechargement). Fallback si
   // un endpoint disparaît : id non résoluble → agrégat affiché ('all') jusqu'au
   // prochain changement utilisateur (la valeur persistée n'est pas écrasée).
-  const [cpuEp, setCpuEp] = useWidgetSetting<string>('overview', 'res-cpu', 'endpoint', 'all');
-  const [ramEp, setRamEp] = useWidgetSetting<string>('overview', 'res-ram', 'endpoint', 'all');
-  const [storageEp, setStorageEp] = useWidgetSetting<string>('overview', 'res-storage', 'endpoint', 'all');
-  const [cpuTf, setCpuTf] = useWidgetSetting<string>('overview', 'res-cpu', 'timeframe', 'week');
-  const [ramTf, setRamTf] = useWidgetSetting<string>('overview', 'res-ram', 'timeframe', 'week');
-  const [storageTf, setStorageTf] = useWidgetSetting<string>('overview', 'res-storage', 'timeframe', 'week');
+  const [cpuEp, setCpuEp] = useWidgetSetting<string>('overviewV5', 'res-cpu', 'endpoint', 'all');
+  const [ramEp, setRamEp] = useWidgetSetting<string>('overviewV5', 'res-ram', 'endpoint', 'all');
+  const [storageEp, setStorageEp] = useWidgetSetting<string>('overviewV5', 'res-storage', 'endpoint', 'all');
+  const [cpuTf, setCpuTf] = useWidgetSetting<string>('overviewV5', 'res-cpu', 'timeframe', 'week');
+  const [ramTf, setRamTf] = useWidgetSetting<string>('overviewV5', 'res-ram', 'timeframe', 'week');
+  const [storageTf, setStorageTf] = useWidgetSetting<string>('overviewV5', 'res-storage', 'timeframe', 'week');
   const resEpIds: Record<'cpu' | 'ram' | 'storage', string> = { cpu: cpuEp, ram: ramEp, storage: storageEp };
   const resSetEp: Record<'cpu' | 'ram' | 'storage', (v: string) => void> = { cpu: setCpuEp, ram: setRamEp, storage: setStorageEp };
   const resSetTf: Record<'cpu' | 'ram' | 'storage', (v: string) => void> = { cpu: setCpuTf, ram: setRamTf, storage: setStorageTf };
@@ -703,14 +714,31 @@ export function OverviewPage() {
     // (retrait d'un widget, changement de breakpoint) — on n'enregistre que les
     // vrais changements (drag/resize utilisateur).
     if (layoutsEqual(layout, merged.layout)) return;
-    updatePage('overview', undefined, { layout, library: merged.library });
+    updatePage('overviewV5', undefined, { layout, library: merged.library });
   };
-  const onRemove = (widgetId: string) => updatePage('overview', undefined, removeWidget(merged, widgetId));
+  const onRemove = (widgetId: string) => updatePage('overviewV5', undefined, removeWidget(merged, widgetId));
   const onAdd = (widgetId: string) => {
     const def = catalog.find((c) => c.id === widgetId);
-    if (def) updatePage('overview', undefined, addWidget(merged, def));
+    if (def) updatePage('overviewV5', undefined, addWidget(merged, def));
   };
-  const onReset = () => clearPage('overview', undefined);
+  const onReset = () => clearPage('overviewV5', undefined);
+
+  // Sélecteur de cluster EN-TÊTE DE PAGE (rétabli 2026-12-18 — parité v4,
+  // demande utilisateur) : pilote les 3 graphiques ressources À LA FOIS (écrit
+  // le réglage 'endpoint' des 3 cartes). Les sélecteurs par graphique (S6.3,
+  // persistés) restent pour un réglage fin indépendant ; si les 3 divergent →
+  // option dédiée « Personnalisé par graphique » (désactivée — ré-sync au
+  // choix d'une valeur). Pas de persistance supplémentaire : valeur DÉRIVÉE
+  // des 3 settings. Ne pas entrer en conflit avec le futur filtre global C1
+  // (plan 02 — ce sélecteur sera alors remplacé).
+  const headerEpAgree = cpuEp === ramEp && ramEp === storageEp;
+  const headerEpKnown = headerEpAgree && (cpuEp === 'all' || eps.some((e) => e.id === cpuEp));
+  const headerEpValue = headerEpKnown ? cpuEp : HEADER_EP_CUSTOM;
+  const onHeaderEpChange = (v: string) => {
+    setCpuEp(v);
+    setRamEp(v);
+    setStorageEp(v);
+  };
 
   if (!multi) {
     return (
@@ -731,8 +759,31 @@ export function OverviewPage() {
           <p className="mt-1 max-w-3xl text-[11px] leading-relaxed text-muted-foreground/80">{t('widgets.customize.hint')}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/* S6.3 — le sélecteur de cluster vit dans l'en-tête de CHAQUE graphique
-              ressource (réglage par carte persisté — plus de sélecteur partagé). */}
+          {/* Sélecteur de cluster des graphes 7 j (res-cpu / res-ram / res-storage)
+              — rétabli en en-tête (parité v4) : pilote les 3 graphiques à la fois ;
+              les sélecteurs par graphique (en-tête de chaque carte) restent pour le
+              réglage fin indépendant (persistés — S6.3). */}
+          <label className="text-xs text-muted-foreground" htmlFor="overview-cluster-select">
+            {t('overview.cluster')}
+          </label>
+          <Select
+            id="overview-cluster-select"
+            value={headerEpValue}
+            onChange={(e) => onHeaderEpChange(e.target.value)}
+            className="w-44"
+          >
+            {!headerEpKnown && (
+              <option value={HEADER_EP_CUSTOM} disabled>
+                {t('overview.clusterCustom')}
+              </option>
+            )}
+            <option value="all">{t('overview.allClusters')}</option>
+            {eps.map((e) => (
+              <option key={e.id} value={e.id}>
+                {e.name}
+              </option>
+            ))}
+          </Select>
           <WidgetToolbar
             libraryOpen={libraryOpen}
             onToggleLibrary={() => setLibraryOpen((o) => !o)}

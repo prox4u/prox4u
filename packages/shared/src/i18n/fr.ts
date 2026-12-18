@@ -180,6 +180,7 @@ export const fr: Record<string, string> = {
   'overview.hint': 'Supervision de tous les serveurs Proxmox : ressources agrégées, état de santé des clusters et nœuds, alertes et risque de surallocation.',
   'overview.allClusters': 'Tous les clusters',
   'overview.cluster': 'Cluster',
+  'overview.clusterCustom': 'Personnalisé par graphique',
   'overview.nodesMatrix': 'Nœuds — tous les clusters',
   'overview.nodesMatrix.hint': 'Usage courant par nœud (API Proxmox, live) — teintes selon les seuils d’usage d’overcommit.json. Tendance 7 j : CPU à gauche, RAM à droite (agent hôte). Clic sur un nœud : page du nœud.',
   'overview.nodesMatrix.trend': 'Tendance 7 j',

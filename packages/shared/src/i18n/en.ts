@@ -181,6 +181,7 @@ export const en: Record<string, string> = {
   'overview.hint': 'Monitoring of all Proxmox servers: aggregated resources, cluster and node health, alerts, and overcommit risk.',
   'overview.allClusters': 'All clusters',
   'overview.cluster': 'Cluster',
+  'overview.clusterCustom': 'Custom per chart',
   'overview.nodesMatrix': 'Nodes — all clusters',
   'overview.nodesMatrix.hint': 'Current usage per node (Proxmox API, live) — coloring by overcommit.json usage thresholds. 7-day trend: CPU left, RAM right (node agent). Click a node: node page.',
   'overview.nodesMatrix.trend': '7-day trend',
