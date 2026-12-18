@@ -52,8 +52,15 @@ const CSV_PUSH_ROWS = 5000;
 // tranche 30 j de systemd_units = 23,6 Mo / 179 k lignes → 110 ms de parse —
 // pics 84/167 ms sur /api/health pendant l'export 1 an). 7 j → ~26 ms de parse
 // par tranche, sous le critère 100 ms. Le Parquet garde ARCHIVE_CHUNK_DAYS
-// (granularité documentée des noms de fichiers). Le backup garde 30 j (sinon
-// ×4 de requêtes sur tout l'historique — suivi éventuel).
+// (granularité documentée des noms de fichiers).
+// Le BACKUP garde 30 j — décision arbitrée au lot 20.4 (2026-12-18) : pendant un
+// backup legacy via tâche, /api/health monte à 85–117 ms (2 passes, baseline
+// 7,7 ms) — ce pic est le JSON.parse d'UNE tranche 30 j de la plus grosse table
+// (systemd_units, ~110 ms mesuré en 20.3). Critère « < 100 ms » : tenu sur la
+// 2ᵉ passe, dépassé de 17 ms sur la 1ʳᵉ. Passer le backup en 7 j coûterait ×4 de
+// requêtes (backup ~2× plus lent : 9 s → ~15-20 s) pour une table volumineuse
+// seulement → écart ACCEPTÉ et documenté, pas de changement (suivi éventuel si
+// le pic devient gênant en production).
 const EXPORT_CHUNK_DAYS = 7;
 
 interface State {
