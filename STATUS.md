@@ -4820,7 +4820,7 @@ snapshot — aucun `fs` direct, aucune tâche de fond, aucune nouvelle route.
 > **Phase 2 du 00-MASTER §6, plan 17 (validé « go »)** — chantier alarmes `centreon-nsca` :
 > l'absence de donnée n'est **jamais silencieuse** (trame code 3 avec sa raison) et
 > l'identité des cibles VM est traçable (numéro réattribué détecté).
-> Commits : B1.1 `3f53cb7` · B1.2 `ff82d9f` · B1.3 `c015883` · B1.4 `4637cfd` · B1.5 (docs + E2E).
+> Commits : B1.1 `3f53cb7` · B1.2 `ff82d9f` · B1.3 `c015883` · B1.4 `4637cfd` · B1.5 `d0b0606`.
 
 - **B1.1 (R4) — état Inconnu « pas de donnée »** : `AlarmRule.noDataSeconds?`
   (défaut **600 s**, 0 = off, borné 0 ou 60–86 400 par `clampNoDataSeconds`) +
