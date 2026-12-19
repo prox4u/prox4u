@@ -26,6 +26,7 @@ import {
   removeWidget,
   resolveScopeEndpoints,
   serializeScopeParam,
+  topologySituation,
   usageSeverity,
 } from '@prox4u/shared';
 import { useMulti, useOvercommitConfig } from '../../../core/data/use-endpoint';
@@ -39,6 +40,7 @@ import { TempNodesBody } from '../components/temp-nodes-card';
 import { CveNodesBody } from '../components/cve-nodes-card';
 import { PraPanelBody } from '../components/pra-panel';
 import { SitesMapBody, sitesMapSummary } from '../components/sites-map-card';
+import { PhysicalMapBody } from '../components/physical-map-card';
 import { InfluxDbBody } from '../components/influxdb-card';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
@@ -677,6 +679,16 @@ export function OverviewPage() {
         return <PraPanelBody pra={g} />;
       },
     });
+    // Plan 21 21.4 — carte de situation PHYSIQUE (site → bâtiment → salle) par
+    // cluster, scopée au périmètre ; bucket « non mappés » = filet de sécurité.
+    const situation = topologySituation(scopedEps, multi?.endpointMeta);
+    parts.set('physical-map', {
+      extra: () => {
+        const n = situation.endpoints.reduce((a, e) => a + e.unmappedNodes.length, 0);
+        return n > 0 ? <Badge tone="warn">{t('overview.physicalMap.unmappedCount', { n })}</Badge> : null;
+      },
+      render: () => <PhysicalMapBody model={situation} />,
+    });
     // Carte des sites (G10, GitHub #67 — option a : schématique) : blocs
     // sites (bâtiments) en grille déterministe, couleur = santé des nœuds,
     // badge absorption PRA, clic → détail endpoint. Données snapshot WS
@@ -745,7 +757,7 @@ export function OverviewPage() {
       });
     }
     return defs;
-  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, t, config, multi]);
+  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, t, config, multi, multi?.endpointMeta]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = useMemo(() => overviewDefaultLayout(scopedIdsKey ? scopedEps : []), [scopedIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps

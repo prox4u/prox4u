@@ -65,6 +65,9 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   { id: 'nodes-matrix', titleKey: 'overview.nodesMatrix', subtitleKey: 'overview.nodesMatrix.hint', family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
   { id: 'sys-nodes', titleKey: 'overview.system', family: 'noeuds', default: { w: 12, h: 5 }, minW: 6, minH: 3 },
   { id: 'temp-nodes', titleKey: 'overview.tempNodes', family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  // Situation physique (plan 21 21.4) — site → bâtiment → salle par cluster
+  // (topologie clusters.json), scopée au périmètre global.
+  { id: 'physical-map', titleKey: 'overview.physicalMap', subtitleKey: 'overview.physicalMap.hint', family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
   // PRA
   { id: 'pra-global', titleKey: 'pra.globalTitle', subtitleKey: 'pra.globalHint', family: 'pra', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
   { id: 'sites-map', titleKey: 'overview.sitesMap', subtitleKey: 'overview.sitesMap.hint', family: 'pra', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
