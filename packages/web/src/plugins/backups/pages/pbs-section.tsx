@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import type { PbsGuestBackup, PbsJob, PbsServerData, PbsSummary, PbsTask, PbsTaskCounts } from '@prox4u/shared';
-import { fmtSize, pbsBackupCountsByGuest, pbsGuestAgeHours, pbsStateTone, pbsTaskSummary, pbsUsagePct } from '@prox4u/shared';
+import { fmtSize, pbsBackupCountsByGuest, pbsGuestAgeHours, pbsStateTone, pbsTaskSummary, pbsUsagePct, BACKUP_STALE_HOURS } from '@prox4u/shared';
 import { Badge } from '../../../components/ui/badge';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
@@ -126,7 +126,7 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
           [
             t('pbs.kpi.oldest'),
             s.summary.oldestAgeHours == null ? t('backups.age.never') : fmtAge(s.summary.oldestAgeHours, t),
-            (s.summary.oldestAgeHours ?? 0) >= 48,
+            (s.summary.oldestAgeHours ?? 0) >= BACKUP_STALE_HOURS,
           ],
           [
             t('pbs.kpi.full'),
@@ -243,7 +243,7 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
                           <TableCell className="tabular-nums">{pbsGuestLabel(r.guest.backupType, r.guest.backupId, vmNames)}</TableCell>
                           <TableCell className="tabular-nums">{r.guest.backupCount}</TableCell>
                           <TableCell className="text-xs">{fmtDate(r.guest.lastBackupAtSec, t)}</TableCell>
-                          <TableCell className={age >= 48 ? 'font-semibold text-crit' : ''}>{fmtAge(age, t)}</TableCell>
+                          <TableCell className={age >= BACKUP_STALE_HOURS ? 'font-semibold text-crit' : ''}>{fmtAge(age, t)}</TableCell>
                           <TableCell>
                             <TaskCountsBadges counts={backupCounts.get(`${r.guest.backupType}/${r.guest.backupId}`)} t={t} />
                           </TableCell>

@@ -90,6 +90,13 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   { id: 'table', titleKey: 'overview.endpoints', family: 'endpoints', default: { w: 7, h: 3 }, minW: 6, minH: 2 },
   // VMs (plan 21 21.5 — la facet tag est servie au niveau VM, décision D2)
   { id: 'vms-by-tag', titleKey: 'overview.vmsByTag', subtitleKey: 'overview.vmsByTag.hint', family: 'vms', default: { w: 5, h: 3 }, minW: 4, minH: 2 },
+  // Plan 27 — OVW-B : volet Backup (famille « backup », décision D2 — grille
+  // allégée : kpi-backup + backup-clusters dans la grille par défaut ;
+  // pbs-datastores + backup-night en bibliothèque, précedent topology-tree).
+  { id: 'kpi-backup', titleKey: 'overview.backup.kpi', family: 'backup', default: { w: 3, h: 2 }, minW: 2, minH: 2 },
+  { id: 'backup-clusters', titleKey: 'overview.backup.clusters', subtitleKey: 'overview.backup.clusters.hint', family: 'backup', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  { id: 'pbs-datastores', titleKey: 'overview.backup.pbs', subtitleKey: 'overview.backup.pbs.hint', family: 'backup', defaultInLibrary: true, default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  { id: 'backup-night', titleKey: 'overview.backup.night', subtitleKey: 'overview.backup.night.hint', family: 'backup', defaultInLibrary: true, default: { w: 6, h: 3 }, minW: 4, minH: 2 },
 ];
 
 /** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */

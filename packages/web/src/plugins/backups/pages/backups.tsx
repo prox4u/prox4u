@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { BackupGuestState, BackupsEndpointData, PbsServerData, PbsSummary } from '@prox4u/shared';
-import { csvCell, fmtSize } from '@prox4u/shared';
+import { csvCell, fmtSize, BACKUP_STALE_HOURS } from '@prox4u/shared';
 import { fetchBackups, fetchPbs } from '../../../core/api/apiClient';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -171,7 +171,7 @@ export function BackupsPage() {
         [t('backups.summary.total'), String(ep.summary.total), false],
         [t('backups.summary.withBackup'), String(ep.summary.withBackup), false],
         [t('backups.summary.withoutBackup'), String(ep.summary.withoutBackup), ep.summary.withoutBackup > 0],
-        [t('backups.summary.oldest'), ep.summary.oldestAgeHours == null ? t('backups.age.never') : fmtAge(ep.summary.oldestAgeHours, t), (ep.summary.oldestAgeHours ?? 0) >= 48],
+        [t('backups.summary.oldest'), ep.summary.oldestAgeHours == null ? t('backups.age.never') : fmtAge(ep.summary.oldestAgeHours, t), (ep.summary.oldestAgeHours ?? 0) >= BACKUP_STALE_HOURS],
         [t('backups.summary.storages'), (ep.storagesScanned ?? []).length > 0 ? (ep.storagesScanned ?? []).join(', ') : t('backups.storages.none'), (ep.storagesScanned ?? []).length === 0],
         [t('backups.summary.fetchedAt'), ep.fetchedAt ? new Date(ep.fetchedAt).toLocaleString() : t('backups.na'), false],
       ]

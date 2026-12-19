@@ -201,6 +201,7 @@ export {
 } from './centreon-nsca.js';
 export {
   BACKUP_AGE_SENTINEL_HOURS,
+  BACKUP_STALE_HOURS,
   parseBackupVmid,
   jobCoversGuest,
   pbsGuestsToBackupFiles,
@@ -210,6 +211,16 @@ export {
   backupCoverageValue,
 } from './backups.js';
 export type { BackupGuestState, BackupSummary, BackupsEndpointData, BackupsResponse } from './backups.js';
+// Plan 27 — OVW-B : modèles purs du volet Backup de la vue d'ensemble (widgets v5).
+export { backupFleetSummary, backupByCluster, backupByNode, pbsDatastoreRows } from './backup-overview.js';
+export type {
+  BackupFleetOpts,
+  BackupFleetSummary,
+  BackupClusterRow,
+  BackupNodeCoverage,
+  BackupNodeMap,
+  PbsDatastoreRow,
+} from './backup-overview.js';
 export {
   pbsUsagePct,
   pbsGuestAgeHours,

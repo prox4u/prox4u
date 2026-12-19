@@ -3,8 +3,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowRight, Info, Loader2 } from 'lucide-react';
 import type {
+  BackupsResponse,
   EndpointSnapshot,
   MetricsTimeframe,
+  PbsResponse,
   StaleEndpointRef,
   NodeSensorsResponse,
   NodeSystemRow,
@@ -20,12 +22,17 @@ import type {
   WidgetItem,
 } from '@prox4u/shared';
 import {
+  BACKUP_STALE_HOURS,
   addWidget,
   aggregateKpis,
+  backupByCluster,
+  backupByNode,
+  backupFleetSummary,
   buildEndpointTableModel,
   matchNodeRef,
   mergePageConfig,
   overcommitTone,
+  pbsDatastoreRows,
   parseScopeParam,
   removeWidget,
   resolveScopeEndpoints,
@@ -35,7 +42,7 @@ import {
 } from '@prox4u/shared';
 import { useMulti, useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { useDashboard } from '../../../core/data/dashboard';
-import { fetchNodeSensors, fetchNodeSystem, fetchProxmoxInventory, fetchTasks, type TasksResponse } from '../../../core/api/apiClient';
+import { fetchBackups, fetchNodeSensors, fetchNodeSystem, fetchProxmoxInventory, fetchPbs, fetchTasks, type TasksResponse } from '../../../core/api/apiClient';
 import { RecentTasksBody, LastMigrationsBody } from '../components/tasks-card';
 import { ResourceChartBody, resourceCurrent } from '../components/resource-chart';
 import { NodeMatrixBody } from '../components/node-matrix-card';
@@ -50,9 +57,15 @@ import { PhysicalMapBody } from '../components/physical-map-card';
 import { TopologyTreeBody } from '../components/topology-tree';
 import { VmsByTagBody } from '../components/vms-by-tag-card';
 import { InfluxDbBody } from '../components/influxdb-card';
+// Plan 27 — OVW-B : volet Backup (4 widgets add-only + réglages G1).
+import { BackupKpiBody } from '../components/backup-kpi-card';
+import { BackupClustersBody } from '../components/backup-clusters-card';
+import { PbsDatastoresBody } from '../components/pbs-datastores-card';
+import { BackupNightBody } from '../components/backup-night-card';
+import { ShowBackupColToggle, StaleHoursSetting, validStaleHours } from '../components/backup-settings';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
-import { Table, TableBody, TableCell, TableHeader } from '../../../components/ui/table';
+import { Table, TableBody, TableCell, TableHead, TableHeader } from '../../../components/ui/table';
 import { SortableHead, toggleSort, type SortState } from '../../../components/ui/sortable-head';
 import { KpiCpuRamBody, KpiNodesBody, KpiStorageBody, KpiVmsBody } from '../components/kpi-row';
 import { useUserConfig } from '../../../store/user-config';
@@ -97,6 +110,8 @@ import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
  * validé » v1 + la rangée temp-nodes v3 + la rangée nodes-matrix v4
  * (overviewDefaultLayout). Pour les layouts déjà sauvegardés (v2/v3), le
  * widget s'ajoute en bas par le merge. Les scopes user-config sont inchangés.
+ * Plan 27 (OVW-B) : la rangée KPIs est suivie du KPI backup + de la table
+ * backups par cluster (les layouts sauvegardés existants sont inchangés).
  */
 
 /**
@@ -111,7 +126,15 @@ import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
  * widget s'ajoute en bas par le merge pour les layouts déjà sauvegardés).
  */
 function overviewDefaultLayout(eps: EndpointSnapshot[]): WidgetItem[] {
-  const MATRIX_ROW_Y = 5;
+  // Plan 27 (OVW-B) — volet Backup : KPI backup (3×2 juste après la rangée
+  // KPIs — « rangée KPIs » de la source) + table par cluster (12×4). Le reste
+  // de la chaîne descend d'autant ; les layouts DÉJÀ sauvegardés sont
+  // inchangés (le merge ajoute les widgets neufs en bas — pattern plans 23/24).
+  const BACKUP_KPI_Y = 5;
+  const BACKUP_KPI_H = 2;
+  const BACKUP_CL_Y = BACKUP_KPI_Y + BACKUP_KPI_H;
+  const BACKUP_CL_H = 4;
+  const MATRIX_ROW_Y = BACKUP_CL_Y + BACKUP_CL_H;
   const MATRIX_ROW_H = 4;
   // Plan 24 — carte de chaleur des nœuds (rangée dérivée après la matrice ; les
   // layouts déjà sauvegardés sont inchangés — le merge ajoute le widget en bas).
@@ -144,6 +167,10 @@ function overviewDefaultLayout(eps: EndpointSnapshot[]): WidgetItem[] {
     { widgetId: 'kpi-cpu', x: 3, y: 3, w: 3, h: 2 },
     { widgetId: 'kpi-storage', x: 6, y: 3, w: 3, h: 2 },
     { widgetId: 'kpi-vms', x: 9, y: 3, w: 3, h: 2 },
+    // Plan 27 (OVW-B) — volet Backup : KPI parc + table par cluster (D2 :
+    // dans la grille par défaut ; pbs-datastores / backup-night → bibliothèque).
+    { widgetId: 'kpi-backup', x: 0, y: BACKUP_KPI_Y, w: 3, h: BACKUP_KPI_H },
+    { widgetId: 'backup-clusters', x: 0, y: BACKUP_CL_Y, w: 12, h: BACKUP_CL_H },
     { widgetId: 'nodes-matrix', x: 0, y: MATRIX_ROW_Y, w: 12, h: MATRIX_ROW_H },
     { widgetId: 'nodes-heatmap', x: 0, y: HEAT_ROW_Y, w: 12, h: HEAT_ROW_H },
     { widgetId: 'sys-nodes', x: 0, y: SYS_ROW_Y, w: 12, h: SYS_ROW_H },
@@ -353,16 +380,30 @@ function aggRatio(ratio: number | null, scale: OvercommitScale): OvercommitMetri
   return ratio === null ? null : { ratio, tone: overcommitTone(ratio, scale) };
 }
 
+/** Cellule « Backup » (couverture %) : 100 % ok · partiel warn · 0 % crit — null → « — ». */
+function backupCoverageCell(pct: number | null) {
+  if (pct === null) return <span className="text-muted-foreground">—</span>;
+  const rounded = Math.round(pct);
+  const color = rounded >= 100 ? 'text-ok' : rounded > 0 ? 'text-warn' : 'text-crit';
+  return <span className={`tabular-nums ${color}`}>{rounded} %</span>;
+}
+
 /**
  * CORPS du tableau endpoints (l'en-tête est porté par la frame du widget).
  * Plan 26 (OVW-C C5) : TRI par colonne sur les 13 colonnes (`SortableHead`, état
  * persisté G1, null toujours en dernier — modèle pur shared `buildEndpointTableModel`)
  * + LIGNE D'AGRÉGAT en pied (sommes / moyennes / pire risque, indépendants du tri).
+ * Plan 27 (OVW-B, D4) : colonne « Backup » (couverture % par endpoint) en DERNIER
+ * — visible par défaut, masquable G1 (bouton dans l'en-tête de carte) ; NON triable
+ * (donnée asynchrone hors modèle shared — backlog documenté).
  */
-function EndpointsTableBody({ eps }: { eps: EndpointSnapshot[] }) {
+function EndpointsTableBody({ eps, backupCoverage }: { eps: EndpointSnapshot[]; backupCoverage?: Record<string, number | null> }) {
   const { t } = useTranslation();
   const config = useOvercommitConfig();
   const risk = useDashboard((s) => s.risk);
+
+  // Plan 27 (D4) : colonne « Backup » visible par défaut, masquable (G1).
+  const [showBackupCol] = useWidgetSetting<boolean>('overviewV5', 'table', 'showBackupCol', true);
 
   // Tri persisté par carte (G1) ; valeur inconnue/corrompue → ordre d'entrée.
   const [sortKeyRaw, setSortKey] = useWidgetSetting<string>('overviewV5', 'table', 'sortKey', '');
@@ -407,6 +448,7 @@ function EndpointsTableBody({ eps }: { eps: EndpointSnapshot[] }) {
             <SortableHead label={t('overview.col.risk')} sortKey="risk" sort={sort} onSort={onSort} title={t('overcommit.riskHint')} />
             <SortableHead label={t('health.score')} sortKey="health" sort={sort} onSort={onSort} />
             <SortableHead label={t('audit.scoreCol')} sortKey="audit" sort={sort} onSort={onSort} title={t('audit.scoreDesc')} />
+            {showBackupCol && <TableHead title={t('overview.backup.col.coverageEp')}>{t('overview.backup.col.coverageEp')}</TableHead>}
           </tr>
         </TableHeader>
         <TableBody>
@@ -441,6 +483,7 @@ function EndpointsTableBody({ eps }: { eps: EndpointSnapshot[] }) {
               <TableCell><RiskCell r={risk[row.endpointId]} /></TableCell>
               <TableCell className="tabular-nums">{row.healthScore !== null ? Math.round(row.healthScore) : '—'}</TableCell>
               <TableCell>{auditScoreCell(row.auditScore)}</TableCell>
+              {showBackupCol && <TableCell>{backupCoverageCell(backupCoverage?.[row.endpointId] ?? null)}</TableCell>}
             </tr>
           ))}
         </TableBody>
@@ -468,6 +511,7 @@ function EndpointsTableBody({ eps }: { eps: EndpointSnapshot[] }) {
             </TableCell>
             <TableCell className="tabular-nums">{agg.avgHealth !== null ? Math.round(agg.avgHealth) : '—'}</TableCell>
             <TableCell>{auditScoreCell(agg.avgAudit !== null ? Math.round(agg.avgAudit) : null)}</TableCell>
+            {showBackupCol && <TableCell><span className="text-muted-foreground">—</span></TableCell>}
           </tr>
         </tfoot>
       </Table>
@@ -592,6 +636,50 @@ function useInventory(): { data: ProxmoxInventoryResponse | null } {
   return { data };
 }
 
+/**
+ * Volet Backup (plan 27 OVW-B) — GET /api/backups + GET /api/pbs au montage
+ * puis toutes les 5 min (pattern `useTasks` ; caches serveur 15 min), ÉCHECS
+ * SILENCIEUX (cartes « — » + message — jamais de chiffre inventé). Aucune
+ * modification serveur (décision source : les deux routes existent déjà).
+ * PBS n'est PAS scopé par cluster (serveurs indépendants de PVE).
+ */
+function useBackupsOverview(): { backups: BackupsResponse | null; pbs: PbsResponse | null; loading: boolean } {
+  const [backups, setBackups] = useState<BackupsResponse | null>(null);
+  const [pbs, setPbs] = useState<PbsResponse | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetchBackups()
+        .then((r) => {
+          if (!cancelled) setBackups(r);
+        })
+        .catch((err) => {
+          console.warn('chargement backups en échec', err);
+          if (!cancelled) setBackups(null);
+        })
+        .finally(() => {
+          if (!cancelled) setLoading(false);
+        });
+      fetchPbs()
+        .then((r) => {
+          if (!cancelled) setPbs(r);
+        })
+        .catch((err) => {
+          console.warn('chargement PBS en échec', err);
+          if (!cancelled) setPbs(null);
+        });
+    };
+    load();
+    const id = setInterval(load, 5 * 60 * 1000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, []);
+  return { backups, pbs, loading };
+}
+
 export function OverviewPage() {
   const { t } = useTranslation();
   const multi = useMulti();
@@ -599,6 +687,8 @@ export function OverviewPage() {
   const { data: invData } = useInventory();
   const { data: sensorsData, loading: sensorsLoading } = useNodeSensors();
   const { data: tasksData, loading: tasksLoading } = useTasks();
+  // Plan 27 (OVW-B) — volet Backup : /api/backups + /api/pbs (5 min, silencieux).
+  const { backups: backupsData, pbs: pbsData, loading: backupsLoading } = useBackupsOverview();
   const config = useOvercommitConfig();
 
   // Personnalisation par utilisateur : config stockée (null = jamais personnalisé)
@@ -658,6 +748,47 @@ export function OverviewPage() {
     if (!scopeActive || !tasksData) return tasksData;
     return { ...tasksData, tasks: tasksData.tasks.filter((task) => scopedIdSet.has(task.endpointId)) };
   }, [tasksData, scopeActive, scopedIdSet]);
+
+  // Plan 27 (OVW-B) — modèles backup scopés au périmètre (backups PVE ; PBS
+  // non scopé — serveurs indépendants). `runningVmidSets` vient de l'inventaire
+  // consolidé DÉJÀ chargé (vms-by-tag) : null = inconnu (jamais de faux zéro).
+  const backupsScoped = useMemo(() => {
+    if (!backupsData) return null;
+    if (!scopeActive) return backupsData;
+    return { endpoints: backupsData.endpoints.filter((e) => scopedIdSet.has(e.endpointId)) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backupsData, scopeActive, scopedIdsKey]);
+  const runningVmidSets = useMemo(() => {
+    if (!invData) return null;
+    const out: Record<string, number[]> = {};
+    for (const invEp of invData.endpoints) {
+      out[invEp.endpointId] = (invEp.vms ?? []).filter((vm) => vm.status === 'running').map((vm) => vm.vmid);
+    }
+    return out;
+  }, [invData]);
+  // Seuils d'ancienneté (G1, D3) — UN par widget ; valeur corrompue → défaut partagé.
+  const [kpiStaleRaw] = useWidgetSetting<number>('overviewV5', 'kpi-backup', 'staleHours', BACKUP_STALE_HOURS);
+  const [clustersStaleRaw] = useWidgetSetting<number>('overviewV5', 'backup-clusters', 'staleHours', BACKUP_STALE_HOURS);
+  const kpiStale = validStaleHours(kpiStaleRaw);
+  const clustersStale = validStaleHours(clustersStaleRaw);
+  const backupFleet = useMemo(
+    () => backupFleetSummary(backupsScoped, { runningVmidSets, staleHours: kpiStale }),
+    [backupsScoped, runningVmidSets, kpiStale],
+  );
+  const backupClusters = useMemo(() => backupByCluster(backupsScoped, clustersStale), [backupsScoped, clustersStale]);
+  const pbsRows = useMemo(() => pbsDatastoreRows(pbsData), [pbsData]);
+  const backupNodeMap = useMemo(() => backupByNode(backupsScoped), [backupsScoped]);
+  // Colonne « Backup » de la table endpoints : couverture % par endpoint.
+  const backupCoverageByEp = useMemo(() => {
+    const out: Record<string, number | null> = {};
+    for (const row of backupClusters) out[row.endpointId] = row.coveragePct;
+    return out;
+  }, [backupClusters]);
+  // endpointId → nom (libellé cluster de la liste d'échecs de backup-night).
+  const epNames = useMemo(
+    () => Object.fromEntries(eps.map((e) => [e.id, e.name])),
+    [epIdsKey], // eslint-disable-line react-hooks/exhaustive-deps
+  );
 
   // KPIs agrégés : recalculés à chaque push WS (référence eps) — le set d'ids
   // seul (epIdsKey) laisserait des valeurs figées tant que les endpoints ne changent pas.
@@ -746,7 +877,9 @@ export function OverviewPage() {
     parts.set('kpi-storage', { render: () => <KpiStorageBody kpis={kpis} spark={[]} /> });
     parts.set('kpi-vms', { render: () => <KpiVmsBody kpis={kpis} spark={[]} /> });
     // v4 : matrice nœuds tous clusters (snapshot WS — zéro API supplémentaire).
-    parts.set('nodes-matrix', { render: () => <NodeMatrixBody eps={scopedEps} /> });
+    // Plan 27 (D4) : colonne « Sans backup » par nœud (masquable G1, lue par
+    // le corps) — modèle shared `backupByNode`.
+    parts.set('nodes-matrix', { render: () => <NodeMatrixBody eps={scopedEps} backupNodes={backupNodeMap} /> });
     // Plan 24 (OVW-C C3) : carte de chaleur des nœuds — widget NOUVEAU add-only
     // (la matrice et les cartes ep-<id> gardent leur comportement actuel).
     parts.set('nodes-heatmap', { render: () => <NodesHeatmapBody eps={scopedEps} /> });
@@ -842,7 +975,26 @@ export function OverviewPage() {
     // Plan 25 (OVW-C C4) : alertes groupées par cluster (repliable, filtres,
     // compteurs, limite + « voir tout » → timeline) — modèle pur buildAlertGroups.
     parts.set('alerts', { render: () => <AlertsGroupsBody eps={scopedEps} /> });
-    parts.set('table', { render: () => <EndpointsTableBody eps={scopedEps} /> });
+    // Plan 26 (C5) : tri par colonne + ligne d'agrégat. Plan 27 (D4) : colonne
+    // « Backup » (couverture % — masquable G1, bouton dans l'en-tête de carte ;
+    // colonne NON triable : donnée asynchrone hors modèle shared — backlog).
+    parts.set('table', {
+      extra: () => <ShowBackupColToggle widgetId="table" />,
+      render: () => <EndpointsTableBody eps={scopedEps} backupCoverage={backupCoverageByEp} />,
+    });
+    // Plan 27 (OVW-B) — volet Backup : 4 widgets add-only (famille « backup »).
+    // Seuils d'ancienneté (G1, D3) réglés dans l'en-tête de carte
+    // (StaleHoursSetting) ; pbs-datastores / backup-night en bibliothèque (D2).
+    parts.set('kpi-backup', {
+      extra: () => <StaleHoursSetting widgetId="kpi-backup" />,
+      render: () => <BackupKpiBody summary={backupFleet} loading={backupsLoading} staleHours={kpiStale} />,
+    });
+    parts.set('backup-clusters', {
+      extra: () => <StaleHoursSetting widgetId="backup-clusters" />,
+      render: () => <BackupClustersBody rows={backupClusters} loading={backupsLoading} />,
+    });
+    parts.set('pbs-datastores', { render: () => <PbsDatastoresBody rows={pbsRows} loading={backupsLoading} /> });
+    parts.set('backup-night', { render: () => <BackupNightBody data={tasksScoped} loading={tasksLoading} epNames={epNames} /> });
     // Plan 21 21.5 (D2) — VMs par tag sur le périmètre : la facet tag est servie
     // au niveau VM (inventaire = vue filtrante complète).
     parts.set('vms-by-tag', { render: () => <VmsByTagBody data={invData} scopeIds={scopedIdSet} /> });
@@ -867,7 +1019,7 @@ export function OverviewPage() {
       });
     }
     return defs;
-  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, invData, scopedIdSet, t, config, multi, multi?.endpointMeta]);
+  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, invData, scopedIdSet, t, config, multi, multi?.endpointMeta, backupsLoading, backupFleet, kpiStale, backupClusters, clustersStale, pbsRows, backupNodeMap, backupCoverageByEp, epNames]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = useMemo(() => overviewDefaultLayout(scopedIdsKey ? scopedEps : []), [scopedIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
 import type { EndpointSnapshot, NodeTrendRow, NodeTrendsResponse } from '@prox4u/shared';
-import type { NodeMatrixSortKey } from '@prox4u/shared';
+import type { BackupNodeCoverage, BackupNodeMap, NodeMatrixSortKey } from '@prox4u/shared';
 import { buildNodeMatrixModel, lastTrendValue, usageSeverity } from '@prox4u/shared';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
@@ -15,6 +15,7 @@ import { useWidgetSetting } from '../../../core/widgets/use-widget-setting';
 import { fetchNodeTrends } from '../../../core/api/apiClient';
 import { useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { NodeHaBadge, NodeMaintenanceIcon } from './node-state-badges';
+import { ShowBackupColToggle } from './backup-settings';
 
 /**
  * Vue d'ensemble — matrice nœuds tous clusters (plan 23, OVW-C C2) :
@@ -24,6 +25,8 @@ import { NodeHaBadge, NodeMaintenanceIcon } from './node-state-badges';
  * « Cluster » conservée par ligne (D3). usageSeverity (overcommit.json) teinte
  * les %, VMs en marche/total, sparklines « Tendance 7 j » (#63), clic → page
  * nœud. Source : snapshot WS (NodeHealth + VmSummary) + GET /api/node-trends.
+ * Plan 27 (OVW-B, D4) : colonne « Sans backup » par nœud (modèle shared
+ * `backupByNode`, GET /api/backups) — visible par défaut, masquable G1.
  *
  * Persistance (G1, `useWidgetSetting`) : tri (sortKey/sortDir), filtre
  * alertes (alertsOnly) et groupes repliés (collapsed — chaîne CSV d'ids,
@@ -78,7 +81,19 @@ function TrendCell({ row }: { row: NodeTrendRow | undefined }) {
   );
 }
 
-export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
+/**
+ * Cellule « Sans backup » (plan 27 OVW-B, D4) — guests du nœud sans AUCUN
+ * fichier de backup (templates exclus) : > 0 → warn (risque RPO), 0 → ok,
+ * non chargé / inconnu → « — » (jamais de faux zéro). Nœud hors ligne → « — »
+ * (convention de la matrice).
+ */
+function BackupCell({ cov }: { cov: BackupNodeCoverage | undefined }) {
+  if (!cov) return <span className="text-muted-foreground">—</span>;
+  if (cov.withoutBackup > 0) return <span className="font-medium text-warn">{cov.withoutBackup}</span>;
+  return <span className="text-ok">0</span>;
+}
+
+export function NodeMatrixBody({ eps, backupNodes }: { eps: EndpointSnapshot[]; backupNodes?: BackupNodeMap | null }) {
   const { t } = useTranslation();
   const config = useOvercommitConfig();
 
@@ -107,6 +122,8 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
   // C2 — réglages PERSISTÉS par carte (G1). Défauts = rendu nominal (tri par
   // nom, pas de filtre, tout déplié) → add-only : rien n'est masqué par défaut.
   const [alertsOnly, setAlertsOnly] = useWidgetSetting<boolean>('overviewV5', 'nodes-matrix', 'alertsOnly', false);
+  // Plan 27 (D4) : colonne « Sans backup » visible par défaut, masquable (G1).
+  const [showBackupCol] = useWidgetSetting<boolean>('overviewV5', 'nodes-matrix', 'showBackupCol', true);
   const [sortKeyRaw, setSortKey] = useWidgetSetting<string>('overviewV5', 'nodes-matrix', 'sortKey', '');
   const [sortDirRaw, setSortDir] = useWidgetSetting<string>('overviewV5', 'nodes-matrix', 'sortDir', 'asc');
   const [collapsedRaw, setCollapsedRaw] = useWidgetSetting<string>('overviewV5', 'nodes-matrix', 'collapsed', '');
@@ -179,6 +196,8 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
         >
           {t('overview.nodesMatrix.v2.alertsOnly')}
         </Button>
+        {/* Plan 27 (D4) — affichage de la colonne « Sans backup » (persisté G1). */}
+        <ShowBackupColToggle widgetId="nodes-matrix" />
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -197,6 +216,9 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
                 <SortableHead label="RAM" sortKey="ram" sort={sort} onSort={onSort} />
                 <SortableHead label={t('metrics.disk')} sortKey="disk" sort={sort} onSort={onSort} />
                 <SortableHead label="VMs" sortKey="vms" sort={sort} onSort={onSort} />
+                {/* Plan 27 (D4) — colonne « Sans backup » (masquable G1, non triable :
+                    donnée asynchrone hors modèle shared — backlog documenté). */}
+                {showBackupCol && <TableHead>{t('backups.summary.withoutBackup')}</TableHead>}
                 <TableHead>{t('overview.nodesMatrix.trend')}</TableHead>
               </tr>
             </TableHeader>
@@ -207,7 +229,7 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
                   <Fragment key={group.endpointId}>
                     {/* En-tête de groupe (cluster) : santé, nom, agrégats, alertes, repli. */}
                     <tr className="bg-muted/40">
-                      <td colSpan={8} className="p-0">
+                      <td colSpan={showBackupCol ? 9 : 8} className="p-0">
                         <button
                           type="button"
                           onClick={() => toggleGroup(group.endpointId)}
@@ -269,6 +291,11 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
                           <TableCell>{node.online ? pctCell(node.ramPct) : dash}</TableCell>
                           <TableCell>{node.online ? pctCell(node.diskPct) : dash}</TableCell>
                           <TableCell className="tabular-nums">{node.online ? `${vmsRunning}/${vmsTotal}` : dash}</TableCell>
+                          {showBackupCol && (
+                            <TableCell className="tabular-nums">
+                              {node.online ? <BackupCell cov={backupNodes?.[group.endpointId]?.[node.node]} /> : dash}
+                            </TableCell>
+                          )}
                           <TableCell>
                             {node.online ? (
                               <TrendCell row={trends?.rows.find((r) => r.endpoint === group.endpointId && r.node === node.node)} />

@@ -14,10 +14,10 @@ const EPS_2 = [
 ];
 
 describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
-  it('22 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24', () => {
-    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(22);
+  it('26 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27', () => {
+    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(26);
     const ids = OVERVIEW_WIDGET_SPECS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(22);
+    expect(new Set(ids).size).toBe(26);
     expect(ids).toEqual([
       'res-cpu',
       'res-ram',
@@ -45,6 +45,11 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
       'table',
       // plan 21 21.5 — VMs par tag (famille 'vms', décision D2)
       'vms-by-tag',
+      // plan 27 — OVW-B volet Backup (famille 'backup', décision D2)
+      'kpi-backup',
+      'backup-clusters',
+      'pbs-datastores',
+      'backup-night',
     ]);
   });
 
@@ -66,10 +71,17 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
     expect(byId['cve-nodes']).toMatchObject({ family: 'securite', default: { w: 12, h: 3 } });
     expect(byId['alerts']).toMatchObject({ family: 'securite', default: { w: 5, h: 3 } });
     expect(byId['table']).toMatchObject({ family: 'endpoints', default: { w: 7, h: 3 }, minW: 6 });
+    // Plan 27 — OVW-B : famille « backup » + placement D2 (2 en grille, 2 en bibliothèque).
+    expect(byId['kpi-backup']).toMatchObject({ family: 'backup', default: { w: 3, h: 2 }, minW: 2, minH: 2 });
+    expect(byId['kpi-backup'].defaultInLibrary).toBeUndefined();
+    expect(byId['backup-clusters']).toMatchObject({ family: 'backup', default: { w: 12, h: 4 }, minW: 6, minH: 3 });
+    expect(byId['backup-clusters'].defaultInLibrary).toBeUndefined();
+    expect(byId['pbs-datastores']).toMatchObject({ family: 'backup', defaultInLibrary: true, default: { w: 12, h: 4 } });
+    expect(byId['backup-night']).toMatchObject({ family: 'backup', defaultInLibrary: true, default: { w: 6, h: 3 } });
   });
 
   it('toutes les specs statiques portent une famille connue du regroupement bibliothèque', () => {
-    const known = new Set(['ressources', 'kpis', 'noeuds', 'pra', 'securite', 'modules', 'endpoints', 'vms']);
+    const known = new Set(['ressources', 'kpis', 'noeuds', 'pra', 'securite', 'modules', 'endpoints', 'vms', 'backup']);
     for (const s of OVERVIEW_WIDGET_SPECS) {
       expect(s.family, `spec ${s.id}`).toBeTruthy();
       expect(known.has(s.family!), `famille inconnue ${s.family} (spec ${s.id})`).toBe(true);
@@ -93,12 +105,12 @@ describe('overviewDynamicSpecs / overviewSpecs (S6.4)', () => {
 
   it('overviewSpecs : ep-<id> insérés après influxdb (ordre du catalogue historique)', () => {
     const ids = overviewSpecs(EPS_2).map((s) => s.id);
-    expect(ids).toHaveLength(24);
+    expect(ids).toHaveLength(28);
     expect(ids.indexOf('ep-e1')).toBe(ids.indexOf('influxdb') + 1);
     expect(ids.indexOf('recent-tasks')).toBe(ids.indexOf('ep-e2') + 1);
   });
 
-  it('overviewSpecs sans endpoints : 22 specs statiques', () => {
-    expect(overviewSpecs([])).toHaveLength(22);
+  it('overviewSpecs sans endpoints : 26 specs statiques', () => {
+    expect(overviewSpecs([])).toHaveLength(26);
   });
 });

@@ -23,6 +23,15 @@ import type { PveBackupFile, PveBackupJob, PveTaskInfo, PveVmResource } from './
  */
 export const BACKUP_AGE_SENTINEL_HOURS = 1_000_000;
 
+/**
+ * Seuil d'ancienneté PARTAGÉ « backup trop vieux » (plan 27 — OVW-B) : la page
+ * /backups et les widgets de la vue d'ensemble (hypervision v5) teignent en
+ * rouge un guest/cluster dont le dernier backup dépasse ce seuil (48 h).
+ * DISTINCT du RPO des règles d'alarme `backup_age` (seuil par règle) et des
+ * coupures d'affichage heures/jours de `fmtAge` (unité d'affichage).
+ */
+export const BACKUP_STALE_HOURS = 48;
+
 /** État de backup d'un guest (calculé par `backupGuestStates`). */
 export interface BackupGuestState {
   vmid: number;
