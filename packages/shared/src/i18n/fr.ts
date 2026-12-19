@@ -220,6 +220,9 @@ export const fr: Record<string, string> = {
   'overview.nodesMatrix.v2.avgRam': 'RAM moyenne',
   'overview.nodesMatrix.v2.alertsCount': '{{count}} nœud(s) en alerte',
   'overview.nodesMatrix.v2.noMatch': 'Aucun nœud ne correspond aux filtres.',
+  'overview.nodesHeatmap': 'Carte de chaleur des nœuds',
+  'overview.nodesHeatmap.hint': 'Une tuile par nœud, groupée par cluster — teinte = pire sévérité (hors ligne, maintenance, CPU/RAM/disque selon les seuils d’usage). Métrique affichée au choix. Clic sur une tuile : page du nœud.',
+  'overview.nodesHeatmap.metric': 'Métrique',
   'overview.staleBanner': '{{count}} cluster(s) en erreur ou aux données périmées — les KPIs globaux restent agrégés (données du {{time}})',
   'overview.staleDetail': 'Détail : {{names}}',
 

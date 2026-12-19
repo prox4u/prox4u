@@ -36,6 +36,7 @@ import { fetchNodeSensors, fetchNodeSystem, fetchProxmoxInventory, fetchTasks, t
 import { RecentTasksBody, LastMigrationsBody } from '../components/tasks-card';
 import { ResourceChartBody, resourceCurrent } from '../components/resource-chart';
 import { NodeMatrixBody } from '../components/node-matrix-card';
+import { NodesHeatmapBody } from '../components/nodes-heatmap-card';
 import { SystemNodesBody } from '../components/system-nodes-card';
 import { TempNodesBody } from '../components/temp-nodes-card';
 import { CveNodesBody } from '../components/cve-nodes-card';
@@ -107,7 +108,11 @@ import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
 function overviewDefaultLayout(eps: EndpointSnapshot[]): WidgetItem[] {
   const MATRIX_ROW_Y = 5;
   const MATRIX_ROW_H = 4;
-  const SYS_ROW_Y = MATRIX_ROW_Y + MATRIX_ROW_H;
+  // Plan 24 — carte de chaleur des nœuds (rangée dérivée après la matrice ; les
+  // layouts déjà sauvegardés sont inchangés — le merge ajoute le widget en bas).
+  const HEAT_ROW_Y = MATRIX_ROW_Y + MATRIX_ROW_H;
+  const HEAT_ROW_H = 4;
+  const SYS_ROW_Y = HEAT_ROW_Y + HEAT_ROW_H;
   const SYS_ROW_H = 5;
   const TEMP_ROW_Y = SYS_ROW_Y + SYS_ROW_H;
   const TEMP_ROW_H = 4;
@@ -135,6 +140,7 @@ function overviewDefaultLayout(eps: EndpointSnapshot[]): WidgetItem[] {
     { widgetId: 'kpi-storage', x: 6, y: 3, w: 3, h: 2 },
     { widgetId: 'kpi-vms', x: 9, y: 3, w: 3, h: 2 },
     { widgetId: 'nodes-matrix', x: 0, y: MATRIX_ROW_Y, w: 12, h: MATRIX_ROW_H },
+    { widgetId: 'nodes-heatmap', x: 0, y: HEAT_ROW_Y, w: 12, h: HEAT_ROW_H },
     { widgetId: 'sys-nodes', x: 0, y: SYS_ROW_Y, w: 12, h: SYS_ROW_H },
     { widgetId: 'temp-nodes', x: 0, y: TEMP_ROW_Y, w: 12, h: TEMP_ROW_H },
     { widgetId: 'pra-global', x: 0, y: PRA_ROW_Y, w: 12, h: PRA_ROW_H },
@@ -687,6 +693,9 @@ export function OverviewPage() {
     parts.set('kpi-vms', { render: () => <KpiVmsBody kpis={kpis} spark={[]} /> });
     // v4 : matrice nœuds tous clusters (snapshot WS — zéro API supplémentaire).
     parts.set('nodes-matrix', { render: () => <NodeMatrixBody eps={scopedEps} /> });
+    // Plan 24 (OVW-C C3) : carte de chaleur des nœuds — widget NOUVEAU add-only
+    // (la matrice et les cartes ep-<id> gardent leur comportement actuel).
+    parts.set('nodes-heatmap', { render: () => <NodesHeatmapBody eps={scopedEps} /> });
     parts.set('sys-nodes', { render: () => <SystemNodesBody rows={sysRowsScoped} loading={sysLoading} /> });
     // v3 : températures par nœud (live — capteurs + disques SMART).
     parts.set('temp-nodes', { render: () => <TempNodesBody data={sensorsScoped} loading={sensorsLoading} /> });

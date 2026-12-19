@@ -63,6 +63,10 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   { id: 'kpi-vms', titleKey: 'kpi.vms', family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2 },
   // Nœuds
   { id: 'nodes-matrix', titleKey: 'overview.nodesMatrix', subtitleKey: 'overview.nodesMatrix.hint', family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  // Carte de chaleur des nœuds (plan 24 — OVW-C C3) : une tuile par nœud groupée par
+  // cluster, teinte = pire sévérité ; widget NOUVEAU add-only (aucun remplacement —
+  // la matrice et les cartes ep-<id> gardent leur comportement actuel, G3 inclus).
+  { id: 'nodes-heatmap', titleKey: 'overview.nodesHeatmap', subtitleKey: 'overview.nodesHeatmap.hint', family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
   { id: 'sys-nodes', titleKey: 'overview.system', family: 'noeuds', default: { w: 12, h: 5 }, minW: 6, minH: 3 },
   { id: 'temp-nodes', titleKey: 'overview.tempNodes', family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
   // Situation physique (plan 21 21.4) — site → bâtiment → salle par cluster

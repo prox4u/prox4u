@@ -221,6 +221,9 @@ export const en: Record<string, string> = {
   'overview.nodesMatrix.v2.avgRam': 'Avg RAM',
   'overview.nodesMatrix.v2.alertsCount': '{{count}} node(s) in alert',
   'overview.nodesMatrix.v2.noMatch': 'No node matches the filters.',
+  'overview.nodesHeatmap': 'Nodes heatmap',
+  'overview.nodesHeatmap.hint': 'One tile per node, grouped by cluster — color = worst severity (offline, maintenance, CPU/RAM/disk by usage thresholds). Displayed metric of your choice. Click a tile: node page.',
+  'overview.nodesHeatmap.metric': 'Metric',
   'overview.staleBanner': '{{count}} cluster(s) failed or with stale data — global KPIs stay aggregated (data from {{time}})',
   'overview.staleDetail': 'Detail: {{names}}',
 
