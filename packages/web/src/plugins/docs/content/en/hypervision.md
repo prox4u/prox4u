@@ -128,7 +128,24 @@ The **endpoints table** (overview) sorts and aggregates:
 1. **Per-column sorting**: click a header (Proxmox, State, Nodes, VMs, CPU, RAM, Disk, overcommit CPU/RAM/Disk, Risk, Health Score, Audit) to sort — first click: A→Z for the name, "problems / most loaded first" for state and usage columns; click again to reverse. Missing values (failed endpoint or no data) always stay **at the bottom**, whichever direction.
 2. The chosen sort is **remembered** per account (like the other card settings).
 3. **Aggregate row in the footer**: across the whole page (independent of sorting) — cluster count, **sums** of online/total nodes and running/total VMs, **averages** of CPU/RAM/disk and overcommit ratios, **worst risk** of the scope and average Health Score / Audit.
-4. The "backup coverage" column does not exist yet: the real-time snapshot carries no per-endpoint backup information (backup jobs live in the Backups module) — open backlog item.
+4. The **"Backup" column** (coverage % per cluster — guests having at least one backup file) was added (plan 27): visible by default, hideable via the "Backup column" button (setting remembered per card). It is not sortable (async data — the 13 other columns remain sortable).
+
+---
+
+### 11. Backup wing (coverage, clusters, PBS)
+
+The overview has a **Backup wing** — 4 cards, all movable / removable / remembered:
+
+1. **Backups — fleet** (KPI): global coverage (backed up / total, **templates excluded**), VMs without backup, VMs older than the threshold, failed jobs. A **red banner** shows when a **running** VM has no backup at all. The staleness threshold is adjustable in the card header (default 48 h — same threshold as the Backups page).
+2. **Backups by cluster**: one row per cluster — coverage (bar + %), VMs without backup, oldest backup (red past the threshold), last failure, collection date. An unavailable cluster shows an error badge (no invented numbers). Click a cluster → its Backups page. Columns sortable (order remembered).
+3. **PBS — datastores** (in the library by default): one row per PBS server×datastore — usage (bar + %), estimated saturation (PBS forecast), maintenance failures (prune/sync/verify jobs + garbage collection — breakdown on hover), maintenance mode, collection error.
+4. **Backups — last 24 h** (in the library by default): vzdump tasks of the last 24 h — succeeded / failed / running + failure list (VM, cluster, node, message). **No extra call**: it reuses the already-loaded PVE tasks.
+
+**New columns on existing cards** (visible by default, hideable via the "Backup column" button — each card has its own setting):
+- **Node matrix**: "Without backup" column (guests of the node without any backup file — orange past 0);
+- **Endpoints table**: "Backup" column (coverage % per cluster).
+
+**Data**: collected every 5 min from the Backups module (same source as the /backups page — identical numbers for the same cluster). On collection failure, cards show "—" and a message (no invented numbers). PBS is not scoped per cluster (servers independent of Proxmox).
 
 ---
 

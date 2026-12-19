@@ -162,9 +162,46 @@ Le **tableau endpoints** (vue d'ensemble) se trie et s'agrège :
    clusters, **sommes** des nœuds en ligne/total et des VMs en marche/total, **moyennes**
    CPU/RAM/disque et des ratios de surallocation, **pire risque** du périmètre et moyennes
    Health Score / Audit.
-4. La colonne « couverture backup » n'existe pas encore : le snapshot temps réel ne porte
-   pas d'information de sauvegarde par endpoint (les jobs de backup vivent dans le module
-   Sauvegardes) — évolution ouverte en backlog.
+4. La colonne **« Backup »** (couverture % par cluster — guests ayant au moins un
+   fichier de backup) a été ajoutée (plan 27) : visible par défaut, masquable via le
+   bouton « Colonne Backup » (réglage mémorisé par carte). Elle n'est pas triable
+   (donnée asynchrone — les 13 autres colonnes le restent).
+
+---
+
+### 11. Volet Backup (couverture, clusters, PBS)
+
+La vue d'ensemble dispose d'un **volet Backup** — 4 cartes, toutes déplaçables /
+retirables / mémorisées :
+
+1. **Backups — parc** (KPI) : couverture globale (sauvegardées / total, **templates
+   exclus**), VMs sans backup, VMs plus vieilles que le seuil, jobs en échec. Un
+   **bandeau rouge** s'affiche quand une VM **démarrée** n'a aucun backup. Le seuil
+   d'ancienneté se règle dans l'en-tête de la carte (défaut 48 h — même seuil que la
+   page Backups).
+2. **Backups par cluster** : une ligne par cluster — couverture (barre + %), VMs sans
+   backup, plus vieux backup (rouge au-delà du seuil), dernier échec, date de
+   collecte. Un cluster indisponible affiche un badge d'erreur (aucun chiffre
+   inventé). Clic sur un cluster → page Backups de ce cluster. Colonnes triables
+   (ordre mémorisé).
+3. **PBS — datastores** (en bibliothèque par défaut) : une ligne par serveur×datastore
+   PBS — usage (barre + %), saturation estimée (prévision PBS), échecs de maintenance
+   (jobs prune/sync/verify + garbage collection — décomposition au survol), mode
+   maintenance, erreur de collecte.
+4. **Backups — dernières 24 h** (en bibliothèque par défaut) : tâches vzdump des
+   dernières 24 h — réussis / échoués / en cours + liste des échecs (VM, cluster,
+   nœud, message). **Aucun appel en plus** : il consomme les tâches PVE déjà chargées.
+
+**Colonnes nouvelles sur les cartes existantes** (visibles par défaut, masquables via
+le bouton « Colonne Backup » — chaque carte a son propre réglage) :
+- **Matrice des nœuds** : colonne « Sans backup » (guests du nœud sans aucun fichier
+  de backup — orange au-delà de 0) ;
+- **Table des endpoints** : colonne « Backup » (couverture % par cluster).
+
+**Données** : collectées toutes les 5 min depuis le module Backups (même source que la
+page /backups — chiffres identiques pour un même cluster). En cas d'échec de collecte,
+les cartes affichent « — » et un message (jamais de chiffre inventé). PBS n'est pas
+scopé par cluster (serveurs indépendants de Proxmox).
 
 ---
 

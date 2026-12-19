@@ -5097,6 +5097,50 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Plan 27 : OVW-B — volet Backup de la vue d'ensemble (livré 2026-12-19)
+
+**Contexte** : après la **série OVW-C complète** (plans 21→26), prochain chantier de la
+Phase 4 : **OVW-B « volet Backup »**. Add-only strict : 4 widgets NEUFS + 2 colonnes
+ajoutées masquables ; v1–v4 gelées ; **aucune modification serveur** (`GET /api/backups`
++ `GET /api/pbs` existent déjà — appels API client toutes les 5 min, pattern `useTasks`).
+Plan : `27-ovw-b-volete-backup.md` (décisions D1–D4 figées).
+
+**Livré** (2 chantiers code + docs) :
+- **27.1 shared** : `BACKUP_STALE_HOURS = 48` (constante partagée — remplace les `48` en
+  dur du plugin backups) ; module pur NEUF `backup-overview.ts` : `backupFleetSummary`
+  (couverture/sans backup/stale/**running sans backup**/jobs en échec — templates exclus,
+  seuil + sets en marche en options), `backupByCluster` (couverture %, plus vieux + flag
+  ≥ seuil, dernier échec, collecte, indisponible → erreur), `backupByNode` (couverture par
+  nœud), `pbsDatastoreRows` (usage %, saturation estimée, échecs maintenance = jobs
+  prune/sync/verify + tâches GC **sans double comptage**, mode maintenance, erreur).
+  16 tests vitest → shared **1076/1076**.
+- **27.2 web v5** : hook `useBackupsOverview` (5 min, échecs silencieux) ; 4 composants
+  `backup-*.tsx` — `BackupKpiBody` (4 tuiles + **bandeau rouge** VM démarrée sans
+  backup), `BackupClustersBody` (tri persisté G1, clic → `/backups?ep=…`),
+  `PbsDatastoresBody` (barres Progress, décomposition échecs au survol),
+  `BackupNightBody` (tâches vzdump 24 h de `useTasks` — **zéro appel en plus**) ;
+  catalogue : 4 specs **famille `backup`** (D2 : kpi-backup + backup-clusters en grille,
+  pbs-datastores + backup-night en bibliothèque) + layout par défaut (rangée KPIs élargie)
+  ; colonnes D4 masquables G1 (`showBackupCol`) : matrice « Sans backup » + table
+  endpoints « Backup » ; seuils `staleHours` G1 par widget (D3, `StaleHoursSetting`) ;
+  plugin backups : `>= 48` → `BACKUP_STALE_HOURS` (comportement inchangé).
+
+**Décisions (actées 2026-12-19)** : D1 = pénalité Health Score « Backup » **reportée en
+plan 28** (change scores + alarmes — risque à isoler) ; D2 = grille allégée (2 widgets en
+bibliothèque) ; D3 = seuil réglable par widget ; D4 = colonnes visibles par défaut,
+masquables.
+
+**Recette** : shared 1076/1076, web 27/27, server 1050/1050 ; typecheck + builds OK ;
+E2E Playwright labo : KPI parc données réelles (couverture 2/11 · 18 %, bandeau rouge
+« 5 VM(s) en marche sans aucun backup »), **validation croisée /backups** (cluster
+proxmox : 2/9 · 7 · 7 j identiques widget ↔ page), tri « Sans backup » desc, seuil 48→24
+(label + recalcul + persistance), masquage colonnes matrice/table persisté et
+**indépendant par carte**, bibliothèque (pbs-datastores rendu avec données réelles PBS
+3 % / « dans 1587 j » ; backup-night état vide honnête), layout par défaut « nouvel
+user » vérifié (positions px), **0 erreur console** ; réglages test-admin remis aux
+défauts (page overviewV5 effacée = défauts purs). Docs : notices FR/EN §11 (+ §10 point
+4 mis à jour — colonne Backup ajoutée), skill hypervision §12.12, MASTER.
+
 ## ✅ Fait — Plan 26 : OVW-C C5 — table des endpoints (tri + ligne d'agrégat) (livré 2026-12-19)
 
 **Contexte** : **dernier morceau de la série OVW-C** (C1 = plan 21, hiérarchie = plan 22,
