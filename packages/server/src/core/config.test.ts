@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkTlsPosture, clustersSchema, resolveEndpointTls } from './config.js';
+import { checkTlsPosture, clustersSchema, endpointMetaOf, resolveEndpointTls } from './config.js';
 
 const base = {
   id: 'VM-REC-46',
@@ -143,5 +143,40 @@ describe('checkTlsPosture (verrou de la bascule globale — option b sans dev)',
     expect(() => checkTlsPosture([{ id: 'a' }, { id: 'b', caFile: '/b.pem' }, { id: 'c' }], true)).toThrow(
       /caFile manquant pour a, c/,
     );
+  });
+});
+
+describe('clusters.json plan 21 — env + parts backup (add-only)', () => {
+  const pbsBase = {
+    id: 'pbs1',
+    name: 'PBS 1',
+    url: 'https://10.0.0.9:8007',
+    apiId: 'prox4u@pbs!pbs1',
+    apiToken: 'x',
+  };
+
+  it('endpoint avec env → conservé ; sans → undefined (rétro-compat)', () => {
+    expect(clustersSchema.parse({ endpoints: [{ ...base, env: 'lab' }] }).endpoints[0].env).toBe('lab');
+    expect(clustersSchema.parse({ endpoints: [base] }).endpoints[0].env).toBeUndefined();
+  });
+
+  it('pbs avec serves/shares → conservés ; absents → undefined', () => {
+    const r = clustersSchema.parse({ endpoints: [base], pbs: [{ ...pbsBase, serves: ['VM-REC-46'], shares: { 'VM-REC-46': 100 } }] });
+    expect(r.pbs?.[0]).toMatchObject({ serves: ['VM-REC-46'], shares: { 'VM-REC-46': 100 } });
+    const legacy = clustersSchema.parse({ endpoints: [base], pbs: [pbsBase] });
+    expect(legacy.pbs?.[0].serves).toBeUndefined();
+    expect(legacy.pbs?.[0].shares).toBeUndefined();
+  });
+
+  it('endpointMetaOf : env + topologie ; endpoint sans métadonnées omis', () => {
+    const meta = endpointMetaOf([
+      { id: 'a', name: 'A', url: 'u', tokenHeader: 't', env: 'prod', topology: { nodes: [{ name: 'n', site: 'S', batiment: 'B', salle: 'R' }] } },
+      { id: 'b', name: 'B', url: 'u', tokenHeader: 't' },
+      { id: 'c', name: 'C', url: 'u', tokenHeader: 't', env: 'lab' },
+    ]);
+    expect(meta).toEqual({
+      a: { env: 'prod', topology: { nodes: [{ name: 'n', site: 'S', batiment: 'B', salle: 'R' }] } },
+      c: { env: 'lab' },
+    });
   });
 });

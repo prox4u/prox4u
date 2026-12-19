@@ -54,7 +54,7 @@ import {
   type TopConsumer,
   type VmPressure,
 } from '@prox4u/shared';
-import { reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
+import { endpointMetaOf, reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
 import type { CollectedData } from './collected-data.js';
 import type { EventBus } from './bus.js';
 import type { WorkerRole } from './worker-services.js';
@@ -575,6 +575,10 @@ export class Poller implements CollectedData {
         endpoints,
         globalPra: this.computeGlobalPra(),
         influx: this.computeInfluxStatus(),
+        // Plan 21 — métadonnées clusters.json (périmètre global + carte
+        // physique) et ressources backup déclarées (multi-clusters, D1).
+        endpointMeta: endpointMetaOf(this.ctx.config.endpoints),
+        backupResources: this.ctx.config.pbs.map((p) => ({ id: p.id, name: p.name, serves: p.serves, shares: p.shares })),
       };
       this.hub.broadcast(this.multi);
       this.writeSelfTelemetry();

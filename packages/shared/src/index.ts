@@ -6,6 +6,13 @@ export type { InfluxSizingInput, InfluxSizingResult } from './influx-sizing.js';
 export { deriveQuorumState, deriveQdeviceState, qdeviceStateFromCorosync } from './quorum.js';
 export { extractNodeHaStates, extractHaProbe, isNodeInMaintenance, resolveNodeHa, HA_PROBE_UNAVAILABLE } from './node-ha.js';
 export { computePra, sitesFromTopology } from './pra.js';
+// Plan 21 — périmètre global (OVW-C/C1), situation physique, backup partagé.
+export { resolveScopeEndpoints, parseScopeParam, serializeScopeParam } from './overview-scope.js';
+export type { ScopeResolution } from './overview-scope.js';
+export { topologySituation } from './topology-situation.js';
+export type { SituationHealth, SituationNode, SituationRoom, SituationBuilding, SituationSite, SituationEndpoint, SituationModel } from './topology-situation.js';
+export { sharedBackupRisk, sharedSitesByTopology } from './backup-shares.js';
+export type { SharedBackupFlag, SharedSiteFlag } from './backup-shares.js';
 // S3 — briques shared (plan 01c) : identité VM (D5), nœud par cluster (§3),
 // moteur placement N-1 extrait de computePra (D3 — « capacity.ts » étant déjà
 // pris par le forecast ci-dessus).

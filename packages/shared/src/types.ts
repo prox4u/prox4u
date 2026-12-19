@@ -258,6 +258,47 @@ export interface EndpointTopology {
   nodes: TopologyNode[];
 }
 
+// --- Plan 21 — périmètre global, situation physique, backup partagé --------
+
+/**
+ * Périmètre global de la vue d'ensemble (plan 21 — OVW-C/C1) : facettes
+ * PHYSIQUES appliquées à TOUS les widgets (cluster, site, environnement). La
+ * facet « tag » est volontairement HORS périmètre : les tags n'existent qu'au
+ * niveau VM (option 1, décision utilisateur 2026-12-19) — l'attente tag est
+ * servie au niveau VM (inventaire + widget `vms-by-tag`).
+ */
+export interface OverviewScope {
+  /** ids d'endpoints (clusters) — vide/absent = tous les clusters */
+  clusters?: string[];
+  /** noms de sites (topologie clusters.json) — vide/absent = tous les sites */
+  sites?: string[];
+  /** environnement (clusters.json → endpoints[].env) — absent = tous environnements */
+  env?: string;
+}
+
+/** Métadonnées par endpoint poussées par le serveur (clusters.json — plan 21 21.1). */
+export interface EndpointMeta {
+  /** environnement (prod, lab, …) — absent = non déclaré */
+  env?: string;
+  /** topologie physique (site/bâtiment/salle par nœud) — absent = non déclarée */
+  topology?: EndpointTopology;
+}
+
+/**
+ * Ressource de sauvegarde déclarée (PBS / serveur backup servant PLUSIEURS
+ * clusters — plan 21 D1) : `serves` liste les clusters couverts, `shares`
+ * déclare la part de capacité de restauration par cluster (%). Absent = legacy
+ * (cluster unique, part non déclarée → répartition égale).
+ */
+export interface SharedBackupResource {
+  id: string;
+  name: string;
+  /** ids d'endpoints couverts par cette ressource — vide/absent = non déclaré */
+  serves?: string[];
+  /** part déclarée de capacité de restauration par cluster (%) ; absent = répartition égale */
+  shares?: Record<string, number>;
+}
+
 // --- Multi-endpoints (clusters.json) ------------------------------------------
 
 /** Vue compacte d'un endpoint pour la sidebar / la vue d'ensemble. */
@@ -377,6 +418,15 @@ export interface MultiDashboardSnapshot {
    * + ping 60 s. null si InfluxDB est désactivé (repli RRD).
    */
   influx: InfluxStatus | null;
+  /**
+   * Métadonnées PAR endpoint (clusters.json — plan 21) : environnement +
+   * topologie physique (site/bâtiment/salle). Poussées par le poller à chaque
+   * tick (config statique) — consommées par le périmètre global (facettes
+   * site/env) et la carte de situation physique. Absente = pas de métadonnées.
+   */
+  endpointMeta?: Record<string, EndpointMeta>;
+  /** Ressources de sauvegarde déclarées (PBS multi-clusters — plan 21 D1). */
+  backupResources?: SharedBackupResource[];
 }
 
 // --- Surallocation (overcommit.json) ------------------------------------------

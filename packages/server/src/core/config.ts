@@ -7,6 +7,7 @@ import {
   DEFAULT_HEALTH_CONFIG,
   DEFAULT_OVERCOMMIT_CONFIG,
   type AuditConfig,
+  type EndpointMeta,
   type EndpointTopology,
   type HealthConfig,
   type OvercommitConfig,
@@ -155,6 +156,12 @@ export interface EndpointConfig {
    * (`TLS_REJECT_UNAUTHORIZED`). Chemin absolu ou relatif à la racine du repo.
    */
   caFile?: string;
+  /**
+   * Environnement de l'endpoint (clusters.json → `env`, ex. `prod`, `lab`) —
+   * add-only plan 21 (D5) : facet du périmètre global de la vue d'ensemble.
+   * Absent = environnement non déclaré (hors facet env).
+   */
+  env?: string;
 }
 
 /**
@@ -179,6 +186,17 @@ export interface PbsConfig {
    * certificat de l'API PBS — même sémantique que `EndpointConfig.caFile`.
    */
   caFile?: string;
+  /**
+   * Clusters couverts par ce serveur de sauvegarde (clusters.json → `serves`,
+   * add-only plan 21 D1) — absent = couverture non déclarée (legacy).
+   */
+  serves?: string[];
+  /**
+   * Part déclarée de capacité de restauration par cluster (%) — add-only plan
+   * 21 D1 ; bornée [0,100] par `sharedBackupRisk` côté shared. Absent =
+   * répartition égale entre les clusters couverts.
+   */
+  shares?: Record<string, number>;
 }
 
 export interface AppConfig {
@@ -274,6 +292,8 @@ const endpointSchema = z.object({
   topology: topologySchema.optional(),
   /** CA (PEM) de l'autorité signataire du certificat PVE — posé → TLS vérifié pour cet endpoint */
   caFile: z.string().min(1).optional(),
+  /** environnement (prod, lab, …) — facet du périmètre global (plan 21 D5) */
+  env: z.string().min(1).optional(),
 });
 
 /** Entrée `pbs` de clusters.json (PBS supervisé — piste B2, GitHub #70). */
@@ -286,6 +306,10 @@ const pbsSchema = z.object({
   /** valeur secrète du token (UUID) */
   apiToken: z.string().min(1),
   caFile: z.string().min(1).optional(),
+  /** clusters couverts par ce serveur backup (plan 21 D1) */
+  serves: z.array(z.string().min(1)).optional(),
+  /** part de capacité de restauration par cluster (%) — plan 21 D1 */
+  shares: z.record(z.string().min(1), z.number()).optional(),
 });
 
 export const clustersSchema = z.object({
@@ -317,6 +341,7 @@ function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointCon
       tokenHeader: `${e.user}!${e.tokenId}=${e.tokenValue}`,
       topology: e.topology,
       caFile: e.caFile ? resolvePath(e.caFile) : undefined,
+      env: e.env,
     }));
     const ids = new Set(endpoints.map((e) => e.id));
     if (ids.size !== endpoints.length) throw new Error('clusters.json : identifiants d’endpoints en double');
@@ -327,9 +352,20 @@ function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointCon
       apiId: p.apiId,
       apiToken: p.apiToken,
       caFile: p.caFile ? resolvePath(p.caFile) : undefined,
+      serves: p.serves,
+      shares: p.shares,
     }));
     const pbsIds = new Set(pbs.map((p) => p.id));
     if (pbsIds.size !== pbs.length) throw new Error('clusters.json : identifiants de serveurs PBS en double');
+    // Plan 21 D1 — les parts backup doivent référencer des endpoints connus.
+    for (const p of pbs) {
+      for (const s of p.serves ?? []) {
+        if (!ids.has(s)) throw new Error(`clusters.json : pbs « ${p.id} » — « serves » référence un endpoint inconnu « ${s} »`);
+      }
+      for (const k of Object.keys(p.shares ?? {})) {
+        if (!ids.has(k)) throw new Error(`clusters.json : pbs « ${p.id} » — « shares » référence un endpoint inconnu « ${k} »`);
+      }
+    }
     const defaultEndpointId = parsed.default && ids.has(parsed.default) ? parsed.default : endpoints[0].id;
     return { endpoints, defaultEndpointId, pbs };
   }
@@ -361,6 +397,23 @@ const overcommitScaleSchema = z
  *   certificats auto-signés PVE acceptés — risque MITM documenté, warning au
  *   démarrage).
  */
+/**
+ * Métadonnées par endpoint pour le snapshot WS (plan 21 21.1) : environnement
+ * + topologie physique — consommées par le périmètre global (facettes
+ * site/env) et la carte de situation physique. Endpoints sans l'un ni
+ * l'autre omis (clé absente).
+ */
+export function endpointMetaOf(endpoints: EndpointConfig[]): Record<string, EndpointMeta> {
+  const meta: Record<string, EndpointMeta> = {};
+  for (const e of endpoints) {
+    const m: EndpointMeta = {};
+    if (e.env) m.env = e.env;
+    if (e.topology) m.topology = e.topology;
+    if (m.env || m.topology) meta[e.id] = m;
+  }
+  return meta;
+}
+
 export function resolveEndpointTls(
   ep: Pick<EndpointConfig, 'caFile'>,
   tlsRejectUnauthorized: boolean,

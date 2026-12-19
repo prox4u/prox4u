@@ -8,6 +8,7 @@
       "user": "supervision@pam",
       "tokenId": "A1234567890B",
       "tokenValue": "CHANGE_ME",
+      "env": "prod",
       "topology": {
         "nodes": [
           { "name": "pve-node1", "url": "https://192.168.1.80:8006", "site": "SITE_A_CHANGER", "batiment": "BATIMENT_A_CHANGER", "salle": "SALLE_A_CHANGER" },
@@ -24,7 +25,9 @@
       "url": "https://192.168.1.90:8007",
       "apiId": "prox4u@pbs!prox4u",
       "apiToken": "CHANGE_ME",
-      "caFile": "certs/pbs-ca.pem"
+      "caFile": "certs/pbs-ca.pem",
+      "serves": ["proxmox"],
+      "shares": { "proxmox": 100 }
     }
   ]
 }
