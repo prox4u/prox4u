@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowRight, CheckCircle2, Info, Loader2, OctagonAlert } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Info, Loader2 } from 'lucide-react';
 import type {
   EndpointSnapshot,
   MetricsTimeframe,
@@ -37,6 +37,7 @@ import { RecentTasksBody, LastMigrationsBody } from '../components/tasks-card';
 import { ResourceChartBody, resourceCurrent } from '../components/resource-chart';
 import { NodeMatrixBody } from '../components/node-matrix-card';
 import { NodesHeatmapBody } from '../components/nodes-heatmap-card';
+import { AlertsGroupsBody } from '../components/alerts-groups-card';
 import { SystemNodesBody } from '../components/system-nodes-card';
 import { TempNodesBody } from '../components/temp-nodes-card';
 import { CveNodesBody } from '../components/cve-nodes-card';
@@ -378,50 +379,7 @@ function EndpointsTableBody({ eps }: { eps: EndpointSnapshot[] }) {
   );
 }
 
-/** CORPS de la carte alertes (l'en-tête est porté par la frame du widget). */
-function OverviewAlertsBody({ eps }: { eps: EndpointSnapshot[] }) {
-  const { t } = useTranslation();
-  const all = useMemo(
-    () =>
-      eps.flatMap((ep) => (ep.snapshot?.alerts ?? []).map((a) => ({ ep, a }))).sort((x, y) => {
-        const rank = (s: string) => (s === 'crit' ? 0 : 1);
-        return rank(x.a.severity) - rank(y.a.severity);
-      }),
-    [eps],
-  );
 
-  if (all.length === 0) {
-    return (
-      <div className="flex items-center gap-2 rounded-lg bg-ok/10 p-3 text-sm text-ok">
-        <CheckCircle2 className="h-4 w-4" /> {t('alerts.none')}
-      </div>
-    );
-  }
-  return (
-    <ul className="space-y-2">
-      {all.map(({ ep, a }) => (
-        <li
-          key={`${ep.id}-${a.id}`}
-          className={`flex items-start gap-2 rounded-lg border p-2.5 text-sm ${
-            a.severity === 'crit' ? 'border-crit/30 bg-crit/10 text-crit' : 'border-warn/30 bg-warn/10 text-warn'
-          }`}
-        >
-          {a.severity === 'crit' ? (
-            <OctagonAlert className="mt-0.5 h-4 w-4 shrink-0" />
-          ) : (
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          )}
-          <span>
-            {t(a.messageKey, a.params)}
-            <span className="ml-1.5 rounded bg-secondary px-1 py-0.5 text-[10px] font-medium text-muted-foreground">
-              {ep.name}
-            </span>
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 /**
  * Dernier point système par nœud (Telegraf) — alimente la carte « Système » cross-node
@@ -785,7 +743,9 @@ export function OverviewPage() {
     parts.set('last-migrations', { render: () => <LastMigrationsBody data={tasksScoped} loading={tasksLoading} /> });
     // CVE par nœud via debsecan (F2, GitHub #56) — comptages par urgence.
     parts.set('cve-nodes', { render: () => <CveNodesBody endpointIds={scopedEps.map((e) => e.id)} /> });
-    parts.set('alerts', { render: () => <OverviewAlertsBody eps={scopedEps} /> });
+    // Plan 25 (OVW-C C4) : alertes groupées par cluster (repliable, filtres,
+    // compteurs, limite + « voir tout » → timeline) — modèle pur buildAlertGroups.
+    parts.set('alerts', { render: () => <AlertsGroupsBody eps={scopedEps} /> });
     parts.set('table', { render: () => <EndpointsTableBody eps={scopedEps} /> });
     // Plan 21 21.5 (D2) — VMs par tag sur le périmètre : la facet tag est servie
     // au niveau VM (inventaire = vue filtrante complète).

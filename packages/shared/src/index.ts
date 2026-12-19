@@ -26,6 +26,9 @@ export { buildSitesMap, buildSitesMapAligned } from './sites-map.js';
 // Plan 23 — OVW-C C2 : matrice des nœuds (groupes repliables par cluster).
 export { buildNodeMatrixModel } from './node-matrix.js';
 export type { NodeMatrixSortKey, NodeMatrixRow, NodeMatrixGroup, NodeMatrixModel, NodeMatrixOpts } from './node-matrix.js';
+// Plan 25 — OVW-C C4 : alertes groupées par cluster (overview).
+export { buildAlertGroups } from './alert-groups.js';
+export type { AlertSeverityFilter, AlertGroup, AlertGroupsModel, AlertGroupsOpts } from './alert-groups.js';
 export type { SitesMapHealth, SitesMapNode, SitesMapSite, SitesMapModel, SitesMapRoom, SitesMapBuilding, SitesMapSiteAligned, SitesMapModelAligned } from './sites-map.js';
 export { buildPrometheusPayload, escapePromLabelValue } from './prometheus.js';
 export { linearRegression, buildForecast, forecastReliable, FORECAST_MIN_R2, FORECAST_MIN_SLOPE_RATIO } from './capacity.js';
