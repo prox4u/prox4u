@@ -47,44 +47,50 @@ export function PhysicalMapBody({ model }: { model: SituationModel }) {
   return (
     <div className="space-y-3 p-3">
       {model.endpoints.map((ep) => (
-        <div key={ep.endpointId} className="space-y-2">
+        <div key={ep.endpointId} className="space-y-1.5">
           {model.endpoints.length > 1 && <p className="text-xs font-semibold">{ep.endpointName}</p>}
-          {ep.sites.map((site) => (
-            <div key={site.site} className="rounded-lg border p-2">
-              <div className="mb-1.5 flex items-center gap-2 text-xs font-medium">
-                <span className={`h-2 w-2 shrink-0 rounded-full ${TONE[site.health]}`} />
-                <span className="truncate">{site.site}</span>
-                <span className="shrink-0 text-muted-foreground">
-                  {site.onlineCount}/{site.knownCount}
-                </span>
+          {/* Sites — indentés + guide vertical sous l'en-tête endpoint (niveau 1). */}
+          <div className="ml-3 space-y-2 border-l border-border/60 pl-3">
+            {ep.sites.map((site) => (
+              <div key={site.site}>
+                <div className="mb-1 flex items-center gap-2 text-xs font-medium">
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${TONE[site.health]}`} />
+                  <span className="truncate">{site.site}</span>
+                  <span className="shrink-0 text-muted-foreground">
+                    {site.onlineCount}/{site.knownCount}
+                  </span>
+                </div>
+                {/* Bâtiments — indentés + guide (niveau 2), empilés (plus de flex côte à
+                    côte) pour que la hiérarchie se lise par décalage vers la droite. */}
+                <div className="ml-3 space-y-1.5 border-l border-border/60 pl-3">
+                  {site.buildings.map((b) => (
+                    <details key={b.batiment} open className="group">
+                      <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium [&::-webkit-details-marker]:hidden">
+                        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE[b.health]}`} />
+                        <span className="truncate">{b.batiment}</span>
+                        <span className="shrink-0 text-muted-foreground">
+                          {b.onlineCount}/{b.knownCount}
+                        </span>
+                      </summary>
+                      {/* Salles + nœuds — indentés + guide (niveau 3). */}
+                      <div className="ml-3 space-y-1 border-l border-border/60 pl-3">
+                        {b.rooms.map((r) => (
+                          <div key={r.salle} className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[10px] text-muted-foreground">{r.salle || '—'}</span>
+                            {r.nodes.map((n) => (
+                              <NodeTile key={n.name} epId={ep.endpointId} node={n} />
+                            ))}
+                          </div>
+                        ))}
+                      </div>
+                    </details>
+                  ))}
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                {site.buildings.map((b) => (
-                  <details key={b.batiment} open className="rounded border p-1.5">
-                    <summary className="flex cursor-pointer list-none items-center gap-1.5 text-[11px] font-medium [&::-webkit-details-marker]:hidden">
-                      <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${TONE[b.health]}`} />
-                      <span className="truncate">{b.batiment}</span>
-                      <span className="shrink-0 text-muted-foreground">
-                        {b.onlineCount}/{b.knownCount}
-                      </span>
-                    </summary>
-                    <div className="mt-1.5 space-y-1.5">
-                      {b.rooms.map((r) => (
-                        <div key={r.salle} className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[10px] text-muted-foreground">{r.salle || '—'}</span>
-                          {r.nodes.map((n) => (
-                            <NodeTile key={n.name} epId={ep.endpointId} node={n} />
-                          ))}
-                        </div>
-                      ))}
-                    </div>
-                  </details>
-                ))}
-              </div>
-            </div>
-          ))}
+            ))}
+          </div>
           {ep.unmappedNodes.length > 0 && (
-            <div className="rounded-lg border border-dashed p-2">
+            <div className="ml-3 rounded-lg border border-dashed p-2">
               <p className="mb-1 text-[11px] font-medium text-muted-foreground">{t('overview.physicalMap.unmapped')}</p>
               <div className="flex flex-wrap gap-1.5">
                 {ep.unmappedNodes.map((n) => (

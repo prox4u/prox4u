@@ -183,7 +183,7 @@ export function ClusterSchemaBody({ ep, meta }: { ep: EndpointSnapshot; meta?: E
             key={`e${i}`}
             d={`M ${e.x1} ${e.y1} C ${e.x1 + 30} ${e.y1}, ${e.x2 - 30} ${e.y2}, ${e.x2} ${e.y2}`}
             fill="none"
-            className="stroke-border"
+            className="stroke-muted-foreground/40"
             strokeWidth={1.2}
           />
         ))}
