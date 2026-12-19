@@ -80,6 +80,8 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   { id: 'alerts', titleKey: 'overview.alerts', family: 'securite', default: { w: 5, h: 3 }, minW: 4, minH: 2 },
   // Endpoints
   { id: 'table', titleKey: 'overview.endpoints', family: 'endpoints', default: { w: 7, h: 3 }, minW: 6, minH: 2 },
+  // VMs (plan 21 21.5 — la facet tag est servie au niveau VM, décision D2)
+  { id: 'vms-by-tag', titleKey: 'overview.vmsByTag', subtitleKey: 'overview.vmsByTag.hint', family: 'vms', default: { w: 5, h: 3 }, minW: 4, minH: 2 },
 ];
 
 /** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */

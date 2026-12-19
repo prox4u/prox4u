@@ -14,10 +14,10 @@ const EPS_2 = [
 ];
 
 describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
-  it('19 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plan 21', () => {
-    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(19);
+  it('20 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plan 21', () => {
+    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(20);
     const ids = OVERVIEW_WIDGET_SPECS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(19);
+    expect(new Set(ids).size).toBe(20);
     expect(ids).toEqual([
       'res-cpu',
       'res-ram',
@@ -39,6 +39,8 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
       'cve-nodes',
       'alerts',
       'table',
+      // plan 21 21.5 — VMs par tag (famille 'vms', décision D2)
+      'vms-by-tag',
     ]);
   });
 
@@ -61,7 +63,7 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
   });
 
   it('toutes les specs statiques portent une famille connue du regroupement bibliothèque', () => {
-    const known = new Set(['ressources', 'kpis', 'noeuds', 'pra', 'securite', 'modules', 'endpoints']);
+    const known = new Set(['ressources', 'kpis', 'noeuds', 'pra', 'securite', 'modules', 'endpoints', 'vms']);
     for (const s of OVERVIEW_WIDGET_SPECS) {
       expect(s.family, `spec ${s.id}`).toBeTruthy();
       expect(known.has(s.family!), `famille inconnue ${s.family} (spec ${s.id})`).toBe(true);
@@ -85,12 +87,12 @@ describe('overviewDynamicSpecs / overviewSpecs (S6.4)', () => {
 
   it('overviewSpecs : ep-<id> insérés après influxdb (ordre du catalogue historique)', () => {
     const ids = overviewSpecs(EPS_2).map((s) => s.id);
-    expect(ids).toHaveLength(21);
+    expect(ids).toHaveLength(22);
     expect(ids.indexOf('ep-e1')).toBe(ids.indexOf('influxdb') + 1);
     expect(ids.indexOf('recent-tasks')).toBe(ids.indexOf('ep-e2') + 1);
   });
 
-  it('overviewSpecs sans endpoints : 19 specs statiques', () => {
-    expect(overviewSpecs([])).toHaveLength(19);
+  it('overviewSpecs sans endpoints : 20 specs statiques', () => {
+    expect(overviewSpecs([])).toHaveLength(20);
   });
 });

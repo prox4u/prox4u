@@ -8,6 +8,7 @@ import type {
   StaleEndpointRef,
   NodeSensorsResponse,
   NodeSystemRow,
+  ProxmoxInventoryResponse,
   OvercommitConfig,
   OvercommitMetric,
   OvercommitRiskResponse,
@@ -31,7 +32,7 @@ import {
 } from '@prox4u/shared';
 import { useMulti, useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { useDashboard } from '../../../core/data/dashboard';
-import { fetchNodeSensors, fetchNodeSystem, fetchTasks, type TasksResponse } from '../../../core/api/apiClient';
+import { fetchNodeSensors, fetchNodeSystem, fetchProxmoxInventory, fetchTasks, type TasksResponse } from '../../../core/api/apiClient';
 import { RecentTasksBody, LastMigrationsBody } from '../components/tasks-card';
 import { ResourceChartBody, resourceCurrent } from '../components/resource-chart';
 import { NodeMatrixBody } from '../components/node-matrix-card';
@@ -41,6 +42,7 @@ import { CveNodesBody } from '../components/cve-nodes-card';
 import { PraPanelBody } from '../components/pra-panel';
 import { SitesMapBody, sitesMapSummary } from '../components/sites-map-card';
 import { PhysicalMapBody } from '../components/physical-map-card';
+import { VmsByTagBody } from '../components/vms-by-tag-card';
 import { InfluxDbBody } from '../components/influxdb-card';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
@@ -503,10 +505,37 @@ function useTasks(): { data: TasksResponse | null; loading: boolean } {
   return { data, loading };
 }
 
+/**
+ * Inventaire Proxmox consolidé (tags VM — plan 21 21.5) : tick 60 s, cache
+ * serveur 5 min — alimente le widget « VMs par tag » (la facet tag vit au
+ * niveau VM, décision D2).
+ */
+function useInventory(): { data: ProxmoxInventoryResponse | null } {
+  const [data, setData] = useState<ProxmoxInventoryResponse | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      fetchProxmoxInventory()
+        .then((r) => {
+          if (!cancelled) setData(r);
+        })
+        .catch((err) => console.warn('chargement inventaire en échec', err));
+    };
+    load();
+    const id = setInterval(load, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+    };
+  }, []);
+  return { data };
+}
+
 export function OverviewPage() {
   const { t } = useTranslation();
   const multi = useMulti();
   const { rows: sysRows, loading: sysLoading } = useNodeSystem();
+  const { data: invData } = useInventory();
   const { data: sensorsData, loading: sensorsLoading } = useNodeSensors();
   const { data: tasksData, loading: tasksLoading } = useTasks();
   const config = useOvercommitConfig();
@@ -742,6 +771,9 @@ export function OverviewPage() {
     parts.set('cve-nodes', { render: () => <CveNodesBody endpointIds={scopedEps.map((e) => e.id)} /> });
     parts.set('alerts', { render: () => <OverviewAlertsBody eps={scopedEps} /> });
     parts.set('table', { render: () => <EndpointsTableBody eps={scopedEps} /> });
+    // Plan 21 21.5 (D2) — VMs par tag sur le périmètre : la facet tag est servie
+    // au niveau VM (inventaire = vue filtrante complète).
+    parts.set('vms-by-tag', { render: () => <VmsByTagBody data={invData} scopeIds={scopedIdSet} /> });
 
     // Catalogue = specs (catalogue unique) + rendus — une spec sans rendu est
     // ignorée (sécurité : jamais de crash si une spec est ajoutée sans corps).
@@ -763,7 +795,7 @@ export function OverviewPage() {
       });
     }
     return defs;
-  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, t, config, multi, multi?.endpointMeta]);
+  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, invData, scopedIdSet, t, config, multi, multi?.endpointMeta]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = useMemo(() => overviewDefaultLayout(scopedIdsKey ? scopedEps : []), [scopedIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
