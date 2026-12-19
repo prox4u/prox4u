@@ -372,6 +372,27 @@ Pour chaque endpoint, le script :
 
 **Bascule globale (imposition à tout le parc)** : une fois **tous** les endpoints pourvus de `caFile`, mettre `TLS_REJECT_UNAUTHORIZED=true` dans `.env` et redémarrer. Le serveur **refuse alors de démarrer** si un endpoint n'a pas de `caFile` (erreur listant les concernés) — la vérification ne peut pas régresser silencieusement. Aucun développement requis pour cette bascule.
 
+### 6.2 Périmètre global, situation physique, backup partagé (plan 21)
+
+La vue d'ensemble v5 expose un **périmètre global** (clusters en multi-sélection +
+site + environnement) appliqué à TOUS les widgets, partageable par URL
+(`?scope=`) et mémorisé par utilisateur. Trois champs add-only dans
+`clusters.json` (tous **optionnels** — rétro-compatibles) :
+
+- **`env`** (par endpoint) : environnement (`prod`, `lab`…) — facet du périmètre ;
+- **`topology`** (par endpoint — sonde §2.1) : localisation physique des nœuds
+  (`site` / `batiment` / `salle`) — facet site, PRA par cluster et carte «
+  Situation physique » (site → bâtiment → salle). Les nœuds absents de la
+  topologie vont au bucket « non mappés » (filet de sécurité PRA) ;
+- **`serves` / `shares`** (entrées de la section `pbs`) : clusters couverts par
+  le serveur de sauvegarde + part de capacité de restauration par cluster (%).
+  Un serveur couvrant ≥ 2 clusters est signalé **partagé** (risque corrélé) ;
+  les parts bornent la capacité de restauration visible de chaque cluster (pas
+  de double-comptage). Note : l'absorption PRA CPU/RAM reste **intra-cluster**
+  (le disque est exclu du calcul PRA — un serveur backup n'ajoute pas de
+  CPU/RAM) ; les sites/bâtiments partagés entre ≥ 2 endpoints sont signalés
+  (risque corrélé : la perte d'un bâtiment touche plusieurs clusters).
+
 ## 7. Démarrage + vérification
 
 ```bash

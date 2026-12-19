@@ -5097,6 +5097,42 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Plan 21 : périmètre global, PRA par cluster, carte physique (livré 2026-12-19)
+
+**Contexte** : production multi-clusters + autres environnements — périmètre global
+applicable à toute la vue d'ensemble, PRA « sur le cluster lui-même » (cas du
+serveur backup partagé), carte de situation physique par cluster
+(site/bâtiment/salle). Principe transverse : **on ajoute, on ne supprime rien** ;
+v1–v4 gelées. Plan : `21-ovw-c-scope-pra-carte.md`.
+
+**Livré** (5 chantiers) :
+- **21.1 shared+server** (`770bd63`) : `OverviewScope` + résolveur pur
+  (facettes clusters/sites/env, jamais inventer), sérialisation URL `?scope=`,
+  `topologySituation` (site→bâtiment→salle), `sharedBackupRisk` + parts backup ;
+  clusters.json add-only `env` + `serves`/`shares` (validation des ids) ; poller :
+  `endpointMeta` + `backupResources` poussés en WS.
+- **21.2 web** (`ee78fe1`) : `ScopeBar` (clusters multi + site + env + reset +
+  avertissement ids inconnus), règle URL > mémorisé > « tous », persistance
+  add-only `PageConfig.scope` (survit à merge/remove/add), propagation à TOUS les
+  widgets (KPIs, matrice, alertes, table, CVE, `ep-<id>`, widgets Telegraf via
+  `matchNodeRef`, tâches) ; sélecteur d'en-tête + `globalPra` CONSERVÉS.
+- **21.4 web** (`e000e5b`) : carte `physical-map` (site→bâtiment→salle, groupes
+  repliables, bucket non-mappés, clic → page nœud) ; catalogue 18→19 specs.
+- **21.3 web** (`8299247`) : PRA sous périmètre = PRA du cluster scopé (badge « PRA
+  du cluster »), sinon globalPra « Parc entier » (conservé).
+- **21.5 web** (`28074a0`) : widget `vms-by-tag` (facet tag au niveau VM —
+  décision D2 ; source inventaire, tags absents du snapshot VM) ; famille
+  bibliothèque `vms` ; catalogue 19→20.
+
+**Décisions utilisateur** : backup = serveur externe multi-clusters (parts
+déclarées en config) ; facet tag écartée du filtre physique (tags = niveau VM) ;
+clusters multi ; add-only strict ; facet `env` oui.
+
+**Recette** : shared 1016/1016 (+26 tests plan 21), web 23/23, server 1050/1050 ;
+typecheck + builds OK ; E2E Playwright (scope → URL/KPIs/table, reload mémorisé,
+reset, carte physique, PRA scopé, vms-by-tag, 0 erreur console) ; docs DEPLOY §6.2
++ notices FR/EN + skill.
+
 ## ⏳ Suivi des tâches (GitHub)
 
 Le **backlog et le suivi des tâches** sont désormais dans les **issues GitHub**

@@ -69,6 +69,14 @@ Donne une **vue en temps réel de tout le parc** (tous les clusters Proxmox) et 
 
 **Réglages par carte (version 5)** : dans la vue d'ensemble (version 5), l'**en-tête de la page** porte un **sélecteur de cluster** qui pilote les 3 graphiques CPU, RAM et disque **à la fois** ; chacun de ces graphiques a **aussi son propre sélecteur de cluster et son échelle de temps** (5 min → tout) dans l'en-tête de sa carte, pour un réglage fin **indépendant et sauvegardé par compte** (conservé au rechargement et après reconnexion). Si les 3 graphiques ont des clusters différents, le sélecteur de l'en-tête affiche « Personnalisé par graphique » — choisissez une valeur pour les resynchroniser. Un widget retiré **revient avec ses réglages** quand vous le ré-ajoutez. La bibliothèque est **groupée par famille** (Ressources, KPIs, Nœuds, PRA, Sécurité, Modules, Endpoints). Au-delà de 6 clusters, les cartes endpoint passent en bibliothèque par défaut (ré-ajoutables une par une).
 
+### 5. Périmètre global (clusters / site / environnement)
+
+1. La **barre de périmètre** de la vue d'ensemble (version 5) filtre **tous les widgets** par périmètre physique : **clusters** (multi-sélection), **site**, **environnement** (déclaré par cluster dans `clusters.json` → `env`).
+2. Le périmètre est **partageable** : il voyage dans l'URL de la page (`?scope=…`) — envoyez le lien, votre collègue voit la même vue. Le **dernier périmètre est mémorisé** par compte.
+3. Deux cartes l'accompagnent : **Situation physique** (site → bâtiment → salle par cluster, issue de la topologie déclarée ; les nœuds non déclarés vont au bucket « non mappés ») et **VMs par tag** (compteurs par tag PVE sur le périmètre — les tags n'existent qu'au niveau VM ; la vue filtrante reste l'inventaire).
+4. **PRA** : quand le périmètre se réduit à un seul cluster, la carte PRA affiche le **PRA de ce cluster** ; sinon elle affiche le PRA du **parc entier** (un badge indique l'origine).
+5. Rien n'est supprimé par le filtrage : le sélecteur de cluster de l'en-tête (réglage fin par graphique) et le PRA « parc entier » sont conservés ; effacer le périmètre revient à l'affichage d'origine.
+
 ---
 
 ## Ce qui se passe en fond

@@ -69,6 +69,14 @@ Provides a **real-time view of the entire fleet** (all Proxmox clusters) and let
 
 **Per-card settings (version 5)** : on the overview (version 5), the **page header** carries a **cluster selector** that drives the 3 CPU, RAM and disk charts **at once**; each of these charts also has **its own cluster selector and time range** (5 min → all) in its card header, for a fine-grained **independent setting saved per account** (kept after reload and re-login). If the 3 charts use different clusters, the header selector shows « Custom per chart » — pick a value to resynchronise them. A removed widget **comes back with its settings** when you re-add it. The library is **grouped by family** (Resources, KPIs, Nodes, PRA, Security, Modules, Endpoints). Beyond 6 clusters, endpoint cards move to the library by default (re-addable one by one).
 
+### 5. Global scope (clusters / site / environment)
+
+1. The **scope bar** on the overview page (version 5) filters **all widgets** by physical perimeter: **clusters** (multi-select), **site**, **environment** (declared per cluster in `clusters.json` → `env`).
+2. The scope is **shareable**: it travels in the page URL (`?scope=…`) — send the link and a colleague sees the same view. The **last scope is remembered** per account.
+3. Two new cards come with it: **Physical situation** (site → building → room per cluster, from the declared topology; undeclared nodes land in the "unmapped" bucket) and **VMs by tag** (counters per PVE tag on the scope — tags exist only at VM level; the filtered view remains the inventory).
+4. **PRA**: when the scope narrows to a single cluster, the PRA card shows **that cluster's PRA**; otherwise it shows the **whole-park** PRA (a badge states the origin).
+5. Nothing is removed by filtering: the header cluster selector (per-chart fine tuning) and the whole-park PRA stay; clearing the scope restores the original view.
+
 ---
 
 ## What happens in the background
