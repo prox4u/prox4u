@@ -9,9 +9,11 @@ import type {
   NodeSensorsResponse,
   NodeSystemRow,
   ProxmoxInventoryResponse,
+  EndpointTableSortKey,
   OvercommitConfig,
   OvercommitMetric,
   OvercommitRiskResponse,
+  OvercommitScale,
   OverviewScope,
   PageConfig,
   SeverityOrNa,
@@ -20,9 +22,10 @@ import type {
 import {
   addWidget,
   aggregateKpis,
-  computeOvercommit,
+  buildEndpointTableModel,
   matchNodeRef,
   mergePageConfig,
+  overcommitTone,
   parseScopeParam,
   removeWidget,
   resolveScopeEndpoints,
@@ -49,7 +52,8 @@ import { VmsByTagBody } from '../components/vms-by-tag-card';
 import { InfluxDbBody } from '../components/influxdb-card';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
-import { Table, TableBody, TableCell, TableHead, TableHeader } from '../../../components/ui/table';
+import { Table, TableBody, TableCell, TableHeader } from '../../../components/ui/table';
+import { SortableHead, toggleSort, type SortState } from '../../../components/ui/sortable-head';
 import { KpiCpuRamBody, KpiNodesBody, KpiStorageBody, KpiVmsBody } from '../components/kpi-row';
 import { useUserConfig } from '../../../store/user-config';
 import { WidgetGridLayout } from '../../../core/widgets/widget-grid';
@@ -290,8 +294,8 @@ function pctCell(pct: number | null, config: OvercommitConfig) {
 }
 
 /** Cellule de ratio de surallocation (×N.N) — teinte selon l'échelle de la ressource. */
-function ratioCell(metric: OvercommitMetric) {
-  if (metric.ratio === null) return <span className="text-muted-foreground">—</span>;
+function ratioCell(metric: OvercommitMetric | null) {
+  if (metric === null || metric.ratio === null) return <span className="text-muted-foreground">—</span>;
   const color = metric.tone === 'crit' ? 'text-crit' : metric.tone === 'warn' ? 'text-warn' : 'text-foreground';
   return <span className={`tabular-nums ${color}`}>×{metric.ratio.toFixed(1)}</span>;
 }
@@ -310,70 +314,162 @@ function RiskCell({ r }: { r: OvercommitRiskResponse | undefined }) {
   return <Badge tone={sev}>{t(`risk.${sev}`)}</Badge>;
 }
 
-/** CORPS du tableau endpoints (l'en-tête est porté par la frame du widget). */
+/** Clés de tri valides (défensive : valeur persistée inconnue → ordre d'entrée). */
+const TABLE_SORT_KEYS: EndpointTableSortKey[] = [
+  'endpoint',
+  'state',
+  'nodes',
+  'vms',
+  'cpu',
+  'ram',
+  'disk',
+  'ocCpu',
+  'ocRam',
+  'ocDisk',
+  'risk',
+  'health',
+  'audit',
+];
+
+/** Direction du 1er clic par colonne (C5) : nom A→Z, le reste « problèmes/plus d'abord ». */
+const TABLE_INITIAL_DIR: Record<EndpointTableSortKey, 'asc' | 'desc'> = {
+  endpoint: 'asc',
+  state: 'desc',
+  nodes: 'desc',
+  vms: 'desc',
+  cpu: 'desc',
+  ram: 'desc',
+  disk: 'desc',
+  ocCpu: 'desc',
+  ocRam: 'desc',
+  ocDisk: 'desc',
+  risk: 'desc',
+  health: 'desc',
+  audit: 'desc',
+};
+
+/** Métrique d'agrégat (moyenne de ratios) — tone via les mêmes échelles que les lignes. */
+function aggRatio(ratio: number | null, scale: OvercommitScale): OvercommitMetric | null {
+  return ratio === null ? null : { ratio, tone: overcommitTone(ratio, scale) };
+}
+
+/**
+ * CORPS du tableau endpoints (l'en-tête est porté par la frame du widget).
+ * Plan 26 (OVW-C C5) : TRI par colonne sur les 13 colonnes (`SortableHead`, état
+ * persisté G1, null toujours en dernier — modèle pur shared `buildEndpointTableModel`)
+ * + LIGNE D'AGRÉGAT en pied (sommes / moyennes / pire risque, indépendants du tri).
+ */
 function EndpointsTableBody({ eps }: { eps: EndpointSnapshot[] }) {
   const { t } = useTranslation();
   const config = useOvercommitConfig();
   const risk = useDashboard((s) => s.risk);
+
+  // Tri persisté par carte (G1) ; valeur inconnue/corrompue → ordre d'entrée.
+  const [sortKeyRaw, setSortKey] = useWidgetSetting<string>('overviewV5', 'table', 'sortKey', '');
+  const [sortDirRaw, setSortDir] = useWidgetSetting<string>('overviewV5', 'table', 'sortDir', 'asc');
+  const sort = useMemo<SortState<EndpointTableSortKey> | null>(() => {
+    if (!TABLE_SORT_KEYS.includes(sortKeyRaw as EndpointTableSortKey)) return null;
+    return { key: sortKeyRaw as EndpointTableSortKey, dir: sortDirRaw === 'desc' ? 'desc' : 'asc' };
+  }, [sortKeyRaw, sortDirRaw]);
+  const onSort = (key: EndpointTableSortKey) => {
+    const next = toggleSort(sort, key, TABLE_INITIAL_DIR[key]);
+    setSortKey(next.key);
+    setSortDir(next.dir);
+  };
+
+  // Sévérité globale overcommit-risk par endpoint (store async) — clé de tri « risque ».
+  const riskSev = useMemo(() => {
+    const out: Record<string, SeverityOrNa | undefined> = {};
+    for (const [id, r] of Object.entries(risk)) {
+      out[id] = overallRisk([r.cpu.severity, r.ram.severity, r.storage.severity]);
+    }
+    return out;
+  }, [risk]);
+
+  const model = useMemo(() => buildEndpointTableModel(eps, { sort, riskSev }), [eps, sort, riskSev]);
+  const agg = model.agg;
+
   return (
     <div className="h-full overflow-x-auto">
       <Table>
         <TableHeader>
           <tr>
-            <TableHead>{t('overview.col.endpoint')}</TableHead>
-            <TableHead>{t('common.state')}</TableHead>
-            <TableHead>{t('topbar.nodes')}</TableHead>
-            <TableHead>VMs</TableHead>
-            <TableHead>CPU</TableHead>
-            <TableHead>RAM</TableHead>
-            <TableHead>{t('metrics.disk')}</TableHead>
-            <TableHead title={t('overcommit.hint')}>{t('overview.col.overcommitCpu')}</TableHead>
-            <TableHead title={t('overcommit.hint')}>{t('overview.col.overcommitRam')}</TableHead>
-            <TableHead title={t('overcommit.hint')}>{t('overview.col.overcommitDisk')}</TableHead>
-            <TableHead title={t('overcommit.riskHint')}>{t('overview.col.risk')}</TableHead>
-            <TableHead>{t('health.score')}</TableHead>
-            <TableHead title={t('audit.scoreDesc')}>{t('audit.scoreCol')}</TableHead>
+            <SortableHead label={t('overview.col.endpoint')} sortKey="endpoint" sort={sort} onSort={onSort} />
+            <SortableHead label={t('common.state')} sortKey="state" sort={sort} onSort={onSort} />
+            <SortableHead label={t('topbar.nodes')} sortKey="nodes" sort={sort} onSort={onSort} />
+            <SortableHead label="VMs" sortKey="vms" sort={sort} onSort={onSort} />
+            <SortableHead label="CPU" sortKey="cpu" sort={sort} onSort={onSort} />
+            <SortableHead label="RAM" sortKey="ram" sort={sort} onSort={onSort} />
+            <SortableHead label={t('metrics.disk')} sortKey="disk" sort={sort} onSort={onSort} />
+            <SortableHead label={t('overview.col.overcommitCpu')} sortKey="ocCpu" sort={sort} onSort={onSort} title={t('overcommit.hint')} />
+            <SortableHead label={t('overview.col.overcommitRam')} sortKey="ocRam" sort={sort} onSort={onSort} title={t('overcommit.hint')} />
+            <SortableHead label={t('overview.col.overcommitDisk')} sortKey="ocDisk" sort={sort} onSort={onSort} title={t('overcommit.hint')} />
+            <SortableHead label={t('overview.col.risk')} sortKey="risk" sort={sort} onSort={onSort} title={t('overcommit.riskHint')} />
+            <SortableHead label={t('health.score')} sortKey="health" sort={sort} onSort={onSort} />
+            <SortableHead label={t('audit.scoreCol')} sortKey="audit" sort={sort} onSort={onSort} title={t('audit.scoreDesc')} />
           </tr>
         </TableHeader>
         <TableBody>
-          {eps.map((ep) => {
-            const k = ep.snapshot?.kpis;
-            const report = k ? computeOvercommit(k, config) : null;
-            return (
-              <tr key={ep.id}>
-                <TableCell>
-                  <Link to={`/e/${encodeURIComponent(ep.id)}`} className="font-medium hover:text-primary hover:underline">
-                    {ep.name}
-                  </Link>
-                </TableCell>
-                <TableCell>
-                  {ep.ok ? (
-                    ep.snapshot ? (
-                      <Badge tone={healthTone(ep.snapshot.health.label)}>{t(`health.${ep.snapshot.health.label}`)}</Badge>
-                    ) : (
-                      <Badge>{t('common.noData')}</Badge>
-                    )
-                  ) : (
-                    <Badge tone="crit">{t('common.error')}</Badge>
-                  )}
-                </TableCell>
-                <TableCell className="tabular-nums">
-                  {ep.snapshot ? `${ep.snapshot.cluster.nodesOnline}/${ep.snapshot.cluster.nodesTotal}` : '—'}
-                </TableCell>
-                <TableCell className="tabular-nums">{k ? `${k.vmsRunning}/${k.vmsTotal}` : '—'}</TableCell>
-                <TableCell>{pctCell(k?.cpuPct ?? null, config)}</TableCell>
-                <TableCell>{pctCell(k?.ramPct ?? null, config)}</TableCell>
-                <TableCell>{pctCell(k?.storagePct ?? null, config)}</TableCell>
-                <TableCell>{report ? ratioCell(report.cpu) : '—'}</TableCell>
-                <TableCell>{report ? ratioCell(report.ram) : '—'}</TableCell>
-                <TableCell>{report ? ratioCell(report.disk) : '—'}</TableCell>
-                <TableCell><RiskCell r={risk[ep.id]} /></TableCell>
-                <TableCell className="tabular-nums">{ep.snapshot ? Math.round(ep.snapshot.health.score) : '—'}</TableCell>
-                <TableCell>{auditScoreCell(ep.snapshot?.audit?.score ?? null)}</TableCell>
-              </tr>
-            );
-          })}
+          {model.rows.map((row) => (
+            <tr key={row.endpointId}>
+              <TableCell>
+                <Link to={`/e/${encodeURIComponent(row.endpointId)}`} className="font-medium hover:text-primary hover:underline">
+                  {row.endpointName}
+                </Link>
+              </TableCell>
+              <TableCell>
+                {row.state === 'error' ? (
+                  <Badge tone="crit">{t('common.error')}</Badge>
+                ) : row.state === 'nodata' ? (
+                  <Badge>{t('common.noData')}</Badge>
+                ) : (
+                  <Badge tone={healthTone(row.state)}>{t(`health.${row.state}`)}</Badge>
+                )}
+              </TableCell>
+              <TableCell className="tabular-nums">
+                {row.nodesTotal !== null ? `${row.nodesOnline}/${row.nodesTotal}` : '—'}
+              </TableCell>
+              <TableCell className="tabular-nums">
+                {row.vmsTotal !== null ? `${row.vmsRunning}/${row.vmsTotal}` : '—'}
+              </TableCell>
+              <TableCell>{pctCell(row.cpuPct, config)}</TableCell>
+              <TableCell>{pctCell(row.ramPct, config)}</TableCell>
+              <TableCell>{pctCell(row.diskPct, config)}</TableCell>
+              <TableCell>{ratioCell(row.ocCpu)}</TableCell>
+              <TableCell>{ratioCell(row.ocRam)}</TableCell>
+              <TableCell>{ratioCell(row.ocDisk)}</TableCell>
+              <TableCell><RiskCell r={risk[row.endpointId]} /></TableCell>
+              <TableCell className="tabular-nums">{row.healthScore !== null ? Math.round(row.healthScore) : '—'}</TableCell>
+              <TableCell>{auditScoreCell(row.auditScore)}</TableCell>
+            </tr>
+          ))}
         </TableBody>
+        {/* Ligne d'agrégat en pied (C5/D3) : sommes + moyennes + pire risque, tous clusters. */}
+        <tfoot>
+          <tr className="border-t bg-muted/40 font-medium">
+            <TableCell>{t('overview.table.v2.agg')}</TableCell>
+            <TableCell className="whitespace-nowrap text-xs text-muted-foreground">
+              {t('overview.table.v2.aggClusters', { count: agg.clusterCount })}
+            </TableCell>
+            <TableCell className="tabular-nums">{agg.nodesTotal > 0 ? `${agg.nodesOnline}/${agg.nodesTotal}` : '—'}</TableCell>
+            <TableCell className="tabular-nums">{agg.vmsTotal > 0 ? `${agg.vmsRunning}/${agg.vmsTotal}` : '—'}</TableCell>
+            <TableCell>{pctCell(agg.avgCpuPct, config)}</TableCell>
+            <TableCell>{pctCell(agg.avgRamPct, config)}</TableCell>
+            <TableCell>{pctCell(agg.avgDiskPct, config)}</TableCell>
+            <TableCell>{ratioCell(aggRatio(agg.avgOcCpu, config.cpu))}</TableCell>
+            <TableCell>{ratioCell(aggRatio(agg.avgOcRam, config.ram))}</TableCell>
+            <TableCell>{ratioCell(aggRatio(agg.avgOcDisk, config.disk))}</TableCell>
+            <TableCell>
+              {agg.worstRisk ? (
+                <Badge tone={agg.worstRisk}>{t(`risk.${agg.worstRisk}`)}</Badge>
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
+            </TableCell>
+            <TableCell className="tabular-nums">{agg.avgHealth !== null ? Math.round(agg.avgHealth) : '—'}</TableCell>
+            <TableCell>{auditScoreCell(agg.avgAudit !== null ? Math.round(agg.avgAudit) : null)}</TableCell>
+          </tr>
+        </tfoot>
       </Table>
     </div>
   );

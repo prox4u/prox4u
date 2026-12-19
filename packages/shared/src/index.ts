@@ -29,6 +29,16 @@ export type { NodeMatrixSortKey, NodeMatrixRow, NodeMatrixGroup, NodeMatrixModel
 // Plan 25 — OVW-C C4 : alertes groupées par cluster (overview).
 export { buildAlertGroups } from './alert-groups.js';
 export type { AlertSeverityFilter, AlertGroup, AlertGroupsModel, AlertGroupsOpts } from './alert-groups.js';
+// Plan 26 — OVW-C C5 : table des endpoints (tri par colonne + ligne d'agrégat).
+export { buildEndpointTableModel } from './endpoint-table.js';
+export type {
+  EndpointTableSortKey,
+  EndpointTableState,
+  EndpointTableRow,
+  EndpointTableAgg,
+  EndpointTableModel,
+  EndpointTableOpts,
+} from './endpoint-table.js';
 export type { SitesMapHealth, SitesMapNode, SitesMapSite, SitesMapModel, SitesMapRoom, SitesMapBuilding, SitesMapSiteAligned, SitesMapModelAligned } from './sites-map.js';
 export { buildPrometheusPayload, escapePromLabelValue } from './prometheus.js';
 export { linearRegression, buildForecast, forecastReliable, FORECAST_MIN_R2, FORECAST_MIN_SLOPE_RATIO } from './capacity.js';

@@ -233,6 +233,8 @@ export const en: Record<string, string> = {
   'overview.alerts.v2.collapse': 'Collapse / expand the alerts of {{name}}',
   'overview.alerts.v2.critBadge': '{{count}} critical(s)',
   'overview.alerts.v2.warnBadge': '{{count}} warning(s)',
+  'overview.table.v2.agg': 'Aggregate',
+  'overview.table.v2.aggClusters': '{{count}} clusters',
   'overview.staleBanner': '{{count}} cluster(s) failed or with stale data — global KPIs stay aggregated (data from {{time}})',
   'overview.staleDetail': 'Detail: {{names}}',
 
