@@ -29,6 +29,7 @@ import { TopConsumersBody } from '../components/top-consumers';
 import { NodesTableBody } from '../components/nodes-table';
 import { OvercommitCardBody } from '../components/overcommit-card';
 import { ApiLatencyBody } from '../components/api-latency-chart';
+import { ClusterSchemaBody } from '../components/cluster-schema';
 
 /** Teintes des badges de sévérité (PRA) — mêmes valeurs que pra-panel. */
 const SEV_TONE = { ok: 'ok', warn: 'warn', crit: 'crit', na: 'default' } as const;
@@ -62,6 +63,10 @@ const ENDPOINT_DEFAULT_LAYOUT: WidgetItem[] = [
   // Latence API PVE (G5, GitHub #55) — graphe ms par nœud + ligne endpoint.
   // Ajouté ICI (comme audit) pour ne pas créer de slot vide sur les pages legacy.
   { widgetId: 'api-latency', x: 4, y: 19, w: 8, h: 3 },
+  // Schéma du cluster (plan 22 22.3) — diagramme SVG cluster → site → bâtiment
+  // → salle → nœud. Ajouté ICI (page v5 seulement) pour ne pas créer de slot
+  // vide sur les pages legacy v1/v2/v3 qui utilisent DEFAULT_LAYOUT en repli.
+  { widgetId: 'cluster-schema', x: 0, y: 22, w: 12, h: 4 },
 ];
 
 /**
@@ -85,6 +90,9 @@ export function EndpointPage() {
   const capacity = useDashboard((s) => (endpointId ? s.capacity[endpointId] : undefined));
   const spark = useDashboard((s) => (endpointId ? s.spark[endpointId] : []));
   const risk = useDashboard((s) => (endpointId ? s.risk[endpointId] : undefined));
+  // Topologie physique du cluster (clusters.json → endpointMeta, poussée par le
+  // poller) — alimente le schéma cluster (plan 22 22.3).
+  const topoMeta = useDashboard((s) => (endpointId ? s.multi?.endpointMeta?.[endpointId] : undefined));
   const loadHeavy = useDashboard((s) => s.loadHeavy);
   const loadRisk = useDashboard((s) => s.loadRisk);
 
@@ -247,9 +255,20 @@ export function EndpointPage() {
         minH: 2,
         render: () => <ApiLatencyBody endpointId={ep.id} />,
       },
+      {
+        // Schéma du cluster (plan 22 22.3, option 3) : cluster → site → bâtiment
+        // → salle → nœud en diagramme SVG avec métriques (option 1).
+        id: 'cluster-schema',
+        title: t('endpoint.clusterSchema'),
+        subtitle: t('endpoint.clusterSchema.subtitle'),
+        default: { w: 12, h: 4 },
+        minW: 6,
+        minH: 3,
+        render: () => <ClusterSchemaBody ep={ep} meta={topoMeta} />,
+      },
     );
     return defs;
-  }, [snapshot, ep, spark, capacity, risk, resTfs, t, config]);
+  }, [snapshot, ep, spark, capacity, risk, resTfs, t, config, topoMeta]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = ENDPOINT_DEFAULT_LAYOUT;
