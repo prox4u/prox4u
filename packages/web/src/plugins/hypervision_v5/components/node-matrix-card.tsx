@@ -1,23 +1,53 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { EndpointSnapshot, NodeHealth, NodeTrendRow, NodeTrendsResponse } from '@prox4u/shared';
-import { lastTrendValue, usageSeverity } from '@prox4u/shared';
+import { ChevronDown, ChevronRight, Search } from 'lucide-react';
+import type { EndpointSnapshot, NodeTrendRow, NodeTrendsResponse } from '@prox4u/shared';
+import type { NodeMatrixSortKey } from '@prox4u/shared';
+import { buildNodeMatrixModel, lastTrendValue, usageSeverity } from '@prox4u/shared';
 import { Badge } from '../../../components/ui/badge';
+import { Button } from '../../../components/ui/button';
+import { Input } from '../../../components/ui/input';
 import { Sparkline } from '../../../components/ui/sparkline';
+import { SortableHead, toggleSort, type SortState } from '../../../components/ui/sortable-head';
 import { Table, TableBody, TableCell, TableHead, TableHeader } from '../../../components/ui/table';
+import { useWidgetSetting } from '../../../core/widgets/use-widget-setting';
 import { fetchNodeTrends } from '../../../core/api/apiClient';
 import { useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { NodeHaBadge, NodeMaintenanceIcon } from './node-state-badges';
 
-interface MatrixRow {
-  ep: EndpointSnapshot;
-  node: NodeHealth;
-  vmsRunning: number;
-  vmsTotal: number;
-  /** true = première ligne du cluster (affiche le nom du cluster, sinon cellule vide). */
-  firstOfCluster: boolean;
-}
+/**
+ * Vue d'ensemble — matrice nœuds tous clusters (plan 23, OVW-C C2) :
+ * GROUPES REPLIABLES par cluster avec en-tête agrégé (nœuds en ligne, CPU/RAM
+ * moyens, compteur d'alertes), tri par colonne (`SortableHead`, DANS les
+ * groupes — D1), recherche de nœud, filtre « alertes / hors ligne ». Colonne
+ * « Cluster » conservée par ligne (D3). usageSeverity (overcommit.json) teinte
+ * les %, VMs en marche/total, sparklines « Tendance 7 j » (#63), clic → page
+ * nœud. Source : snapshot WS (NodeHealth + VmSummary) + GET /api/node-trends.
+ *
+ * Persistance (G1, `useWidgetSetting`) : tri (sortKey/sortDir), filtre
+ * alertes (alertsOnly) et groupes repliés (collapsed — chaîne CSV d'ids,
+ * limitée à 128 car. côté serveur → au-delà, dégradation gracieuse : les
+ * groupes excédentaires restent dépliés au rechargement). La RECHERCHE est
+ * transitoire (non persistée). Modèle pur : shared `buildNodeMatrixModel`.
+ * Nœud hors ligne : badge crit + cellules « — » (jamais de valeur inventée).
+ */
+
+/** Classes STATIQUES (le JIT Tailwind ne génère pas les classes dynamiques). */
+const HEALTH_DOT: Record<'ok' | 'warn' | 'crit', string> = { ok: 'bg-ok', warn: 'bg-warn', crit: 'bg-crit' };
+
+/** Clés de tri valides (défensive : une valeur persistée inconnue → tri nominal). */
+const SORT_KEYS: NodeMatrixSortKey[] = ['node', 'state', 'cpu', 'ram', 'disk', 'vms'];
+
+/** Direction du 1er clic par colonne : nom A→Z, le reste « problèmes/plus d'abord ». */
+const INITIAL_DIR: Record<NodeMatrixSortKey, 'asc' | 'desc'> = {
+  node: 'asc',
+  state: 'desc',
+  cpu: 'desc',
+  ram: 'desc',
+  disk: 'desc',
+  vms: 'desc',
+};
 
 /**
  * #63 — cellule « Tendance 7 j » : deux sparklines CPU (gauche) / RAM (droite),
@@ -48,17 +78,6 @@ function TrendCell({ row }: { row: NodeTrendRow | undefined }) {
   );
 }
 
-/**
- * Vue d'ensemble — matrice nœuds tous clusters : une ligne par nœud, groupés
- * par cluster, usage courant (CPU / RAM / disque) teinté selon les seuils
- * d'usage d'overcommit.json, VMs en marche/total, sparklines « Tendance 7 j »
- * (CPU/RAM, piste G4 GitHub #63), clic → page nœud.
- * Source : snapshot WS (NodeHealth + VmSummary) + GET /api/node-trends
- * (fetch interne montage + refresh 5 min — la carte reste autonome dans la
- * grille personnalisable ; cache serveur 5 min → recharge bon marché).
- * Nœud hors ligne : badge crit + cellules « — » (jamais de valeur inventée) ;
- * tendances indisponibles (API/agent en échec) : « — » aussi.
- */
 export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
   const { t } = useTranslation();
   const config = useOvercommitConfig();
@@ -85,29 +104,44 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
     };
   }, []);
 
-  const rows = useMemo<MatrixRow[]>(() => {
-    const out: MatrixRow[] = [];
-    let lastClusterId: string | null = null;
-    // Regroupement par IDENTIFIANT d'endpoint (OVW-A3) — deux clusters peuvent
-    // porter le même nom (renommage, duplication) : comparer les noms fusionnait
-    // à tort deux groupes (l'en-tête « premier du cluster » manquait ou doublonnait).
-    for (const ep of [...eps].sort((a, b) => a.name.localeCompare(b.name))) {
-      const snap = ep.snapshot;
-      if (!snap) continue;
-      for (const node of [...snap.nodes].sort((a, b) => a.node.localeCompare(b.node))) {
-        const vms = snap.vms.filter((v) => v.node === node.node);
-        out.push({
-          ep,
-          node,
-          vmsRunning: vms.filter((v) => v.status === 'running').length,
-          vmsTotal: vms.length,
-          firstOfCluster: ep.id !== lastClusterId,
-        });
-        lastClusterId = ep.id;
-      }
-    }
-    return out;
-  }, [eps]);
+  // C2 — réglages PERSISTÉS par carte (G1). Défauts = rendu nominal (tri par
+  // nom, pas de filtre, tout déplié) → add-only : rien n'est masqué par défaut.
+  const [alertsOnly, setAlertsOnly] = useWidgetSetting<boolean>('overviewV5', 'nodes-matrix', 'alertsOnly', false);
+  const [sortKeyRaw, setSortKey] = useWidgetSetting<string>('overviewV5', 'nodes-matrix', 'sortKey', '');
+  const [sortDirRaw, setSortDir] = useWidgetSetting<string>('overviewV5', 'nodes-matrix', 'sortDir', 'asc');
+  const [collapsedRaw, setCollapsedRaw] = useWidgetSetting<string>('overviewV5', 'nodes-matrix', 'collapsed', '');
+  // Recherche : transitoire (non persistée — filtre d'écran, pas un réglage).
+  const [search, setSearch] = useState('');
+
+  // Tri validé (valeur persistée inconnue/corrompue → null = tri nominal).
+  const sort = useMemo<SortState<NodeMatrixSortKey> | null>(() => {
+    if (!SORT_KEYS.includes(sortKeyRaw as NodeMatrixSortKey)) return null;
+    return { key: sortKeyRaw as NodeMatrixSortKey, dir: sortDirRaw === 'desc' ? 'desc' : 'asc' };
+  }, [sortKeyRaw, sortDirRaw]);
+
+  const onSort = (key: NodeMatrixSortKey) => {
+    const next = toggleSort(sort, key, INITIAL_DIR[key]);
+    setSortKey(next.key);
+    setSortDir(next.dir);
+  };
+
+  // Groupes repliés : chaîne CSV d'ids (D2). Un id tronqué par la limite de
+  // 128 car. ne correspond à aucun groupe → ce groupe reste déplié (gracieux).
+  const collapsed = useMemo(
+    () => new Set(collapsedRaw.split(',').map((s) => s.trim()).filter(Boolean)),
+    [collapsedRaw],
+  );
+  const toggleGroup = (epId: string) => {
+    const next = new Set(collapsed);
+    if (next.has(epId)) next.delete(epId);
+    else next.add(epId);
+    setCollapsedRaw([...next].join(','));
+  };
+
+  const model = useMemo(
+    () => buildNodeMatrixModel(eps, { search, alertsOnly, sort }),
+    [eps, search, alertsOnly, sort],
+  );
 
   const pctCell = (pct: number | null) => {
     if (pct === null) return <span className="text-muted-foreground">—</span>;
@@ -116,60 +150,141 @@ export function NodeMatrixBody({ eps }: { eps: EndpointSnapshot[] }) {
     return <span className={`tabular-nums ${color}`}>{pct.toFixed(0)} %</span>;
   };
   const dash = <span className="text-muted-foreground">—</span>;
+  const fmtAvg = (v: number | null) => (v == null ? '—' : `${v.toFixed(0)} %`);
 
-  if (rows.length === 0) {
-    return <div className="flex h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">{t('overview.nodesMatrix.none')}</div>;
-  }
+  const totalVisible = model.groups.reduce((s, g) => s + g.rows.length, 0);
+  const filtersActive = search.trim() !== '' || alertsOnly;
 
   return (
-    <div className="h-full overflow-y-auto">
-      <Table>
-        <TableHeader>
-          <tr>
-            <TableHead>{t('overview.cluster')}</TableHead>
-            <TableHead>{t('topbar.nodes')}</TableHead>
-            <TableHead>{t('common.state')}</TableHead>
-            <TableHead>CPU</TableHead>
-            <TableHead>RAM</TableHead>
-            <TableHead>{t('metrics.disk')}</TableHead>
-            <TableHead>VMs</TableHead>
-            <TableHead>{t('overview.nodesMatrix.trend')}</TableHead>
-          </tr>
-        </TableHeader>
-        <TableBody>
-          {rows.map(({ ep, node, vmsRunning, vmsTotal, firstOfCluster }) => (
-            <tr key={`${ep.id}-${node.node}`}>
-              <TableCell className="whitespace-nowrap text-muted-foreground">{firstOfCluster ? ep.name : ''}</TableCell>
-              <TableCell>
-                <span className="inline-flex items-center gap-1.5">
-                  <Link
-                    to={`/e/${encodeURIComponent(ep.id)}/n/${encodeURIComponent(node.node)}`}
-                    className="font-medium hover:text-primary hover:underline"
-                  >
-                    {node.node}
-                  </Link>
-                  <NodeMaintenanceIcon node={node} />
-                  <NodeHaBadge node={node} />
-                </span>
-              </TableCell>
-              <TableCell>
-                {node.online ? (
-                  <span className="whitespace-nowrap text-ok">
-                    ● {t('nodes.online')}
-                  </span>
-                ) : (
-                  <Badge tone="crit">{t('nodes.offline')}</Badge>
-                )}
-              </TableCell>
-              <TableCell>{node.online ? pctCell(node.cpuPct) : dash}</TableCell>
-              <TableCell>{node.online ? pctCell(node.ramPct) : dash}</TableCell>
-              <TableCell>{node.online ? pctCell(node.diskPct) : dash}</TableCell>
-              <TableCell className="tabular-nums">{node.online ? `${vmsRunning}/${vmsTotal}` : dash}</TableCell>
-              <TableCell>{node.online ? <TrendCell row={trends?.rows.find((r) => r.endpoint === ep.id && r.node === node.node)} /> : dash}</TableCell>
-            </tr>
-          ))}
-        </TableBody>
-      </Table>
+    <div className="flex h-full flex-col">
+      {/* Barre d'outils C2 : recherche (transitoire) + filtre alertes (persisté). */}
+      <div className="flex shrink-0 items-center gap-2 border-b px-3 py-2">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t('overview.nodesMatrix.v2.search')}
+            aria-label={t('overview.nodesMatrix.v2.search')}
+            className="h-7 w-44 pl-7 text-xs"
+          />
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-pressed={alertsOnly}
+          onClick={() => setAlertsOnly(!alertsOnly)}
+          className={alertsOnly ? 'border-warn/40 bg-warn/15 text-warn hover:bg-warn/20' : undefined}
+        >
+          {t('overview.nodesMatrix.v2.alertsOnly')}
+        </Button>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        {totalVisible === 0 ? (
+          <div className="flex h-full items-center justify-center px-4 text-center text-xs text-muted-foreground">
+            {filtersActive ? t('overview.nodesMatrix.v2.noMatch') : t('overview.nodesMatrix.none')}
+          </div>
+        ) : (
+          <Table>
+            <TableHeader>
+              <tr>
+                <TableHead>{t('overview.cluster')}</TableHead>
+                <SortableHead label={t('topbar.nodes')} sortKey="node" sort={sort} onSort={onSort} />
+                <SortableHead label={t('common.state')} sortKey="state" sort={sort} onSort={onSort} />
+                <SortableHead label="CPU" sortKey="cpu" sort={sort} onSort={onSort} />
+                <SortableHead label="RAM" sortKey="ram" sort={sort} onSort={onSort} />
+                <SortableHead label={t('metrics.disk')} sortKey="disk" sort={sort} onSort={onSort} />
+                <SortableHead label="VMs" sortKey="vms" sort={sort} onSort={onSort} />
+                <TableHead>{t('overview.nodesMatrix.trend')}</TableHead>
+              </tr>
+            </TableHeader>
+            <TableBody>
+              {model.groups.map((group) => {
+                const isCollapsed = collapsed.has(group.endpointId);
+                return (
+                  <Fragment key={group.endpointId}>
+                    {/* En-tête de groupe (cluster) : santé, nom, agrégats, alertes, repli. */}
+                    <tr className="bg-muted/40">
+                      <td colSpan={8} className="p-0">
+                        <button
+                          type="button"
+                          onClick={() => toggleGroup(group.endpointId)}
+                          aria-expanded={!isCollapsed}
+                          aria-label={t('overview.nodesMatrix.v2.collapse', { name: group.endpointName })}
+                          className="flex w-full items-center gap-2 overflow-hidden px-3 py-1.5 text-left text-xs font-medium hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                        >
+                          {isCollapsed ? (
+                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                          )}
+                          <span className={`h-2 w-2 shrink-0 rounded-full ${HEALTH_DOT[group.health]}`} aria-hidden />
+                          <span className="min-w-0 flex-1 truncate">{group.endpointName}</span>
+                          <span className="shrink-0 tabular-nums text-muted-foreground">
+                            {t('overview.nodesMatrix.v2.nodesOnline', { online: group.onlineCount, total: group.totalCount })}
+                          </span>
+                          <span className="hidden shrink-0 whitespace-nowrap text-muted-foreground lg:inline">
+                            {t('overview.nodesMatrix.v2.avgCpu')} {fmtAvg(group.avgCpuPct)} ·{' '}
+                            {t('overview.nodesMatrix.v2.avgRam')} {fmtAvg(group.avgRamPct)}
+                          </span>
+                          {group.alertCount > 0 && (
+                            <Badge
+                              tone={group.health === 'crit' ? 'crit' : 'warn'}
+                              className="shrink-0"
+                              title={t('overview.nodesMatrix.v2.alertsCount', { count: group.alertCount })}
+                            >
+                              {group.alertCount}
+                            </Badge>
+                          )}
+                        </button>
+                      </td>
+                    </tr>
+                    {!isCollapsed &&
+                      group.rows.map(({ node, vmsRunning, vmsTotal }) => (
+                        <tr key={`${group.endpointId}-${node.node}`}>
+                          {/* Colonne « Cluster » conservée par ligne (D3). */}
+                          <TableCell className="whitespace-nowrap text-muted-foreground">{group.endpointName}</TableCell>
+                          <TableCell>
+                            <span className="inline-flex items-center gap-1.5">
+                              <Link
+                                to={`/e/${encodeURIComponent(group.endpointId)}/n/${encodeURIComponent(node.node)}`}
+                                className="font-medium hover:text-primary hover:underline"
+                              >
+                                {node.node}
+                              </Link>
+                              <NodeMaintenanceIcon node={node} />
+                              <NodeHaBadge node={node} />
+                            </span>
+                          </TableCell>
+                          <TableCell>
+                            {node.online ? (
+                              <span className="whitespace-nowrap text-ok">● {t('nodes.online')}</span>
+                            ) : (
+                              <Badge tone="crit">{t('nodes.offline')}</Badge>
+                            )}
+                          </TableCell>
+                          <TableCell>{node.online ? pctCell(node.cpuPct) : dash}</TableCell>
+                          <TableCell>{node.online ? pctCell(node.ramPct) : dash}</TableCell>
+                          <TableCell>{node.online ? pctCell(node.diskPct) : dash}</TableCell>
+                          <TableCell className="tabular-nums">{node.online ? `${vmsRunning}/${vmsTotal}` : dash}</TableCell>
+                          <TableCell>
+                            {node.online ? (
+                              <TrendCell row={trends?.rows.find((r) => r.endpoint === group.endpointId && r.node === node.node)} />
+                            ) : (
+                              dash
+                            )}
+                          </TableCell>
+                        </tr>
+                      ))}
+                  </Fragment>
+                );
+              })}
+            </TableBody>
+          </Table>
+        )}
+      </div>
     </div>
   );
 }
