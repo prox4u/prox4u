@@ -5097,6 +5097,54 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Plan 28 : pénalité « Backup » du Health Score (livré 2026-12-19)
+
+**Contexte** : D1 reportée du plan 27 (OVW-B) — la pénalité Health Score « Backup »
+isolée dans son propre plan (change les scores → risque à isoler). Add-only strict :
+6ᵉ argument **optionnel** de `computeHealthScore`, section config à défauts z, module
+routes NEUF, tests add-only ; **désactivée par défaut** (impact zéro tant que l'admin
+n'active pas) ; vue d'ensemble / détail endpoint à **zéro changement** (rendu générique
+des pénalités). Plan : `28-health-penalty-backup.md` (décisions D1–D5 figées).
+
+**Livré** (3 chantiers code + docs) :
+- **28.1 shared** : `HealthBackupConfig` + `HealthConfig.backup` (défauts
+  `{ enabled: false, staleHours: 48, runningNoBackup: 20, stale: 10 }`) ;
+  `backupHealthCounts(states, runningVmids, staleHours, nowMs)` (VMs **EN MARCHE**
+  sans backup / backup > seuil strict — templates exclus, pas de double comptage D4) ;
+  `computeHealthScore` 6ᵉ argument `backupCounts` (null = pas de données → **aucune**
+  pénalité D2) + 2 pénalités `health.penalty.backupRunningNoBackup` /
+  `backupStale` (points FIXES par condition D1, max −30 borné) ; i18n FR/EN ×2.
+  10 tests → shared **1086/1086**.
+- **28.2 server** : `healthSchema` étendu (section `backup`, défauts par clé) +
+  `healthBackupSchema` / `healthWritePath()` / `parseHealthBackupPayload()` ; module
+  NEUF `modules/health/` — `GET/PUT /api/admin/health-backup` : PUT **fusionne** la
+  section backup dans health.json DISQUE (thresholds/pénalités PRÉSERVÉS, defense in
+  depth `bad-health-file`), zod → 400 `bad-health-backup`, écriture atomique tmp+rename,
+  `reloadTunableConfigs` immédiat, audit HMAC `healthBackup.update` (avant/après).
+  Poller : si `enabled` → `getEndpointBackups` (cache 15 min partagé) →
+  `backupHealthCounts` → 6ᵉ argument ; désactivé = **zéro appel**. 6 tests → server
+  **1056/1056**.
+- **28.3 web** : composant NEUF `admin/health-backup.tsx` (pattern overcommit-config —
+  formulaire enabled/staleHours/points + Save/Recharger, erreurs serveur sans écraser
+  le formulaire) ; page admin : onglet **« Health Score »** (icône HeartPulse) ; i18n
+  FR/EN `admin.tab.health` + `admin.health.*` (parité). Web 27/27, typecheck 0 erreur.
+
+**Décisions (actées 2026-12-19)** : D1 = points FIXES par condition (20/10, pas par VM) ;
+D2 = pas de données → aucune pénalité ; D3 = réutilisation `getEndpointBackups` (coût
+zéro désactivé) ; D4 = `staleRunning` = en marche + backup > seuil strict (jamais-backupées
+→ `runningWithoutBackup` seul) ; D5 = réglage par UI admin (nouvel onglet « Health Score »,
+PAS dans l'onglet audit/journal ni backup/sauvegardes système).
+
+**Recette** : shared 1086/1086, server 1056/1056, web 27/27 ; builds OK ; E2E Playwright
+labo données réelles : onglet Health Score défauts affichés → activer + seuil 24 h →
+health.json fusionné (sections préservées) → pénalités « 5 VM(s) en marche sans aucun
+backup » (−20) + « 2 VM(s) en marche dont le backup dépasse 24 h » (−10) → score
+100→70 sur l'endpoint concerné (75 inchangé — 0 VM en marche) → désactiver → **scores
+exactement d'avant** (preuve impact zéro) → PUT invalide curl → 400 + fichier intact
+(md5) → audit tracé (2 entrées HMAC) → `git checkout health.json` + hot-reload défauts
+→ 0 erreur console. Docs : notices FR/EN (table Configuration récap + détail endpoint +
+FAQ), skill hypervision §12.13, MASTER.
+
 ## ✅ Fait — Plan 27 : OVW-B — volet Backup de la vue d'ensemble (livré 2026-12-19)
 
 **Contexte** : après la **série OVW-C complète** (plans 21→26), prochain chantier de la

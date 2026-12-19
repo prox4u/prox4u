@@ -31,7 +31,7 @@ Provides a **real-time view of the entire fleet** (all Proxmox clusters) and let
 1. Click on an **endpoint card** or a row of the **table** (or the Proxmox submenu).
 2. The page shows the **cluster dashboard** (17 blocks) :
    - 7-day resource charts + KPIs with sparklines ;
-   - **Health Score** gauge (with penalties) ;
+   - **Health Score** gauge (with penalties — including the optional « Backup » penalty, disabled by default: RUNNING VMs without any backup −20, or with a backup older than the freshness threshold −10; stopped VMs do not count; configurable in the Administration tab « Health Score ») ;
    - **PRA N-1** (intra-cluster failover) ;
    - **capacity planning** (CPU/RAM/disk, with projection) ;
    - **storage**, **network** (cluster traffic), **Top 5 consumers** (VMs + pools) ;
@@ -177,6 +177,7 @@ The overview has a **Backup wing** — 4 cards, all movable / removable / rememb
 | Module version | « My profile → Modules » | v4 (current version) |
 | Overcommit / usage thresholds | `overcommit.json` (hot-reload) | built-in (if absent) |
 | Audit thresholds | `audit.json` (hot-reload) | built-in (if absent) |
+| Health Score — « Backup » penalty | `health.json` (hot-reload) — Administration tab « Health Score » | **disabled by default** |
 
 ---
 
@@ -203,6 +204,9 @@ The cluster has lost its quorum (majority of nodes offline) → Health Score −
 The Qdevice (corosync) is offline — the quorum is no longer protected if a node goes down. Health Score −10 + warning alert. No immediate incident as long as the quorum holds.
 
 ![Qdevice online badge](/screenshots/qdevice-online-badge.png)
+
+**A « VM(s) running without any backup » penalty appears in the Health Score?**
+The « Backup » penalty is **disabled by default** — it is enabled in the Administration tab « Health Score ». When enabled, it deducts points from **RUNNING** VMs: without any backup file (−20 by default), or with a backup older than the freshness threshold (−10 by default, 48 h by default). Stopped VMs do not count (no RPO risk while they are off) ; if backup data cannot be collected, no penalty is applied. Settings live in `health.json` (hot-reload — existing thresholds/penalties are not touched).
 
 **An « API via … » badge is shown?**
 The endpoint node is unreachable ; Prox4u has automatically switched to another node of the cluster. The badge disappears as soon as the endpoint node is back.

@@ -31,7 +31,7 @@ Donne une **vue en temps réel de tout le parc** (tous les clusters Proxmox) et 
 1. Cliquez sur une **carte endpoint** ou une ligne du **tableau** (ou le sous-menu Proxmox).
 2. La page affiche le **dashboard du cluster** (17 blocs) :
    - graphiques ressources 7 jours + KPIs avec sparklines ;
-   - jauge **Health Score** (avec pénalités) ;
+   - jauge **Health Score** (avec pénalités — dont la pénalité « Backup » optionnelle, désactivée par défaut : VMs **en marche** sans aucun backup −20, ou dont le backup dépasse le seuil de fraîcheur −10 ; les VMs arrêtées ne comptent pas ; configurable dans l'onglet Administration « Health Score ») ;
    - **PRA N-1** (bascule intra-cluster) ;
    - **capacity planning** (CPU/RAM/disque, avec projection) ;
    - **stockage**, **réseau** (trafic cluster), **top consommateurs** (VMs + pools) ;
@@ -233,6 +233,7 @@ scopé par cluster (serveurs indépendants de Proxmox).
 | Version du module | « Mon profil → Modules » | v4 (version courante) |
 | Seuils de surallocation / d'usage | `overcommit.json` (hot-reload) | intégrés (si absent) |
 | Seuils d'audit | `audit.json` (hot-reload) | intégrés (si absent) |
+| Health Score — pénalité « Backup » | `health.json` (hot-reload) — onglet Administration « Health Score » | **désactivée par défaut** |
 
 ---
 
@@ -259,6 +260,9 @@ Le cluster a perdu son quorum (majorité de nœuds hors ligne) → Health Score 
 Le Qdevice (corosync) est hors ligne — le quorum n'est plus protégé si un nœud tombe. Health Score −10 + alerte warning. Pas d'incident immédiat tant que le quorum tient.
 
 ![Badge Qdevice en ligne](/screenshots/qdevice-online-badge.png)
+
+**Une pénalité « VM(s) en marche sans aucun backup » apparaît dans le Health Score ?**
+La pénalité « Backup » est **désactivée par défaut** — elle s'active dans l'onglet Administration « Health Score ». Quand active, elle retire des points aux VMs **EN MARCHE** : sans aucun fichier de backup (−20 par défaut), ou dont le backup dépasse le seuil de fraîcheur (−10 par défaut, 48 h par défaut). Les VMs arrêtées ne comptent pas (pas de risque RPO tant qu'elles sont éteintes) ; si les données de backup ne peuvent pas être collectées, aucune pénalité n'est appliquée. Réglages dans `health.json` (hot-reload — les seuils/pénalités existants ne sont pas touchés).
 
 **Un badge « API via … » s'affiche ?**
 Le nœud endpoint est injoignable ; Prox4u a basculé automatiquement sur un autre nœud du cluster. Le badge disparaît dès que le nœud endpoint est de retour.
