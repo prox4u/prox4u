@@ -5097,6 +5097,37 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Plan 26 : OVW-C C5 — table des endpoints (tri + ligne d'agrégat) (livré 2026-12-19)
+
+**Contexte** : **dernier morceau de la série OVW-C** (C1 = plan 21, hiérarchie = plan 22,
+C2 = plan 23, C3 = plan 24, C4 = plan 25). C5 = enrichissement **add-only** du widget
+existant `table` (v5) : tri par colonne sur les 13 colonnes + ligne d'agrégat en pied.
+Plan : `26-ovw-c5-table-endpoints.md`. **Série OVW-C COMPLÈTE.**
+
+**Livré** (2 chantiers code + docs) :
+- **26.1 shared** (`6686dca`) : module pur NEUF `endpoint-table.ts` —
+  `buildEndpointTableModel(eps, opts)` : lignes null-safe (endpoint sans snapshot →
+  « — », état error/nodata/label santé), tri 13 clés avec **null toujours en dernier**
+  sans inversion + départage par nom, rang état nominal→error ; **agrégats** (sommes
+  nœuds/VMs, moyennes CPU/RAM/disque/ratios/scores, pire risque non-na) sur TOUTES les
+  lignes, indépendants du tri. 10 tests → shared 1060/1060.
+- **26.2 web v5** (`6686dca`) : en-têtes `SortableHead` sur les 13 colonnes (`aria-sort`,
+  clavier), tri **persisté** (`useWidgetSetting('overviewV5','table')`, G1), direction
+  initiale par colonne (nom A→Z, le reste « problèmes/plus d'abord »), risque triable via
+  la sévérité globale du store overcommit-risk (`na`/absent → dernier), pied **tfoot
+  « Agrégat — N clusters »** (sommes/moyennes/pire risque badge) ; `ratioCell` null-safe.
+
+**Décisions (actées 2026-12-19)** : D1 = colonne « couverture backup » **reportée**
+(aucun champ backup par endpoint dans le snapshot WS — les types BackupJob/BackupFile
+appartiennent au plugin backups via API séparée ; l'ajouter briserait le « zéro API » ou
+exigerait un champ poller = chantier serveur distinct) ; D2 = édition en place du corps
+local (helpers partagés) ; D3 = cellule État de l'agrégat = « N clusters ».
+
+**Recette** : shared 1060/1060, web 27/27, server 1050/1050 ; typecheck + builds OK ;
+E2E Playwright labo : 13 en-têtes triables, agrégat 2 clusters (3/3, 7/11, ×1.6/×0.9/×0.6,
+Modéré, 88, 85), tri Health Score + CPU (desc + ordre des lignes), persistance après
+reload, 0 erreur console ; docs notices FR/EN (§10) + skills + MASTER.
+
 ## ✅ Fait — Plan 25 : OVW-C C4 — alertes groupées par cluster (livré 2026-12-19)
 
 **Contexte** : suite OVW-C (C1 = plan 21, hiérarchie = plan 22, C2 = plan 23, C3 = plan

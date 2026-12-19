@@ -148,6 +148,24 @@ La carte **Alertes** (vue d'ensemble) organise les alertes du parc **par cluster
 6. Le rendu d'une alerte (icône + message traduit) est conservé ; en l'absence d'alerte,
    le bandeau « aucune alerte » habituel s'affiche.
 
+### 10. Table des endpoints (tri + agrégat)
+
+Le **tableau endpoints** (vue d'ensemble) se trie et s'agrège :
+
+1. **Tri par colonne** : cliquez sur un en-tête (Proxmox, État, Nœuds, VMs, CPU, RAM,
+   Disque, surallocation CPU/RAM/Disque, Risque, Health Score, Audit) pour trier —
+   premier clic : A→Z pour le nom, « problèmes / plus chargés d'abord » pour les
+   colonnes d'état et d'usage ; re-cliquez pour inverser. Les valeurs manquantes
+   (endpoint en panne ou sans données) restent **toujours en bas**, quel que soit le sens.
+2. Le tri choisi est **mémorisé** par compte (comme les autres réglages de cartes).
+3. **Ligne d'agrégat en pied** : sur toute la page (indépendante du tri) — compte de
+   clusters, **sommes** des nœuds en ligne/total et des VMs en marche/total, **moyennes**
+   CPU/RAM/disque et des ratios de surallocation, **pire risque** du périmètre et moyennes
+   Health Score / Audit.
+4. La colonne « couverture backup » n'existe pas encore : le snapshot temps réel ne porte
+   pas d'information de sauvegarde par endpoint (les jobs de backup vivent dans le module
+   Sauvegardes) — évolution ouverte en backlog.
+
 ---
 
 ## Ce qui se passe en fond

@@ -121,6 +121,15 @@ The **Alerts** card (overview) organizes the fleet's alerts **by cluster**:
 5. Order: **critical first**, then warnings (deterministic order at equal severity — an alert carries no timestamp, fine-grained "recency" belongs to a future "alert lifecycle" workstream).
 6. The alert rendering (icon + translated message) is preserved; with no alert, the usual "no alert" banner shows.
 
+### 10. Endpoints table (sorting + aggregate row)
+
+The **endpoints table** (overview) sorts and aggregates:
+
+1. **Per-column sorting**: click a header (Proxmox, State, Nodes, VMs, CPU, RAM, Disk, overcommit CPU/RAM/Disk, Risk, Health Score, Audit) to sort — first click: A→Z for the name, "problems / most loaded first" for state and usage columns; click again to reverse. Missing values (failed endpoint or no data) always stay **at the bottom**, whichever direction.
+2. The chosen sort is **remembered** per account (like the other card settings).
+3. **Aggregate row in the footer**: across the whole page (independent of sorting) — cluster count, **sums** of online/total nodes and running/total VMs, **averages** of CPU/RAM/disk and overcommit ratios, **worst risk** of the scope and average Health Score / Audit.
+4. The "backup coverage" column does not exist yet: the real-time snapshot carries no per-endpoint backup information (backup jobs live in the Backups module) — open backlog item.
+
 ---
 
 ## What happens in the background
