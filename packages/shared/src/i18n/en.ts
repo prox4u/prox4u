@@ -332,6 +332,9 @@ export const en: Record<string, string> = {
   'overview.sitesMap.warnSites': '{{n}} site(s) with partial outage',
   'overview.sitesMap.critSites': '{{n}} site(s) offline',
   'overview.sitesMap.openEndpoint': 'Open endpoint detail',
+  'overview.sitesMap.v2.shared': 'Shared',
+  'overview.sitesMap.v2.sharedWith': 'Correlated risk — shared with: {{ids}}',
+  'overview.sitesMap.v2.sharedSites': 'Site(s) shared across clusters (correlated risk): {{list}}',
 
   'capacity.title': 'Capacity planning — 30 days',
   'capacity.titleCpu': 'Capacity planning — CPU',

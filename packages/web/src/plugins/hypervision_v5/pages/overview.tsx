@@ -724,19 +724,19 @@ export function OverviewPage() {
       },
       render: () => <PhysicalMapBody model={situation} />,
     });
-    // Carte des sites (G10, GitHub #67 — option a : schématique) : blocs
-    // sites (bâtiments) en grille déterministe, couleur = santé des nœuds,
-    // badge absorption PRA, clic → détail endpoint. Données snapshot WS
-    // (multi.globalPra + multi.endpoints) — zéro API, zéro géolocalisation.
+    // Carte des sites (G10 #67 + plan 22 22.2) : modèle ALIGNED cluster →
+    // site → bâtiment → salle → nœud (blocs par cluster, box salle, badges PRA,
+    // risque corrélé). Suit le périmètre global (D1) ; données snapshot WS
+    // (endpointMeta + globalPra) — zéro API, zéro géolocalisation.
     parts.set('sites-map', {
       extra: () => {
-        const s = sitesMapSummary(multi);
+        const s = sitesMapSummary(scopedEps, multi?.endpointMeta, multi?.globalPra);
         if (s.total === 0) return null;
         if (s.crit > 0) return <Badge tone="crit">{t('overview.sitesMap.critSites', { n: s.crit })}</Badge>;
         if (s.warn > 0) return <Badge tone="warn">{t('overview.sitesMap.warnSites', { n: s.warn })}</Badge>;
         return <Badge tone="ok">{t('overview.sitesMap.allOk')}</Badge>;
       },
-      render: () => <SitesMapBody multi={multi} />,
+      render: () => <SitesMapBody eps={scopedEps} meta={multi?.endpointMeta} pra={multi?.globalPra} />,
     });
     // InfluxDB 3 Core (santé de la base de métriques) : live multi.influx (WS)
     // + mini-graphe 24 h (file + abandons). Clic → page /influxdb.
