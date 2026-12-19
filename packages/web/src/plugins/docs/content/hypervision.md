@@ -15,7 +15,7 @@ Donne une **vue en temps réel de tout le parc** (tous les clusters Proxmox) et 
 2. La page affiche **tout le parc, multi-clusters** :
    - les **graphiques ressources** (CPU, RAM, disque — 7 jours) avec un **sélecteur de cluster** (« Tous les clusters » ou un cluster précis) ;
    - les **cartes KPI** (nœuds, CPU/RAM, stockage, VMs & conteneurs) — la carte VMs affiche un compteur **rouge** si des VMs n'ont pas d'**agent PVE** ;
-   - la matrice **Nœuds — tous les clusters** (une ligne par nœud, groupés par cluster : état, CPU, RAM, disque, VMs) ;
+   - la matrice **Nœuds — tous les clusters** (groupes **repliables par cluster** avec en-tête agrégé, tri par colonne, recherche de nœud, filtre « alertes / hors ligne » — état, CPU, RAM, disque, VMs, tendance 7 j ; voir §7) ;
    - la carte **Système — par nœud** (charge, I/O wait, swap, uptime) ;
    - le widget **Températures — par nœud** (max capteurs + max disques) ;
    - le widget **PRA global** (bascule cross-clusters) ;
@@ -86,6 +86,29 @@ Quand la **topologie** est déclarée (`clusters.json` → `topology`, avec `sit
 3. **Arborescence topologique** (magasin des graphiques) : **explorateur repliable** avec indentation renforcée par niveau — à **ajouter depuis la « Bibliothèque »** en haut de page si vous le souhaitez (il n'est pas dans la grille par défaut).
 
 Les **nœuds non déclarés** dans la topologie vont au bucket « non mappés » (filet de sécurité PRA). Sans topologie déclarée, la carte des sites retombe sur les sites du fichier `sites.json` (comportement historique).
+
+### 7. Matrice des nœuds (groupes repliables, tri, recherche)
+
+La matrice **Nœuds — tous les clusters** (vue d'ensemble) est organisée en **groupes
+repliables par cluster** :
+
+1. **En-tête de groupe** : pastille de santé (pire sévérité du cluster), nom du cluster,
+   **nœuds en ligne / total**, **CPU et RAM moyens** (des nœuds en ligne), et **badge
+   d'alertes** (nombre de nœuds en alerte ou hors ligne). Cliquez sur l'en-tête pour
+   **replier / déplier** le groupe.
+2. **Tri par colonne** : cliquez sur un en-tête (Nœuds, État, CPU, RAM, Disque, VMs) pour
+   trier **à l'intérieur de chaque groupe** — les clusters restent séparés (pas
+   d'aplati global). Premier clic : nom de A à Z, ou « problèmes / plus chargés d'abord »
+   pour les colonnes d'usage et d'état ; re-cliquez pour inverser. Le tri est **mémorisé**.
+3. **Recherche** : le champ « Rechercher un nœud… » filtre les lignes par nom (non
+   mémorisé — c'est un filtre d'écran).
+4. **Filtre « Alertes / hors ligne »** : le bouton ne montre plus que les nœuds en alerte
+   (sévérité autre que « ok ») ou hors ligne. Le filtre est **mémorisé** par compte.
+5. Les **groupes repliés** le restent après rechargement de la page (mémorisés par
+   compte, comme le tri et le filtre).
+6. Chaque ligne conserve la colonne **Cluster** et mène, par clic sur le nœud, à la
+   **page du nœud** ; les cellules % sont teintées selon les seuils d'usage
+   (`overcommit.json`), et la colonne « Tendance 7 j » affiche les sparklines CPU/RAM.
 
 ---
 

@@ -15,7 +15,7 @@ Provides a **real-time view of the entire fleet** (all Proxmox clusters) and let
 2. The page shows **the entire fleet, multi-cluster** :
    - the **resource charts** (CPU, RAM, disk — 7 days) with a **cluster selector** (« All clusters » or a specific cluster) ;
    - the **KPI cards** (nodes, CPU/RAM, storage, VMs & containers) — the VMs card shows a **red** counter if some VMs have no **PVE agent** ;
-   - the **Nodes — all clusters** matrix (one row per node, grouped by cluster : status, CPU, RAM, disk, VMs) ;
+   - the **Nodes — all clusters** matrix (**collapsible groups per cluster** with aggregated header, per-column sorting, node search, "alerts / offline" filter — status, CPU, RAM, disk, VMs, 7-day trend; see §7) ;
    - the **System — per node** card (load, I/O wait, swap, uptime) ;
    - the **Temperatures — per node** widget (max sensors + max disks) ;
    - the **Global PRA** widget (cross-cluster failover) ;
@@ -86,6 +86,17 @@ When the **topology** is declared (`clusters.json` → `topology`, with `site` /
 3. **Topology tree** (chart library): **collapsible explorer** with reinforced per-level indentation — **add it from the "Library"** at the top of the page if you want it (it is not in the grid by default).
 
 **Undeclared nodes** land in the "unmapped" bucket (PRA safety net). Without a declared topology, the sites map falls back to the `sites.json` sites (historic behavior).
+
+### 7. Nodes matrix (collapsible groups, sorting, search)
+
+The **Nodes — all clusters** matrix (overview) is organized in **collapsible groups per cluster**:
+
+1. **Group header**: health dot (worst severity of the cluster), cluster name, **online nodes / total**, **average CPU and RAM** (of the online nodes), and an **alerts badge** (number of nodes in alert or offline). Click the header to **collapse / expand** the group.
+2. **Per-column sorting**: click a header (Nodes, State, CPU, RAM, Disk, VMs) to sort **within each group** — clusters stay separate (no global flattening). First click: A→Z by name, or "problems / most loaded first" for usage and state columns; click again to reverse. The sort is **remembered**.
+3. **Search**: the "Search a node…" field filters rows by name (not remembered — it is an on-screen filter).
+4. **"Alerts / offline" filter**: the button shows only nodes in alert (severity other than "ok") or offline. The filter is **remembered** per account.
+5. **Collapsed groups** stay collapsed after a page reload (remembered per account, like the sort and the filter).
+6. Each row keeps the **Cluster** column and links, on node click, to the **node page**; % cells are tinted by the usage thresholds (`overcommit.json`), and the "7-day trend" column shows CPU/RAM sparklines.
 
 ---
 

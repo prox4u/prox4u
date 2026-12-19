@@ -5097,6 +5097,43 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Plan 23 : OVW-C C2 — matrice des nœuds (groupes repliables, tri, recherche, filtre) (livré 2026-12-19)
+
+**Contexte** : suite de la série OVW-C (C1 = plan 21 périmètre global, hiérarchie
+physique = plan 22). C2 = enrichissement **add-only** du widget existant
+`nodes-matrix` (v5) : groupes **repliables par cluster** avec en-tête agrégé, tri par
+colonne, recherche, filtre « alertes / hors ligne », état persisté. v1–v4 gelées (la v4
+a sa propre copie de `node-matrix-card.tsx` — intacte). Plan :
+`23-ovw-c2-matrice-noeuds.md`.
+
+**Livré** (2 chantiers code + docs) :
+- **23.1 shared** (`46aba3a`) : module pur NEUF `node-matrix.ts` —
+  `buildNodeMatrixModel(eps, opts)` : groupes par **identifiant** d'endpoint (OVW-A3),
+  en-tête agrégé (n/total, CPU/RAM moyens des nœuds **en ligne**, compteur d'alertes,
+  santé = pire sévérité), recherche (sous-chaîne insensible à la casse), filtre
+  `alertsOnly` (sévérité != ok OU hors ligne), tri **dans** les groupes (D1 — clusters
+  jamais aplatés) ; valeurs null (hors ligne) toujours en dernier ; départage par nom =
+  déterminisme ; agrégats calculés **avant** filtres (l'en-tête décrit le cluster, les
+  lignes la vue filtrée) ; groupes vidés omis. 15 tests vitest → shared 1042/1042.
+- **23.2 web v5** (`46aba3a`) : en-têtes de groupe repliables (chevron + pastille santé +
+  agrégats + badge alertes, `aria-expanded`), état replié **persisté** en CSV d'ids
+  (D2 — limite 128 car. → dégradation gracieuse), tri par colonne via `SortableHead`
+  (socle S5, `aria-sort`, clavier ; état tri persisté ; direction initiale : nom A→Z,
+  usage/état « problèmes d'abord »), recherche **transitoire**, filtre alertes persisté
+  (`aria-pressed`), colonne « Cluster » **conservée par ligne** (D3) ; tendances 7 j,
+  teintes `usageSeverity`, badges HA/maintenance, clic → page nœud conservés (add-only
+  strict). i18n FR/EN `overview.nodesMatrix.v2.*` (parité testée).
+
+**Décisions utilisateur (actées 2026-12-19)** : D1 = tri **dans les groupes** (clusters
+restent des sections repliables), D2 = groupes repliés **persistés** (CSV ≤ 128 car.),
+D3 = colonne « Cluster » **conservée** (en-tête de groupe ET par ligne).
+
+**Recette** : shared 1042/1042, web 23/23, server 1050/1050 ; typecheck + builds OK ;
+E2E Playwright labo : en-têtes de groupe + agrégats, tri dans les groupes (`aria-sort` +
+ordre des lignes vérifiés), recherche, filtre alertes (+ état no-match), **persistance
+tri + groupes repliés après reload**, 0 erreur console ; docs notices FR/EN (§7) +
+skills + MASTER.
+
 ## ✅ Fait — Plan 22 : hiérarchie physique cluster → site → bâtiment → salle → nœud (livré 2026-12-19)
 
 **Contexte** : aligner la carte des sites (`sites-map`) sur le modèle du plan 21 et
