@@ -16,11 +16,15 @@ import type { EndpointMeta, EndpointSnapshot, SitesMapHealth, SitesMapNode } fro
  * widget du catalogue `endpointViewV5`, aucun widget existant retiré.
  */
 
-const COL_W = 150;
-const BOX_W = 132;
+const COL_W = 168;
+const BOX_W = 150;
 const BOX_H = 26;
 const ROW_H = 34;
 const PAD = 10;
+
+/** Largeurs de caractère estimées (police système) pour la troncature adaptative. */
+const CHAR_W_LABEL = 6.0; // fontSize 10.5
+const CHAR_W_METRIC = 5.2; // fontSize 9
 
 /** Classes Tailwind STATIQUES (le JIT ne génère pas les classes dynamiques). */
 const HEALTH_FILL: Record<SitesMapHealth, string> = { ok: 'fill-ok', warn: 'fill-warn', crit: 'fill-crit' };
@@ -50,6 +54,19 @@ function nodeHealth(n: SitesMapNode): SitesMapHealth {
 
 function trunc(s: string, max = 16): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
+}
+
+/**
+ * Troncature ADAPTATIVE du nom selon la largeur de l'indicateur (aligné à droite) :
+ * évite le chevauchement nom/indicateur dans la boîte (ex. « ClusterProxmox » +
+ * « PRA 75 % »). Le nom complet reste disponible via le `<title>` (infobulle).
+ */
+function fitLabel(label: string, metric?: string): string {
+  if (!metric) return trunc(label, 17);
+  const metricPx = metric.length * CHAR_W_METRIC + 12; // + gouttière
+  const avail = BOX_W - 21 - metricPx - 6; // 21 = offset pastille, 6 = marge droite
+  const maxChars = Math.max(4, Math.floor(avail / CHAR_W_LABEL));
+  return trunc(label, maxChars);
 }
 
 /** Construit l'arbre du schéma depuis le modèle aligned (un seul endpoint). */
@@ -200,7 +217,7 @@ export function ClusterSchemaBody({ ep, meta }: { ep: EndpointSnapshot; meta?: E
               <rect x={x} y={y - BOX_H / 2} width={BOX_W} height={BOX_H} rx={6} className="fill-card stroke-border" strokeWidth={1} />
               <circle cx={x + 11} cy={y} r={4} className={HEALTH_FILL[node.health]} />
               <text x={x + 21} y={y + 3.5} fontSize={10.5} className="fill-foreground">
-                {trunc(node.label)}
+                {fitLabel(node.label, node.metric)}
               </text>
               {node.metric ? (
                 <text x={x + BOX_W - 6} y={y + 3.5} fontSize={9} textAnchor="end" className="fill-muted-foreground">
