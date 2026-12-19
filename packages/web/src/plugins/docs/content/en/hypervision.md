@@ -77,6 +77,16 @@ Provides a **real-time view of the entire fleet** (all Proxmox clusters) and let
 4. **PRA**: when the scope narrows to a single cluster, the PRA card shows **that cluster's PRA**; otherwise it shows the **whole-park** PRA (a badge states the origin).
 5. Nothing is removed by filtering: the header cluster selector (per-chart fine tuning) and the whole-park PRA stay; clearing the scope restores the original view.
 
+### 6. Physical hierarchy (cluster → site → building → room → node)
+
+When the **topology** is declared (`clusters.json` → `topology`, with `site` / `batiment` / `salle` per node), the physical hierarchy is rendered **three complementary ways** (same data, three views):
+
+1. **Sites map** (overview): **one separate block per cluster**, then site → building → **room (a box holding the node(s))**. Each level carries its **health dot**, its **online counts** and its **PRA badge** (absorption); node tiles link to the node page. Sites/buildings **shared across several clusters** are flagged ("Shared" badge + summary line — correlated risk).
+2. **Cluster schema** (cluster detail page): **tree diagram** cluster → site → building → room → node with connectors, enriched with the same metrics (health, counts, PRA absorption). Handy for reading the structure of a **single** cluster.
+3. **Topology tree** (chart library): **collapsible explorer** with reinforced per-level indentation — **add it from the "Library"** at the top of the page if you want it (it is not in the grid by default).
+
+**Undeclared nodes** land in the "unmapped" bucket (PRA safety net). Without a declared topology, the sites map falls back to the `sites.json` sites (historic behavior).
+
 ---
 
 ## What happens in the background

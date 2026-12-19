@@ -5097,6 +5097,45 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Plan 22 : hiérarchie physique cluster → site → bâtiment → salle → nœud (livré 2026-12-19)
+
+**Contexte** : aligner la carte des sites (`sites-map`) sur le modèle du plan 21 et
+visualiser la hiérarchie **cluster → site → bâtiment → salle → nœud** sur l'overview
+**et** la page cluster. Principe : **on ajoute, on ne supprime rien** ; v1–v4 gelées ;
+trois rendus consommant un **modèle pur shared unique** (`buildSitesMapAligned`).
+Plan : `22-sites-map-alignement-plan21.md`.
+
+**Livré** (4 chantiers code + docs) :
+- **22.1 shared** (`b67bc0c`) : `buildSitesMapAligned(endpoints, meta, pra?)` + types
+  add-only (`SitesMapRoom/Building/SiteAligned/ModelAligned`) — hiérarchie via
+  `topologySituation` (réemploi), absorption PRA croisée **par ensemble de nœuds** du
+  bâtiment, agrégat site = **pire bâtiment** (conservateur), `sharedWith`/`sharedSites`
+  via `sharedSitesByTopology` (risque corrélé), endpoint **sans topologie → blocs plats**
+  depuis les sites PRA (repli sites.json — historique conservé), `buildSitesMap`
+  **inchangé** (garde v4). Tests shared 1027/1027 (+11).
+- **22.2 web overview** (`acb6223`) : `SitesMapBody` v5 aligné — **un bloc séparé par
+  cluster**, site → bâtiment → **box salle avec nœud(s) dedans** (tuiles cliquables →
+  page nœud), badges PRA cluster/site/bâtiment, risque corrélé (badge « Partagé » +
+  infobulle + ligne de synthèse — décision D2), suit le **périmètre global** (D1).
+- **22.3 web page cluster** (`9726439`) : widget add-only `cluster-schema` — **diagramme
+  SVG arborescent** (layout maison déterministe, connecteurs Bézier) + **métriques
+  option 1** (pastilles santé, comptes, absorption PRA), tuiles nœud cliquables ; ajouté
+  au catalogue `endpointViewV5` **et** à `ENDPOINT_DEFAULT_LAYOUT`.
+- **22.4 web magasin** (`2b0e357`) : widget `topology-tree` (`defaultInLibrary`) —
+  explorateur repliable avec **indentation renforcée 24 px/niveau + guides verticaux**
+  (demande utilisateur), métriques par niveau (comptes, PRA, **CPU/RAM des nœuds**).
+  Catalogue overview 20→21 specs.
+
+**Décisions utilisateur** : option 1 en overview (box salle + nœud dedans, blocs par
+cluster), option 3 + métriques en page cluster, option 2 au magasin (indentation
+renforcée) ; emplacement « les deux » ; D1 (périmètre global) et D2 (badge + synthèse)
+= recommandations confirmées.
+
+**Recette** : shared 1027/1027, web 23/23, server 1050/1050 ; typecheck + builds OK ;
+E2E Playwright labo (topologie SITE_A/BATIMENT_A/SALLE_A + SITE_B/DATACENTER/SALLE_1
+déclarée le 19/12) : hiérarchie complète sur les 3 rendus, 0 erreur console ; docs
+notices FR/EN (§6) + skill.
+
 ## ✅ Fait — Plan 21 : périmètre global, PRA par cluster, carte physique (livré 2026-12-19)
 
 **Contexte** : production multi-clusters + autres environnements — périmètre global

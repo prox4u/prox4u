@@ -77,6 +77,16 @@ Donne une **vue en temps réel de tout le parc** (tous les clusters Proxmox) et 
 4. **PRA** : quand le périmètre se réduit à un seul cluster, la carte PRA affiche le **PRA de ce cluster** ; sinon elle affiche le PRA du **parc entier** (un badge indique l'origine).
 5. Rien n'est supprimé par le filtrage : le sélecteur de cluster de l'en-tête (réglage fin par graphique) et le PRA « parc entier » sont conservés ; effacer le périmètre revient à l'affichage d'origine.
 
+### 6. Hiérarchie physique (cluster → site → bâtiment → salle → nœud)
+
+Quand la **topologie** est déclarée (`clusters.json` → `topology`, avec `site` / `batiment` / `salle` par nœud), la hiérarchie physique est visualisée de **trois façons** complémentaires (mêmes données, trois rendus) :
+
+1. **Carte des sites** (vue d'ensemble) : **un bloc séparé par cluster**, puis site → bâtiment → **salle (une boîte contenant le(s) nœud(s))**. Chaque niveau porte sa **pastille de santé**, ses **comptes en ligne** et son **badge PRA** (absorption) ; les tuiles de nœud sont cliquables vers la page du nœud. Les sites/bâtiments **partagés entre plusieurs clusters** sont signalés (badge « Partagé » + ligne de synthèse — risque corrélé).
+2. **Schéma du cluster** (page détail d'un cluster) : **diagramme arborescent** cluster → site → bâtiment → salle → nœud avec connecteurs, enrichi des mêmes métriques (santé, comptes, absorption PRA). Pratique pour lire la structure d'**un seul** cluster.
+3. **Arborescence topologique** (magasin des graphiques) : **explorateur repliable** avec indentation renforcée par niveau — à **ajouter depuis la « Bibliothèque »** en haut de page si vous le souhaitez (il n'est pas dans la grille par défaut).
+
+Les **nœuds non déclarés** dans la topologie vont au bucket « non mappés » (filet de sécurité PRA). Sans topologie déclarée, la carte des sites retombe sur les sites du fichier `sites.json` (comportement historique).
+
 ---
 
 ## Ce qui se passe en fond
