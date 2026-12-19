@@ -5097,6 +5097,37 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Plan 25 : OVW-C C4 — alertes groupées par cluster (livré 2026-12-19)
+
+**Contexte** : suite OVW-C (C1 = plan 21, hiérarchie = plan 22, C2 = plan 23, C3 = plan
+24). C4 = enrichissement **add-only** du widget existant `alerts` (v5) : groupement par
+cluster repliable, filtre sévérité + cluster, compteurs par groupe, limite d'affichage
+avec « voir tout » → timeline. Plan : `25-ovw-c4-alertes-groupes.md`.
+
+**Livré** (2 chantiers code + docs) :
+- **25.1 shared** (`81f65e1`) : module pur NEUF `alert-groups.ts` — `buildAlertGroups(eps,
+  opts)` : sections par identifiant (OVW-A3), compteurs crit/warn/total + santé **avant
+  filtre sévérité** (l'en-tête décrit le cluster), totaux modèle **après filtre cluster**
+  (ce que le segment compte), tri crit>warn puis id (déterministe — `Alert` ne porte pas
+  d'horodatage), groupes vidés omis. 8 tests → shared 1050/1050.
+- **25.2 web v5** (`81f65e1`) : composant `alerts-groups-card.tsx` — sections repliables
+  (chevron + pastille santé + nom + badges compteurs), segment sévérité « Toutes/Crit/
+  Warn » avec compteurs globaux, sélecteur cluster dans le périmètre, limite 5
+  alertes/groupe + « Voir tout (N) » → `/timeline` (D2), badge endpoint par ligne
+  retiré (D3), filtres + repli **persistés** (G1, CSV ≤ 128 car.), états vides
+  `alerts.none` / noMatch ; corps local `OverviewAlertsBody` supprimé (code mort v5).
+
+**Décisions (actées 2026-12-19)** : D1 = **récence reportée** (`Alert` sans horodatage —
+ids stables vérifiés poller ; tri crit>warn/id déterministe ; « cycle de vie d'alerte »
+= chantier serveur distinct) ; D2 = limite 5 + voir-tout → timeline ; D3 = badge ligne
+retiré ; D4 = filtres + repli persistés.
+
+**Recette** : shared 1050/1050, web 27/27, server 1050/1050 ; typecheck + builds OK ;
+E2E Playwright labo (**2 alertes réelles** : 1 crit « Stockage à 94,3 % » + 1 warn) :
+sections + badges 1+1, segment avec compteurs (2/1/1), filtre sévérité (lignes filtrées,
+en-tête inchangé), filtre cluster → noMatch, repli persisté après reload, tri crit d'abord,
+0 erreur console ; docs notices FR/EN (§9) + skills + MASTER.
+
 ## ✅ Fait — Plan 24 : OVW-C C3 — carte de chaleur des nœuds (widget `nodes-heatmap`) (livré 2026-12-19)
 
 **Contexte** : suite OVW-C (C1 = plan 21, hiérarchie = plan 22, C2 = plan 23). C3 =

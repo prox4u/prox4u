@@ -110,6 +110,17 @@ at-a-glance view of the whole fleet:
 
 The card is added to the default grid **without replacing anything**: the matrix and the endpoint cards keep their usual behavior; it can be removed / re-added like any widget.
 
+### 9. Alerts grouped by cluster
+
+The **Alerts** card (overview) organizes the fleet's alerts **by cluster**:
+
+1. **One collapsible section per cluster** carrying alerts: health dot, cluster name and **counters** (badges `N` critical / `N` warnings). Click the header to collapse / expand; the state is **remembered**.
+2. **Severity filter**: "All (N) / Critical (N) / Warnings (N)" segment — the counters give the scope tally; the filter is remembered.
+3. **Cluster filter**: "All clusters" selector + the scope's clusters; remembered.
+4. **Display limit**: 5 alerts max per section; beyond that, the "**View all (N) — timeline**" link opens the **timeline** page (detailed history).
+5. Order: **critical first**, then warnings (deterministic order at equal severity — an alert carries no timestamp, fine-grained "recency" belongs to a future "alert lifecycle" workstream).
+6. The alert rendering (icon + translated message) is preserved; with no alert, the usual "no alert" banner shows.
+
 ---
 
 ## What happens in the background
