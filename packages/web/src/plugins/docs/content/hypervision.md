@@ -110,6 +110,26 @@ repliables par cluster** :
    **page du nœud** ; les cellules % sont teintées selon les seuils d'usage
    (`overcommit.json`), et la colonne « Tendance 7 j » affiche les sparklines CPU/RAM.
 
+### 8. Carte de chaleur des nœuds
+
+La carte **Carte de chaleur des nœuds** (vue d'ensemble, widget distinct de la matrice)
+donne une vue « d'un coup d'œil » du parc :
+
+1. **Une tuile par nœud**, groupée par **cluster** (chaque section porte sa pastille de
+   santé, le nom du cluster et ses comptes en ligne). La **teinte** de la tuile = la
+   **pire sévérité** du nœud : hors ligne → rouge ; en **maintenance** → orange (avec une
+   clé à molette) ; sinon le pire des seuils d'usage CPU / RAM / disque.
+2. **Métrique affichée au choix** (CPU / RAM / disque) via le sélecteur en tête de carte —
+   votre choix est **mémorisé** par compte.
+3. **Survol** d'une tuile = détail complet (état, maintenance, CPU/RAM/disque, VMs) ;
+   **clic** = page du nœud.
+4. Pensé pour les parcs volumineux : tuiles fixes compactes, défilement interne — lisible
+   à 100+ nœuds sans géographie ni mise en page fragile.
+
+La carte s'ajoute à la grille par défaut **sans rien remplacer** : la matrice et les cartes
+endpoint conservent leur comportement habituel ; elle se retire / se ré-ajoute comme
+n'importe quel widget.
+
 ---
 
 ## Ce qui se passe en fond

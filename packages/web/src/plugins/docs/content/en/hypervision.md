@@ -98,6 +98,18 @@ The **Nodes — all clusters** matrix (overview) is organized in **collapsible g
 5. **Collapsed groups** stay collapsed after a page reload (remembered per account, like the sort and the filter).
 6. Each row keeps the **Cluster** column and links, on node click, to the **node page**; % cells are tinted by the usage thresholds (`overcommit.json`), and the "7-day trend" column shows CPU/RAM sparklines.
 
+### 8. Nodes heatmap
+
+The **Nodes heatmap** card (overview, a widget distinct from the matrix) gives a
+at-a-glance view of the whole fleet:
+
+1. **One tile per node**, grouped by **cluster** (each section carries its health dot, the cluster name and its online counts). The tile **color** = the node's **worst severity**: offline → red; in **maintenance** → orange (with a wrench); otherwise the worst of the CPU / RAM / disk usage thresholds.
+2. **Displayed metric of your choice** (CPU / RAM / disk) via the selector at the top of the card — your choice is **remembered** per account.
+3. **Hover** a tile = full detail (state, maintenance, CPU/RAM/disk, VMs); **click** = node page.
+4. Designed for large fleets: compact fixed tiles, internal scrolling — readable at 100+ nodes with no geography and no fragile layout.
+
+The card is added to the default grid **without replacing anything**: the matrix and the endpoint cards keep their usual behavior; it can be removed / re-added like any widget.
+
 ---
 
 ## What happens in the background

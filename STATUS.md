@@ -5097,6 +5097,37 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Plan 24 : OVW-C C3 — carte de chaleur des nœuds (widget `nodes-heatmap`) (livré 2026-12-19)
+
+**Contexte** : suite OVW-C (C1 = plan 21, hiérarchie = plan 22, C2 = plan 23). C3 =
+**nouveau widget add-only** de la vue d'ensemble v5 : une tuile par nœud groupée par
+cluster, teinte = pire sévérité, métrique au choix, survol = détail, clic = page nœud,
+lisible à 100+ nœuds. Décision utilisateur D2 : « **on garde l'ancien graphique et on
+crée un nouveau** » — aucun remplacement codé (matrice + cartes `ep-<id>` et G3 intacts).
+Plan : `24-ovw-c3-heatmap-noeuds.md`.
+
+**Livré** (1 chantier code + docs) :
+- **24.1 web v5** (`4699b6b`) : spec catalogue `nodes-heatmap` (famille `noeuds`, 12×4 min
+  6×3) après `nodes-matrix` + rangée de layout dérivée `HEAT_ROW_Y` (layouts sauvegardés
+  inchangés — le merge ajoute le widget en bas pour eux) ; composant
+  `nodes-heatmap-card.tsx` : sections par cluster (pastille santé + nom + n/total), tuiles
+  fixes en `flex-wrap` + conteneur scrollable, teinte = **pire sévérité tous facteurs**
+  (D1 : hors ligne crit, maintenance warn + icône clé D3, sinon pire des `usageSeverity`
+  CPU/RAM/disque), métrique affichée au choix (CPU/RAM/Disque) **persistée**
+  (`useWidgetSetting`, G1), survol = détail complet (`title` + `aria-label`), clic → page
+  nœud ; réemploie `buildNodeMatrixModel` (plan 23) — **zéro nouveau module shared** ;
+  helper pur `heatmapTone` + 4 tests (web 27/27) ; catalogue.test 21→22 specs ; i18n
+  FR/EN `overview.nodesHeatmap.*`.
+
+**Décisions utilisateur (actées 2026-12-19)** : D1 = couleur **pire sévérité tous
+facteurs**, D2 = widget nouveau ajouté sans remplacer l'existant, D3 = maintenance
+**warn + clé à molette**.
+
+**Recette** : shared 1042/1042, web 27/27, server 1050/1050 ; typecheck + builds OK ;
+E2E Playwright labo : tuiles + liens nœud, détail au survol, sélecteur métrique (valeur
+affichée qui suit), persistance après reload, sections par cluster, 0 erreur console ;
+docs notices FR/EN (§8) + skills + MASTER.
+
 ## ✅ Fait — Plan 23 : OVW-C C2 — matrice des nœuds (groupes repliables, tri, recherche, filtre) (livré 2026-12-19)
 
 **Contexte** : suite de la série OVW-C (C1 = plan 21 périmètre global, hiérarchie
