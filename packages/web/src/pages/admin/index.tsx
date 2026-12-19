@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Activity, Archive, Boxes, Coins, Database, Gauge, Globe, Megaphone, Scale, ScrollText, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
+import { Activity, Archive, Boxes, Coins, Database, Gauge, Globe, HeartPulse, Megaphone, Scale, ScrollText, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
 import { parsePluginVersion } from '@prox4u/shared';
 import { adminApi, type AdminState } from '../../lib/auth-api';
 import { registry } from '../../core/plugin/registry';
@@ -12,6 +12,7 @@ import { GroupManager } from '../../components/admin/group-manager';
 import { NscaConfig } from '../../components/admin/nsca-config';
 import { SensorThresholds } from '../../components/admin/sensor-thresholds';
 import { OvercommitConfig } from '../../components/admin/overcommit-config';
+import { HealthBackupConfig } from '../../components/admin/health-backup';
 import { ChargebackConfig } from '../../components/admin/chargeback-config';
 import { WhatIfCriticality } from '../../components/admin/whatif-criticality';
 import { Announcements } from '../../components/admin/announcements';
@@ -21,7 +22,7 @@ import { PrometheusAdmin } from '../../components/admin/prometheus';
 import { InfluxShards } from '../../components/admin/influx-shards';
 import { UserManager } from '../../components/admin/user-manager';
 
-type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxShards' | 'audit' | 'backup';
+type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxShards' | 'audit' | 'backup' | 'health';
 
 /**
  * Page d'administration (rôle admin uniquement — protégée par ProtectedRoute).
@@ -70,6 +71,7 @@ export function AdminPage() {
             { id: 'influxShards', label: t('admin.tab.influxShards'), icon: Database },
             { id: 'audit', label: t('admin.tab.audit'), icon: ScrollText },
             { id: 'backup', label: t('admin.tab.backup'), icon: Archive },
+            { id: 'health', label: t('admin.tab.health'), icon: HeartPulse },
           ] as const
         ).map(({ id, label, icon: Icon }) => (
           <button
@@ -153,6 +155,10 @@ export function AdminPage() {
       ) : tab === 'backup' ? (
         // Sauvegarde : autonome (export/import), ne dépend pas de AdminState.
         <BackupManager />
+      ) : tab === 'health' ? (
+        // Pénalité « Backup » du Health Score (health.json section `backup`,
+        // plan 28) — autonome (chargement propre), comme overcommit.
+        <HealthBackupConfig />
       ) : (
         <UserManager users={state.users} groups={state.groups} onDone={() => void load()} />
       )}

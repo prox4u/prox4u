@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backupByCluster, backupByNode, backupFleetSummary, pbsDatastoreRows } from './backup-overview.js';
+import { backupByCluster, backupByNode, backupFleetSummary, backupHealthCounts, pbsDatastoreRows } from './backup-overview.js';
 import { BACKUP_STALE_HOURS } from './backups.js';
 import type { BackupGuestState, BackupsEndpointData, BackupsResponse } from './backups.js';
 import type { PbsDatastore, PbsJob, PbsResponse, PbsServerData, PbsTask, PbsUsageForecast } from './pbs.js';
@@ -375,5 +375,42 @@ describe('pbsDatastoreRows', () => {
 
   it('pbs null → []', () => {
     expect(pbsDatastoreRows(null)).toEqual([]);
+  });
+});
+describe('backupHealthCounts (plan 28 — pénalité Health Score « Backup »)', () => {
+  it('seules les VMs EN MARCHE comptent (arrêtées ignorées) ; templates exclus', () => {
+    const states = [
+      guest({ vmid: 1, lastBackupAtSec: null }), // en marche, sans backup → compté
+      guest({ vmid: 2, lastBackupAtSec: NOW_SEC - H }), // en marche, récent → non
+      guest({ vmid: 3, lastBackupAtSec: null }), // ARRÊTÉ sans backup → non (pas en marche)
+      guest({ vmid: 4, isTemplate: true, lastBackupAtSec: null }), // template en marche → exclu
+    ];
+    const r = backupHealthCounts(states, [1, 2, 4], BACKUP_STALE_HOURS, NOW_MS);
+    expect(r).toEqual({ runningWithoutBackup: 1, staleRunning: 0 });
+  });
+
+  it('stale : âge STRICTEMENT > seuil (48 h pile → non, 49 h → oui)', () => {
+    const states = [
+      guest({ vmid: 1, lastBackupAtSec: NOW_SEC - BACKUP_STALE_HOURS * H }),
+      guest({ vmid: 2, lastBackupAtSec: NOW_SEC - (BACKUP_STALE_HOURS + 1) * H }),
+    ];
+    const r = backupHealthCounts(states, [1, 2], BACKUP_STALE_HOURS, NOW_MS);
+    expect(r.staleRunning).toBe(1);
+    expect(r.runningWithoutBackup).toBe(0);
+  });
+
+  it('D4 : jamais-backupée en marche → runningWithoutBackup SEUL (pas de double comptage)', () => {
+    const r = backupHealthCounts([guest({ vmid: 1, lastBackupAtSec: null })], [1], BACKUP_STALE_HOURS, NOW_MS);
+    expect(r).toEqual({ runningWithoutBackup: 1, staleRunning: 0 });
+  });
+
+  it('Set ET tableau acceptés ; states vides → 0/0 ; ne mute pas les états', () => {
+    const states = [guest({ vmid: 1, lastBackupAtSec: null })];
+    expect(backupHealthCounts(states, new Set([1]), BACKUP_STALE_HOURS, NOW_MS)).toEqual({
+      runningWithoutBackup: 1,
+      staleRunning: 0,
+    });
+    expect(backupHealthCounts([], [], BACKUP_STALE_HOURS, NOW_MS)).toEqual({ runningWithoutBackup: 0, staleRunning: 0 });
+    expect(states).toHaveLength(1);
   });
 });

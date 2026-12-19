@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { computeHealthScore } from './health.js';
-import type { KpiSummary, NodeHealth, PraReport } from './types.js';
+import { DEFAULT_HEALTH_CONFIG } from './types.js';
+import type { BackupHealthCounts } from './backup-overview.js';
+import type { HealthBackupConfig, HealthConfig, KpiSummary, NodeHealth, PraReport } from './types.js';
 
 const okNode = (node: string): NodeHealth => ({
   node,
@@ -133,5 +135,59 @@ describe('computeHealthScore', () => {
     const mid = computeHealthScore([], okKpis({ cpuPct: 95, ramPct: 75 }), okPra());
     expect(mid.score).toBe(70);
     expect(mid.label).toBe('degraded');
+  });
+});
+
+describe('computeHealthScore — pénalité « Backup » (plan 28)', () => {
+  const cfgOn = (over: Partial<HealthBackupConfig> = {}): HealthConfig => ({
+    ...DEFAULT_HEALTH_CONFIG,
+    backup: { enabled: true, staleHours: 48, runningNoBackup: 20, stale: 10, ...over },
+  });
+  const counts = (running: number, stale: number): BackupHealthCounts => ({
+    runningWithoutBackup: running,
+    staleRunning: stale,
+  });
+
+  it('DÉSACTIVÉE par défaut : aucune pénalité même avec des compteurs ; défauts documentés', () => {
+    expect(DEFAULT_HEALTH_CONFIG.backup).toEqual({ enabled: false, staleHours: 48, runningNoBackup: 20, stale: 10 });
+    const h = computeHealthScore([], okKpis(), okPra(), undefined, undefined, counts(5, 2));
+    expect(h.score).toBe(100);
+    expect(h.penalties).toHaveLength(0);
+  });
+
+  it('activée + les deux conditions → 2 pénalités (−20 / −10), score 70, params exacts', () => {
+    const h = computeHealthScore([], okKpis(), okPra(), undefined, cfgOn(), counts(5, 2));
+    expect(h.score).toBe(70);
+    expect(h.penalties).toEqual([
+      { reasonKey: 'health.penalty.backupRunningNoBackup', params: { count: 5 }, points: 20 },
+      { reasonKey: 'health.penalty.backupStale', params: { count: 2, hours: 48 }, points: 10 },
+    ]);
+  });
+
+  it('une seule condition : running → −20 (80) ; stale → −10 (90)', () => {
+    expect(computeHealthScore([], okKpis(), okPra(), undefined, cfgOn(), counts(3, 0)).score).toBe(80);
+    expect(computeHealthScore([], okKpis(), okPra(), undefined, cfgOn(), counts(0, 4)).score).toBe(90);
+    expect(computeHealthScore([], okKpis(), okPra(), undefined, cfgOn(), counts(0, 0)).score).toBe(100);
+  });
+
+  it('D2 : compteurs null (collecte impossible) → AUCUNE pénalité même activée', () => {
+    for (const c of [null, undefined]) {
+      const h = computeHealthScore([], okKpis(), okPra(), undefined, cfgOn(), c);
+      expect(h.score).toBe(100);
+      expect(h.penalties).toHaveLength(0);
+    }
+  });
+
+  it('réglages perso respectés : seuil 24 h dans les params, points 15/5', () => {
+    const h = computeHealthScore([], okKpis(), okPra(), undefined, cfgOn({ staleHours: 24, runningNoBackup: 15, stale: 5 }), counts(1, 1));
+    expect(h.score).toBe(80);
+    expect(h.penalties[1].params).toEqual({ count: 1, hours: 24 });
+    expect(h.penalties.map((p) => p.points)).toEqual([15, 5]);
+  });
+
+  it('plancher 0 : pénalités empilées bornées (runningNoBackup 150)', () => {
+    const h = computeHealthScore([], okKpis(), okPra(), undefined, cfgOn({ runningNoBackup: 150 }), counts(1, 0));
+    expect(h.score).toBe(0);
+    expect(h.label).toBe('critical');
   });
 });

@@ -22,6 +22,7 @@ import { registerAuditModule } from './audit/index.js';
 import { registerUserConfig } from './userconfig/index.js';
 import { registerInfluxDbModule } from './influxdb/index.js';
 import { registerOvercommitModule } from './overcommit/index.js';
+import { registerHealthModule } from './health/index.js';
 import { registerAnnouncementsModule } from './announcements/index.js';
 import { registerMaintenanceModule } from './maintenance/index.js';
 import { registerNotifyModule } from './notify/index.js';
@@ -72,6 +73,10 @@ import { registerPromExportModule } from './promexport/index.js';
  * - overcommit : GET/PUT /api/admin/overcommit (onglet Administration
  *   « Seuils d'usage » — overcommit.json, validation zod + audit + rechargement
  *   immédiat poussé en WS)
+ * - health : GET/PUT /api/admin/health-backup (onglet Administration
+ *   « Health Score » — plan 28, health.json section `backup` : pénalité
+ *   « Backup » du Health Score désactivée par défaut, fusion SANS toucher
+ *   thresholds/pénalités, validation zod + audit + rechargement immédiat)
  * - announcements : GET/POST /api/announcements (user) + CRUD
  *   /api/admin/announcements (bannières in-app, piste G8)
  * - maintenance : GET /api/maintenance (toutes sessions) + CRUD
@@ -112,6 +117,7 @@ export const modules: Module[] = [
   { name: 'userconfig', register: registerUserConfig },
   { name: 'influxdb', register: registerInfluxDbModule },
   { name: 'overcommit', register: (app, ctx) => registerOvercommitModule(app, ctx) },
+  { name: 'health', register: (app, ctx) => registerHealthModule(app, ctx) },
   { name: 'announcements', register: (app, ctx) => registerAnnouncementsModule(app, ctx) },
   { name: 'maintenance', register: (app, ctx) => registerMaintenanceModule(app, ctx) },
   { name: 'notify', register: (app, ctx) => registerNotifyModule(app, ctx) },

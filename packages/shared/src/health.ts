@@ -9,6 +9,7 @@ import {
   type QdeviceState,
   type QuorumState,
 } from './types.js';
+import type { BackupHealthCounts } from './backup-overview.js';
 
 /**
  * Formule déterministe du Health Score (documentée).
@@ -23,6 +24,11 @@ import {
  *   - RAM cluster  > crit %      : −20   (ou ≥ warn % : −10)
  *   - pire stockage > crit %     : −15   (ou ≥ warn % : −8)
  *   - PRA critique / vigilance   : −20 / −10  (« na » : 0)
+ *   - Backup (plan 28 — DÉSACTIVÉ par défaut, health.json `backup.enabled`) :
+ *       VM(s) DÉMARRÉE(s) sans aucun backup : −20 (config `runningNoBackup`) ;
+ *       VM(s) DÉMARRÉE(s) dont le backup dépasse `staleHours` : −10 (config
+ *       `stale`). `backupCounts` null (pas de données — collecte impossible)
+ *       → AUCUNE pénalité (jamais de chiffre inventé).
  *
  * Libellés (défauts) :  ≥ 80 Nominal · 50–79 Dégradé · < 50 Critique
  *
@@ -36,6 +42,7 @@ export function computeHealthScore(
   pra: PraReport,
   cluster?: { quorum: number | null; quorumState: QuorumState | null; qdevice?: QdeviceState },
   config: HealthConfig = DEFAULT_HEALTH_CONFIG,
+  backupCounts?: BackupHealthCounts | null,
 ): HealthScore {
   const { thresholds: t, penalties: p } = config;
   const penalties: HealthPenalty[] = [];
@@ -89,6 +96,28 @@ export function computeHealthScore(
     penalties.push({ reasonKey: 'health.penalty.praCrit', points: p.praCrit });
   } else if (pra.globalSeverity === 'warn') {
     penalties.push({ reasonKey: 'health.penalty.praWarn', points: p.praWarn });
+  }
+
+  // Plan 28 — pénalité « Backup » (health.json `backup`, DÉSACTIVÉE par défaut) :
+  // VMs DÉMARRÉES sans backup / dont le backup dépasse le seuil. `backupCounts`
+  // null = pas de données (collecte impossible — D2) → aucune pénalité, jamais
+  // de chiffre inventé. Points FIXES par condition (D1 — max −30 borné), pas
+  // par VM (effondrement du score sur un parc).
+  if (config.backup.enabled && backupCounts != null) {
+    if (backupCounts.runningWithoutBackup > 0) {
+      penalties.push({
+        reasonKey: 'health.penalty.backupRunningNoBackup',
+        params: { count: backupCounts.runningWithoutBackup },
+        points: config.backup.runningNoBackup,
+      });
+    }
+    if (backupCounts.staleRunning > 0) {
+      penalties.push({
+        reasonKey: 'health.penalty.backupStale',
+        params: { count: backupCounts.staleRunning, hours: config.backup.staleHours },
+        points: config.backup.stale,
+      });
+    }
   }
 
   const score = Math.max(0, Math.min(100, 100 - penalties.reduce((s, x) => s + x.points, 0)));

@@ -3,12 +3,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import {
+  BACKUP_STALE_HOURS,
   DEFAULT_AUDIT_CONFIG,
   DEFAULT_HEALTH_CONFIG,
   DEFAULT_OVERCOMMIT_CONFIG,
   type AuditConfig,
   type EndpointMeta,
   type EndpointTopology,
+  type HealthBackupConfig,
   type HealthConfig,
   type OvercommitConfig,
 } from '@prox4u/shared';
@@ -493,10 +495,48 @@ const healthPenaltiesSchema = z.object({
   praWarn: z.number().min(0),
 });
 
-const healthSchema = z.object({
+/**
+ * Plan 28 — pénalité « Backup » du Health Score (onglet Administration
+ * « Health Score », PUT /api/admin/health-backup) : MÊME schéma que le
+ * chargement fichier health.json (défauts par clé — un fichier/PUT partiel
+ * complète avec les défauts intégrés ; `enabled: false` par défaut → impact
+ * zéro tant que l'admin n'active pas).
+ */
+const healthBackupSchema = z.object({
+  enabled: z.boolean().default(false),
+  staleHours: z.number().positive().default(BACKUP_STALE_HOURS),
+  runningNoBackup: z.number().min(0).default(DEFAULT_HEALTH_CONFIG.backup.runningNoBackup),
+  stale: z.number().min(0).default(DEFAULT_HEALTH_CONFIG.backup.stale),
+});
+
+export const healthSchema = z.object({
   thresholds: healthThresholdsSchema.default(DEFAULT_HEALTH_CONFIG.thresholds),
   penalties: healthPenaltiesSchema.default(DEFAULT_HEALTH_CONFIG.penalties),
+  backup: healthBackupSchema.default(DEFAULT_HEALTH_CONFIG.backup),
 });
+
+/** Chemin d'écriture de health.json (racine — priorité de chargement). */
+export function healthWritePath(): string {
+  return configCandidates('health.json')[0];
+}
+
+/**
+ * Valide un payload « health-backup » (PUT /api/admin/health-backup) avec le
+ * MÊME schéma que le chargement fichier (pattern parseOvercommitPayload).
+ */
+export function parseHealthBackupPayload(body: unknown): { ok: true; config: HealthBackupConfig } | { ok: false; message: string } {
+  try {
+    return { ok: true, config: healthBackupSchema.parse(body) };
+  } catch (err) {
+    // ZodError → message lisible « chemin : erreur » (le JSON brut zod n'est
+    // pas fait pour l'affichage utilisateur).
+    const message =
+      err instanceof z.ZodError
+        ? err.issues.map((i) => `${i.path.join('.') || '(racine)'} : ${i.message}`).join(' · ')
+        : (err as Error).message;
+    return { ok: false, message };
+  }
+}
 
 // --- audit.json (checks + seuils + pénalités du score de configuration) ---------
 

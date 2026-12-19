@@ -1,5 +1,5 @@
 import { BACKUP_STALE_HOURS } from './backups.js';
-import type { BackupsResponse } from './backups.js';
+import type { BackupGuestState, BackupsResponse } from './backups.js';
 import { pbsForecastDays, pbsJobFailed, pbsTaskTone, pbsUsagePct } from './pbs.js';
 import type { PbsResponse } from './pbs.js';
 
@@ -273,4 +273,48 @@ export function pbsDatastoreRows(pbs: PbsResponse | null, nowSec = Math.floor(Da
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// Compteurs « santé backup » (pénalité Health Score — plan 28, chantiers B)
+// ---------------------------------------------------------------------------
+
+export interface BackupHealthCounts {
+  /** guests EN MARCHE sans AUCUN fichier de backup (templates exclus). */
+  runningWithoutBackup: number;
+  /**
+   * guests EN MARCHE ayant un backup plus vieux que `staleHours` (âge
+   * STRICTEMENT supérieur) ; les jamais-backupées comptent déjà dans
+   * `runningWithoutBackup` — pas de double comptage (D4 plan 28).
+   */
+  staleRunning: number;
+}
+
+/**
+ * Compteurs de la pénalité « Backup » du Health Score (plan 28) : VMs
+ * DÉMARRÉES sans backup / dont le backup dépasse le seuil. Les deux
+ * conditions sont limitées aux VMs EN MARCHE (une VM arrêtée avec un vieux
+ * backup n'est pas un risque RPO tant qu'elle est éteinte) ; templates
+ * EXCLUS. Consommé par `computeHealthScore` (6ᵉ argument) via le poller.
+ */
+export function backupHealthCounts(
+  states: BackupGuestState[],
+  runningVmids: number[] | Set<number>,
+  staleHours: number,
+  nowMs: number,
+): BackupHealthCounts {
+  const running = runningVmids instanceof Set ? runningVmids : new Set(runningVmids);
+  let runningWithoutBackup = 0;
+  let staleRunning = 0;
+  for (const s of states) {
+    if (s.isTemplate) continue;
+    if (!running.has(s.vmid)) continue;
+    if (s.lastBackupAtSec == null) {
+      runningWithoutBackup += 1;
+    } else {
+      const age = Math.max(0, (nowMs / 1000 - s.lastBackupAtSec) / 3600);
+      if (age > staleHours) staleRunning += 1; // STRICTEMENT > (frontière exclue)
+    }
+  }
+  return { runningWithoutBackup, staleRunning };
 }

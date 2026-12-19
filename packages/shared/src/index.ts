@@ -212,7 +212,8 @@ export {
 } from './backups.js';
 export type { BackupGuestState, BackupSummary, BackupsEndpointData, BackupsResponse } from './backups.js';
 // Plan 27 — OVW-B : modèles purs du volet Backup de la vue d'ensemble (widgets v5).
-export { backupFleetSummary, backupByCluster, backupByNode, pbsDatastoreRows } from './backup-overview.js';
+// Plan 28 — + compteurs « santé backup » (pénalité Health Score, désactivée par défaut).
+export { backupFleetSummary, backupByCluster, backupByNode, pbsDatastoreRows, backupHealthCounts } from './backup-overview.js';
 export type {
   BackupFleetOpts,
   BackupFleetSummary,
@@ -220,6 +221,7 @@ export type {
   BackupNodeCoverage,
   BackupNodeMap,
   PbsDatastoreRow,
+  BackupHealthCounts,
 } from './backup-overview.js';
 export {
   pbsUsagePct,

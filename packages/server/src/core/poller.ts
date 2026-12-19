@@ -12,6 +12,7 @@ import {
   runAudit,
   usageSeverity,
   backupGuestStates,
+  backupHealthCounts,
   pbsBackupCountsByGuest,
   pbsGuestsToBackupFiles,
   pbsServerForStorage,
@@ -29,6 +30,7 @@ import {
   type AuditSmartDisk,
   type AuditZfsArc,
   type BackupGuestState,
+  type BackupHealthCounts,
   type DashboardSnapshot,
   type DriftState,
   type EndpointSnapshot,
@@ -1532,7 +1534,26 @@ export class Poller implements CollectedData {
         quorumDetail,
       };
       const alerts = [...buildAlerts(nodeHealth, kpis, pra, clusterInfo), ...influxAlerts(this.ctx.influx)];
-      const health = computeHealthScore(nodeHealth, kpis, pra, clusterInfo, this.ctx.config.health);
+      // Plan 28 — pénalité « Backup » du Health Score (health.json `backup`,
+      // DÉSACTIVÉE par défaut — onglet Administration « Health Score ») : VMs
+      // DÉMARRÉES sans backup / dont le backup dépasse le seuil. Source :
+      // getEndpointBackups (cache 15 min — partagé avec /api/backups) ;
+      // collecte impossible → null → AUCUNE pénalité (jamais de chiffre
+      // inventé). Désactivé : zéro appel (coût nul).
+      let backupCounts: BackupHealthCounts | null = null;
+      const bkCfg = this.ctx.config.health.backup;
+      if (bkCfg.enabled) {
+        const bk = await this.getEndpointBackups(rt.id);
+        if (bk) {
+          backupCounts = backupHealthCounts(
+            bk.states,
+            vms.filter((v) => v.status === 'running').map((v) => v.vmid),
+            bkCfg.staleHours,
+            Date.now(),
+          );
+        }
+      }
+      const health = computeHealthScore(nodeHealth, kpis, pra, clusterInfo, this.ctx.config.health, backupCounts);
 
       const storageInfos = storWithCap.map((s) => ({
         storage: s.storage,

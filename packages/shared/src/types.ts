@@ -1303,6 +1303,26 @@ export interface HealthPenalties {
 export interface HealthConfig {
   thresholds: HealthThresholds;
   penalties: HealthPenalties;
+  /**
+   * Pénalité « Backup » (plan 28 — OVW-B D1 reportée) : VMs DÉMARRÉES sans
+   * backup / dont le backup dépasse `staleHours`. **Désactivée par défaut**
+   * (source chantier B : « option désactivée par défaut ») — impact zéro sur
+   * les scores tant que l'admin ne l'active pas (onglet Administration
+   * « Health Score » ou health.json). Réglable à chaud (hot-reload).
+   */
+  backup: HealthBackupConfig;
+}
+
+/** Configuration de la pénalité « Backup » du Health Score (health.json `backup`). */
+export interface HealthBackupConfig {
+  /** false par défaut → aucune pénalité, aucun appel de collecte (coût zéro). */
+  enabled: boolean;
+  /** seuil « backup trop vieux » (heures) — défaut `BACKUP_STALE_HOURS` (48). */
+  staleHours: number;
+  /** points si ≥ 1 VM DÉMARRÉE sans aucun backup (poids cpuCrit/praCrit — grave). */
+  runningNoBackup: number;
+  /** points si ≥ 1 VM DÉMARRÉE dont le backup dépasse `staleHours` (poids qdeviceDown/praWarn — risque). */
+  stale: number;
 }
 
 /** Défauts du Health Score (valeurs documentées — identiques au durci historique). */
@@ -1327,5 +1347,11 @@ export const DEFAULT_HEALTH_CONFIG: HealthConfig = {
     diskWarn: 8,
     praCrit: 20,
     praWarn: 10,
+  },
+  backup: {
+    enabled: false,
+    staleHours: 48,
+    runningNoBackup: 20,
+    stale: 10,
   },
 };
