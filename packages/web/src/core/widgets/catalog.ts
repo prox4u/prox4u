@@ -68,6 +68,10 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   // Situation physique (plan 21 21.4) — site → bâtiment → salle par cluster
   // (topologie clusters.json), scopée au périmètre global.
   { id: 'physical-map', titleKey: 'overview.physicalMap', subtitleKey: 'overview.physicalMap.hint', family: 'noeuds', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  // Arborescence topologique (plan 22 22.4, option 2) — explorateur repliable
+  // cluster > site > bâtiment > salle > nœud, INDENTATION RENFORCÉE par niveau.
+  // Widget « avancé » → MAGASIN (bibliothèque) par défaut, l'utilisateur l'ajoute.
+  { id: 'topology-tree', titleKey: 'overview.topologyTree', subtitleKey: 'overview.topologyTree.hint', family: 'noeuds', defaultInLibrary: true, default: { w: 6, h: 4 }, minW: 4, minH: 3 },
   // PRA
   { id: 'pra-global', titleKey: 'pra.globalTitle', subtitleKey: 'pra.globalHint', family: 'pra', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
   { id: 'sites-map', titleKey: 'overview.sitesMap', subtitleKey: 'overview.sitesMap.hint', family: 'pra', default: { w: 12, h: 4 }, minW: 6, minH: 3 },

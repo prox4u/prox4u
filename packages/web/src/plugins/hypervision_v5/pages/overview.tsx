@@ -42,6 +42,7 @@ import { CveNodesBody } from '../components/cve-nodes-card';
 import { PraPanelBody } from '../components/pra-panel';
 import { SitesMapBody, sitesMapSummary } from '../components/sites-map-card';
 import { PhysicalMapBody } from '../components/physical-map-card';
+import { TopologyTreeBody } from '../components/topology-tree';
 import { VmsByTagBody } from '../components/vms-by-tag-card';
 import { InfluxDbBody } from '../components/influxdb-card';
 import { Badge } from '../../../components/ui/badge';
@@ -723,6 +724,12 @@ export function OverviewPage() {
         return n > 0 ? <Badge tone="warn">{t('overview.physicalMap.unmappedCount', { n })}</Badge> : null;
       },
       render: () => <PhysicalMapBody model={situation} />,
+    });
+    // Arborescence topologique (plan 22 22.4, option 2) — explorateur repliable
+    // cluster > site > bâtiment > salle > nœud (magasin par défaut). Même modèle
+    // pur que la carte des sites ; suit le périmètre global (D1).
+    parts.set('topology-tree', {
+      render: () => <TopologyTreeBody eps={scopedEps} meta={multi?.endpointMeta} pra={multi?.globalPra} />,
     });
     // Carte des sites (G10 #67 + plan 22 22.2) : modèle ALIGNED cluster →
     // site → bâtiment → salle → nœud (blocs par cluster, box salle, badges PRA,
