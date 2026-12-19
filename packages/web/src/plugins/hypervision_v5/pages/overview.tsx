@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowRight, CheckCircle2, Info, Loader2, OctagonAlert } from 'lucide-react';
 import type {
@@ -11,10 +11,23 @@ import type {
   OvercommitConfig,
   OvercommitMetric,
   OvercommitRiskResponse,
+  OverviewScope,
+  PageConfig,
   SeverityOrNa,
   WidgetItem,
 } from '@prox4u/shared';
-import { addWidget, aggregateKpis, computeOvercommit, mergePageConfig, removeWidget, usageSeverity } from '@prox4u/shared';
+import {
+  addWidget,
+  aggregateKpis,
+  computeOvercommit,
+  matchNodeRef,
+  mergePageConfig,
+  parseScopeParam,
+  removeWidget,
+  resolveScopeEndpoints,
+  serializeScopeParam,
+  usageSeverity,
+} from '@prox4u/shared';
 import { useMulti, useOvercommitConfig } from '../../../core/data/use-endpoint';
 import { useDashboard } from '../../../core/data/dashboard';
 import { fetchNodeSensors, fetchNodeSystem, fetchTasks, type TasksResponse } from '../../../core/api/apiClient';
@@ -39,6 +52,7 @@ import { RangeSelectorInline, TIME_RANGES } from '../../../core/widgets/range-se
 import { useWidgetSetting } from '../../../core/widgets/use-widget-setting';
 import { useLegacyConfigSeed } from '../../../core/widgets/use-legacy-config-seed';
 import { overviewSpecs } from '../../../core/widgets/catalog';
+import { ScopeBar } from '../components/scope-bar';
 import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
 
 /**
@@ -511,10 +525,53 @@ export function OverviewPage() {
   // reconstruisent les arrays à chaque seconde).
   const epIdsKey = eps.map((e) => e.id).join(',');
 
+  // Plan 21 (C1) — périmètre GLOBAL : l'URL `?scope=` prime (vue partageable),
+  // sinon le périmètre mémorisé (user-config `overviewV5.scope`). Add-only :
+  // le sélecteur d'en-tête (réglage fin par graphique) et `globalPra` restent.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlScope = useMemo(() => parseScopeParam(searchParams.get('scope')), [searchParams]);
+  const scope: OverviewScope | null = urlScope ?? stored?.scope ?? null;
+  const scopeActive = scope !== null;
+  const scoped = useMemo(() => resolveScopeEndpoints(eps, scope, multi?.endpointMeta), [eps, scope, multi?.endpointMeta]);
+  const scopedEps = scoped.endpoints;
+  const scopedIdsKey = scopedEps.map((e) => e.id).join(',');
+  const scopedIdSet = useMemo(() => new Set(scopedEps.map((e) => e.id)), [scopedIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Widgets Telegraf + tâches scopés au périmètre (identité nœud PAR cluster —
+  // matchNodeRef, jamais de devinette : homonymes/inconnus exclus si facet active).
+  const scopedNodeRefs = useMemo(
+    () => scopedEps.flatMap((ep) => (ep.snapshot?.nodes ?? []).map((n) => ({ cluster: ep.id, node: n.node }))),
+    [scopedIdsKey], // eslint-disable-line react-hooks/exhaustive-deps
+  );
+  const inScope = (host: string): boolean => !scopeActive || matchNodeRef(host, scopedNodeRefs) !== null;
+  const sysRowsScoped = useMemo(
+    () => (scopeActive ? sysRows.filter((r) => inScope(r.node)) : sysRows),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [sysRows, scopeActive, scopedNodeRefs],
+  );
+  const sensorsScoped = useMemo(() => {
+    if (!scopeActive || !sensorsData) return sensorsData;
+    const f = <T extends { node: string }>(arr: T[]): T[] => arr.filter((x) => inScope(x.node));
+    return {
+      ...sensorsData,
+      nodes: (sensorsData.nodes ?? []).filter((n) => inScope(n)),
+      smart: f(sensorsData.smart ?? []),
+      sensors: f(sensorsData.sensors ?? []),
+      zfs: f(sensorsData.zfs ?? []),
+      failedUnits: f(sensorsData.failedUnits ?? []),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sensorsData, scopeActive, scopedNodeRefs]);
+  const tasksScoped = useMemo(() => {
+    if (!scopeActive || !tasksData) return tasksData;
+    return { ...tasksData, tasks: tasksData.tasks.filter((task) => scopedIdSet.has(task.endpointId)) };
+  }, [tasksData, scopeActive, scopedIdSet]);
+
   // KPIs agrégés : recalculés à chaque push WS (référence eps) — le set d'ids
   // seul (epIdsKey) laisserait des valeurs figées tant que les endpoints ne changent pas.
   // `agg.staleEndpoints` alimente le bandeau « données datées » (OVW-A2).
-  const agg = useMemo(() => aggregateKpis(eps), [eps]);
+  // Plan 21 — agrégat calculé sur le PÉRIMÈTRE (facettes cluster/site/env).
+  const agg = useMemo(() => aggregateKpis(scopedEps), [scopedEps]);
   const kpis = agg.kpis;
 
   // S6.3 (OVW-G) — réglages PAR graphe, indépendants et PERSISTÉS
@@ -548,7 +605,9 @@ export function OverviewPage() {
     const parts = new Map<string, WidgetParts>();
     for (const metric of ['cpu', 'ram', 'storage'] as const) {
       const epId = resEpIds[metric];
-      const resEp = epId === 'all' ? null : (eps.find((e) => e.id === epId) ?? null);
+      // Plan 21 — repli « jamais inventer » : valeur persistée HORS périmètre →
+      // agrégat du périmètre jusqu'au prochain changement utilisateur.
+      const resEp = epId === 'all' ? null : (scopedEps.find((e) => e.id === epId) ?? null);
       // KPIs du cluster choisi (valeur courante + ligne d'allocation) — null si
       // l'endpoint n'a pas de snapshot (jamais de valeur inventée) ; agrégat pour 'all'.
       const resKpis = resEp ? (resEp.snapshot?.kpis ?? null) : kpis;
@@ -576,7 +635,7 @@ export function OverviewPage() {
                 aria-label={t('overview.cluster')}
               >
                 <option value="all">{t('overview.allClusters')}</option>
-                {eps.map((e) => (
+                {scopedEps.map((e) => (
                   <option key={e.id} value={e.id}>
                     {e.name}
                   </option>
@@ -595,10 +654,10 @@ export function OverviewPage() {
     parts.set('kpi-storage', { render: () => <KpiStorageBody kpis={kpis} spark={[]} /> });
     parts.set('kpi-vms', { render: () => <KpiVmsBody kpis={kpis} spark={[]} /> });
     // v4 : matrice nœuds tous clusters (snapshot WS — zéro API supplémentaire).
-    parts.set('nodes-matrix', { render: () => <NodeMatrixBody eps={eps} /> });
-    parts.set('sys-nodes', { render: () => <SystemNodesBody rows={sysRows} loading={sysLoading} /> });
+    parts.set('nodes-matrix', { render: () => <NodeMatrixBody eps={scopedEps} /> });
+    parts.set('sys-nodes', { render: () => <SystemNodesBody rows={sysRowsScoped} loading={sysLoading} /> });
     // v3 : températures par nœud (live — capteurs + disques SMART).
-    parts.set('temp-nodes', { render: () => <TempNodesBody data={sensorsData} loading={sensorsLoading} /> });
+    parts.set('temp-nodes', { render: () => <TempNodesBody data={sensorsScoped} loading={sensorsLoading} /> });
     // PRA GLOBAL cross-endpoints (niveau 3) : si un bâtiment tombe, les autres
     // sites de TOUS les clusters peuvent absorber (prérequis stockage iso).
     // Données du snapshot multi WS (multi.globalPra) — zéro API.
@@ -645,7 +704,9 @@ export function OverviewPage() {
       render: () => <InfluxDbBody status={multi?.influx ?? null} />,
     });
     // Cartes endpoint dynamiques (ep-<id>) — rendu + badge santé par endpoint.
-    for (const ep of eps) {
+    // Plan 21 — seules les cartes du PÉRIMÈTRE sont rendues (hors périmètre →
+    // bibliothèque via mergePageConfig ; elles reviennent au changement de scope).
+    for (const ep of scopedEps) {
       parts.set(`ep-${ep.id}`, {
         extra: () =>
           ep.ok && ep.snapshot ? (
@@ -657,17 +718,17 @@ export function OverviewPage() {
       });
     }
     // Tâches PVE (C2, GitHub #53) — vignettes du task center (fenêtre 24 h).
-    parts.set('recent-tasks', { render: () => <RecentTasksBody data={tasksData} loading={tasksLoading} /> });
-    parts.set('last-migrations', { render: () => <LastMigrationsBody data={tasksData} loading={tasksLoading} /> });
+    parts.set('recent-tasks', { render: () => <RecentTasksBody data={tasksScoped} loading={tasksLoading} /> });
+    parts.set('last-migrations', { render: () => <LastMigrationsBody data={tasksScoped} loading={tasksLoading} /> });
     // CVE par nœud via debsecan (F2, GitHub #56) — comptages par urgence.
-    parts.set('cve-nodes', { render: () => <CveNodesBody endpointIds={eps.map((e) => e.id)} /> });
-    parts.set('alerts', { render: () => <OverviewAlertsBody eps={eps} /> });
-    parts.set('table', { render: () => <EndpointsTableBody eps={eps} /> });
+    parts.set('cve-nodes', { render: () => <CveNodesBody endpointIds={scopedEps.map((e) => e.id)} /> });
+    parts.set('alerts', { render: () => <OverviewAlertsBody eps={scopedEps} /> });
+    parts.set('table', { render: () => <EndpointsTableBody eps={scopedEps} /> });
 
     // Catalogue = specs (catalogue unique) + rendus — une spec sans rendu est
     // ignorée (sécurité : jamais de crash si une spec est ajoutée sans corps).
     const defs: CoreWidgetDef[] = [];
-    for (const spec of overviewSpecs(eps)) {
+    for (const spec of overviewSpecs(scopedEps)) {
       const p = parts.get(spec.id);
       if (!p) continue;
       defs.push({
@@ -684,10 +745,10 @@ export function OverviewPage() {
       });
     }
     return defs;
-  }, [eps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRows, sysLoading, sensorsData, sensorsLoading, tasksData, tasksLoading, t, config, multi]);
+  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, t, config, multi]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
-  const defaultLayout = useMemo(() => overviewDefaultLayout(epIdsKey ? eps : []), [epIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const defaultLayout = useMemo(() => overviewDefaultLayout(scopedIdsKey ? scopedEps : []), [scopedIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // FUSION « utilisateurs présents et futurs » : positions stockées priment ;
   // endpoint retiré → bibliothèque ; endpoint ajouté → layout (taille par défaut).
@@ -714,7 +775,8 @@ export function OverviewPage() {
     // (retrait d'un widget, changement de breakpoint) — on n'enregistre que les
     // vrais changements (drag/resize utilisateur).
     if (layoutsEqual(layout, merged.layout)) return;
-    updatePage('overviewV5', undefined, { layout, library: merged.library });
+    // Plan 21 — spread de `merged` : le périmètre mémorisé (scope) survit au drag/resize.
+    updatePage('overviewV5', undefined, { ...merged, layout });
   };
   const onRemove = (widgetId: string) => updatePage('overviewV5', undefined, removeWidget(merged, widgetId));
   const onAdd = (widgetId: string) => {
@@ -722,6 +784,21 @@ export function OverviewPage() {
     if (def) updatePage('overviewV5', undefined, addWidget(merged, def));
   };
   const onReset = () => clearPage('overviewV5', undefined);
+
+  // Plan 21 — changement de périmètre : URL (vue partageable `?scope=`) +
+  // mémorisation dans user-config (`overviewV5.scope`, add-only).
+  const applyScope = (next: OverviewScope | null) => {
+    const param = serializeScopeParam(next);
+    if (param) setSearchParams({ scope: param });
+    else setSearchParams({});
+    if (next) {
+      updatePage('overviewV5', undefined, { ...merged, scope: next });
+    } else {
+      const rest: PageConfig = { layout: merged.layout, library: merged.library };
+      if (merged.settings) rest.settings = merged.settings;
+      updatePage('overviewV5', undefined, rest);
+    }
+  };
 
   // Sélecteur de cluster EN-TÊTE DE PAGE (rétabli 2026-12-18 — parité v4,
   // demande utilisateur) : pilote les 3 graphiques ressources À LA FOIS (écrit
@@ -732,7 +809,7 @@ export function OverviewPage() {
   // des 3 settings. Ne pas entrer en conflit avec le futur filtre global C1
   // (plan 02 — ce sélecteur sera alors remplacé).
   const headerEpAgree = cpuEp === ramEp && ramEp === storageEp;
-  const headerEpKnown = headerEpAgree && (cpuEp === 'all' || eps.some((e) => e.id === cpuEp));
+  const headerEpKnown = headerEpAgree && (cpuEp === 'all' || scopedEps.some((e) => e.id === cpuEp));
   const headerEpValue = headerEpKnown ? cpuEp : HEADER_EP_CUSTOM;
   const onHeaderEpChange = (v: string) => {
     setCpuEp(v);
@@ -778,7 +855,7 @@ export function OverviewPage() {
               </option>
             )}
             <option value="all">{t('overview.allClusters')}</option>
-            {eps.map((e) => (
+            {scopedEps.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.name}
               </option>
@@ -792,6 +869,11 @@ export function OverviewPage() {
           />
         </div>
       </div>
+
+      {/* Plan 21 C1 — périmètre GLOBAL : tous les widgets suivent (clusters/site/env).
+          Add-only : le sélecteur d'en-tête (ci-dessus) reste le réglage fin par
+          graphique, et `globalPra` reste le widget « parc entier ». */}
+      <ScopeBar eps={eps} meta={multi?.endpointMeta} scope={scope} onChange={applyScope} unresolved={scoped.unresolved} />
 
       {/* OVW-A2 — si un endpoint est en erreur ou au snapshot périmé, on affiche
           l'âge des données (les agrégats ne changent pas — exclusion = option V2). */}

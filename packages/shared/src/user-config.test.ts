@@ -10,6 +10,7 @@ import {
   defaultStackLayout,
   getScopePage,
   mergePageConfig,
+  parseOverviewScope,
   parseUserConfig,
   parseWidgetSettings,
   removeWidget,
@@ -987,5 +988,37 @@ describe('removeWidget / addWidget — settings conservés (S6.2, G.1)', () => {
     const plain: PageConfig = { layout: [item('res-cpu')], library: [] };
     expect(removeWidget(plain, 'res-cpu')).toEqual({ layout: [], library: ['res-cpu'] });
     expect(addWidget(plain, { id: 'res-ram', title: 'RAM', default: { w: 4, h: 3 } }).settings).toBeUndefined();
+  });
+});
+
+describe('plan 21 — périmètre global (scope) add-only', () => {
+  it('parseOverviewScope : facettes valides, doublons dédupliqués, invalides ignorées', () => {
+    expect(parseOverviewScope({ clusters: ['a', 'a', 'b'], sites: ['x'], env: 'prod' })).toEqual({ clusters: ['a', 'b'], sites: ['x'], env: 'prod' });
+    expect(parseOverviewScope({ clusters: 'nope', sites: [42], env: 7 })).toBeUndefined();
+    expect(parseOverviewScope({ env: '' })).toBeUndefined();
+    expect(parseOverviewScope(null)).toBeUndefined();
+  });
+
+  it('parseUserConfig : scope conservé, facettes corrompues ignorées (jamais de 400)', () => {
+    const good = parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { overviewV5: { layout: [item('res-cpu')], library: [], scope: { clusters: ['proxmox'], env: 'lab' } } } });
+    expect(good?.pages.overviewV5?.scope).toEqual({ clusters: ['proxmox'], env: 'lab' });
+    const bad = parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { overviewV5: { layout: [item('res-cpu')], library: [], scope: { clusters: [1], env: true } } } });
+    expect(bad?.pages.overviewV5?.scope).toBeUndefined();
+    expect(bad?.pages.overviewV5?.layout).toHaveLength(1);
+  });
+
+  it('mergePageConfig : le scope survit (layout + settings-seule)', () => {
+    const stored: PageConfig = { layout: [item('res-cpu')], library: [], scope: { sites: ['siteA'] } };
+    const merged = mergePageConfig(stored, CATALOG, [item('res-cpu')]);
+    expect(merged.scope).toEqual({ sites: ['siteA'] });
+    const settingsOnly: PageConfig = { layout: [], library: [], settings: { 'res-cpu': { tf: 'day' } }, scope: { env: 'prod' } };
+    const merged2 = mergePageConfig(settingsOnly, CATALOG, [item('res-cpu')]);
+    expect(merged2.scope).toEqual({ env: 'prod' });
+  });
+
+  it('removeWidget / addWidget : le scope est préservé', () => {
+    const page: PageConfig = { layout: [item('res-cpu')], library: [], scope: { clusters: ['a'] } };
+    expect(removeWidget(page, 'res-cpu').scope).toEqual({ clusters: ['a'] });
+    expect(addWidget(removeWidget(page, 'res-cpu'), { id: 'res-ram', title: 'RAM', default: { w: 4, h: 3 } }).scope).toEqual({ clusters: ['a'] });
   });
 });

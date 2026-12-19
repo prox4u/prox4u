@@ -42,6 +42,7 @@
  */
 
 import type { VmTreeNode } from './vm-view.js';
+import type { OverviewScope } from './types.js';
 
 /**
  * Version du schéma de config — à incrémenter à chaque changement incompatible.
@@ -99,6 +100,38 @@ export interface PageConfig {
    * mergePageConfig (G.1 : un widget retiré revient tel qu'il était).
    */
   settings?: Record<string, Record<string, WidgetSettingValue>>;
+  /**
+   * Plan 21 (C1) — périmètre GLOBAL mémorisé de la page (vue d'ensemble v5) :
+   * facettes physiques (clusters / sites / env). Add-only (schéma 2 inchangé) ;
+   * absent = périmètre « tous ». L'URL `?scope=` prime quand présente.
+   */
+  scope?: OverviewScope;
+}
+
+/**
+ * Plan 21 — validation tolérante du périmètre global d'une page : une facette
+ * invalide est IGNORÉE (jamais de 400 sur une seule faclette mauvaise) ; borne
+ * 64 ids par liste, longueurs bornées. Renvoie `undefined` si rien de valide.
+ */
+export function parseOverviewScope(raw: unknown): OverviewScope | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const scope: OverviewScope = {};
+  const parseList = (v: unknown): string[] | undefined => {
+    if (!Array.isArray(v)) return undefined;
+    const out: string[] = [];
+    for (const item of v) {
+      if (out.length >= 64) break;
+      if (typeof item === 'string' && item.length > 0 && item.length <= MAX_MENU_ID_LEN && !out.includes(item)) out.push(item);
+    }
+    return out.length > 0 ? out : undefined;
+  };
+  const clusters = parseList(r.clusters);
+  if (clusters) scope.clusters = clusters;
+  const sites = parseList(r.sites);
+  if (sites) scope.sites = sites;
+  if (typeof r.env === 'string' && r.env.length > 0 && r.env.length <= MAX_MENU_ID_LEN) scope.env = r.env;
+  return Object.keys(scope).length > 0 ? scope : undefined;
 }
 
 /**
@@ -294,9 +327,15 @@ export function mergePageConfig(
     }
     if (settingsOnly) {
       const settings = filterSettings(stored.settings, new Set(layout.map((i) => i.widgetId)), new Set(library));
-      return settings ? { layout, library, settings } : { layout, library };
+      const page: PageConfig = { layout, library };
+      if (settings) page.settings = settings;
+      // Plan 21 — le scope mémorisé survit au merge (même si settings-seule).
+      if (stored.scope) page.scope = stored.scope;
+      return page;
     }
-    return { layout, library };
+    const fresh: PageConfig = { layout, library };
+    if (stored?.scope) fresh.scope = stored.scope;
+    return fresh;
   }
   const catalogIds = new Set(catalog.map((d) => d.id));
 
@@ -358,7 +397,11 @@ export function mergePageConfig(
   // orphelins (disparus du catalogue ET de la bibliothèque) sont écartés.
   const settings = filterSettings(stored.settings, seen, libSeen);
 
-  return settings ? { layout: kept, library, settings } : { layout: kept, library };
+  // Plan 21 — le scope mémorisé survit au merge (il ne dépend pas du catalogue).
+  const merged: PageConfig = { layout: kept, library };
+  if (settings) merged.settings = settings;
+  if (stored.scope) merged.scope = stored.scope;
+  return merged;
 }
 
 /** S6.2 — ne conserve que les settings dont le widgetId survit au merge. */
@@ -385,6 +428,7 @@ export function removeWidget(page: PageConfig, widgetId: string): PageConfig {
     library: page.library.includes(widgetId) ? page.library : [...page.library, widgetId],
   };
   if (page.settings) next.settings = page.settings;
+  if (page.scope) next.scope = page.scope;
   return next;
 }
 
@@ -393,6 +437,7 @@ export function addWidget(page: PageConfig, def: WidgetDef): PageConfig {
   if (page.layout.some((i) => i.widgetId === def.id)) {
     const next: PageConfig = { layout: page.layout, library: page.library.filter((id) => id !== def.id) };
     if (page.settings) next.settings = page.settings;
+    if (page.scope) next.scope = page.scope;
     return next;
   }
   const bottom = page.layout.reduce((m, i) => Math.max(m, i.y + i.h), 0);
@@ -403,6 +448,7 @@ export function addWidget(page: PageConfig, def: WidgetDef): PageConfig {
     library: page.library.filter((id) => id !== def.id),
   };
   if (page.settings) next.settings = page.settings;
+  if (page.scope) next.scope = page.scope;
   return next;
 }
 
@@ -671,7 +717,12 @@ function parsePageConfig(raw: unknown): PageConfig | null {
   // S6.2 — réglages par carte : préservés + clampés (jamais null sur une seule
   // clé mauvaise — parseWidgetSettings est tolérant par clé).
   const settings = parseWidgetSettings(r.settings);
-  return settings ? { layout, library, settings } : { layout, library };
+  // Plan 21 — périmètre global mémorisé (add-only, tolérant).
+  const scope = parseOverviewScope(r.scope);
+  const page: PageConfig = { layout, library };
+  if (settings) page.settings = settings;
+  if (scope) page.scope = scope;
+  return page;
 }
 
 /**
