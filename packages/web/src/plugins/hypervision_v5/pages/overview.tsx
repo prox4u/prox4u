@@ -663,20 +663,26 @@ export function OverviewPage() {
     // PRA GLOBAL cross-endpoints (niveau 3) : si un bâtiment tombe, les autres
     // sites de TOUS les clusters peuvent absorber (prérequis stockage iso).
     // Données du snapshot multi WS (multi.globalPra) — zéro API.
+    // Plan 21 21.3 — PRA sous périmètre : périmètre à UN cluster → le PRA de ce
+    // cluster (`snapshot.pra`, calculé sur ses propres nœuds) ; périmètre
+    // multi / parc entier → `globalPra` avec badge explicite (add-only : le
+    // widget « résilience parc entier » est CONSERVÉ, le badge indique l'origine).
+    const scopedSingle = scopedEps.length === 1 ? scopedEps[0] : null;
+    const scopedPra = scopedSingle?.snapshot?.pra ?? null;
+    const praShown = scopedPra ?? multi?.globalPra ?? null;
     parts.set('pra-global', {
       extra: () => {
-        const g = multi?.globalPra;
+        const g = praShown;
         if (!g || g.globalSeverity === 'na') return null;
         return (
           <Badge tone={PRA_SEV_TONE[g.globalSeverity]}>
-            {g.globalSeverity === 'ok' ? t('pra.ok') : t('pra.alert')}
+            {scopedPra ? t('pra.perCluster') : t('pra.wholePark')} · {g.globalSeverity === 'ok' ? t('pra.ok') : t('pra.alert')}
           </Badge>
         );
       },
       render: () => {
-        const g = multi?.globalPra;
-        if (!g) return <p className="p-3 text-sm text-muted-foreground">—</p>;
-        return <PraPanelBody pra={g} />;
+        if (!praShown) return <p className="p-3 text-sm text-muted-foreground">—</p>;
+        return <PraPanelBody pra={praShown} />;
       },
     });
     // Plan 21 21.4 — carte de situation PHYSIQUE (site → bâtiment → salle) par

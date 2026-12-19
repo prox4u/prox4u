@@ -194,6 +194,8 @@ export const fr: Record<string, string> = {
   'overview.physicalMap.empty': 'Aucune topologie déclarée pour ce périmètre (clusters.json → topology)',
   'overview.physicalMap.unmapped': 'Non mappés (filet de sécurité PRA)',
   'overview.physicalMap.unmappedCount': '{{n}} nœuds non mappés',
+  'pra.perCluster': 'PRA du cluster',
+  'pra.wholePark': 'Parc entier',
   'overview.nodesMatrix': 'Nœuds — tous les clusters',
   'overview.nodesMatrix.hint': 'Usage courant par nœud (API Proxmox, live) — teintes selon les seuils d’usage d’overcommit.json. Tendance 7 j : CPU à gauche, RAM à droite (agent hôte). Clic sur un nœud : page du nœud.',
   'overview.nodesMatrix.trend': 'Tendance 7 j',

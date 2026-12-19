@@ -195,6 +195,8 @@ export const en: Record<string, string> = {
   'overview.physicalMap.empty': 'No topology declared for this perimeter (clusters.json → topology)',
   'overview.physicalMap.unmapped': 'Unmapped (PRA safety net)',
   'overview.physicalMap.unmappedCount': '{{n}} unmapped nodes',
+  'pra.perCluster': 'Cluster PRA',
+  'pra.wholePark': 'Whole park',
   'overview.nodesMatrix': 'Nodes — all clusters',
   'overview.nodesMatrix.hint': 'Current usage per node (Proxmox API, live) — coloring by overcommit.json usage thresholds. 7-day trend: CPU left, RAM right (node agent). Click a node: node page.',
   'overview.nodesMatrix.trend': '7-day trend',
