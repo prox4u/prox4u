@@ -490,7 +490,23 @@ export interface CentreonNscaFile {
 export interface AlarmStats {
   activeRules: number;
   inactiveRules: number;
+  /**
+   * R6 (ALM-C, plan 29) : TRANSITIONS vers l'alarme (to ≠ ok) sur 24 h, lues
+   * dans le store timeline (alimenté par le moteur à chaque transition réelle)
+   * — et non plus le nombre de règles ayant alarmé (sémantique fausse d'origine).
+   * Sans store timeline (mocks) → 0.
+   */
   alarms24h: number;
+  /** R6 (ALM-C) : idem sur 7 jours. */
+  alarms7d: number;
+  /** R6 (ALM-C) : règles actives en état warn/crit MAINTENANT. */
+  inAlarmNow: number;
+  /** R6 (ALM-C) : règles actives en état « inconnu » (pas de donnée justifié). */
+  unknownNow: number;
+  /** R6 (ALM-C) : règles actives acquittées (acknowledgedAt non null). */
+  ackedNow: number;
+  /** R7b (ALM-C) : règles actives couvertes par une fenêtre de maintenance ACTIVE (S7). */
+  inMaintenance: number;
   provisionOk: number;
   provisionError: number;
   provisionPending: number;

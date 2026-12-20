@@ -23,9 +23,11 @@ vi.mock('./nsca.js', () => ({
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 const poller = { getMulti: () => null } as unknown as Poller;
-/** Mock auth : userById('u1') → alice (les routes /ack en ont besoin). */
+/** Mock auth : userById('u1') → alice (les routes /ack en ont besoin) + audit R7a. */
+const auditAppend = vi.fn();
 const auth = {
   store: { userById: (id: string) => (id === 'u1' ? { id, username: 'alice', role: 'admin' as const } : undefined) },
+  audit: { append: auditAppend },
 } as unknown as AuthContext;
 
 describe('registerAlarmRoutes', () => {
@@ -374,6 +376,21 @@ describe('registerAlarmRoutes', () => {
   it('POST /api/alarms/rules/:id/ack → 404 si règle inconnue', async () => {
     const res = await app.inject({ method: 'POST', url: '/api/alarms/rules/rule_inconnue/ack' });
     expect(res.statusCode).toBe(404);
+  });
+
+  it('R7a (ALM-C) : création + ack + unack tracés dans l\'audit admin', async () => {
+    const created = (await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() })).json();
+    expect(auditAppend).toHaveBeenCalledWith(
+      { id: 'u1', username: 'alice' },
+      'alarm.create',
+      created.rule.id,
+      expect.objectContaining({ name: expect.any(String) }),
+    );
+    auditAppend.mockClear();
+    await app.inject({ method: 'POST', url: `/api/alarms/rules/${created.rule.id}/ack` });
+    expect(auditAppend).toHaveBeenCalledWith({ id: 'u1', username: 'alice' }, 'alarm.ack', created.rule.id, expect.any(Object));
+    await app.inject({ method: 'POST', url: `/api/alarms/rules/${created.rule.id}/unack` });
+    expect(auditAppend).toHaveBeenCalledWith({ id: 'u1', username: 'alice' }, 'alarm.unack', created.rule.id, expect.any(Object));
   });
 });
 

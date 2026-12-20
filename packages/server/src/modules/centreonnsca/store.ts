@@ -6,6 +6,7 @@ import {
   ALARM_RUNTIME_KEYS,
   DEFAULT_POLLERS,
   defaultCenteronConfig,
+  isAlarmMuted,
   NO_DATA_SECONDS_DEFAULT,
   type AlarmRule,
   type AlarmRuntimeFile,
@@ -17,6 +18,8 @@ import {
   type ManagedHost,
   type VmMapping,
 } from '@prox4u/shared';
+import type { TimelineEventStore } from '../../core/timeline-store.js';
+import type { MaintenanceWindowStore } from '../maintenance/store.js';
 
 /**
  * Stockage du module Alarmes & Checks NSCA : un seul fichier
@@ -533,22 +536,68 @@ export class NscaStore {
     return this.data.rules.filter((r) => r.pendingDeletion === true).map((r) => this.mergeRule(r));
   }
 
-  /** Statistiques d'indicateurs (Page 2). */
-  stats(): AlarmStats {
+  /**
+   * Statistiques d'indicateurs (Page 2).
+   *
+   * R6 (ALM-C, plan 29) : « Alarmes 24 h / 7 j » = nombre de TRANSITIONS vers
+   * l'alarme (`to` ≠ ok) lues dans le store timeline — alimenté par le moteur à
+   * chaque transition réelle — et non plus le nombre de règles ayant alarmé
+   * (sémantique fausse d'origine : une règle qui bascule 10× comptait 1).
+   * Sans store timeline (mocks) → 0. KPIs ajoutés : en alarme maintenant,
+   * inconnues, acquittées, en maintenance (fenêtres S7 actives couvrant la
+   * cible — les tags VM ne sont pas résolus ici : une fenêtre scope=tag ne
+   * compte jamais dans ce KPI ; la sourdine moteur résout les tags, cf.
+   * engine collectFrames).
+   */
+  stats(deps?: { timeline?: TimelineEventStore; maintenance?: MaintenanceWindowStore }): AlarmStats {
     const now = Date.now();
     const dayMs = 86_400_000;
     const s: AlarmStats = {
       activeRules: 0,
       inactiveRules: 0,
       alarms24h: 0,
+      alarms7d: 0,
+      inAlarmNow: 0,
+      unknownNow: 0,
+      ackedNow: 0,
+      inMaintenance: 0,
       provisionOk: 0,
       provisionError: 0,
       provisionPending: 0,
     };
+    if (deps?.timeline) {
+      for (const ev of deps.timeline.list(now - 7 * dayMs)) {
+        if (ev.kind !== 'alarm' || ev.to == null || ev.to === 'ok') continue;
+        s.alarms7d += 1;
+        if (now - ev.t <= dayMs) s.alarms24h += 1;
+      }
+    }
+    const windows = deps?.maintenance?.list() ?? [];
     for (const r of this.listRules()) {
-      if (r.active) s.activeRules += 1;
-      else s.inactiveRules += 1;
-      if (r.lastAlarmAt !== null && now - r.lastAlarmAt <= dayMs) s.alarms24h += 1;
+      if (r.active) {
+        s.activeRules += 1;
+        if (r.currentState === 'warn' || r.currentState === 'crit') s.inAlarmNow += 1;
+        else if (r.currentState === 'unknown') s.unknownNow += 1;
+        if (r.acknowledgedAt != null) s.ackedNow += 1;
+        if (
+          windows.length > 0 &&
+          isAlarmMuted(
+            windows,
+            {
+              kind: r.target.kind,
+              endpointId: r.target.endpointId,
+              ...(r.target.vmid !== undefined ? { vmid: r.target.vmid } : {}),
+              ...(r.target.node ? { node: r.target.node } : {}),
+              ruleId: r.id,
+            },
+            now,
+          )
+        ) {
+          s.inMaintenance += 1;
+        }
+      } else {
+        s.inactiveRules += 1;
+      }
       if (r.provisionStatus === 'ok') s.provisionOk += 1;
       else if (r.provisionStatus === 'error') s.provisionError += 1;
       else s.provisionPending += 1;

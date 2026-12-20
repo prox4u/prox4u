@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
   buildNscaFrame,
   clampNoDataSeconds,
@@ -22,6 +22,8 @@ import {
 } from '@prox4u/shared';
 import type { CollectedData } from '../../core/collected-data.js';
 import type { AuthContext } from '../auth/runtime.js';
+import type { TimelineEventStore } from '../../core/timeline-store.js';
+import type { MaintenanceWindowStore } from '../maintenance/store.js';
 import { CLUSTER_METRICS, NODE_METRICS, VM_METRICS } from './metrics.js';
 import { sendNsca } from './nsca.js';
 import { tryDeleteOrphanHost } from './orphan.js';
@@ -132,6 +134,17 @@ function hostAddressFor(rule: AlarmRule, collected: CollectedData): string | und
   return undefined;
 }
 
+/**
+ * R7a (ALM-C, plan 29) : trace une action d'alarme dans l'audit admin
+ * (acteur = user de la session). Défensif : audit absent (mocks) → no-op.
+ */
+function auditAlarm(auth: AuthContext, req: FastifyRequest, action: string, target?: string, details?: Record<string, unknown>): void {
+  const actorId = req.authUser?.id;
+  if (!actorId || !auth.audit) return;
+  const username = auth.store.userById(actorId)?.username ?? actorId;
+  auth.audit.append({ id: actorId, username }, action, target, details);
+}
+
 export function registerAlarmRoutes(
   app: FastifyInstance,
   store: NscaStore,
@@ -142,12 +155,18 @@ export function registerAlarmRoutes(
   sensorData?: () => Promise<SensorAlarmData | null>,
   /** Groupes autorisés à gérer les règles (ALARM_ACTION_GROUPS) — drapeau `canManage` de GET /api/alarms. */
   alarmActionGroups: string[] = [],
+  /**
+   * R6/R7b (ALM-C, plan 29) : store timeline (KPIs « Alarmes 24 h/7 j » =
+   * transitions réelles) + store maintenance (KPI « en maintenance »).
+   * Optionnel (mocks) : absent → KPIs de transition à 0.
+   */
+  statsDeps?: { timeline?: TimelineEventStore; maintenance?: MaintenanceWindowStore },
 ): void {
   app.get('/api/alarms', async (req) => {
     return {
       rules: store.listRules(),
       pollers: store.listPollers(),
-      stats: store.stats(),
+      stats: store.stats(statsDeps),
       config: maskConfig(store.getConfig()),
       envSecrets: store.envSecretFlags(),
       metrics: { vm: VM_METRICS, node: NODE_METRICS, cluster: CLUSTER_METRICS },
@@ -321,6 +340,7 @@ export function registerAlarmRoutes(
       provisionStatus: prov.ok ? 'ok' : 'error',
       provisionMessage: prov.message,
     });
+    auditAlarm(auth, req, 'alarm.create', created.id, { name: created.name, provision: prov.ok });
     return reply.code(201).send({ rule: created, provision: prov });
   });
 
@@ -360,6 +380,7 @@ export function registerAlarmRoutes(
     }
     try {
       const rule = store.updateRule(id, body);
+      auditAlarm(auth, req, 'alarm.update', id, { name: rule.name });
       return { rule };
     } catch (err) {
       return reply.code(404).send({ error: (err as Error).message });
@@ -377,6 +398,7 @@ export function registerAlarmRoutes(
     const userId = req.authUser?.id ?? '';
     const username = auth.store.userById(userId)?.username ?? (userId || 'inconnu');
     const rule = store.updateRule(id, { acknowledgedAt: Date.now(), acknowledgedBy: username });
+    auditAlarm(auth, req, 'alarm.ack', id, { name: rule.name });
     return { rule };
   });
 
@@ -385,6 +407,7 @@ export function registerAlarmRoutes(
     const { id } = req.params as { id: string };
     if (!store.ruleById(id)) return reply.code(404).send({ error: 'rule-not-found' });
     const rule = store.updateRule(id, { acknowledgedAt: null, acknowledgedBy: null });
+    auditAlarm(auth, req, 'alarm.unack', id, { name: rule.name });
     return { rule };
   });
 
@@ -411,6 +434,7 @@ export function registerAlarmRoutes(
       target: { ...rule.target, label: vm.name },
       targetFingerprint: vm.name,
     });
+    auditAlarm(auth, req, 'alarm.reattach', id, { name: updated.name, vmName: vm.name });
     return { rule: updated, vmName: vm.name };
   });
 
@@ -449,6 +473,7 @@ export function registerAlarmRoutes(
       return { ok: false, pending: true, centreon: 'pending', message: orphan.message };
     }
     store.deleteRule(id);
+    auditAlarm(auth, req, 'alarm.delete', id, { name: rule.name, centreon: del.status });
     return {
       ok: true,
       centreon: del.status,
@@ -473,6 +498,7 @@ export function registerAlarmRoutes(
       lastSendMessage: send.message,
       lastOutput: output,
     });
+    auditAlarm(auth, req, 'alarm.test', id, { name: rule.name, ok: send.ok });
     return { ok: send.ok, code: NSCA_OK, message: send.message };
   });
 
@@ -492,6 +518,7 @@ export function registerAlarmRoutes(
       provisionStatus: prov.ok ? 'ok' : 'error',
       provisionMessage: prov.message,
     });
+    auditAlarm(auth, req, 'alarm.provision', id, { name: rule.name, ok: prov.ok });
     return { ok: prov.ok, message: prov.message };
   });
 
@@ -530,6 +557,7 @@ export function registerAlarmRoutes(
       }
       store.setConfig(patch);
     }
+    auditAlarm(auth, req, 'alarm.config');
     return { ok: true };
   });
 }

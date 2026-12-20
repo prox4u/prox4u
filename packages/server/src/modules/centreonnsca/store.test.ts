@@ -5,6 +5,8 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEFAULT_POLLERS } from '@prox4u/shared';
 import { NscaStore, seedNscaFile } from './store.js';
+import type { TimelineEventStore } from '../../core/timeline-store.js';
+import type { MaintenanceWindowStore } from '../maintenance/store.js';
 
 // R3 (ALM-A.3) — comptage des écritures ASYNCHRONES du runtime store
 // (implémentations réelles conservées — seules les invocations sont comptées).
@@ -79,7 +81,17 @@ describe('NscaStore', () => {
     expect(s.listPollers()).toEqual(DEFAULT_POLLERS.map((p) => ({ ...p })));
     expect(s.listRules()).toEqual([]);
     expect(s.stats()).toEqual({
-      activeRules: 0, inactiveRules: 0, alarms24h: 0, provisionOk: 0, provisionError: 0, provisionPending: 0,
+      activeRules: 0,
+      inactiveRules: 0,
+      alarms24h: 0,
+      alarms7d: 0,
+      inAlarmNow: 0,
+      unknownNow: 0,
+      ackedNow: 0,
+      inMaintenance: 0,
+      provisionOk: 0,
+      provisionError: 0,
+      provisionPending: 0,
     });
   });
 
@@ -243,18 +255,69 @@ describe('NscaStore', () => {
     expect(s.listMappings()[0].centreonHost).toBe('b');
   });
 
-  it('stats compte les alarmes 24 h et les statuts de provisioning', () => {
+  it('stats : règles actives/inactives + statuts de provisioning', () => {
     const s = fresh();
     s.createRule(rule());
     s.createRule(rule({ name: 'r2', active: false, provisionStatus: 'error' }));
-    const r1 = s.listRules()[0];
-    s.updateRule(r1.id, { lastAlarmAt: Date.now() }); // alarme récente
     const st = s.stats();
     expect(st.activeRules).toBe(1);
     expect(st.inactiveRules).toBe(1);
-    expect(st.alarms24h).toBe(1);
     expect(st.provisionOk).toBe(1);
     expect(st.provisionError).toBe(1);
+  });
+
+  it('R6 (ALM-C) : alarms24h/7d = TRANSITIONS du store timeline (to ≠ ok), pas des règles', () => {
+    const s = fresh();
+    s.createRule(rule());
+    const r1 = s.listRules()[0];
+    s.updateRule(r1.id, { lastAlarmAt: Date.now() }); // ancienne sémantique : ne compte PLUS
+    const now = Date.now();
+    const dayMs = 86_400_000;
+    const events = [
+      { t: now - 3_600_000, kind: 'alarm', to: 'crit' }, // ≤ 24 h → compté 24 h + 7 j
+      { t: now - 2 * dayMs, kind: 'alarm', to: 'warn' }, // > 24 h, ≤ 7 j → compté 7 j
+      { t: now - 8 * dayMs, kind: 'alarm', to: 'crit' }, // hors fenêtre 7 j
+      { t: now - 3_600_000, kind: 'alarm', to: 'ok' }, // récupération → non compté
+      { t: now - 3_600_000, kind: 'node', online: true }, // autre kind → non compté
+    ];
+    const timeline = { list: (sinceMs: number) => events.filter((e) => e.t >= sinceMs) } as unknown as TimelineEventStore;
+    const st = s.stats({ timeline });
+    expect(st.alarms24h).toBe(1);
+    expect(st.alarms7d).toBe(2);
+    // sans timeline (mocks) → 0 (jamais l'ancien comptage par règle)
+    expect(s.stats().alarms24h).toBe(0);
+  });
+
+  it('R6/R7b (ALM-C) : KPIs en alarme / inconnues / acquittées / en maintenance', () => {
+    const s = fresh();
+    s.createRule(rule({ name: 'r-crit' }));
+    s.createRule(rule({ name: 'r-unknown' }));
+    s.createRule(rule({ name: 'r-ack' }));
+    // cible DIFFÉRENTE (vmid 200) → non couverte par la fenêtre scope=vm vmid=100
+    s.createRule(rule({ name: 'r-hors', target: { kind: 'vm', endpointId: 'e1', vmid: 200, label: 'vm-200' } }));
+    const [rc, ru, ra] = s.listRules();
+    s.updateRule(rc.id, { currentState: 'crit' });
+    s.updateRule(ru.id, { currentState: 'unknown' });
+    s.updateRule(ra.id, { acknowledgedAt: Date.now(), acknowledgedBy: 'alice' });
+    const now = Date.now();
+    const win = {
+      id: 'w1',
+      scope: 'vm',
+      endpointId: 'e1',
+      vmid: 100,
+      start: now - 3_600_000,
+      end: now + 3_600_000,
+      motif: 'test',
+      author: 'alice',
+      effects: { alarms: 'muted', drift: 'planned', statusPage: 'banner' },
+    };
+    const maintenance = { list: () => [win] } as unknown as MaintenanceWindowStore;
+    const st = s.stats({ maintenance });
+    expect(st.inAlarmNow).toBe(1);
+    expect(st.unknownNow).toBe(1);
+    expect(st.ackedNow).toBe(1);
+    // r-crit/r-unknown/r-ack couverts (vmid 100) ; r-hors (vmid 200) non.
+    expect(st.inMaintenance).toBe(3);
   });
 
   it('seedNscaFile est stable (version 1)', () => {

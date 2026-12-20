@@ -167,7 +167,13 @@ export function RulesPage() {
   const kpis: Array<[string, string, string]> = [
     [t('alarm.kpi.active'), String(stats?.activeRules ?? 0), 'text-ok'],
     [t('alarm.kpi.inactive'), String(stats?.inactiveRules ?? 0), 'text-muted-foreground'],
+    // R6 (ALM-C) : état courant + transitions réelles 24 h/7 j (store timeline).
+    [t('alarm.kpi.inAlarmNow'), String(stats?.inAlarmNow ?? 0), 'text-crit'],
+    [t('alarm.kpi.unknownNow'), String(stats?.unknownNow ?? 0), 'text-warn'],
+    [t('alarm.kpi.ackedNow'), String(stats?.ackedNow ?? 0), 'text-muted-foreground'],
+    [t('alarm.kpi.inMaintenance'), String(stats?.inMaintenance ?? 0), 'text-muted-foreground'],
     [t('alarm.kpi.alarms24h'), String(stats?.alarms24h ?? 0), 'text-warn'],
+    [t('alarm.kpi.alarms7d'), String(stats?.alarms7d ?? 0), 'text-warn'],
     [t('alarm.kpi.provOk'), String(stats?.provisionOk ?? 0), 'text-ok'],
     [t('alarm.kpi.provErr'), String(stats?.provisionError ?? 0), 'text-crit'],
   ];
