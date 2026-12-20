@@ -6,6 +6,7 @@ import { computeInfluxSizing } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
+import { shardClients } from '../../core/influx-shards.js';
 import { TERMINAL_STATUSES, TaskBusyError, type SystemTask, type TaskStatus } from '../../core/task-store.js';
 import { INFLUX_TASK_KINDS } from './tasks.js';
 
@@ -110,6 +111,32 @@ function auditAction(ctx: AppContext, req: FastifyRequest, target: string, detai
   if (!actorId) return;
   const username = ctx.auth.store.userById(actorId)?.username ?? actorId;
   ctx.auth.audit.append({ id: actorId, username }, 'influxdb.action', target, details);
+}
+
+/**
+ * INF-C (plan 29) : bases « actives » — écrites par la collecte (global + shards).
+ * Protégées contre la suppression / la recréation sans `force: true` explicite :
+ * la collecte les recréerait / réécrirait dedans immédiatement.
+ */
+function activeDbs(ctx: AppContext): Set<string> {
+  const s = new Set<string>();
+  for (const c of shardClients(ctx)) {
+    s.add(c.rawDb);
+    s.add(c.aggDb);
+  }
+  return s;
+}
+
+/**
+ * INF-C (plan 29) : une action critique ne peut pas être lancée pendant qu'une
+ * tâche est en cours sur la même base (409). Les tâches sans paramètre `db`
+ * (restauration par fichier par ex.) ne bloquent jamais.
+ */
+function taskBusyOnDb(ctx: AppContext, db: string): boolean {
+  const t = ctx.tasks?.activeTask();
+  if (!t) return false;
+  const p = t.params as { db?: string } | undefined;
+  return p?.db === db;
 }
 
 // ---------- Attente de tâche (actions legacy via le socle K3, lot 20.4) ----------
@@ -581,13 +608,21 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
 
   app.post('/api/influxdb/actions/database/recreate', async (req, reply) => {
     if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
-    const body = (req.body ?? {}) as { db?: string; retention?: string };
+    const body = (req.body ?? {}) as { db?: string; retention?: string; force?: boolean };
     if (!validName(body.db)) return reply.code(400).send({ error: 'invalid', code: 'bad-db' });
     if (body.retention !== undefined && !RETENTION_RE.test(body.retention)) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-retention' });
     }
     const dbs = await ctx.influx.listDatabases();
     if (!dbs.some((d) => d.name === body.db)) return reply.code(404).send({ error: 'not-found', code: 'db-not-found' });
+    // INF-C : base active → `force: true` explicite requis ; tâche en cours sur la
+    // même base → 409 (pas d'action destructive pendant un traitement).
+    if (body.force !== true && activeDbs(ctx).has(body.db)) {
+      return reply.code(400).send({ error: 'invalid', code: 'force-required', message: 'base active — la collecte va la réécrire ; « force: true » explicite requis' });
+    }
+    if (taskBusyOnDb(ctx, body.db)) {
+      return reply.code(409).send({ error: 'busy', code: 'task-running', message: 'une tâche est déjà en cours sur cette base' });
+    }
     await ctx.influx.dropDatabase(body.db);
     await ctx.influx.createDatabase(body.db, body.retention);
     auditAction(ctx, req, 'database/recreate', { db: body.db, retention: body.retention ?? null });
@@ -634,10 +669,18 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
 
   app.post('/api/influxdb/actions/database/drop', async (req, reply) => {
     if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
-    const body = (req.body ?? {}) as { db?: string; backup?: boolean };
+    const body = (req.body ?? {}) as { db?: string; backup?: boolean; force?: boolean };
     if (!validName(body.db)) return reply.code(400).send({ error: 'invalid', code: 'bad-db' });
     const dbs = await ctx.influx.listDatabases();
     if (!dbs.some((d) => d.name === body.db)) return reply.code(404).send({ error: 'not-found', code: 'db-not-found' });
+    // INF-C : base active → `force: true` explicite requis ; tâche en cours sur la
+    // même base → 409.
+    if (body.force !== true && activeDbs(ctx).has(body.db)) {
+      return reply.code(400).send({ error: 'invalid', code: 'force-required', message: 'base active — la collecte va la réécrire ; « force: true » explicite requis' });
+    }
+    if (taskBusyOnDb(ctx, body.db)) {
+      return reply.code(409).send({ error: 'busy', code: 'task-running', message: 'une tâche est déjà en cours sur cette base' });
+    }
     // `backup: true` → sauvegarde préalable OBLIGATOIRE (doit réussir) avant le drop.
     let backupFile: string | null = null;
     if (body.backup) {
@@ -654,6 +697,15 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
     const body = (req.body ?? {}) as { db?: string; table?: string };
     if (!validName(body.db) || !validName(body.table)) return reply.code(400).send({ error: 'invalid', code: 'bad-name' });
+    // INF-C : tâche en cours sur la même base → 409 ; base puis table doivent
+    // exister avant le drop (a(uprevent : drop silencieux sur une table absente).
+    if (taskBusyOnDb(ctx, body.db)) {
+      return reply.code(409).send({ error: 'busy', code: 'task-running', message: 'une tâche est déjà en cours sur cette base' });
+    }
+    const dbs = await ctx.influx.listDatabases();
+    if (!dbs.some((d) => d.name === body.db)) return reply.code(404).send({ error: 'not-found', code: 'db-not-found' });
+    const tables = await ctx.influx.listTables(body.db);
+    if (!tables.includes(body.table)) return reply.code(404).send({ error: 'not-found', code: 'table-not-found' });
     await ctx.influx.dropTable(body.db, body.table);
     auditAction(ctx, req, 'table/drop', { db: body.db, table: body.table });
     return { ok: true, db: body.db, table: body.table };

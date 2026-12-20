@@ -700,7 +700,7 @@ describe('POST /api/influxdb/actions/*', () => {
     const app = await boot(ctx, admin);
     const res = await app.inject({
       method: 'POST', url: '/api/influxdb/actions/database/recreate',
-      payload: { db: 'consolidated', retention: '2y' },
+      payload: { db: 'consolidated', retention: '2y', force: true },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true, db: 'consolidated', retention: '2y' });
@@ -716,7 +716,7 @@ describe('POST /api/influxdb/actions/*', () => {
     const app = await boot(ctx, admin);
     const res = await app.inject({
       method: 'POST', url: '/api/influxdb/actions/database/recreate',
-      payload: { db: 'consolidated' },
+      payload: { db: 'consolidated', force: true },
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().retention).toBeNull();
@@ -750,7 +750,7 @@ describe('POST /api/influxdb/actions/*', () => {
   it('database/drop : ok + audit (backup=null sans option)', async () => {
     const ctx = makeCtx();
     const app = await boot(ctx, admin);
-    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/drop', payload: { db: 'raw' } });
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/drop', payload: { db: 'raw', force: true } });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true, db: 'raw', backup: null });
     const drop = (ctx.influx as unknown as { dropDatabase: ReturnType<typeof vi.fn> }).dropDatabase;
@@ -769,7 +769,7 @@ describe('POST /api/influxdb/actions/*', () => {
   it('database/drop : backup=true → sauvegarde préalable (avant drop) + backup dans la réponse', async () => {
     const ctx = makeCtx();
     const app = await boot(ctx, admin);
-    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/drop', payload: { db: 'raw', backup: true } });
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/drop', payload: { db: 'raw', backup: true, force: true } });
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ ok: true, db: 'raw', backup: 'backup-raw-2026-11-25-190000.zip' });
     const backup = (ctx.archiver as unknown as { backupDatabase: ReturnType<typeof vi.fn> }).backupDatabase;
@@ -787,7 +787,7 @@ describe('POST /api/influxdb/actions/*', () => {
       throw new Error('boom');
     });
     const app = await boot(ctx, admin);
-    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/drop', payload: { db: 'raw', backup: true } });
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/drop', payload: { db: 'raw', backup: true, force: true } });
     expect(res.statusCode).toBe(500);
     const drop = (ctx.influx as unknown as { dropDatabase: ReturnType<typeof vi.fn> }).dropDatabase;
     expect(drop).not.toHaveBeenCalled();
@@ -888,7 +888,7 @@ describe('POST /api/influxdb/actions/*', () => {
   });
 
   it('table/drop : ok + audit', async () => {
-    const ctx = makeCtx();
+    const ctx = makeCtx({ tables: ['influxdb_self'] });
     const app = await boot(ctx, admin);
     const res = await app.inject({
       method: 'POST', url: '/api/influxdb/actions/table/drop',
@@ -909,6 +909,85 @@ describe('POST /api/influxdb/actions/*', () => {
     });
     expect(res.statusCode).toBe(400);
     expect(res.json().code).toBe('bad-name');
+    await app.close();
+  });
+
+  // --- INF-C (plan 29) : garde-fous des actions destructives -----------------------
+
+  it('INF-C table/drop : table inexistante → 404 table-not-found, dropTable non appelé', async () => {
+    const ctx = makeCtx({ tables: ['autre'] });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/table/drop',
+      payload: { db: 'raw', table: 'influxdb_self' },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe('table-not-found');
+    const drop = (ctx.influx as unknown as { dropTable: ReturnType<typeof vi.fn> }).dropTable;
+    expect(drop).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('INF-C table/drop : base inexistante → 404 db-not-found', async () => {
+    const app = await boot(makeCtx({ databases: [{ name: 'consolidated', retention: null }] }), admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/table/drop',
+      payload: { db: 'nope', table: 'x' },
+    });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().code).toBe('db-not-found');
+    await app.close();
+  });
+
+  it('INF-C database/drop : base active sans force → 400 force-required, dropDatabase non appelé', async () => {
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/drop', payload: { db: 'raw' } });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('force-required');
+    const drop = (ctx.influx as unknown as { dropDatabase: ReturnType<typeof vi.fn> }).dropDatabase;
+    expect(drop).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('INF-C database/recreate : base active sans force → 400 force-required', async () => {
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/recreate',
+      payload: { db: 'consolidated' },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('force-required');
+    const drop = (ctx.influx as unknown as { dropDatabase: ReturnType<typeof vi.fn> }).dropDatabase;
+    expect(drop).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('INF-C database/drop : base NON active → pas de force requis (garde-fou ciblé)', async () => {
+    const ctx = makeCtx({ databases: [{ name: 'autre', retention: null }] });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/drop', payload: { db: 'autre' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, db: 'autre', backup: null });
+    await app.close();
+  });
+
+  it('INF-C : tâche en cours sur la même base → 409 busy (action destructive bloquée)', async () => {
+    const ctx = makeCtx({ tables: ['influxdb_self'] });
+    // Tâche active stubée (déterministe — le runner réel serait asynchrone).
+    ctx.tasks = {
+      activeTask: () => ({ id: 't1', kind: 'influxdb.backup', status: 'running', createdAt: '2026-12-20T00:00:00Z', params: { db: 'raw' } }),
+    } as unknown as AppContext['tasks'];
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/table/drop',
+      payload: { db: 'raw', table: 'influxdb_self' },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('task-running');
+    const drop = (ctx.influx as unknown as { dropTable: ReturnType<typeof vi.fn> }).dropTable;
+    expect(drop).not.toHaveBeenCalled();
     await app.close();
   });
 
