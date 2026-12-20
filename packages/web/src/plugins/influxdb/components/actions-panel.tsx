@@ -82,6 +82,9 @@ export function InfluxActionsPanel({
   const [retention, setRetention] = useState('');
   // drop-db : sauvegarde préalable (checkbox)
   const [dropBackup, setDropBackup] = useState(false);
+  // INF-C (plan 29) : retape du nom (base ou table) — débloque « Continuer » des
+  // actions destructives ; réinitialisée à l'ouverture de chaque dialog.
+  const [retype, setRetype] = useState('');
   // restauration : liste des sauvegardes (GET /api/influxdb/backups) + sélection
   const [backups, setBackups] = useState<Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number }>>([]);
   const [backupsLoading, setBackupsLoading] = useState(false);
@@ -144,8 +147,9 @@ export function InfluxActionsPanel({
             ? (r.tables as Array<{ written?: number }>).reduce((s, x) => s + (x.written ?? 0), 0)
             : 0;
           setResult({ ok: true, msg: t('influxdb.actions.restore.result', { db: r.db, rows }) });
-        } else if (action === 'database/drop' && typeof r.backup === 'string') {
-          // Drop avec sauvegarde préalable : la copie de sécurité est téléchargeable.
+        } else if (typeof r.backup === 'string') {
+          // Action destructive AVEC sauvegarde préalable (drop-db / recreate /
+          // table-drop) : la copie de sécurité est téléchargeable.
           setResult({
             ok: true,
             msg: t('influxdb.actions.done', { action }) + ` — ${JSON.stringify(r)}`,
@@ -200,6 +204,10 @@ export function InfluxActionsPanel({
 
   const openDialog = (d: 'recreate' | 'drop-db' | 'drop-table' | 'backup' | 'restore') => {
     setResult(null);
+    setRetype('');
+    // INF-C : sauvegarde préalable — cochée par défaut pour recreate/drop-table,
+    // décochée pour drop-db (geste explicite, spec C.2).
+    if (d === 'recreate' || d === 'drop-table') setDropBackup(true);
     if (d === 'drop-db') setDropBackup(false);
     if (d === 'restore') void loadBackups();
     setDialog(d);
@@ -218,24 +226,44 @@ export function InfluxActionsPanel({
   };
 
   /** « Continuer » du dialog paramètres → étape de validation (avec les valeurs saisies). */
-  const confirm = () => {
+  const confirm = async () => {
+    // INF-C : impact minimal — nombre de tables de la base cible (comptage serveur
+    // caché). Lignes + plage de dates reportées (dépendent de l'explorateur B5).
+    // Best effort : un échec de comptage ne bloque pas la validation.
+    const countTables = async (dbName: string): Promise<string | null> => {
+      try {
+        return String((await fetchInfluxTables(dbName)).tables.length);
+      } catch {
+        return null;
+      }
+    };
     if (dialog === 'recreate') {
       const ret = retention || t('influxdb.actions.retention.infinite');
+      const details: Array<{ k: string; v: string }> = [
+        { k: t('influxdb.actions.db'), v: db },
+        { k: t('influxdb.actions.retention'), v: ret },
+      ];
+      if (dropBackup) details.push({ k: t('influxdb.actions.dropDb.backupCheckbox'), v: '✓' });
+      const n = await countTables(db);
+      if (n !== null) details.push({ k: t('influxdb.actions.tables'), v: n });
       requestAction(
         'database/recreate',
-        { db, ...(retention ? { retention } : {}) },
-        [
-          { k: t('influxdb.actions.db'), v: db },
-          { k: t('influxdb.actions.retention'), v: ret },
-        ],
+        // `force: true` : le dialog web EST la confirmation explicite (retape du nom
+        // + étape de validation) ; le garde-fou serveur cible les appels API directs.
+        { db, ...(retention ? { retention } : {}), backup: dropBackup, force: true },
+        details,
         { db, retention: ret },
+        dropBackup ? 'influxdb.actions.recreate.whatBackup' : undefined,
+        dropBackup ? 'influxdb.actions.recreate.impactBackup' : undefined,
       );
     } else if (dialog === 'drop-db') {
       const details: Array<{ k: string; v: string }> = [{ k: t('influxdb.actions.db'), v: db }];
       if (dropBackup) details.push({ k: t('influxdb.actions.dropDb.backupCheckbox'), v: '✓' });
+      const n = await countTables(db);
+      if (n !== null) details.push({ k: t('influxdb.actions.tables'), v: n });
       requestAction(
         'database/drop',
-        { db, backup: dropBackup },
+        { db, backup: dropBackup, force: true },
         details,
         { db },
         dropBackup ? 'influxdb.actions.dropDb.whatBackup' : undefined,
@@ -259,14 +287,20 @@ export function InfluxActionsPanel({
         );
       }
     } else if (dialog === 'drop-table') {
+      const details: Array<{ k: string; v: string }> = [
+        { k: t('influxdb.actions.db'), v: db },
+        { k: t('influxdb.actions.table'), v: table },
+      ];
+      if (dropBackup) details.push({ k: t('influxdb.actions.dropDb.backupCheckbox'), v: '✓' });
+      const n = await countTables(db);
+      if (n !== null) details.push({ k: t('influxdb.actions.tables'), v: n });
       requestAction(
         'table/drop',
+        { db, table, backup: dropBackup },
+        details,
         { db, table },
-        [
-          { k: t('influxdb.actions.db'), v: db },
-          { k: t('influxdb.actions.table'), v: table },
-        ],
-        { db, table },
+        dropBackup ? 'influxdb.actions.dropTable.whatBackup' : undefined,
+        dropBackup ? 'influxdb.actions.dropTable.impactBackup' : undefined,
       );
     } else if (dialog === 'export') {
       const from = Math.floor(new Date(expFrom).getTime() / 1000);
@@ -403,11 +437,25 @@ export function InfluxActionsPanel({
               <Input value={retention} onChange={(e) => setRetention(e.target.value)} placeholder="2y" />
               <span className="text-xs text-muted-foreground">{t('influxdb.actions.retention.hint')}</span>
             </label>
+            {/* INF-C : sauvegarde préalable (cochée par défaut) + retape du nom. */}
+            <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-secondary/50">
+              <input
+                type="checkbox"
+                checked={dropBackup}
+                onChange={(e) => setDropBackup(e.target.checked)}
+                className="h-3.5 w-3.5"
+              />
+              <span>{t('influxdb.actions.dropDb.backupCheckbox')}</span>
+            </label>
+            <label className="block space-y-1 text-sm">
+              <span className="text-muted-foreground">{t('influxdb.actions.retype.label', { name: db })}</span>
+              <Input value={retype} onChange={(e) => setRetype(e.target.value)} autoComplete="off" />
+            </label>
             <div className="flex justify-end gap-2">
               <Button variant="outline" size="sm" onClick={() => setDialog(null)}>
                 {t('common.cancel')}
               </Button>
-              <Button size="sm" disabled={!db || busy !== null} onClick={confirm}>
+              <Button size="sm" disabled={!db || retype !== db || busy !== null} onClick={confirm}>
                 {t('influxdb.actions.continue')}
               </Button>
             </div>
@@ -437,11 +485,16 @@ export function InfluxActionsPanel({
               />
               <span>{t('influxdb.actions.dropDb.backupCheckbox')}</span>
             </label>
+            {/* INF-C : retape du nom de la base — débloque « Continuer ». */}
+            <label className="block space-y-1 text-sm">
+              <span className="text-muted-foreground">{t('influxdb.actions.retype.label', { name: db })}</span>
+              <Input value={retype} onChange={(e) => setRetype(e.target.value)} autoComplete="off" />
+            </label>
             <div className="flex justify-end gap-2">
               <Button variant="outline" size="sm" onClick={() => setDialog(null)}>
                 {t('common.cancel')}
               </Button>
-              <Button size="sm" disabled={!db || busy !== null} onClick={confirm}>
+              <Button size="sm" disabled={!db || retype !== db || busy !== null} onClick={confirm}>
                 {t('influxdb.actions.continue')}
               </Button>
             </div>
@@ -522,11 +575,25 @@ export function InfluxActionsPanel({
               <span className="text-muted-foreground">{t('influxdb.actions.table')}</span>
               <Input value={table} onChange={(e) => setTable(e.target.value)} placeholder="influxdb_self" />
             </label>
+            {/* INF-C : sauvegarde préalable (cochée par défaut) + retape du nom de table. */}
+            <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-secondary/50">
+              <input
+                type="checkbox"
+                checked={dropBackup}
+                onChange={(e) => setDropBackup(e.target.checked)}
+                className="h-3.5 w-3.5"
+              />
+              <span>{t('influxdb.actions.dropDb.backupCheckbox')}</span>
+            </label>
+            <label className="block space-y-1 text-sm">
+              <span className="text-muted-foreground">{t('influxdb.actions.retype.label', { name: table })}</span>
+              <Input value={retype} onChange={(e) => setRetype(e.target.value)} autoComplete="off" />
+            </label>
             <div className="flex justify-end gap-2">
               <Button variant="outline" size="sm" onClick={() => setDialog(null)}>
                 {t('common.cancel')}
               </Button>
-              <Button size="sm" disabled={!db || !table || busy !== null} onClick={confirm}>
+              <Button size="sm" disabled={!db || !table || retype !== table || busy !== null} onClick={confirm}>
                 {t('influxdb.actions.continue')}
               </Button>
             </div>

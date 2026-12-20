@@ -608,7 +608,7 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
 
   app.post('/api/influxdb/actions/database/recreate', async (req, reply) => {
     if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
-    const body = (req.body ?? {}) as { db?: string; retention?: string; force?: boolean };
+    const body = (req.body ?? {}) as { db?: string; retention?: string; force?: boolean; backup?: boolean };
     if (!validName(body.db)) return reply.code(400).send({ error: 'invalid', code: 'bad-db' });
     if (body.retention !== undefined && !RETENTION_RE.test(body.retention)) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-retention' });
@@ -623,10 +623,18 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (taskBusyOnDb(ctx, body.db)) {
       return reply.code(409).send({ error: 'busy', code: 'task-running', message: 'une tâche est déjà en cours sur cette base' });
     }
+    // INF-C : sauvegarde préalable (`backup: true`, case cochée par défaut côté web)
+    // — doit réussir avant le drop+create (sinon l'action n'a pas lieu).
+    let backupFile: string | null = null;
+    if (body.backup) {
+      if (!ctx.archiver) return reply.code(503).send({ error: 'unavailable', code: 'archiver-missing' });
+      const b = await ctx.archiver.backupDatabase(body.db);
+      backupFile = b.file;
+    }
     await ctx.influx.dropDatabase(body.db);
     await ctx.influx.createDatabase(body.db, body.retention);
-    auditAction(ctx, req, 'database/recreate', { db: body.db, retention: body.retention ?? null });
-    return { ok: true, db: body.db, retention: body.retention ?? null };
+    auditAction(ctx, req, 'database/recreate', { db: body.db, retention: body.retention ?? null, backup: backupFile });
+    return { ok: true, db: body.db, retention: body.retention ?? null, backup: backupFile };
   });
 
   app.post('/api/influxdb/actions/database/backup', async (req, reply) => {
@@ -695,10 +703,10 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
 
   app.post('/api/influxdb/actions/table/drop', async (req, reply) => {
     if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
-    const body = (req.body ?? {}) as { db?: string; table?: string };
+    const body = (req.body ?? {}) as { db?: string; table?: string; backup?: boolean };
     if (!validName(body.db) || !validName(body.table)) return reply.code(400).send({ error: 'invalid', code: 'bad-name' });
     // INF-C : tâche en cours sur la même base → 409 ; base puis table doivent
-    // exister avant le drop (a(uprevent : drop silencieux sur une table absente).
+    // exister avant le drop (avant : drop silencieux sur une table absente).
     if (taskBusyOnDb(ctx, body.db)) {
       return reply.code(409).send({ error: 'busy', code: 'task-running', message: 'une tâche est déjà en cours sur cette base' });
     }
@@ -706,9 +714,17 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (!dbs.some((d) => d.name === body.db)) return reply.code(404).send({ error: 'not-found', code: 'db-not-found' });
     const tables = await ctx.influx.listTables(body.db);
     if (!tables.includes(body.table)) return reply.code(404).send({ error: 'not-found', code: 'table-not-found' });
+    // INF-C : sauvegarde préalable (`backup: true`) — sauvegarde la base ENTIÈRE
+    // (la table est restaurable depuis elle ; pas de restauration à la table).
+    let backupFile: string | null = null;
+    if (body.backup) {
+      if (!ctx.archiver) return reply.code(503).send({ error: 'unavailable', code: 'archiver-missing' });
+      const b = await ctx.archiver.backupDatabase(body.db);
+      backupFile = b.file;
+    }
     await ctx.influx.dropTable(body.db, body.table);
-    auditAction(ctx, req, 'table/drop', { db: body.db, table: body.table });
-    return { ok: true, db: body.db, table: body.table };
+    auditAction(ctx, req, 'table/drop', { db: body.db, table: body.table, backup: backupFile });
+    return { ok: true, db: body.db, table: body.table, backup: backupFile };
   });
 
   // ---------- TÂCHES (lot 20.4, INF-A/I2 — socle K3) ----------

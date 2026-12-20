@@ -703,7 +703,7 @@ describe('POST /api/influxdb/actions/*', () => {
       payload: { db: 'consolidated', retention: '2y', force: true },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ok: true, db: 'consolidated', retention: '2y' });
+    expect(res.json()).toEqual({ ok: true, db: 'consolidated', retention: '2y', backup: null });
     const drop = (ctx.influx as unknown as { dropDatabase: ReturnType<typeof vi.fn> }).dropDatabase;
     const create = (ctx.influx as unknown as { createDatabase: ReturnType<typeof vi.fn> }).createDatabase;
     expect(drop).toHaveBeenCalledWith('consolidated');
@@ -895,7 +895,7 @@ describe('POST /api/influxdb/actions/*', () => {
       payload: { db: 'raw', table: 'influxdb_self' },
     });
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ ok: true, db: 'raw', table: 'influxdb_self' });
+    expect(res.json()).toEqual({ ok: true, db: 'raw', table: 'influxdb_self', backup: null });
     const drop = (ctx.influx as unknown as { dropTable: ReturnType<typeof vi.fn> }).dropTable;
     expect(drop).toHaveBeenCalledWith('raw', 'influxdb_self');
     await app.close();
@@ -986,6 +986,55 @@ describe('POST /api/influxdb/actions/*', () => {
     });
     expect(res.statusCode).toBe(409);
     expect(res.json().code).toBe('task-running');
+    const drop = (ctx.influx as unknown as { dropTable: ReturnType<typeof vi.fn> }).dropTable;
+    expect(drop).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('INF-C database/recreate : backup=true → sauvegarde préalable (avant drop+create) + backup dans la réponse', async () => {
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/recreate',
+      payload: { db: 'consolidated', force: true, backup: true },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, db: 'consolidated', retention: null, backup: 'backup-raw-2026-11-25-190000.zip' });
+    const backup = (ctx.archiver as unknown as { backupDatabase: ReturnType<typeof vi.fn> }).backupDatabase;
+    const drop = (ctx.influx as unknown as { dropDatabase: ReturnType<typeof vi.fn> }).dropDatabase;
+    expect(backup).toHaveBeenCalledWith('consolidated');
+    // la sauvegarde précède le drop+create
+    expect(backup.mock.invocationCallOrder[0]).toBeLessThan(drop.mock.invocationCallOrder[0]);
+    await app.close();
+  });
+
+  it('INF-C table/drop : backup=true → sauvegarde de la base entière avant le drop de la table', async () => {
+    const ctx = makeCtx({ tables: ['influxdb_self'] });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/table/drop',
+      payload: { db: 'raw', table: 'influxdb_self', backup: true },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ok: true, db: 'raw', table: 'influxdb_self', backup: 'backup-raw-2026-11-25-190000.zip' });
+    const backup = (ctx.archiver as unknown as { backupDatabase: ReturnType<typeof vi.fn> }).backupDatabase;
+    const drop = (ctx.influx as unknown as { dropTable: ReturnType<typeof vi.fn> }).dropTable;
+    expect(backup).toHaveBeenCalledWith('raw');
+    expect(backup.mock.invocationCallOrder[0]).toBeLessThan(drop.mock.invocationCallOrder[0]);
+    await app.close();
+  });
+
+  it('INF-C table/drop : backup=true + sauvegarde en échec → dropTable non exécuté', async () => {
+    const ctx = makeCtx({ tables: ['influxdb_self'] });
+    (ctx.archiver as unknown as { backupDatabase: ReturnType<typeof vi.fn> }).backupDatabase = vi.fn(async () => {
+      throw new Error('boom');
+    });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/table/drop',
+      payload: { db: 'raw', table: 'influxdb_self', backup: true },
+    });
+    expect(res.statusCode).toBe(500);
     const drop = (ctx.influx as unknown as { dropTable: ReturnType<typeof vi.fn> }).dropTable;
     expect(drop).not.toHaveBeenCalled();
     await app.close();
