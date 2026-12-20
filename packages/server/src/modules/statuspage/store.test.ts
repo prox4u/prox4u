@@ -66,7 +66,7 @@ describe('StatusPageStore (H3 #58)', () => {
     expect(store.get().key).toBe(k2);
     const view = store.adminView();
     expect(view.keySet).toBe(true);
-    expect(view.keyMasked).toBe(`••••${k2.slice(-4)}`);
+    expect(view.keyMasked).toBe(`••••${k2!.slice(-4)}`);
     expect(JSON.stringify(view)).not.toContain(k2); // jamais de clair dans la vue
   });
 

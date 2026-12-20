@@ -1,11 +1,12 @@
-import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import type { AppContext } from '../../core/poller.js';
 import { fetchSensorAlarmData } from './data.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
-type SqlRow = Record<string, string | number | null>;
+// Boolean inclus : InfluxDB 3 renvoie `health_ok` en true/false (parseHealthOk
+// gère aussi 1/0/'true'/'false') — cf. data.ts.
+type SqlRow = Record<string, string | number | boolean | null>;
 
 /**
  * AppContext mock : `querySql` renvoie les lignes selon la table interrogée

@@ -19,6 +19,7 @@ function state(over: Partial<BackupGuestState> = {}): BackupGuestState {
     lastBackupVolid: 'local:backup/vzdump-qemu-101-x.vma.zst',
     lastAttempt: { status: 'OK', ok: true, endtimeSec: NOW_MS / 1000 - 5 * 3600 },
     jobIds: ['nightly'],
+    pbsRuns30d: null,
     ...over,
   };
 }
@@ -45,7 +46,7 @@ describe('GET /api/backups', () => {
   let app: FastifyInstance;
 
   function makeCtx(endpoints: Array<{ id: string; name: string }>): AppContext {
-    return { config: {} as AppContext['config'], endpoints, logger, auth: {} as AppContext['auth'], userConfig: {} as AppContext['userConfig'], hub: {} as AppContext['hub'] };
+    return { config: {} as AppContext['config'], endpoints: endpoints as AppContext['endpoints'], logger, influx: {} as AppContext['influx'], auth: {} as AppContext['auth'], userConfig: {} as AppContext['userConfig'], hub: {} as AppContext['hub'] };
   }
 
   function mockPoller(dataByEndpoint: Record<string, unknown | null>, calls?: Array<{ id: string; force: boolean }>): Poller {

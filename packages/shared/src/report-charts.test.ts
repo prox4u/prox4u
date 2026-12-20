@@ -4,9 +4,8 @@ import {
   energyChartData,
   rightSizeScatterData,
   topSpendersChartData,
-  type NodeEnergy,
-  type VmCost,
 } from './report-charts.js';
+import type { NodeEnergy, VmCost } from './chargeback.js';
 import type { DriftDiff } from './config-drift.js';
 
 // --- G6 (GitHub #59) : mappings graphiques des rapports -------------------------

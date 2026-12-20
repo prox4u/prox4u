@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify from 'fastify';
 import type { AppContext, Poller } from '../../core/poller.js';
 import type { PveTaskInfo } from '@prox4u/shared';
 import { registerTaskCenter } from './routes.js';

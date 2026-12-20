@@ -179,7 +179,7 @@ function makeCtx(global: InfluxClient, router?: { all: () => InfluxClient[]; for
     logger,
     influx: global,
     influxShards: router as never,
-  } as AppContext;
+  } as unknown as AppContext;
 }
 
 describe('helpers de routage', () => {

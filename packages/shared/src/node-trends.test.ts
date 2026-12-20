@@ -25,7 +25,7 @@ describe('nodeTrendsFromRows (G4 #63)', () => {
   const nowMs = Date.parse('2026-12-12T12:00:00Z');
   const gridStart = nowMs - (NODE_TREND_SLOTS - 1) * NODE_TREND_BIN_MS;
   const at = (slot: number) => (gridStart + slot * NODE_TREND_BIN_MS) / 1000;
-  const row = (partial: Partial<NodeTrendRawRow>): NodeTrendRawRow => ({
+  const row = (partial: Partial<NodeTrendRawRow> = {}): NodeTrendRawRow => ({
     t: at(0),
     cluster: 'ep1',
     node: 'pve1',

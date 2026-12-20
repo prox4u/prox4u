@@ -136,7 +136,6 @@ describe('registerAnnouncementsModule', () => {
   it('POST admin → 201 + audit ; GET user → visible ; GET admin → toutes', async () => {
     const post = await app.inject({ method: 'POST', url: '/api/admin/announcements', payload: valid });
     expect(post.statusCode).toBe(201);
-    const { announcement } = post.json() as { announcement: Announcement };
     expect(appended).toHaveLength(1);
     expect(appended[0].action).toBe('announcement.create');
 

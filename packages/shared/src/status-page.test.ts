@@ -5,8 +5,8 @@ import {
   aggregateStatusIncidents,
   computeUptimePct,
   deriveGlobalStatus,
-  type TimelineStoredEvent,
 } from './status-page.js';
+import type { TimelineStoredEvent } from './timeline.js';
 
 // --- H3 (GitHub #58) : status page publique --------------------------------------
 

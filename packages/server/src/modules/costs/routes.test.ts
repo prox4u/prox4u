@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify from 'fastify';
 import { DEFAULT_CHARGEBACK_RATES } from '@prox4u/shared';
 import type { AppContext, Poller } from '../../core/poller.js';
 import { ChargebackConfigStore } from '../../core/chargeback-config.js';

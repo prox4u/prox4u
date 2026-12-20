@@ -301,7 +301,7 @@ function server(over: Partial<PbsServerData> & { id: string }): PbsServerData {
   };
 }
 
-function pbsResp(servers: Array<PbsServerData & { summary: unknown }>): PbsResponse {
+function pbsResp(servers: PbsServerData[]): PbsResponse {
   return { servers: servers.map((s) => ({ ...s, summary: {} })) as PbsResponse['servers'] };
 }
 

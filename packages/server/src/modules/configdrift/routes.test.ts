@@ -1,5 +1,5 @@
-import { describe, expect, it, vi, beforeEach } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
+import { describe, expect, it, vi } from 'vitest';
+import Fastify from 'fastify';
 import { driftEmptyState, type DriftState } from '@prox4u/shared';
 import type { AppContext, Poller } from '../../core/poller.js';
 import { registerConfigDrift } from './routes.js';

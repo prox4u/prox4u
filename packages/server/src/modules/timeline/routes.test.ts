@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify from 'fastify';
 import type { TimelineResponse } from '@prox4u/shared';
 import type { AppContext, Poller } from '../../core/poller.js';
 import { TimelineEventStore } from '../../core/timeline-store.js';

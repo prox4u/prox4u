@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify from 'fastify';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -134,8 +134,8 @@ describe('GET /api/whatif', () => {
     // La VM 105 a ses disques sur shared-nfs (partagé) → pour tester HA+local,
     // on simule un datastore partagé=false portant ses disques :
     const source = mockSource({
-      getStorage: async () => [{ storage: 'local-lvm', type: 'lvmthin', content: ['images'], shared: false }],
-      getVmConfig: async (_n: string, vmid: number) => ({
+      getStorage: async () => [{ storage: 'local-lvm', type: 'lvmthin', content: ['images'], used: null, total: null, shared: false }],
+      getVmConfig: async (_n: string, _vmid: number) => ({
         cpuAlloc: 2, os: 'Linux', pool: null,
         nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }],
         disks: [{ storage: 'local-lvm', sizeBytes: 16e9 }],

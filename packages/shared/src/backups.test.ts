@@ -13,7 +13,6 @@ import type { PbsGuestBackup } from './pbs.js';
 import type { PveBackupFile, PveBackupJob, PveTaskInfo, PveVmResource } from './types.js';
 
 const NOW_MS = 1_765_450_000_000;
-const HOUR_MS = 3_600_000;
 
 function guest(over: Partial<PveVmResource> = {}): PveVmResource {
   return {

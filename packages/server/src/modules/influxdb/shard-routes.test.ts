@@ -36,7 +36,7 @@ function makeCtx(over: {
     influx: {} as AppContext['influx'],
     influxShards: router as never,
     influxShardStore: over.store,
-  } as AppContext;
+  } as unknown as AppContext;
   return ctx;
 }
 
@@ -87,7 +87,7 @@ describe('admin /api/admin/influx-shards', () => {
     });
     expect(res.statusCode).toBe(200);
     expect(res.json().shards).toEqual([{ endpointId: 'proxmox', url: 'https://a:8181' }]);
-    expect(ctx.influxShards.reload).toHaveBeenCalledWith([{ endpointId: 'proxmox', url: 'https://a:8181' }]);
+    expect(ctx.influxShards!.reload).toHaveBeenCalledWith([{ endpointId: 'proxmox', url: 'https://a:8181' }]);
     // persisté sur disque
     expect(store.getShards()).toEqual([{ endpointId: 'proxmox', url: 'https://a:8181' }]);
     await app.close();
@@ -139,7 +139,7 @@ describe('admin /api/admin/influx-shards', () => {
     const res = await app.inject({ method: 'DELETE', url: '/api/admin/influx-shards/proxmox' });
     expect(res.statusCode).toBe(200);
     expect(res.json().shards).toEqual([{ endpointId: 'cluster-b', url: 'https://b:8181' }]);
-    expect(ctx.influxShards.reload).toHaveBeenCalledWith([{ endpointId: 'cluster-b', url: 'https://b:8181' }]);
+    expect(ctx.influxShards!.reload).toHaveBeenCalledWith([{ endpointId: 'cluster-b', url: 'https://b:8181' }]);
     await app.close();
   });
 
@@ -150,7 +150,7 @@ describe('admin /api/admin/influx-shards', () => {
     const res = await app.inject({ method: 'DELETE', url: '/api/admin/influx-shards' });
     expect(res.statusCode).toBe(200);
     expect(res.json().shards).toEqual([]);
-    expect(ctx.influxShards.reload).toHaveBeenCalledWith([]);
+    expect(ctx.influxShards!.reload).toHaveBeenCalledWith([]);
     await app.close();
   });
 

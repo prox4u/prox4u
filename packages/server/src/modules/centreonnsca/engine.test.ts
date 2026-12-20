@@ -969,7 +969,7 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
   it('snapshot_age (cluster) : collecte fraîche → pas d\'alarme ; snapshot qui vieillit > seuil → alarme ; refresh → récupération', async () => {
     const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
     const rule = createEventRule('snapshot_age', clusterTarget, 600); // 10 min
-    const snap = multi!.endpoints[0].snapshot as Record<string, unknown>;
+    const snap = multi!.endpoints[0].snapshot as unknown as Record<string, unknown>;
     snap.generatedAt = Date.now(); // collecte à l'instant → âge 0
     await tick();
     expect(framesSent()).toHaveLength(0);
@@ -995,7 +995,7 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
 
   it('restart_loop (vm) : uptime qui baisse 2× en 1 h → alarme ; uptime stable → jamais ; fenêtre dépassée → récupération', async () => {
     const rule = createEventRule('restart_loop', vmTarget, 0);
-    const snap = multi!.endpoints[0].snapshot as { vms: Array<Record<string, unknown>> };
+    const snap = multi!.endpoints[0].snapshot as unknown as { vms: Array<Record<string, unknown>> };
     snap.vms = [{ vmid: 101, uptimeSec: 5_000 }];
     await tick(); // référence (5 000 s) → 0 reset
     expect(framesSent()).toHaveLength(0);
@@ -1021,7 +1021,7 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
 
   it('restart_loop : uptime stable qui CroÎT → jamais d\'alarme ; cible vm absente du snapshot → pas d\'échantillon', async () => {
     createEventRule('restart_loop', vmTarget, 0);
-    const snap = multi!.endpoints[0].snapshot as { vms: Array<Record<string, unknown>> };
+    const snap = multi!.endpoints[0].snapshot as unknown as { vms: Array<Record<string, unknown>> };
     snap.vms = [{ vmid: 101, uptimeSec: 100 }];
     await tick();
     snap.vms[0].uptimeSec = 200;

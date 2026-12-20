@@ -31,7 +31,7 @@ function snap(partial: Partial<DashboardSnapshot>): DashboardSnapshot {
     ],
     vms: [
       { vmid: 100, name: 'Débian-Test', type: 'qemu', status: 'running', node: 'pve1', cpuPct: 1, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null, uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: ['192.168.1.50'], agentActive: null },
-      { vmid: 101, name: 'web-prod', type: 'lxc', status: 'stopped', node: 'pve2', cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null, uptimeSec: null, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null },
+      { vmid: 101, name: 'web-prod', type: 'lxc', status: 'stopped', node: 'pve2', cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null, uptimeSec: null, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null, pressure: null },
     ],
     storages: [{ storage: 'local-lvm', type: 'lvmthin', usedBytes: 1, totalBytes: 2, pct: 50 }],
     ...partial,
@@ -159,9 +159,9 @@ describe('searchGlobal', () => {
   it('tri par pertinence : titre préfixé avant titre contenant avant contexte', () => {
     const idx = buildSearchIndex(
       [ep({ id: 'x', name: 'X', snapshot: snap({ vms: [
-        { vmid: 1, name: 'alpha-server', type: 'qemu', status: 'running', node: 'my-node', cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null, uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null },
-        { vmid: 2, name: 'my-vm', type: 'qemu', status: 'running', node: 'n2', cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null, uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null },
-        { vmid: 3, name: 'beta', type: 'qemu', status: 'running', node: 'n1', cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null, uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null },
+        { vmid: 1, name: 'alpha-server', type: 'qemu', status: 'running', node: 'my-node', cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null, uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null, pressure: null },
+        { vmid: 2, name: 'my-vm', type: 'qemu', status: 'running', node: 'n2', cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null, uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null, pressure: null },
+        { vmid: 3, name: 'beta', type: 'qemu', status: 'running', node: 'n1', cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null, uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null, pressure: null },
       ], nodes: [] }) })],
       null,
     );
@@ -174,7 +174,7 @@ describe('searchGlobal', () => {
     const vms = Array.from({ length: 30 }, (_, i) => ({
       vmid: i, name: `srv-${i}`, type: 'qemu' as const, status: 'running' as const, node: 'n',
       cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null,
-      uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null,
+      uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null, pressure: null,
     }));
     const many = buildSearchIndex(
       Array.from({ length: 3 }, (_, e) => ep({ id: `e${e}`, name: `E${e}`, snapshot: snap({ nodes: [], storages: [], vms }) })),
@@ -188,7 +188,7 @@ describe('searchGlobal', () => {
     const vms = Array.from({ length: 30 }, (_, i) => ({
       vmid: i, name: `alpha-${i}`, type: 'qemu' as const, status: 'running' as const, node: 'n',
       cpuPct: 0, memBytes: 0, maxmemBytes: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 0, os: null,
-      uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null,
+      uptimeSec: 1, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null, pressure: null,
     }));
     const nodes = Array.from({ length: 30 }, (_, i) => ({
       node: `alpha-node-${i}`, online: true, siteId: null, cpuPct: 0, ramPct: 0, diskPct: 0, uptimeSec: 1,

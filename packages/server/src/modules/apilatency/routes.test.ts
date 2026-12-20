@@ -39,7 +39,7 @@ function makeCtx(
   };
 }
 
-const epRow = (cluster: string | null, kind: string, node: string | null, t: string, ms: number) =>
+const epRow = (cluster: string | null, kind: string, node: string | null, t: string, ms: number | null) =>
   ({ t, cluster, kind, node, ms });
 
 describe('latencyRowsToSeries (G5 #55)', () => {

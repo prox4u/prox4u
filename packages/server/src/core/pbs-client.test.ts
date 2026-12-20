@@ -23,14 +23,14 @@ function jsonRes(data: unknown, status = 200): Response {
 /** Routage : une réponse par chemin (préfixe). Défaut 404. */
 function route(routes: Array<[string, (init?: RequestInit) => Response]>): Array<{ url: string; auth?: string }> {
   const calls: Array<{ url: string; auth?: string }> = [];
-  mockedFetch.mockImplementation(async (input: unknown, init?: RequestInit) => {
+  mockedFetch.mockImplementation((async (input: unknown, init?: RequestInit): Promise<Response> => {
     const url = String(input);
     calls.push({ url, auth: (init?.headers as Record<string, string> | undefined)?.Authorization });
     for (const [prefix, make] of routes) {
       if (url.includes(prefix)) return make(init);
     }
     return new Response('{"errors":{"code":404}}', { status: 404 });
-  });
+  }) as never);
   return calls;
 }
 
@@ -75,7 +75,7 @@ describe('PbsClient.collect', () => {
 
   it('401 avec « : » → réessai avec « = » puis mémorisation (appels suivants en « = »)', async () => {
     const auths: Array<string | undefined> = [];
-    mockedFetch.mockImplementation(async (input: unknown, init?: RequestInit) => {
+    mockedFetch.mockImplementation((async (input: unknown, init?: RequestInit): Promise<Response> => {
       const url = String(input);
       const auth = (init?.headers as Record<string, string> | undefined)?.Authorization ?? '';
       auths.push(auth);
@@ -85,7 +85,7 @@ describe('PbsClient.collect', () => {
         return jsonRes([{ name: 'ds1' }]);
       }
       return new Response('{"errors":{"code":404}}', { status: 404 });
-    });
+    }) as never);
     const data = await new PbsClient(cfg(), false).collect();
     expect(data.datastores).toHaveLength(1);
     // 1er appel « : » (401) → 2e « = » (200) ; les appels suivants (status/groups/…) utilisent « = »

@@ -144,7 +144,7 @@ describe('timelineNearby (corrélation ±10 min)', () => {
 
 describe('timelineGroupBursts (socle S8.3)', () => {
   const alarm = (over: Partial<TimelineEvent> = {}): TimelineEvent =>
-    ev({ kind: 'alarm', ruleId: 'r1', ruleName: 'CPU', metric: 'cpu_pct', endpointId: 'e1', vmid: 101, label: 'vm-101', from: 'ok', to: 'warn', value: 95, threshold: 90, ...over });
+    ev({ kind: 'alarm', ruleId: 'r1', ruleName: 'CPU', metric: 'cpu_pct', endpointId: 'e1', vmid: 101, from: 'ok', to: 'warn', value: 95, threshold: 90, ...over });
 
   it('rafale ≤ fenêtre → UN groupe (count, from/to aux extrêmes, vmid/label retirés)', () => {
     const events = [
@@ -162,7 +162,6 @@ describe('timelineGroupBursts (socle S8.3)', () => {
     expect(g.to).toBe('warn'); // plus récent
     expect(g.value).toBe(93); // valeur du plus récent
     expect(g.vmid).toBeUndefined(); // le groupe n'est PAS une VM unique
-    expect(g.label).toBeUndefined();
     expect(g.ruleId).toBe('r1');
     expect(g.metric).toBe('cpu_pct');
   });
@@ -190,7 +189,7 @@ describe('timelineGroupBursts (socle S8.3)', () => {
     const events = [
       alarm({ t: NOW_MS }),
       alarm({ t: NOW_MS + 1_000, ruleId: 'r2' }),
-      alarm({ t: NOW_MS + 2_000, metric: 'mem_pct' }),
+      alarm({ t: NOW_MS + 2_000, metric: 'ram_pct' }),
       alarm({ t: NOW_MS + 3_000, endpointId: 'e2' }),
     ];
     expect(timelineGroupBursts(events)).toHaveLength(4);

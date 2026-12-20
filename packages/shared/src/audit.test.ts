@@ -79,6 +79,7 @@ const vm = (over: Partial<VmSummary> = {}): VmSummary => ({
   diskWriteBps: 0,
   ipAddresses: ['10.0.0.10'],
   agentActive: null,
+  pressure: null,
   ...over,
 });
 

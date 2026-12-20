@@ -174,7 +174,7 @@ function makeCtx(over: MockOpts = {}): AppContext {
 
 async function boot(
   ctx: AppContext,
-  authUser?: { id: string; role: Role; groupIds: string[] },
+  authUser?: { id: string; username: string; role: Role; groupIds: string[] },
   poller?: { getSizingInput: () => { vms: number; nodes: number; datastores: number; endpoints: number; tickSeconds: number } },
 ): Promise<FastifyInstance> {
   const app = Fastify();
@@ -188,9 +188,9 @@ async function boot(
   return app;
 }
 
-const admin = { id: 'u1', role: 'admin' as Role, groupIds: [] };
-const userAdmin = { id: 'u2', role: 'user' as Role, groupIds: ['g-admin'] };
-const userOther = { id: 'u3', role: 'user' as Role, groupIds: ['g-other'] };
+const admin = { id: 'u1', username: 'admin', role: 'admin' as Role, groupIds: [] };
+const userAdmin = { id: 'u2', username: 'user-admin', role: 'user' as Role, groupIds: ['g-admin'] };
+const userOther = { id: 'u3', username: 'user-other', role: 'user' as Role, groupIds: ['g-other'] };
 
 describe('GET /api/influxdb/sizing (P3 — calculateur de dimensionnement, GitHub #19)', () => {
   const mockPoller = (over: {

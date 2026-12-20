@@ -21,6 +21,7 @@ function vm(partial: Partial<VmSummary> & Pick<VmSummary, 'vmid' | 'name'>): VmS
     diskWriteBps: null,
     ipAddresses: [],
     agentActive: null,
+    pressure: null,
     ...partial,
   };
 }
