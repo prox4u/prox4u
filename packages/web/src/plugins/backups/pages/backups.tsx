@@ -90,7 +90,17 @@ export function BackupsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const endpointId = searchParams.get('ep') ?? '';
   const search = searchParams.get('q') ?? '';
-  const [sort, setSort] = useState<{ key: SortKey; dir: SortDir }>({ key: 'age', dir: 'desc' });
+  // Deep-link (BKP-C reste) : `sort`/`dir` dérivés de l'URL — valeur invalide →
+  // défauts (age/desc), jamais de crash. Valeurs par défaut omises de l'URL.
+  const sortKeyParam = searchParams.get('sort');
+  const sortDirParam = searchParams.get('dir');
+  const sort = useMemo<{ key: SortKey; dir: SortDir }>(
+    () => ({
+      key: sortKeyParam === 'vmid' || sortKeyParam === 'name' || sortKeyParam === 'node' || sortKeyParam === 'age' ? sortKeyParam : 'age',
+      dir: sortDirParam === 'asc' || sortDirParam === 'desc' ? sortDirParam : 'desc',
+    }),
+    [sortKeyParam, sortDirParam],
+  );
 
   const load = useCallback(async (force = false) => {
     setLoading(true);
@@ -154,8 +164,18 @@ export function BackupsPage() {
     });
   }, [ep, search, sort, nowMs]);
 
-  const onSort = (key: SortKey) =>
-    setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'age' ? 'desc' : 'asc' }));
+  const onSort = (key: SortKey) => {
+    const next = sort.key === key
+      ? { key, dir: (sort.dir === 'asc' ? 'desc' : 'asc') as SortDir }
+      : { key, dir: (key === 'age' ? 'desc' : 'asc') as SortDir };
+    setSearchParams((p) => {
+      if (next.key === 'age') p.delete('sort');
+      else p.set('sort', next.key);
+      if (next.dir === 'desc') p.delete('dir');
+      else p.set('dir', next.dir);
+      return p;
+    }, { replace: true });
+  };
 
   const sortIcon = (key: SortKey) =>
     sort.key !== key ? (
