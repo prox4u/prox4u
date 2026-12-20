@@ -8,15 +8,20 @@ import { Input } from '../ui/input';
 /**
  * Onglet Administration « What-if » (fichier whatif-criticality.json —
  * E5 GitHub #52) : édition des poids PAR TAG PVE (défauts intégrés critical ×3
- * / important ×2) et des surcharges PAR VMID (prioritaires sur les tags).
- * Validation serveur (vmid numérique, poids bornés 0–1000) — payload invalide
- * rejeté (400) sans rien écrire. Écriture atomique + audit HMAC.
+ * / important ×2), des surcharges PAR VMID (prioritaires sur les tags) et de la
+ * GRAVITÉ PAR OUTCOME (W1, plan 29 — échelle « gravité de l'impact », 5 kinds
+ * fixes). Validation serveur (vmid numérique, poids bornés 0–1000) — payload
+ * invalide rejeté (400) sans rien écrire. Écriture atomique + audit HMAC.
  */
+/** W1 (plan 29) — kinds d'outcome (contrat closed, même liste que le serveur). */
+const OUTCOME_KINDS = ['down', 'restarted', 'degraded', 'moved', 'unknown'] as const;
+
 export function WhatIfCriticality() {
   const { t } = useTranslation();
   const [cfg, setCfg] = useState<WhatIfCriticalityAdminResponse | null>(null);
   const [tagDrafts, setTagDrafts] = useState<Array<{ tag: string; weight: string }>>([]);
   const [vmDrafts, setVmDrafts] = useState<Array<{ vmid: string; weight: string }>>([]);
+  const [outcomeDrafts, setOutcomeDrafts] = useState<Record<string, string>>({});
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -28,6 +33,9 @@ export function WhatIfCriticality() {
       const merged: Record<string, number> = { ...res.defaults.tagWeights, ...(res.file.tagWeights ?? {}) };
       setTagDrafts(Object.entries(merged).map(([tag, weight]) => ({ tag, weight: String(weight) })));
       setVmDrafts(Object.entries(res.file.vms ?? {}).map(([vmid, weight]) => ({ vmid, weight: String(weight) })));
+      // W1 : gravité par outcome = fusion défauts ⊕ fichier (5 kinds fixes).
+      const mergedOutcome: Record<string, number> = { ...(res.defaults.outcomeWeights ?? {}), ...(res.file.outcomeWeights ?? {}) };
+      setOutcomeDrafts(Object.fromEntries(OUTCOME_KINDS.map((k) => [k, String(mergedOutcome[k] ?? 0)])));
     } catch (e) {
       setMsg({ ok: false, text: (e as Error).message });
     }
@@ -57,7 +65,15 @@ export function WhatIfCriticality() {
         if (!Number.isFinite(n) || n < 0 || n > 1000) throw new Error(t('whatif.admin.badNumber', { field: vmid }));
         vms[vmid.trim()] = n;
       }
-      await putWhatIfCriticalityAdmin({ tagWeights, vms });
+      // W1 : gravité par outcome — les 5 kinds fixes sont TOUJOURS écrits.
+      const outcomeWeights: Record<string, number> = {};
+      for (const k of OUTCOME_KINDS) {
+        const raw = outcomeDrafts[k] ?? '';
+        const n = raw !== '' ? Number(raw) : NaN;
+        if (!Number.isFinite(n) || n < 0 || n > 1000) throw new Error(t('whatif.admin.badNumber', { field: k }));
+        outcomeWeights[k] = n;
+      }
+      await putWhatIfCriticalityAdmin({ tagWeights, vms, outcomeWeights });
       setMsg({ ok: true, text: t('whatif.admin.saved') });
       void load();
     } catch (e) {
@@ -169,6 +185,28 @@ export function WhatIfCriticality() {
           <Plus className="h-3 w-3" />
           {t('whatif.admin.addVm')}
         </button>
+      </div>
+
+      {/* W1 (plan 29) — gravité par outcome (5 kinds fixes, échelle « gravité de l'impact ») */}
+      <div className="rounded-xl border bg-card p-3">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('whatif.admin.outcomeWeights')}</h3>
+        <p className="mb-2 text-xs text-muted-foreground">{t('whatif.admin.outcomeWeightsHint')}</p>
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3">
+          {OUTCOME_KINDS.map((k) => (
+            <label key={k} className="flex items-center justify-between gap-2 text-xs">
+              <span className="text-muted-foreground">{t(`whatif.kind.${k}`)}</span>
+              <Input
+                type="number"
+                step="any"
+                min="0"
+                max="1000"
+                className="h-8 w-24"
+                value={outcomeDrafts[k] ?? ''}
+                onChange={(e) => setOutcomeDrafts((d) => ({ ...d, [k]: e.target.value }))}
+              />
+            </label>
+          ))}
+        </div>
       </div>
     </div>
   );

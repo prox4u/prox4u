@@ -70,7 +70,7 @@ describe('simulateWhatIf — storage_failure', () => {
     const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 101, diskStorages: ['local-lvm'] })] }));
     expect(r.outcomes).toHaveLength(1);
     expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'down', reason: 'no-ha-down', assertion: 'assumed' });
-    expect(r.spofScore).toBe(3);
+    expect(r.spofScore).toBe(1); // W1 : down = 1,0
   });
 
   it('règle HA + datastore partagé → moved (known)', () => {
@@ -82,13 +82,13 @@ describe('simulateWhatIf — storage_failure', () => {
       }),
     );
     expect(r.outcomes[0]).toMatchObject({ kind: 'moved', reason: 'ha-shared-moved', assertion: 'known' });
-    expect(r.spofScore).toBe(2);
+    expect(r.spofScore).toBe(0.05); // W1 : moved = 0,05
   });
 
   it('règle HA + datastore local → restarted (known, averti)', () => {
     const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 105, diskStorages: ['local-lvm'] })], haSids: ['vm:105'] }));
     expect(r.outcomes[0]).toMatchObject({ kind: 'restarted', reason: 'ha-restart', assertion: 'known' });
-    expect(r.spofScore).toBe(0.5);
+    expect(r.spofScore).toBe(0.3); // W1 : restarted = 0,3
   });
 
   it('réplication fraîche → moved (calculated) même sans HA', () => {
@@ -133,8 +133,8 @@ describe('simulateWhatIf — storage_failure', () => {
         criticality: mergeWhatIfCriticality({ vms: { '102': 2 } }),
       }),
     );
-    // 101 : down ×3 (tag critical) = 9 ; 102 : down ×2 (override) = 6 → 15
-    expect(r.spofScore).toBe(15);
+    // W1 : down = 1,0 — 101 : down ×3 (tag critical) = 3 ; 102 : down ×2 (override) = 2 → 5
+    expect(r.spofScore).toBe(5);
   });
 });
 
@@ -169,6 +169,17 @@ describe('simulateWhatIf — network_failure', () => {
     expect(r.outcomes.map((o) => o.vmid)).toEqual([101]);
   });
 
+  it('W7 (plan 29) : VLAN ciblé — 2ᵉ carte sur le MÊME bridge, autre VLAN → degraded (hors périmètre)', () => {
+    const r = simulateWhatIf(
+      netInput({
+        vlanTag: 10,
+        vms: [vm({ vmid: 101, nets: [{ bridge: 'vmbr0', tag: 10 }, { bridge: 'vmbr0', tag: 20 }] })],
+      }),
+    );
+    // L'ancien test « bridge différent » comptait la carte VLAN 20 perdue à tort.
+    expect(r.outcomes[0]).toMatchObject({ kind: 'degraded', reason: 'net-degraded', assertion: 'calculated' });
+  });
+
   it('VM sur un autre bridge → non affectée', () => {
     const r = simulateWhatIf(netInput({ vms: [vm({ vmid: 101, nets: [{ bridge: 'vmbr1', tag: null }] })] }));
     expect(r.outcomes).toHaveLength(0);
@@ -197,16 +208,53 @@ describe('rankWhatIfSpof', () => {
       { kind: 'storage', id: 'ds-a' },
       { kind: 'storage', id: 'ds-b' },
     ]);
-    // ds-a : 101 down×3 + 102 down×1 = 12 ; ds-b : 102 down×1 = 3 ; ds-c : 0
+    // W1 (down = 1,0) : ds-a : 101 down×3 (tag critical) = 3 + 102 down×1 = 4 ; ds-b : 102 down×1 = 1 ; ds-c : 0
     expect(ranked.map((r) => r.element.id)).toEqual(['ds-a', 'ds-b', 'ds-c']);
-    expect(ranked[0].spofScore).toBe(12);
-    expect(ranked[1].spofScore).toBe(3);
+    expect(ranked[0].spofScore).toBe(4);
+    expect(ranked[1].spofScore).toBe(1);
     expect(ranked[2].spofScore).toBe(0);
+  });
+
+  it('W1 (plan 29) : datastore 100 % protégé (moved ×0,05) classé SOUS un datastore sans protection (down ×1)', () => {
+    // Ancienne échelle (moved=2) : 2 VMs protégées = 4 > 1 VM non protégée = 3
+    // → le datastore PROTÉGÉ passait devant. Nouvelle échelle : 0,1 < 1.
+    const input: Omit<WhatIfInput, 'element'> = {
+      scenario: 'storage_failure',
+      vms: [
+        vm({ vmid: 101, diskStorages: ['ds-protege'] }),
+        vm({ vmid: 102, diskStorages: ['ds-protege'] }),
+        vm({ vmid: 103, diskStorages: ['ds-nu'] }),
+      ],
+      storages: [
+        { storage: 'ds-protege', type: 'zfs', shared: false },
+        { storage: 'ds-nu', type: 'zfs', shared: false },
+      ],
+      haSids: [],
+      replicatedVmids: [101, 102],
+      criticality: WHATIF_DEFAULT_CRITICALITY,
+    };
+    const ranked = rankWhatIfSpof(input, [
+      { kind: 'storage', id: 'ds-protege' },
+      { kind: 'storage', id: 'ds-nu' },
+    ]);
+    expect(ranked.map((r) => r.element.id)).toEqual(['ds-nu', 'ds-protege']);
+    expect(ranked[0].spofScore).toBe(1); // down ×1
+    expect(ranked[1].spofScore).toBe(0.1); // 2 × moved ×0,05
+  });
+
+  it('W1 (plan 29) : poids d\'outcome RÉGLABLES (outcomeWeights, fusion partielle)', () => {
+    const cfg = mergeWhatIfCriticality({ outcomeWeights: { down: 10 } });
+    expect(cfg.outcomeWeights?.down).toBe(10);
+    expect(cfg.outcomeWeights?.moved).toBe(0.05); // clé absente → défaut conservé
+    const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 101, diskStorages: ['local-lvm'] })], criticality: cfg }));
+    expect(r.spofScore).toBe(10);
   });
 });
 
 describe('SPOF_WEIGHTS', () => {
-  it('poids documentés down=3 moved=2 degraded=1 restarted=0.5 unknown=1', () => {
-    expect(SPOF_WEIGHTS).toEqual({ down: 3, moved: 2, degraded: 1, restarted: 0.5, unknown: 1 });
+  it('W1 (plan 29) : échelle gravité down=1 moved=0.05 degraded=0.4 restarted=0.3 unknown=0.8', () => {
+    expect(SPOF_WEIGHTS).toEqual({ down: 1, moved: 0.05, degraded: 0.4, restarted: 0.3, unknown: 0.8 });
+    // Les défauts intégrés de la config portent la MÊME échelle (source réglable).
+    expect(WHATIF_DEFAULT_CRITICALITY.outcomeWeights).toEqual(SPOF_WEIGHTS);
   });
 });

@@ -25,8 +25,13 @@
  * OVERRIDE JSON admin > TAG PVE (poids réglables, défauts critical ×3 /
  * important ×2) > défaut ×1.
  *
- * Score SPOF d'un élément = Σ poids(outcome) × criticité(VM), avec
- * down=3, moved=2, degraded=1, restarted=0.5, unknown=1.
+ * Score SPOF d'un élément = Σ gravité(outcome) × criticité(VM). Échelle
+ * « gravité de l'impact » (W1, plan 29 — remplace l'ancienne échelle
+ * down=3/moved=2/degraded=1/restarted=0.5/unknown=1 qui classait une VM
+ * PROTÉGÉE (moved) au-dessus d'une VM dégradée) :
+ * down=1,0 · degraded=0,4 · restarted=0,3 · unknown=0,8 · moved=0,05.
+ * Poids RÉGLABLES via `outcomeWeights` dans whatif-criticality.json
+ * (défauts = l'échelle ci-dessus ; fusion partielle avec les défauts).
  *
  * `node_failure` n'est PAS simulé ici : il est déjà couvert par le PRA N-1
  * existant (computePra). E5 généralise aux pannes storage / réseau / PBS.
@@ -99,21 +104,34 @@ export interface WhatIfCriticalityConfig {
   tagWeights: Record<string, number>;
   /** surcharges admin par VMID (clé = String(vmid)) — PRIORITAIRE sur les tags. */
   vms: Record<string, number>;
+  /**
+   * W1 (plan 29) — gravité par outcome pour le score SPOF (réglable). Absent
+   * par clé → défaut de `SPOF_WEIGHTS` (échelle « gravité de l'impact »).
+   */
+  outcomeWeights?: Partial<Record<WhatIfOutcomeKind, number>>;
 }
 
 /** Défauts intégrés (appliqués quand la config JSON est absente/incomplète). */
 export const WHATIF_DEFAULT_CRITICALITY: WhatIfCriticalityConfig = {
   tagWeights: { critical: 3, important: 2 },
   vms: {},
+  outcomeWeights: { down: 1, restarted: 0.3, degraded: 0.4, moved: 0.05, unknown: 0.8 },
 };
 
-/** Poids d'un outcome dans le score SPOF. */
+/**
+ * Poids d'un outcome dans le score SPOF — échelle « gravité de l'impact »
+ * (W1, plan 29) : `down` 1,0 · `unknown` 0,8 (prudence) · `degraded` 0,4 ·
+ * `restarted` 0,3 (interruption courte, stockage partagé) · `moved` 0,05
+ * (bascule sans interruption). Sert de REPLI quand la config n'a pas de
+ * poids pour un outcome ; la source réglable est
+ * `WhatIfCriticalityConfig.outcomeWeights`.
+ */
 export const SPOF_WEIGHTS: Record<WhatIfOutcomeKind, number> = {
-  down: 3,
-  moved: 2,
-  degraded: 1,
-  restarted: 0.5,
-  unknown: 1,
+  down: 1,
+  moved: 0.05,
+  degraded: 0.4,
+  restarted: 0.3,
+  unknown: 0.8,
 };
 
 /** Outcome prédit pour une VM. */
@@ -185,13 +203,22 @@ export function mergeWhatIfCriticality(
   return {
     tagWeights: { ...WHATIF_DEFAULT_CRITICALITY.tagWeights, ...(partial?.tagWeights ?? {}) },
     vms: { ...(partial?.vms ?? {}) },
+    // W1 (plan 29) : fusion PARTIELLE des poids d'outcome — une clé absente
+    // de la config garde sa gravité par défaut.
+    outcomeWeights: { ...WHATIF_DEFAULT_CRITICALITY.outcomeWeights, ...(partial?.outcomeWeights ?? {}) },
   };
 }
 
 // --- Moteur ------------------------------------------------------------------
 
-function outcomeKindWeight(kind: WhatIfOutcomeKind): number {
-  return SPOF_WEIGHTS[kind];
+/**
+ * Gravité d'un outcome pour le score (W1, plan 29) : poids RÉGLABLE de la
+ * config (`outcomeWeights`) avec repli sur l'échelle par défaut
+ * `SPOF_WEIGHTS` (config brute hors store — mocks/tests).
+ */
+function outcomeWeightOf(cfg: WhatIfCriticalityConfig, kind: WhatIfOutcomeKind): number {
+  const w = cfg.outcomeWeights?.[kind];
+  return typeof w === 'number' && Number.isFinite(w) && w >= 0 ? w : SPOF_WEIGHTS[kind];
 }
 
 /**
@@ -203,8 +230,9 @@ function outcomeKindWeight(kind: WhatIfOutcomeKind): number {
  *     règle HA + datastore partagé → `moved` ; sinon règle HA → `restarted`
  *     (averti : datastore non partagé) ; sinon → `down` (hypothèse).
  *   - `network_failure` : les VM dont une CARTE est sur le bridge (et le tag
- *     VLAN si précisé). 2ᵉ carte sur un autre bridge → `degraded` ; sinon
- *     carte unique → `down` (la VM tourne mais est injoignable).
+ *     VLAN si précisé). Autre carte HORS du périmètre de la panne (W7) →
+ *     `degraded` ; sinon carte unique → `down` (la VM tourne mais est
+ *     injoignable).
  */
 export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
   const { scenario, element, vms, storages, haSids, replicatedVmids, criticality } = input;
@@ -252,10 +280,14 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
     // network_failure
     const tag = input.vlanTag ?? null;
     for (const vm of vms) {
-      const hit = vm.nets.filter((n) => n.bridge === element.id && (tag == null || n.tag === tag));
+      // W7 (plan 29) : le périmètre de la panne = cartes dont le couple
+      // (bridge, tag) est touché ; « autre connectivité » = carte HORS de ce
+      // périmètre (une autre VLAN taguée sur le MÊME bridge survit — l'ancien
+      // test « bridge différent » la comptait à tort perdue).
+      const isHit = (n: WhatIfNetIf) => n.bridge === element.id && (tag == null || n.tag === tag);
+      const hit = vm.nets.filter(isHit);
       if (hit.length === 0) continue;
-      // Autre connectivité disponible ? (carte sur un bridge DIFFÉRENT, hors VLAN tagué ciblé)
-      const other = vm.nets.some((n) => n.bridge !== element.id);
+      const other = vm.nets.some((n) => !isHit(n));
       if (other) {
         push(vm, 'degraded', 'net-degraded', 'calculated');
       } else {
@@ -266,11 +298,11 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
 
   // Ordre déterministe : score décroissant puis vmid.
   outcomes.sort((a, b) => {
-    const w = outcomeKindWeight(b.kind) * b.criticality - outcomeKindWeight(a.kind) * a.criticality;
+    const w = outcomeWeightOf(criticality, b.kind) * b.criticality - outcomeWeightOf(criticality, a.kind) * a.criticality;
     return w !== 0 ? w : a.vmid - b.vmid;
   });
 
-  const spofScore = outcomes.reduce((acc, o) => acc + outcomeKindWeight(o.kind) * o.criticality, 0);
+  const spofScore = outcomes.reduce((acc, o) => acc + outcomeWeightOf(criticality, o.kind) * o.criticality, 0);
   return { element, outcomes, spofScore: Math.round(spofScore * 100) / 100, affectedCount: outcomes.length };
 }
 

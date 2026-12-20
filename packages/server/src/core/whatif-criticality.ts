@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { mergeWhatIfCriticality, type WhatIfCriticalityConfig } from '@prox4u/shared';
+import { mergeWhatIfCriticality, type WhatIfCriticalityConfig, type WhatIfOutcomeKind } from '@prox4u/shared';
 import { JsonDocStore } from './doc-store.js';
 
 /**
@@ -15,7 +15,8 @@ import { JsonDocStore } from './doc-store.js';
  * ```json
  * {
  *   "tagWeights": { "critical": 3, "important": 2 },  // poids par tag PVE
- *   "vms": { "105": 5 }                               // surcharges admin par VMID
+ *   "vms": { "105": 5 },                              // surcharges admin par VMID
+ *   "outcomeWeights": { "down": 1, "moved": 0.05 }   // gravité par outcome (W1, plan 29)
  * }
  * ```
  * Tout champ absent → défauts intégrés (`WHATIF_DEFAULT_CRITICALITY`) — module
@@ -24,6 +25,8 @@ import { JsonDocStore } from './doc-store.js';
 export interface WhatIfCriticalityFile {
   tagWeights?: Record<string, number>;
   vms?: Record<string, number>;
+  /** W1 (plan 29) — gravité par outcome pour le score SPOF (fusion partielle avec les défauts). */
+  outcomeWeights?: Partial<Record<WhatIfOutcomeKind, number>>;
 }
 
 export class WhatIfCriticalityStore {

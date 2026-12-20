@@ -115,15 +115,15 @@ async function buildApp(role: 'admin' | 'user' | undefined, opts: { source?: Dat
 }
 
 describe('GET /api/whatif', () => {
-  it('panne datastore local-lvm → VM 101 down (tag critical ×3), score 9', async () => {
+  it('panne datastore local-lvm → VM 101 down (tag critical ×3), score 3', async () => {
     const { app, dir } = await buildApp('user');
     const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=storage_failure&element=local-lvm' });
     expect(res.statusCode).toBe(200);
     const body = res.json() as { outcomes: Array<{ vmid: number; kind: string; assertion: string; criticality: number; criticalitySource: string }>; spofScore: number; thresholds: { cpuPct: number | null } };
     expect(body.outcomes).toHaveLength(1);
     expect(body.outcomes[0]).toMatchObject({ vmid: 101, kind: 'down', assertion: 'assumed', criticality: 3, criticalitySource: 'tag' });
-    // down (poids 3) × criticité 3 (tag critical) = 9
-    expect(body.spofScore).toBe(9);
+    // W1 (plan 29) : down = 1,0 × criticité 3 (tag critical) = 3
+    expect(body.spofScore).toBe(3);
     expect(body.thresholds.cpuPct).toBe(90);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
@@ -186,11 +186,11 @@ describe('GET /api/whatif/spof + /elements', () => {
     const res = await app.inject({ method: 'GET', url: '/api/whatif/spof?endpoint=e1' });
     expect(res.statusCode).toBe(200);
     const body = res.json() as { results: Array<{ element: { id: string }; spofScore: number; outcomes: unknown[] }> };
-    // local-lvm : 101 down ×3 (tag critical) = 9 ; shared-nfs : 105+300 HA+partagé → moved ×2 chacun = 4
+    // W1 : local-lvm : 101 down ×1,0 (tag critical ×3) = 3 ; shared-nfs : 105+300 HA+partagé → moved ×0,05 chacun = 0,1
     expect(body.results[0].element.id).toBe('local-lvm');
-    expect(body.results[0].spofScore).toBe(9);
+    expect(body.results[0].spofScore).toBe(3);
     expect(body.results[1].element.id).toBe('shared-nfs');
-    expect(body.results[1].spofScore).toBe(4);
+    expect(body.results[1].spofScore).toBe(0.1);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });
@@ -211,8 +211,8 @@ describe('GET /api/whatif/spof + /elements', () => {
     const body = res.json() as { elements: Array<{ kind: string; id: string }>; vmCount: number; haCount: number };
     expect(body.vmCount).toBe(3);
     expect(body.haCount).toBe(2);
-    expect(body.elements.map((e) => e.id).sort()).toEqual(['local-lvm', 'pbs-backup', 'shared-nfs']);
-    expect(body.elements.find((e) => e.id === 'pbs-backup')?.kind).toBe('pbs');
+    // W2 (plan 29) : les datastores de type PBS ne sont plus candidats.
+    expect(body.elements.map((e) => e.id).sort()).toEqual(['local-lvm', 'shared-nfs']);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });
@@ -261,6 +261,26 @@ describe('/api/admin/whatif-criticality', () => {
     expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { vms: { 'abc': 1 } } })).statusCode).toBe(400);
     // poids hors bornes
     expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { tagWeights: { critical: -1 } } })).statusCode).toBe(400);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('W1 (plan 29) : PUT admin outcomeWeights — écriture + fusion défauts ; kinds/poids invalides → 400', async () => {
+    const { app, store, dir } = await buildApp('admin');
+    const res = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/whatif-criticality',
+      payload: { outcomeWeights: { down: 2, moved: 0.1 } },
+    });
+    expect(res.statusCode).toBe(200);
+    // fusion PARTIELLE : down/moved écrasés, les autres kinds gardent leurs défauts.
+    expect(store.getConfig().outcomeWeights).toMatchObject({ down: 2, moved: 0.1, degraded: 0.4, restarted: 0.3, unknown: 0.8 });
+    // kind inconnu
+    expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { outcomeWeights: { 'manual-recovery': 1 } } })).statusCode).toBe(400);
+    // poids hors bornes
+    expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { outcomeWeights: { down: -1 } } })).statusCode).toBe(400);
+    // shape invalide
+    expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { outcomeWeights: [1] } })).statusCode).toBe(400);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });

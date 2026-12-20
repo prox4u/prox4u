@@ -15,6 +15,9 @@ function parseScenario(raw: unknown): WhatIfScenario {
   return raw === 'network_failure' || raw === 'pbs_failure' ? raw : 'storage_failure';
 }
 
+/** W1 (plan 29) — kinds d'outcome acceptés dans `outcomeWeights` (contrat closed). */
+const OUTCOME_KINDS: readonly string[] = ['down', 'restarted', 'degraded', 'moved', 'unknown'];
+
 /**
  * Module What-if / SPOF (E5, GitHub #52) — simulateur de panne 100 % lecture
  * seule PVE :
@@ -47,14 +50,22 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     return { ep, topo };
   }
 
-  /** Élément candidates selon le scénario : datastores (storage/pbs) ou bridges. */
+  /**
+   * Élément candidates selon le scénario : datastores (storage) ou bridges.
+   *
+   * W2 (plan 29) : les datastores de TYPE `pbs` ne sont PLUS candidats — le
+   * moteur les simulait comme des datastores de disques (impossible : un PBS
+   * porte des sauvegardes, pas les disques des VM) → « aucun impact » permanent.
+   * Le scénario sera réécrit au chantier D (perte des sauvegardes) ; `pbs_failure`
+   * reste exploitable en API directe (compatibilité) mais n'est plus proposé.
+   */
   function candidates(topo: WhatIfTopology, scenario: WhatIfScenario): Array<{ kind: 'storage' | 'pbs' | 'bridge'; id: string }> {
     if (scenario === 'network_failure') {
       const bridges = new Set<string>();
       for (const vm of topo.vms) for (const n of vm.nets) bridges.add(n.bridge);
       return [...bridges].sort().map((id) => ({ kind: 'bridge' as const, id }));
     }
-    return topo.storages.map((s) => ({ kind: s.type === 'pbs' ? ('pbs' as const) : ('storage' as const), id: s.storage }));
+    return topo.storages.filter((s) => s.type !== 'pbs').map((s) => ({ kind: 'storage' as const, id: s.storage }));
   }
 
   app.get('/api/whatif', async (req, reply) => {
@@ -135,8 +146,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
   app.put('/api/admin/whatif-criticality', async (req, reply) => {
     const user = req.authUser;
     if (!user || user.role !== 'admin') return reply.code(403).send({ error: 'admin-only' });
-    const body = (req.body ?? {}) as { tagWeights?: unknown; vms?: unknown };
-    const next: { tagWeights?: Record<string, number>; vms?: Record<string, number> } = {};
+    const body = (req.body ?? {}) as { tagWeights?: unknown; vms?: unknown; outcomeWeights?: unknown };
+    const next: { tagWeights?: Record<string, number>; vms?: Record<string, number>; outcomeWeights?: Record<string, number> } = {};
     if (body.tagWeights !== undefined) {
       if (typeof body.tagWeights !== 'object' || body.tagWeights === null || Array.isArray(body.tagWeights)) {
         return reply.code(400).send({ error: 'bad-tag-weights' });
@@ -164,6 +175,21 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
         out[k] = v;
       }
       next.vms = out;
+    }
+    // W1 (plan 29) — gravité par outcome : clés bornées aux 5 kinds, poids 0–1000.
+    if (body.outcomeWeights !== undefined) {
+      if (typeof body.outcomeWeights !== 'object' || body.outcomeWeights === null || Array.isArray(body.outcomeWeights)) {
+        return reply.code(400).send({ error: 'bad-outcome-weights' });
+      }
+      const out: Record<string, number> = {};
+      for (const [k, v] of Object.entries(body.outcomeWeights as Record<string, unknown>)) {
+        if (!OUTCOME_KINDS.includes(k)) return reply.code(400).send({ error: 'bad-outcome-weight', message: `outcome « ${k} » invalide` });
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1000) {
+          return reply.code(400).send({ error: 'bad-outcome-weight', message: `poids de « ${k} » invalide (nombre 0–1000)` });
+        }
+        out[k] = v;
+      }
+      next.outcomeWeights = out;
     }
     if (!config.save(next)) return reply.code(500).send({ error: 'save-failed' });
     ctx.auth.audit.append({ id: user.id, username: user.username }, 'whatif.criticality', 'whatif-criticality.json');

@@ -15,7 +15,10 @@ import { VersionBadge } from '../../../components/ui/version-badge';
 import { AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react';
 import type { WhatIfScenario } from '@prox4u/shared';
 
-const SCENARIOS: WhatIfScenario[] = ['storage_failure', 'network_failure', 'pbs_failure'];
+// W2 (plan 29) : le scénario PBS est RETIRÉ de la page (le moteur le simulait
+// comme un datastore de disques — « aucun impact » permanent) ; il sera réécrit
+// au chantier D (perte des sauvegardes). `pbs_failure` reste exploitable en API.
+const SCENARIOS: WhatIfScenario[] = ['storage_failure', 'network_failure'];
 
 const KIND_CLASS: Record<string, string> = {
   down: 'text-crit border-crit/40 bg-crit/10',

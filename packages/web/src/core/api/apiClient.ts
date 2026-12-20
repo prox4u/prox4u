@@ -229,7 +229,7 @@ export interface WhatIfElementsResponse {
 
 /** Shape éditable de whatif-criticality.json (onglet admin). */
 export interface WhatIfCriticalityAdminResponse {
-  file: { tagWeights?: Record<string, number>; vms?: Record<string, number> };
+  file: { tagWeights?: Record<string, number>; vms?: Record<string, number>; outcomeWeights?: Record<string, number> };
   defaults: WhatIfCriticalityConfig;
 }
 
