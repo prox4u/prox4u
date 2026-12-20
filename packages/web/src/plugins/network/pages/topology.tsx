@@ -538,9 +538,17 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
                   return (
                     <tr
                       key={x.iface}
+                      role="button"
+                      tabIndex={0}
                       onClick={() => onSelect({ kind: 'iface', id: `${v.vmid}:${x.iface}` })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          onSelect({ kind: 'iface', id: `${v.vmid}:${x.iface}` });
+                        }
+                      }}
                       title={t('topo.iface.title')}
-                      className="cursor-pointer border-t hover:bg-primary/5"
+                      className="cursor-pointer border-t hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                     >
                       <td className="px-2 py-1 font-medium">{x.iface}</td>
                       <td className="px-2 py-1">{x.bridge}</td>

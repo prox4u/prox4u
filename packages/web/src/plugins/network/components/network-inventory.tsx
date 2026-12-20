@@ -222,7 +222,19 @@ function FragmentRow({ row, isAll, open, onToggle, impacted }: { row: NetworkRow
   const { t } = useTranslation();
   return (
     <>
-      <TableRow className="cursor-pointer" onClick={onToggle}>
+      <TableRow
+        className="cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={onToggle}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onToggle();
+          }
+        }}
+      >
         <TableCell className="w-6 px-1">
           <ChevronRight className={cn('h-3.5 w-3.5 text-muted-foreground transition-transform', open && 'rotate-90')} />
         </TableCell>
