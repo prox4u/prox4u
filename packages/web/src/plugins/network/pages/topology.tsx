@@ -18,10 +18,7 @@ export function TopologyPage() {
   const [data, setData] = useState<NetworkTopologyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [simSite, setSimSite] = useState<string | null>(null);
   const [sel, setSel] = useState<TopologySelection | null>(null);
-  const [filterSel, setFilterSel] = useState<Set<string>>(new Set());
-  const [incidentKey, setIncidentKey] = useState<string | null>(null);
   // clé de remontage du graphe → « Réinitialiser le layout » (positions de drag remises à zéro)
   const [layoutKey, setLayoutKey] = useState(0);
 
@@ -38,17 +35,54 @@ export function TopologyPage() {
       else p.delete('net');
       return p;
     }, { replace: true });
+  // Deep-link (TOP-B) : incident, simulation PRA et filtre multi-sélection partageables
+  // par URL — `?incident=<clé>` (sw:/vlan:/br:/nic:/nd:) · `?sim=<siteId>` ·
+  // `?filter=<v:10,b:vmbr0,n:eth0>`. Clés inconnues / sites inexistants ignorés à la
+  // lecture (lookup Map / find) — jamais de crash. La sélection du graphe (`sel`) reste
+  // volontairement locale (éphémère, non partagée).
+  const incidentKey = searchParams.get('incident');
+  const simSite = searchParams.get('sim');
+  const filterParam = searchParams.get('filter');
+  const filterSel = useMemo<Set<string>>(() => {
+    const s = new Set<string>();
+    if (filterParam) {
+      for (const part of filterParam.split(',')) {
+        const [p, val] = part.split(':');
+        if (val && (p === 'v' || p === 'b' || p === 'n')) s.add(part);
+      }
+    }
+    return s;
+  }, [filterParam]);
+  const setIncidentKey = (key: string | null) =>
+    setSearchParams((p) => {
+      if (key) p.set('incident', key);
+      else p.delete('incident');
+      return p;
+    }, { replace: true });
+  const setSimSite = (site: string | null) =>
+    setSearchParams((p) => {
+      if (site) p.set('sim', site);
+      else p.delete('sim');
+      return p;
+    }, { replace: true });
+  const setFilterSel = (next: Set<string>) =>
+    setSearchParams((p) => {
+      if (next.size === 0) p.delete('filter');
+      else p.set('filter', [...next].join(','));
+      return p;
+    }, { replace: true });
   const setView = (v: string) => {
     setSearchParams((p) => {
       if (v === 'all') p.delete('view');
       else p.set('view', v);
       p.delete('net'); // la sélection de réseau est propre à la vue
+      // Le changement de vue purge aussi le scénario (incident/sim/filtre = params URL, TOP-B).
+      p.delete('incident');
+      p.delete('sim');
+      p.delete('filter');
       return p;
     }, { replace: true });
-    setSimSite(null);
     setSel(null);
-    setFilterSel(new Set());
-    setIncidentKey(null);
   };
   const setQuery = (q: string) =>
     setSearchParams((p) => {
