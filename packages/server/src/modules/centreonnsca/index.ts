@@ -43,6 +43,7 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
     () => ctx.sensorThresholds?.getThresholds() ?? {},
     ctx.notifier,
     ctx.timeline,
+    ctx.maintenance, // R7b (ALM-C) : sourdine des règles couvertes par une fenêtre S7 active
   );
   // Garde-fou K2 (S1.3) : le moteur d'alarmes est un service de fond — un edge
   // (Lot 1 k8s) ne lève JAMAIS l'engine (pas de double envoi NSCA). Rôle absent

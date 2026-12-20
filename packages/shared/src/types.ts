@@ -819,6 +819,12 @@ export interface VmSummary {
   diskWriteBps: number | null;
   /** Adresses IP détectées live (`ipaddresses` de /cluster/resources) — vide si non rapportées. */
   ipAddresses: string[];
+  /**
+   * Tags de la VM (config `tags`, séparés par des virgules) — joints depuis la
+   * config. Absent si config inconnue. Consommé par les fenêtres de maintenance
+   * scope=tag (R7b, ALM-C).
+   */
+  tags?: string[];
   // --- Agent invité QEMU (QGA) ---
   /**
    * État de l'agent invité : true = QGA répond (get-fsinfo ok, y compris sans fs sur

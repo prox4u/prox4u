@@ -9,6 +9,7 @@ import {
   evaluateAlarmHysteresis,
   filterFailedTasks,
   failedTaskCount,
+  isAlarmMuted,
   isEventMetric,
   isSensorMetric,
   nscaReturnCode,
@@ -36,6 +37,7 @@ import type { Poller } from '../../core/poller.js';
 import type { TimelineEventStore } from '../../core/timeline-store.js';
 import type { NotifyEvent } from '@prox4u/shared';
 import type { Notifier } from '../notify/index.js';
+import type { MaintenanceWindowStore } from '../maintenance/store.js';
 import { clusterMetricValue, nodeMetricValue, vmMetricValue } from './metrics.js';
 import { sendNscaFrames, nscaTimeoutMs, type NscaSendResult } from './nsca.js';
 import { mapLimit } from '../../core/prox4u-client.js';
@@ -226,6 +228,13 @@ export class AlarmEngine {
      * timeline unifiée. Optionnel (mocks) : absent → rien.
      */
     private timeline?: TimelineEventStore,
+    /**
+     * R7b (ALM-C, plan 29) — fenêtres de maintenance S7 (socle S7, store D4) :
+     * une fenêtre ACTIVE couvrant la cible d'une règle la met en SOURDINE pour
+     * ce tick (aucune trame NSCA — transition, renvoi différé, heartbeat — ;
+     * état gelé). Optionnel (mocks) : absent → aucune sourdine.
+     */
+    private maintenance?: MaintenanceWindowStore,
   ) {}
 
   start(): void {
@@ -414,12 +423,40 @@ export class AlarmEngine {
     const poller = this.store.pollerById(rule.pollerId);
     const destination = poller?.ip || cfg.nsca.server;
 
+    const ep = multi?.endpoints.find((e) => e.id === rule.target.endpointId);
+    const snap = ep?.snapshot;
+
+    // ── R7b (ALM-C, plan 29) — FENÊTRES DE MAINTENANCE S7 ───────────────────
+    // Une fenêtre ACTIVE couvrant la cible de la règle (cluster / node / vm /
+    // tag / rule — prédicats S7 `isAlarmMuted`) la met en SOURDINE pour ce
+    // tick : AUCUNE trame NSCA (transition, renvoi différé, heartbeat). L'état
+    // est gelé ; les échantillons continuent d'être tamponnés plus bas pour
+    // qu'à la sortie de fenêtre l'état réel soit évalué au tick suivant.
+    const vmTags = rule.target.kind === 'vm' && snap
+      ? snap.vms.find((v) => v.vmid === rule.target.vmid)?.tags
+      : undefined;
+    const windows = this.maintenance?.list() ?? [];
+    const muted =
+      windows.length > 0 &&
+      isAlarmMuted(
+        windows,
+        {
+          kind: rule.target.kind,
+          endpointId: rule.target.endpointId,
+          ...(rule.target.vmid !== undefined ? { vmid: rule.target.vmid } : {}),
+          ...(rule.target.node ? { node: rule.target.node } : {}),
+          ...(vmTags ? { tags: vmTags } : {}),
+          ruleId: rule.id,
+        },
+        now,
+      );
+
     // R1 (ALM-A.1) — RENVOI DIFFÉRÉ : une trame dont l'envoi a échoué est
     // renvoyée TELLE QUELLE au tick échu (backoff 15 s → 5 min max) jusqu'au
     // succès. Pas de nouvel événement (ni timeline, ni webhook, ni transition).
     // L'évaluation normale continue ensuite : une nouvelle transition
-    // (alarme/récup) remplace la trame en attente.
-    if (rule.pendingResend && now >= rule.pendingResend.nextAt) {
+    // (alarme/récup) remplace la trame en attente. Sourdine R7b : reportée.
+    if (rule.pendingResend && now >= rule.pendingResend.nextAt && !muted) {
       const pr = rule.pendingResend;
       outbox.push({
         ruleId: rule.id,
@@ -443,9 +480,6 @@ export class AlarmEngine {
         },
       });
     }
-
-    const ep = multi?.endpoints.find((e) => e.id === rule.target.endpointId);
-    const snap = ep?.snapshot;
 
     let value: number | null = null;
     /**
@@ -511,6 +545,11 @@ export class AlarmEngine {
       while (buf.length > 0 && buf[0].t < now - horizon) buf.shift();
       this.buffers.set(rule.id, buf);
     }
+
+    // R7b (ALM-C) — règle en sourdine (fenêtre de maintenance) : on s'arrête
+    // ici (aucune trame — transition « pas de donnée », alarme, récupération,
+    // heartbeat d'état ni heartbeat OK). Les échantillons sont déjà tamponnés.
+    if (muted) return;
 
     // ── R4 (ALM-B.1, plan 17) — PAS DE DONNÉE JUSTIFIÉ ─────────────────────
     // Pas d'échantillon ce tick : l'absence de donnée n'est JAMAIS silencieuse.

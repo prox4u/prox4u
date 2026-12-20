@@ -1608,6 +1608,8 @@ export class Poller implements CollectedData {
           diskReadBps: v.diskread != null ? Math.round(v.diskread) : null,
           diskWriteBps: v.diskwrite != null ? Math.round(v.diskwrite) : null,
           ipAddresses: v.ipAddresses ?? [],
+          // Tags (config `tags`) — fenêtres de maintenance scope=tag (R7b, ALM-C).
+          tags: v.tags,
           // PSI (piste E6) — null si arrêtée ou pas encore collectée (1ers ticks,
           // TTL 60 s) ou PVE sans PSI.
           pressure: v.status === 'running' ? st.psi.get(v.vmid)?.value ?? null : null,

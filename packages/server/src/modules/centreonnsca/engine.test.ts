@@ -2,8 +2,9 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AlarmTarget, MetricId, MultiDashboardSnapshot, VmSummary } from '@prox4u/shared';
+import type { AlarmTarget, MaintenanceWindow, MetricId, MultiDashboardSnapshot, VmSummary } from '@prox4u/shared';
 import type { Poller } from '../../core/poller.js';
+import type { MaintenanceWindowStore } from '../maintenance/store.js';
 import { AlarmEngine } from './engine.js';
 import { NscaStore } from './store.js';
 
@@ -44,6 +45,8 @@ describe('AlarmEngine v2 (hystérésis / suppression / ack)', () => {
   let dir: string;
   let store: NscaStore;
   let engine: AlarmEngine;
+  /** Poller mock partagé — réutilisé par les engines secondaires (tests R7b). */
+  let poller: Poller;
   let vm: VmSummary;
   let vms: VmSummary[];
 
@@ -60,7 +63,7 @@ describe('AlarmEngine v2 (hystérésis / suppression / ack)', () => {
     const multi = {
       endpoints: [{ id: 'e1', snapshot: { vms, nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }],
     } as unknown as MultiDashboardSnapshot;
-    const poller = { getMulti: () => multi } as unknown as Poller;
+    poller = { getMulti: () => multi } as unknown as Poller;
     engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
   });
 
@@ -155,6 +158,68 @@ describe('AlarmEngine v2 (hystérésis / suppression / ack)', () => {
     expect(r.currentState).toBe('ok');
     expect(r.acknowledgedAt).toBeNull();
     expect(r.acknowledgedBy).toBeNull();
+  });
+
+  // --- R7b (ALM-C, plan 29) : fenêtres de maintenance S7 → sourdine NSCA ----
+
+  it('R7b : fenêtre scope=vm active → AUCUNE trame (état gelé) ; fin de fenêtre → alarme réelle', async () => {
+    const rule = createRule();
+    const now = Date.now();
+    const windows: MaintenanceWindow[] = [
+      { id: 'w1', scope: 'vm', endpointId: 'e1', vmid: 100, start: now - 3_600_000, end: now + 3_600_000, motif: 'migration du stockage', author: 'alice', effects: { alarms: 'muted', drift: 'planned', statusPage: 'banner' } },
+    ];
+    const eng = new AlarmEngine(
+      store, poller, dir, logger, 3_600_000,
+      undefined, undefined, undefined, undefined,
+      { list: () => windows } as unknown as MaintenanceWindowStore,
+    );
+    vm.cpuPct = 95;
+    await eng.tick();
+    expect(framesSent()).toHaveLength(0); // sourdine : aucune trame
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok'); // état gelé
+    windows.length = 0; // fin de fenêtre
+    await eng.tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t2\t'); // alarme CRITIQUE dès la sortie de fenêtre
+    expect(store.ruleById(rule.id)!.currentState).toBe('crit');
+  });
+
+  it('R7b : fenêtre scope=rule → seule la règle visée est en sourdine', async () => {
+    const r1 = createRule();
+    const r2 = createRule({ name: 'CPU test 2', centreonService: 'Prox4u-Alarm-CPU-2' });
+    const now = Date.now();
+    const windows: MaintenanceWindow[] = [
+      { id: 'w1', scope: 'rule', endpointId: 'e1', ruleId: r1.id, start: now - 3_600_000, end: now + 3_600_000, motif: 'test', author: 'alice', effects: { alarms: 'muted', drift: 'planned', statusPage: 'banner' } },
+    ];
+    const eng = new AlarmEngine(
+      store, poller, dir, logger, 3_600_000,
+      undefined, undefined, undefined, undefined,
+      { list: () => windows } as unknown as MaintenanceWindowStore,
+    );
+    vm.cpuPct = 95;
+    await eng.tick();
+    expect(framesSent()).toHaveLength(1); // r2 (non couverte) alarme ; r1 en sourdine
+    expect(framesSent()[0]).toContain('Prox4u-Alarm-CPU-2');
+    expect(store.ruleById(r1.id)!.currentState).toBe('ok');
+    expect(store.ruleById(r2.id)!.currentState).toBe('crit');
+  });
+
+  it('R7b : fenêtre scope=tag → couvre la VM si elle porte le tag (résolu depuis le snapshot)', async () => {
+    vm.tags = ['prod'];
+    const rule = createRule();
+    const now = Date.now();
+    const windows: MaintenanceWindow[] = [
+      { id: 'w1', scope: 'tag', endpointId: 'e1', tag: 'prod', start: now - 3_600_000, end: now + 3_600_000, motif: 'test', author: 'alice', effects: { alarms: 'muted', drift: 'planned', statusPage: 'banner' } },
+    ];
+    const eng = new AlarmEngine(
+      store, poller, dir, logger, 3_600_000,
+      undefined, undefined, undefined, undefined,
+      { list: () => windows } as unknown as MaintenanceWindowStore,
+    );
+    vm.cpuPct = 95;
+    await eng.tick();
+    expect(framesSent()).toHaveLength(0); // la VM porte « prod » → en sourdine
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
   });
 
   it('valeur null (VM absente du snapshot) → pas de transition', async () => {
