@@ -672,6 +672,7 @@ export const fr: Record<string, string> = {
   'storage.drilldown.capacity': 'Capacity planning',
   'storage.drilldown.vms': 'VMs hébergées',
   'storage.drilldown.noData': 'Aucun historique enregistré pour ce datastore (le poller l’enregistre en continu — les courbes se remplissent au fil des ticks).',
+  'storage.drilldown.loadingHist': 'Chargement de l’historique…',
   'storage.drilldown.insufficient': 'historique insuffisant (< 7 j)',
   'storage.kind.shared': 'Partagé',
   'storage.state.ok': 'Nominal',

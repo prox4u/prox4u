@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EChartsOption } from 'echarts';
 import type { LineSeriesOption } from 'echarts/charts';
@@ -151,30 +151,50 @@ export function StorageInventory({ endpoints, endpointNames, view, onViewChange,
   const [vmLimits, setVmLimits] = useState<Map<string, number>>(new Map());
   const [sort, setSort] = useState<StorageSort>({ key: 'server', dir: 'asc' });
   // Historique d'occupation + forecast par datastore, indexé par endpointId.
+  // Chargement À LA DEMANDE (STO-A) : l'historique d'un endpoint n'est récupéré
+  // qu'à la première ouverture d'une de ses lignes — plus de Promise.all sur tous
+  // les endpoints au montage (2 requêtes InfluxDB en fan-out par endpoint même
+  // jamais déplié, et un seul échec rejetait le bloc en silence). Les erreurs sont
+  // isolées par endpoint. Les refs évitent toute closure périmée dans le fetch.
   const [history, setHistory] = useState<Record<string, DatastoreHistoryEntry[]>>({});
   const isAll = view === 'all';
+  const loadedEndpoints = useRef<Set<string>>(new Set());
+  const loadingEndpoints = useRef<Set<string>>(new Set());
+  // État visuel des fetches en cours (évite le faux « aucune donnée » pendant le chargement).
+  const [loadingIds, setLoadingIds] = useState<Set<string>>(new Set());
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
 
-  // Récupère l'historique par datastore pour chaque endpoint (occupation +
-  // capacity planning). Rechargé quand la liste d'endpoints change (rafraîchi).
-  const loadHistory = useCallback(async () => {
-    const res = await Promise.all(endpoints.map((ep) => fetchStorageDatastoreHistory(ep.endpointId, range)));
-    const m: Record<string, DatastoreHistoryEntry[]> = {};
-    for (const r of res) m[r.endpointId] = r.datastores;
-    setHistory(m);
-  }, [endpoints, range]);
-  useEffect(() => {
-    void loadHistory();
-  }, [loadHistory]);
+  const ensureHistory = useCallback(async (endpointId: string) => {
+    if (loadedEndpoints.current.has(endpointId) || loadingEndpoints.current.has(endpointId)) return;
+    loadingEndpoints.current.add(endpointId);
+    setLoadingIds(new Set(loadingEndpoints.current));
+    try {
+      const r = await fetchStorageDatastoreHistory(endpointId, rangeRef.current);
+      setHistory((m) => ({ ...m, [r.endpointId]: r.datastores }));
+    } catch (err) {
+      // Erreur isolée : log + marqué chargé pour ne pas boucler à la réouverture.
+      console.warn(`storage: historique indisponible pour l'endpoint ${endpointId}`, err);
+    } finally {
+      loadedEndpoints.current.add(endpointId);
+      loadingEndpoints.current.delete(endpointId);
+      setLoadingIds(new Set(loadingEndpoints.current));
+    }
+  }, []);
 
   const toggleSort = (key: StorageSortKey) =>
     setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'capacity' || key === 'volumes' || key === 'vms' || key === 'state' ? 'desc' : 'asc' }));
-  const toggleRow = (key: string) =>
+  const toggleRow = (key: string, endpointId: string) => {
+    const willOpen = !expandedKeys.has(key);
     setExpandedKeys((cur) => {
       const next = new Set(cur);
       if (next.has(key)) next.delete(key);
       else next.add(key);
       return next;
     });
+    // STO-A : chargement de l'historique à l'ouverture (no-op si déjà chargé/en cours).
+    if (willOpen) void ensureHistory(endpointId);
+  };
   const showMoreVms = (key: string) => setVmLimits((m) => new Map(m).set(key, (m.get(key) ?? VM_PAGE) + VM_PAGE));
 
   const allRows = useMemo(() => buildStorageInventoryAll(endpoints, endpointNames), [endpoints, endpointNames]);
@@ -227,18 +247,48 @@ export function StorageInventory({ endpoints, endpointNames, view, onViewChange,
     const top = groups.find((g) => g.row.key === sel);
     const parent = top ? undefined : groups.find((g) => g.children.some((c) => c.key === sel));
     if (!top && !parent) return;
+    const g = top ?? parent!;
+    // STO-A : le deep-link déplie une ligne → l'historique de son endpoint doit
+    // aussi être chargé (sinon graphe vide au partage d'URL).
+    void ensureHistory(g.row.endpointId);
     setExpandedKeys((cur) => {
       const next = new Set(cur);
-      next.add((top ?? parent)!.row.key);
+      next.add(g.row.key);
       if (!top) next.add(sel);
       return next;
     });
-  }, [sel, groups]);
+  }, [sel, groups, ensureHistory]);
   useEffect(() => {
     if (!sel) return;
     const el = document.getElementById(`storage-sel-${sel}`);
     el?.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [sel, visibleGroups]);
+
+  // STO-A : changement de portée (year↔month) → invalider le cache et recharger
+  // UNIQUEMENT les endpoints actuellement dépliés (pas tous). Les clés dépliées
+  // sont cherchées dans allRows (vue « Tous », clés composées) ET dans groups
+  // (vue endpoint, clés simples) — les deux formats coexistent selon la vue.
+  // Dépendances volontairement restreintes à [range] : allRows/groups/expandedKeys
+  // sont lus depuis la closure du rendu où la portée a changé.
+  const rangeFirstRun = useRef(true);
+  useEffect(() => {
+    if (rangeFirstRun.current) {
+      rangeFirstRun.current = false;
+      return;
+    }
+    loadedEndpoints.current.clear();
+    loadingEndpoints.current.clear();
+    setHistory({});
+    setLoadingIds(new Set());
+    const eps = new Set<string>();
+    for (const r of allRows) if (expandedKeys.has(r.key)) eps.add(r.endpointId);
+    for (const gr of groups) {
+      if (expandedKeys.has(gr.row.key)) eps.add(gr.row.endpointId);
+      for (const c of gr.children) if (expandedKeys.has(c.key)) eps.add(c.endpointId);
+    }
+    for (const ep of eps) void ensureHistory(ep);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range]);
 
   const exportCsv = () => {
     // Inventaire plat : une ligne par VM sur un datastore (le vrai « quoi est stocké où »).
@@ -376,8 +426,9 @@ export function StorageInventory({ endpoints, endpointNames, view, onViewChange,
                 expandedKeys={expandedKeys}
                 vmLimits={vmLimits}
                 history={history}
+                loadingIds={loadingIds}
                 onShowMore={(key) => showMoreVms(key)}
-                onToggle={(key) => toggleRow(key)}
+                onToggle={toggleRow}
               />
             ))}
           </TableBody>
@@ -434,6 +485,7 @@ function TopRow({
   expandedKeys,
   vmLimits,
   history,
+  loadingIds,
   onShowMore,
   onToggle,
 }: {
@@ -443,8 +495,10 @@ function TopRow({
   expandedKeys: Set<string>;
   vmLimits: Map<string, number>;
   history: Record<string, DatastoreHistoryEntry[]>;
+  /** STO-A : endpoints dont l'historique est en cours de fetch (état visuel). */
+  loadingIds: Set<string>;
   onShowMore: (key: string) => void;
-  onToggle: (key: string) => void;
+  onToggle: (key: string, endpointId: string) => void;
 }) {
   const config = useOvercommitConfig();
   const { row, children } = group;
@@ -456,7 +510,7 @@ function TopRow({
   const expandable = children.length > 0 || row.vms.length > 0 || row.hasCapacity;
   return (
     <>
-      <RowCells row={row} sev={sev} open={open} expandable={expandable} indent={false} selKey={selKey} onToggle={() => onToggle(row.key)} />
+      <RowCells row={row} sev={sev} open={open} expandable={expandable} indent={false} selKey={selKey} onToggle={() => onToggle(row.key, row.endpointId)} />
       {open &&
         children.map((c) => {
           const cOpen = expandedKeys.has(c.key);
@@ -464,11 +518,12 @@ function TopRow({
           const cHist = history[c.endpointId]?.find((h) => h.storage === c.storage);
           return (
             <Fragment key={c.key}>
-              <RowCells row={c} sev={cSev} open={cOpen} expandable={c.vms.length > 0 || c.hasCapacity} indent selKey={selKey} onToggle={() => onToggle(c.key)} />
+              <RowCells row={c} sev={cSev} open={cOpen} expandable={c.vms.length > 0 || c.hasCapacity} indent selKey={selKey} onToggle={() => onToggle(c.key, c.endpointId)} />
               {cOpen && (
                 <VmDrilldown
                   row={c}
                   hist={cHist}
+                  loading={loadingIds.has(c.endpointId)}
                   vmLimit={vmLimits.get(c.key) ?? VM_PAGE}
                   onShowMore={() => onShowMore(c.key)}
                 />
@@ -477,7 +532,7 @@ function TopRow({
           );
         })}
       {open && children.length === 0 && (
-        <VmDrilldown row={row} hist={hist} vmLimit={vmLimits.get(row.key) ?? VM_PAGE} onShowMore={() => onShowMore(row.key)} />
+        <VmDrilldown row={row} hist={hist} loading={loadingIds.has(row.endpointId)} vmLimit={vmLimits.get(row.key) ?? VM_PAGE} onShowMore={() => onShowMore(row.key)} />
       )}
     </>
   );
@@ -567,18 +622,20 @@ function RowCells({
 function VmDrilldown({
   row,
   hist,
+  loading,
   vmLimit,
   onShowMore,
 }: {
   row: StorageRowAll;
   hist: DatastoreHistoryEntry | undefined;
+  loading?: boolean;
   vmLimit: number;
   onShowMore: () => void;
 }) {
   return (
     <tr className="bg-muted/30">
       <td colSpan={10} className="px-6 py-3">
-        <DatastoreDrilldownGrid row={row} hist={hist} vmLimit={vmLimit} onShowMore={onShowMore} />
+        <DatastoreDrilldownGrid row={row} hist={hist} loading={loading} vmLimit={vmLimit} onShowMore={onShowMore} />
       </td>
     </tr>
   );
@@ -596,7 +653,7 @@ const ALLOC_COLOR = '#6366f1';
  * indigo pointillée (diskAllocated/total), occupation courante en haut à droite.
  * Vide tant que le poller n'a pas d'historique.
  */
-function OccupancyChartBody({ hist, allocPct }: { hist: DatastoreHistoryEntry | undefined; allocPct: number | null }) {
+function OccupancyChartBody({ hist, allocPct, loading }: { hist: DatastoreHistoryEntry | undefined; allocPct: number | null; loading?: boolean }) {
   const { t } = useTranslation();
   const config = useOvercommitConfig();
   const theme = useTheme((s) => s.theme);
@@ -703,7 +760,8 @@ function OccupancyChartBody({ hist, allocPct }: { hist: DatastoreHistoryEntry | 
       </div>
       {!option ? (
         <div className="flex min-h-[120px] flex-1 items-center justify-center px-4 text-center text-[11px] text-muted-foreground">
-          {t('storage.drilldown.noData')}
+          {/* STO-A : pendant le fetch à la demande, éviter le faux « aucune donnée ». */}
+          {loading ? t('storage.drilldown.loadingHist') : t('storage.drilldown.noData')}
         </div>
       ) : (
         <div ref={ref} className="min-h-[120px] w-full flex-1" />
@@ -808,11 +866,13 @@ function VmListBody({
 function DatastoreDrilldownGrid({
   row,
   hist,
+  loading,
   vmLimit,
   onShowMore,
 }: {
   row: StorageRowAll;
   hist: DatastoreHistoryEntry | undefined;
+  loading?: boolean;
   vmLimit: number;
   onShowMore: () => void;
 }) {
@@ -835,7 +895,7 @@ function DatastoreDrilldownGrid({
         default: { w: 8, h: 3 },
         minW: 4,
         minH: 2,
-        render: () => <OccupancyChartBody hist={hist} allocPct={allocPct} />,
+        render: () => <OccupancyChartBody hist={hist} allocPct={allocPct} loading={loading} />,
       },
       {
         id: 'storage-capacity',
