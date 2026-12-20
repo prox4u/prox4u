@@ -15,10 +15,20 @@ function snap(categories: Partial<Record<DriftCategory, unknown>>, at = 1_000): 
 }
 
 describe('driftNormalize', () => {
-  it('retire les clés volatiles récursivement (digest, state, pos, version)', () => {
-    const raw = { digest: 'ab94', state: 'started', nested: { pos: 3, version: 2, keep: 1 } };
-    const out = driftNormalize('ha', raw) as Record<string, unknown>;
-    expect(out).toEqual({ nested: { keep: 1 } });
+  it('D3 : digest/version retirés partout ; state/pos selon la catégorie', () => {
+    // ha : `state` CONSERVÉ (état voulu started/stopped/disabled/ignored).
+    const ha = driftNormalize('ha', { digest: 'ab94', state: 'started', pos: 3, version: 2, keep: 1 }) as Record<string, unknown>;
+    expect(ha).toEqual({ state: 'started', keep: 1 });
+    // dc : state + pos retirés (volatiles hors ha/firewall).
+    const dc = driftNormalize('dc', { digest: 'x', state: 'y', pos: 1, version: 2, keyboard: 'fr' }) as Record<string, unknown>;
+    expect(dc).toEqual({ keyboard: 'fr' });
+  });
+
+  it('D3/D5 : firewall CONSERVE pos (position réelle) ; vm retire les clés passagères', () => {
+    const rule = { pos: 2, type: 'in', action: 'DROP' };
+    expect(driftNormalize('firewall', rule)).toEqual(rule);
+    const vmOut = driftNormalize('vm', { cores: 2, lock: 'backup', pending: 1, runningmachine: 1, runningcpu: 0.5, keep: 1 }) as Record<string, unknown>;
+    expect(vmOut).toEqual({ cores: 2, keep: 1 });
   });
 
   it('trie les listes HA par sid (stabilité du diff)', () => {
@@ -36,14 +46,14 @@ describe('driftNormalize', () => {
     expect(out.map((e) => e.ugid)).toEqual(['a@pam', 'b@pam']);
   });
 
-  it('trie les listes sans clé de catégorie par JSON (firewall : pos retiré d’abord)', () => {
+  it('D4 : firewall CONSERVE SON ORDRE RÉEL + pos (pas de tri JSON, plus de retrait de pos)', () => {
     const raw = [
       { pos: 2, type: 'in', action: 'DROP' },
       { pos: 1, type: 'in', action: 'ACCEPT' },
     ];
     const out = driftNormalize('firewall', raw) as Array<Record<string, unknown>>;
-    expect(out[0]).toEqual({ type: 'in', action: 'ACCEPT' });
-    expect(out.every((e) => !('pos' in e))).toBe(true);
+    expect(out[0]).toEqual({ pos: 2, type: 'in', action: 'DROP' }); // ordre réel conservé
+    expect(out[1]).toEqual({ pos: 1, type: 'in', action: 'ACCEPT' });
   });
 
   it('trie les objets « map » par vmid numérique', () => {
@@ -93,12 +103,14 @@ describe('driftDiffSnapshots', () => {
     expect(d.some((x) => x.path === 'vm.102' && x.op === 'added')).toBe(true);
   });
 
-  it('listes : queue ajoutée / retirée + élément modifié par position', () => {
+  it('D2 : listes appariées par identifiant — queue = removed + added (plus de « changed » positionnel)', () => {
     const d = driftDiffSnapshots(snap({ ha: [{ sid: 'vm:1' }, { sid: 'vm:2' }] }), snap({ ha: [{ sid: 'vm:1' }, { sid: 'vm:3' }] }));
-    expect(d).toHaveLength(1);
-    expect(d[0]).toMatchObject({ path: 'ha[1].sid', op: 'changed', before: 'vm:2', after: 'vm:3' });
+    const byPath = new Map(d.map((x) => [x.path, x]));
+    expect(byPath.get('ha[vm:2]')).toMatchObject({ op: 'removed' });
+    expect(byPath.get('ha[vm:3]')).toMatchObject({ op: 'added' });
     const d2 = driftDiffSnapshots(snap({ ha: [{ sid: 'vm:1' }, { sid: 'vm:2' }] }), snap({ ha: [{ sid: 'vm:1' }] }));
-    expect(d2[0]).toMatchObject({ path: 'ha[1]', op: 'removed' });
+    expect(d2).toHaveLength(1);
+    expect(d2[0]).toMatchObject({ path: 'ha[vm:2]', op: 'removed' });
   });
 
   it('réordonnancement déjà trié par normalisation → PAS de diff (stabilité)', () => {
@@ -112,11 +124,13 @@ describe('driftDiffSnapshots', () => {
     expect(d[0]).toMatchObject({ op: 'changed' });
   });
 
-  it('catégorie apparue / disparue entière → added / removed top-level', () => {
-    const added = driftDiffSnapshots(snap({}), snap({ firewall: [{ type: 'in' }] }));
-    expect(added[0]).toMatchObject({ path: 'firewall[0]', op: 'added' });
-    const removed = driftDiffSnapshots(snap({ acl: [{ path: '/' }] }), snap({}));
-    expect(removed[0]).toMatchObject({ path: 'acl[0]', op: 'removed' });
+  it('catégorie apparue / disparue entière → added / removed (chemins par identifiant)', () => {
+    // storage apparaît : éléments ajoutés avec chemins D2 (pas positionnels).
+    const added = driftDiffSnapshots(snap({}), snap({ storage: [{ storage: 'nfs1', content: 'images' }] }));
+    expect(added[0]).toMatchObject({ path: 'storage[nfs1]', op: 'added' });
+    // acl disparaît : retiré avec chemin D2.
+    const removed = driftDiffSnapshots(snap({ acl: [{ path: '/', ugid: 'a@pam', roleid: 'PVEAdmin', type: 'user' }] }), snap({}));
+    expect(removed[0]).toMatchObject({ path: 'acl[/|a@pam|PVEAdmin|user]', op: 'removed' });
   });
 
   it('attribution nœud pour les diffs vm.* via vmNode', () => {
@@ -128,12 +142,169 @@ describe('driftDiffSnapshots', () => {
     expect(d[0]).toMatchObject({ path: 'vm.101.cores', node: 'pve1' });
   });
 
-  it('deep path imbriqué (storage)', () => {
+  it('deep path imbriqué (storage) — chemin par identifiant (D2)', () => {
     const d = driftDiffSnapshots(
       snap({ storage: [{ storage: 'local', content: 'images' }] }),
       snap({ storage: [{ storage: 'local', content: 'images,rootdir' }] }),
     );
-    expect(d[0]).toMatchObject({ path: 'storage[0].content', op: 'changed' });
+    expect(d[0]).toMatchObject({ path: 'storage[local].content', op: 'changed' });
+  });
+});
+
+describe('D1 (plan 29) — instantané partiel : éléments non lus excusés de la comparaison', () => {
+  it('catégorie non lue → AUCUN écart (même si la baseline diffère)', () => {
+    const baseline = snap({ dc: { keyboard: 'fr' } }, 1);
+    // Reprise du snapshot précédent + marqueur partial :
+    const carried: DriftSnapshot = {
+      categories: { dc: { keyboard: 'fr' } },
+      collectedAt: 2,
+      partial: { categories: ['dc'], vmids: [] },
+    };
+    // Catégorie omise (rien à reprendre) :
+    const omitted: DriftSnapshot = { categories: {}, collectedAt: 2, partial: { categories: ['dc'], vmids: [] } };
+    expect(driftDiffSnapshots(baseline, carried)).toEqual([]);
+    expect(driftDiffSnapshots(baseline, omitted)).toEqual([]);
+  });
+
+  it('VM non lue → aucun écart sur ses clés ; VM réellement supprimée → removed', () => {
+    const baseline = snap({ vm: { '101': { cores: 4 }, '102': { cores: 2 } } }, 1);
+    // 101 : config illisible (repris du précédent, cores 4→8 masqués par partial).
+    const unreadable: DriftSnapshot = {
+      categories: { vm: { '101': { cores: 8 }, '102': { cores: 2 } } },
+      collectedAt: 2,
+      partial: { categories: [], vmids: [101] },
+    };
+    expect(driftDiffSnapshots(baseline, unreadable)).toEqual([]);
+    // 101 illisible + 102 SUPPRIMÉE (absente et non partial) → seul 102 en removed.
+    const deleted: DriftSnapshot = {
+      categories: { vm: { '101': { cores: 4 } } },
+      collectedAt: 2,
+      partial: { categories: [], vmids: [101] },
+    };
+    const d = driftDiffSnapshots(baseline, deleted);
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ path: 'vm.102', op: 'removed' });
+  });
+});
+
+describe('D2 (plan 29) — comparaison par identifiant', () => {
+  it('stockage ajouté en TÊTE de liste → 1 écart added (pas de cascade positionnelle)', () => {
+    const d = driftDiffSnapshots(
+      snap({ storage: [{ storage: 'local', content: 'iso' }, { storage: 'nfs1', content: 'images' }] }, 1),
+      snap({ storage: [{ storage: 'nfs0', content: 'iso' }, { storage: 'local', content: 'iso' }, { storage: 'nfs1', content: 'images' }] }, 2),
+    );
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ path: 'storage[nfs0]', op: 'added', category: 'storage' });
+  });
+
+  it('élément modifié en milieu de liste → chemin par identifiant (ha[vm:101].max_relocate)', () => {
+    const d = driftDiffSnapshots(
+      snap({ ha: [{ sid: 'vm:100', max_relocate: 1 }, { sid: 'vm:101', max_relocate: 1 }] }, 1),
+      snap({ ha: [{ sid: 'vm:100', max_relocate: 1 }, { sid: 'vm:101', max_relocate: 2 }] }, 2),
+    );
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ path: 'ha[vm:101].max_relocate', op: 'changed', before: '1', after: '2' });
+  });
+
+  it('network.zones appariées par zone (sous-liste) ; listes sans identifiant = multiset JSON', () => {
+    const zones = (list: unknown[]): DriftSnapshot => snap({ network: { zones: list, controllers: [] } }, 1);
+    const d = driftDiffSnapshots(
+      zones([{ zone: 'prod', tier: 1 }, { zone: 'dev', tier: 0 }]),
+      zones([{ zone: 'prod', tier: 1 }, { zone: 'dev', tier: 0 }, { zone: 'test', tier: 0 }]),
+    );
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ path: 'network.zones[test]', op: 'added' });
+    // vm.101.disks : pas d'identifiant connu → multiset (ajout au milieu = added seul).
+    const disks = (list: unknown[]): DriftSnapshot => snap({ vm: { '101': { disks: list } } }, 1);
+    const d2 = driftDiffSnapshots(disks([{ volume: 'a' }, { volume: 'b' }]), disks([{ volume: 'a' }, { volume: 'c' }, { volume: 'b' }]));
+    expect(d2).toHaveLength(1);
+    expect(d2[0]).toMatchObject({ path: 'vm.101.disks', op: 'added', after: '{"volume":"c"}' });
+  });
+
+  it('identifiants dupliqués → suffixe #2/#3 (appariement par occurrence)', () => {
+    const d = driftDiffSnapshots(
+      snap({ storage: [{ storage: 'dup', content: 'a' }, { storage: 'dup', content: 'b' }] }, 1),
+      snap({ storage: [{ storage: 'dup', content: 'a' }, { storage: 'dup', content: 'b' }, { storage: 'dup', content: 'c' }] }, 2),
+    );
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ path: 'storage[dup#3]', op: 'added' });
+  });
+});
+
+describe('D3 (plan 29) — clés volatiles par catégorie', () => {
+  it('HA started → disabled → 1 écart (état voulu visible, plus masqué)', () => {
+    const d = driftDiffSnapshots(
+      snap({ ha: [{ sid: 'vm:101', state: 'started', max_relocate: 1 }] }, 1),
+      snap({ ha: [{ sid: 'vm:101', state: 'disabled', max_relocate: 1 }] }, 2),
+    );
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ path: 'ha[vm:101].state', op: 'changed', before: 'started', after: 'disabled' });
+  });
+});
+
+describe('D4 (plan 29) — règles firewall réordonnées → moved', () => {
+  const fw = (rules: unknown[], at = 1): DriftSnapshot =>
+    driftNormalizeSnapshot({ firewall: { rules, options: { enable: 1 } } }, at);
+
+  it('inversion de 2 règles → 2 moved (avant/après = positions pos)', () => {
+    const r1 = { pos: 0, action: 'ACCEPT', type: 'in', proto: 'tcp', dport: '22' };
+    const r2 = { pos: 1, action: 'DROP', type: 'in' };
+    const d = driftDiffSnapshots(fw([r1, r2]), fw([{ ...r2, pos: 0 }, { ...r1, pos: 1 }], 2));
+    expect(d).toHaveLength(2);
+    expect(d.every((x) => x.op === 'moved')).toBe(true);
+    const byBefore = new Map(d.map((x) => [x.before, x]));
+    expect(byBefore.get('0')).toMatchObject({ op: 'moved', after: '1' });
+    expect(byBefore.get('1')).toMatchObject({ op: 'moved', after: '0' });
+    expect(d.every((x) => x.path.startsWith('firewall.rules['))).toBe(true);
+  });
+
+  it('règle ajoutée / supprimée → added / removed (sans moved parasite)', () => {
+    const r1 = { pos: 0, action: 'ACCEPT', type: 'in' };
+    const r2 = { pos: 1, action: 'DROP', type: 'in' };
+    const added = driftDiffSnapshots(fw([r1, r2]), fw([r1, r2, { pos: 2, action: 'REJECT', type: 'in' }], 2));
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ op: 'added' });
+    expect(added[0]!.path).toContain('action=REJECT');
+    const removed = driftDiffSnapshots(fw([r1, r2]), fw([r2], 2));
+    expect(removed).toHaveLength(1);
+    expect(removed[0]).toMatchObject({ op: 'removed' });
+    expect(removed[0]!.path).toContain('action=ACCEPT');
+  });
+
+  it('commentaire modifié à position identique → changed (pas de moved)', () => {
+    const r1 = { pos: 0, action: 'ACCEPT', type: 'in', comment: 'ssh' };
+    const d = driftDiffSnapshots(fw([r1]), fw([{ ...r1, comment: 'ssh admin' }], 2));
+    expect(d).toHaveLength(1);
+    expect(d[0]).toMatchObject({ op: 'changed' });
+    expect(d[0]!.path).toContain('comment');
+  });
+
+  it('déplacée + commentaire modifié → moved + changed (contenu comparé hors pos)', () => {
+    const r1 = { pos: 0, action: 'ACCEPT', type: 'in', comment: 'ssh' };
+    const r2 = { pos: 1, action: 'DROP', type: 'in' };
+    const d = driftDiffSnapshots(
+      fw([r1, r2]),
+      fw([{ ...r2, pos: 0 }, { ...r1, pos: 1, comment: 'ssh admin' }], 2),
+    );
+    expect(d.filter((x) => x.op === 'moved')).toHaveLength(2);
+    expect(d.some((x) => x.op === 'changed' && x.path.includes('comment'))).toBe(true);
+  });
+
+  it('migration : baseline ancien format (règles SANS pos) → pas de moved (positions incomparables)', () => {
+    const legacy = driftNormalizeSnapshot(
+      { firewall: { rules: [{ action: 'DROP', type: 'in' }, { action: 'ACCEPT', type: 'in' }], options: { enable: 1 } } },
+      1,
+    );
+    const current = fw([{ pos: 0, action: 'ACCEPT', type: 'in' }, { pos: 1, action: 'DROP', type: 'in' }], 2);
+    expect(driftDiffSnapshots(legacy, current)).toEqual([]);
+  });
+});
+
+describe('D5 (plan 29) — valeurs passagères des configs VM', () => {
+  it('lock: backup / pending / running* → aucun écart (clés retirées à la normalisation)', () => {
+    const a = driftNormalizeSnapshot({ vm: { '101': { cores: 2 } } }, 1);
+    const b = driftNormalizeSnapshot({ vm: { '101': { cores: 2, lock: 'backup', pending: 1, runningmachine: 1, runningcpu: 0.4 } } }, 2);
+    expect(driftDiffSnapshots(a, b)).toEqual([]);
   });
 });
 

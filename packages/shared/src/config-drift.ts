@@ -6,13 +6,30 @@
  * 2026-12-11). Le diff est `{path, op, before, after}` par écart.
  *
  * **Nettoyage avant comparaison** (stabilité du diff) :
- * - clés volatiles PVE (runtime / recalculées : `digest`, `state`, `pos`,
- *   `version`) retirées récursivement ;
+ * - clés volatiles PVE retirées récursivement — table **PAR CATÉGORIE**
+ *   (D3, plan 29) : `digest`+`version` partout ; `state` JAMAIS retiré pour
+ *   `ha` (état voulu `started/stopped/disabled/ignored` — un changement
+ *   d'état HA est un vrai changement de config) ; `pos` JAMAIS retiré pour
+ *   `firewall` (position réelle des règles — D4) ; pour `vm`, valeurs
+ *   passagères PVE (D5 : `lock`, `pending`, `runningmachine`, `runningcpu`) ;
  * - listes triées par clé stable par catégorie (sinon le réordonnancement
- *   PVE parserait en drift) ;
+ *   PVE parserait en drift) — SAUF `firewall.rules` (ordre réel conservé,
+ *   D4 : réordonner les règles est un changement de sécurité) ;
  * - valeurs sensibles (mots de passe, clés, tokens…) **hachées côté serveur**
  *   avant normalisation (`driftRedactSecrets`, node:crypto) — jamais de clair
  *   stocké ; le hachage est injecté par l'appelant (shared reste isomorphe).
+ *
+ * **Comparaison PAR IDENTIFIANT** (D2, plan 29) : les listes à identifiants
+ * connus (`storage[nfs1]`, `ha[vm:101]`, `backup[id]`, `network.zones[zone]`…)
+ * sont appariées par identifiant — un ajout en milieu de liste ne cascade plus
+ * en faux « modifié ». Listes sans identifiant connu : repli sur l'ensemble
+ * des valeurs JSON (multiset — jamais par position). `firewall.rules` :
+ * identifiant = contenu normalisé (D4), règle réordonnée → `op: 'moved'`.
+ *
+ * **Instantané partiel** (D1, plan 29) : `DriftSnapshot.partial` liste les
+ * éléments non lus (catégories / vmids) — repris du snapshot précédent et
+ * EXCUS de la comparaison (aucun faux « tout supprimé » sur une panne
+ * passagère d'API).
  */
 
 /** Catégories snapshottées (spec PegaProx — les 8, décision utilisateur). */
@@ -23,9 +40,10 @@ export const DRIFT_CATEGORIES: DriftCategory[] = ['vm', 'storage', 'network', 'd
 
 /** Un écart entre la baseline et le dernier snapshot. */
 export interface DriftDiff {
-  /** Notation point : `vm.101.cores`, `storage.local.content`, `dc.keyboard`… */
+  /** Notation point : `vm.101.cores`, `storage[nfs1].content`, `dc.keyboard`… */
   path: string;
-  op: 'added' | 'removed' | 'changed';
+  /** D4 (plan 29) : `moved` = règle firewall réordonnée (avant/après = positions). */
+  op: 'added' | 'removed' | 'changed' | 'moved';
   /** Valeur avant (stringifiée — sécrets déjà hachés) — l'UI tronque. */
   before: string;
   /** Valeur après (stringifiée) — l'UI tronque. */
@@ -39,6 +57,12 @@ export interface DriftDiff {
 export interface DriftSnapshot {
   categories: Partial<Record<DriftCategory, unknown>>;
   collectedAt: number;
+  /**
+   * D1 (plan 29) — éléments NON LUS à la collecte (échec de lecture) : repris
+   * du snapshot précédent et EXCUS de la comparaison (aucun faux écart).
+   * Absent = snapshot complet. Add-only (anciens fichiers sans ce champ).
+   */
+  partial?: { categories: DriftCategory[]; vmids: number[] };
 }
 
 /** État persisté d'un endpoint (store `data/config-drift/<endpointId>.json`). */
@@ -58,8 +82,32 @@ export const DRIFT_MAX_AGE_MS = 30 * 24 * 3_600_000;
 /** Intervalle entre deux snapshots (spéc PegaProx : toutes les 6 h). */
 export const DRIFT_SNAPSHOT_INTERVAL_MS = 6 * 3_600_000;
 
-/** Clés volatiles (PVE runtime / recalculées à chaque lecture) — retirées. */
-const VOLATILE_KEYS = new Set(['digest', 'state', 'pos', 'version']);
+/**
+ * D3 (plan 29) — clés volatiles PAR CATÉGORIE (remplace l'ancienne table
+ * globale `{digest, state, pos, version}`) :
+ * - `digest` + `version` : partout (recalculées à chaque lecture) ;
+ * - `state` : retiré partout SAUF `ha` — l'état d'une ressource HA est l'état
+ *   VOULU (`started/stopped/disabled/ignored`) : un changement d'état est un
+ *   vrai changement de config (aujourd'hui invisible) ;
+ * - `pos` : retiré partout SAUF `firewall` — position réelle des règles
+ *   (D4 : le réordonnancement est un changement de sécurité) ;
+ * - D5 (plan 29) — `vm` : valeurs passagères PVE (verrou de sauvegarde, état
+ *   runtime). `VmConfigInfo` (shape parsée) ne les expose déjà pas — défense
+ *   en profondeur si la shape évolve un jour.
+ */
+const VM_TRANSIENT_KEYS = ['lock', 'pending', 'runningmachine', 'runningcpu'];
+
+function buildVolatileKeys(category: DriftCategory): Set<string> {
+  const keys = new Set(['digest', 'version']);
+  if (category !== 'ha') keys.add('state');
+  if (category !== 'firewall') keys.add('pos');
+  if (category === 'vm') for (const k of VM_TRANSIENT_KEYS) keys.add(k);
+  return keys;
+}
+
+const VOLATILE_BY_CATEGORY: Record<DriftCategory, Set<string>> = Object.fromEntries(
+  DRIFT_CATEGORIES.map((c) => [c, buildVolatileKeys(c)]),
+) as Record<DriftCategory, Set<string>>;
 
 /** Clés de tri des listes par catégorie (stabilité du diff). */
 const LIST_SORT_KEYS: Partial<Record<DriftCategory, string[]>> = {
@@ -69,12 +117,112 @@ const LIST_SORT_KEYS: Partial<Record<DriftCategory, string[]>> = {
   storage: ['storage'],
 };
 
+/**
+ * D2 (plan 29) — identifiants PAR LISTE : appariement par identifiant plutôt
+ * que par position (un ajout en milieu de liste ne cascade plus en faux
+ * « modifié »). Chemins lisibles : `storage[nfs1].content`, `ha[vm:101].state`.
+ */
+const LIST_ID_KEYS: Partial<Record<DriftCategory, string[]>> = {
+  storage: ['storage'],
+  ha: ['sid'],
+  acl: ['path', 'ugid', 'roleid', 'type'],
+  backup: ['id'],
+};
+
+/** Sous-listes identifiées (une catégorie « objet » peut porter plusieurs listes). */
+const SUBLIST_ID_KEYS: Record<string, string[]> = {
+  'network.zones': ['zone'],
+  'network.controllers': ['controller'],
+};
+
+/**
+ * D4 (plan 29) — identifiant d'une règle firewall = contenu normalisé (champs
+ * de politique uniquement) : réordonner ne change PAS l'identifiant (la règle
+ * « bouge », elle n'est ni ajoutée ni supprimée). `pos`/`comment`/`enable`/
+ * `disable` sont EXCUS de l'identifiant (un commentaire modifié = même règle).
+ */
+const FW_RULE_ID_FIELDS = ['action', 'type', 'source', 'dest', 'proto', 'dport', 'sport', 'macro', 'iface'];
+
+function firewallRuleId(rule: unknown): string {
+  if (!isPlainObject(rule)) return JSON.stringify(rule) ?? String(rule);
+  const parts: string[] = [];
+  for (const k of FW_RULE_ID_FIELDS) {
+    const v = rule[k];
+    if (v != null && v !== '') parts.push(`${k}=${String(v)}`);
+  }
+  return parts.length > 0 ? parts.join(';') : (JSON.stringify(rule) ?? String(rule));
+}
+
+/** Identifiant d'un élément de liste (clés connues, sinon JSON complet). */
+function listItemId(item: unknown, idKeys: string[] | null): string {
+  if (idKeys != null && isPlainObject(item)) {
+    return idKeys.map((k) => (item[k] == null ? '' : String(item[k]))).join('|');
+  }
+  return JSON.stringify(item) ?? String(item);
+}
+
+/** Position `pos` numérique d'une règle firewall (null = absente/non numérique
+ *  — ex. baseline ancien format sans `pos` : positions incomparables, pas de
+ *  `moved` plutôt qu'un faux moved). */
+function firewallRulePos(rule: unknown): string | null {
+  const p = isPlainObject(rule) ? rule.pos : undefined;
+  if (typeof p === 'number' && Number.isFinite(p)) return String(p);
+  if (typeof p === 'string' && /^\d+$/.test(p)) return p;
+  return null;
+}
+
+/** Copie d'une règle SANS `pos` (la position est un indice, pas du contenu). */
+function withoutPos(rule: unknown): unknown {
+  if (!isPlainObject(rule)) return rule;
+  const { pos: _pos, ...rest } = rule;
+  return rest;
+}
+
+/** Clés d'identifiants d'une liste (`null` = pas d'identifiant connu → repli). */
+function listIdKeys(category: DriftCategory, path: string): string[] | null {
+  if (path === category) return LIST_ID_KEYS[category] ?? null;
+  return SUBLIST_ID_KEYS[path] ?? null;
+}
+
+/**
+ * D2 (plan 29) — index id → élément d'une liste. Doublons (même identifiant
+ * deux fois) : suffixe `#2`, `#3`… en ordre d'occurrence (appariement stable).
+ */
+function indexById(list: unknown[], idKeys: string[] | null): Map<string, unknown> {
+  const seen = new Map<string, number>();
+  const out = new Map<string, unknown>();
+  for (const item of list) {
+    let id = listItemId(item, idKeys);
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    if (n > 0) id = `${id}#${n + 1}`;
+    out.set(id, item);
+  }
+  return out;
+}
+
+/** Multiset des valeurs JSON d'une liste (repli D2 — jamais positionnel). */
+function countByJson(list: unknown[]): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const item of list) {
+    const k = JSON.stringify(item) ?? String(item);
+    out.set(k, (out.get(k) ?? 0) + 1);
+  }
+  return out;
+}
+
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Tri d'une liste : clés de catégorie si connues, sinon JSON complet. */
+/**
+ * Tri d'une liste : clés de catégorie si connues, sinon JSON complet.
+ * D4 (plan 29) : la catégorie `firewall` CONSERVE SON ORDRE RÉEL (le
+ * réordonnancement des règles est un changement de sécurité — détecté par
+ * `op: 'moved'`, jamais masqué par un tri).
+ */
 function driftSortList(category: DriftCategory, list: unknown[]): unknown[] {
+  if (category === 'firewall') return [...list];
   const keys = LIST_SORT_KEYS[category];
   const cmp = (a: unknown, b: unknown): number => {
     if (keys) {
@@ -101,9 +249,10 @@ function driftSortList(category: DriftCategory, list: unknown[]): unknown[] {
 export function driftNormalize(category: DriftCategory, value: unknown): unknown {
   if (Array.isArray(value)) return driftSortList(category, value.map((v) => driftNormalize(category, v)));
   if (isPlainObject(value)) {
+    const volatile = VOLATILE_BY_CATEGORY[category];
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
-      if (VOLATILE_KEYS.has(k)) continue;
+      if (volatile.has(k)) continue;
       out[k] = driftNormalize(category, v);
     }
     // Objets « map » (config VM indexée par vmid) : clés triées numériquement.
@@ -118,13 +267,21 @@ export function driftNormalize(category: DriftCategory, value: unknown): unknown
   return value;
 }
 
-/** Snapshot complet normalisé (catégories déjà passées une par une par l'appelant). */
-export function driftNormalizeSnapshot(raw: Partial<Record<DriftCategory, unknown>>, collectedAt: number): DriftSnapshot {
+/**
+ * Snapshot complet normalisé (catégories déjà passées une par une par l'appelant).
+ * `partial` (D1, plan 29) : éléments non lus à la collecte — repris du snapshot
+ * précédent par l'appelant, EXCUS de la comparaison. Absent = snapshot complet.
+ */
+export function driftNormalizeSnapshot(
+  raw: Partial<Record<DriftCategory, unknown>>,
+  collectedAt: number,
+  partial?: { categories: DriftCategory[]; vmids: number[] },
+): DriftSnapshot {
   const categories: Partial<Record<DriftCategory, unknown>> = {};
   for (const [k, v] of Object.entries(raw) as Array<[DriftCategory, unknown]>) {
     categories[k] = driftNormalize(k, v);
   }
-  return { categories, collectedAt };
+  return { categories, collectedAt, ...(partial ? { partial } : {}) };
 }
 
 function dStr(v: unknown): string {
@@ -137,10 +294,21 @@ function dStr(v: unknown): string {
 }
 
 /**
- * Diff profond baseline → courant. Listes déjà triées (normalisation) :
- * comparaison position par position (éléments égaux ignorés), queues en fin =
- * added/removed. Objets : union des clés (added/removed/recurse). Types
- * différents → changed. Les diffs `vm.*` portent l'attribution nœud si fournie.
+ * Diff profond baseline → courant.
+ *
+ * D2 (plan 29) : les listes à identifiants connus sont APPARIÉES par
+ * identifiant (union → added/removed/récursion ; chemins `storage[nfs1]`,
+ * `ha[vm:101]`) — un ajout en milieu de liste ne cascade plus en faux
+ * « modifié ». Listes sans identifiant connu : repli sur le MULTISET des
+ * valeurs JSON (ajoutées/retirées, JAMAIS par position).
+ * D4 (plan 29) : `firewall.rules` — identifiant = contenu normalisé ; règle
+ * présente des deux côtés à des positions `pos` différentes → `moved`
+ * (avant/après = positions) + récursion du contenu hors `pos`. Baseline
+ * ancien format (règles sans `pos`) : pas de `moved` (positions
+ * incomparables) — migration sans bruit.
+ * D1 (plan 29) : `current.partial` (catégories/vmids non lus, repris du
+ * snapshot précédent) est EXCU de la comparaison — aucun écart pour eux.
+ * Types différents → changed. Les diffs `vm.*` portent l'attribution nœud.
  */
 export function driftDiffSnapshots(
   baseline: DriftSnapshot,
@@ -148,6 +316,15 @@ export function driftDiffSnapshots(
   vmNode?: Record<string, string>,
 ): DriftDiff[] {
   const out: DriftDiff[] = [];
+  const mk = (path: string, category: DriftCategory, before: string, op: DriftDiff['op'], after: string): DriftDiff => {
+    let node: string | undefined;
+    if (category === 'vm' && vmNode) {
+      const m = /^vm\.(\d+)/.exec(path);
+      if (m) node = vmNode[m[1]!];
+    }
+    return { path, op, before, after, category, ...(node ? { node } : {}) };
+  };
+
   const walk = (path: string, category: DriftCategory, before: unknown, after: unknown): void => {
     // Clé présente d'un seul côté (objet parent) → added/removed complet.
     if (before === undefined) {
@@ -166,40 +343,120 @@ export function driftDiffSnapshots(
       return;
     }
     if (Array.isArray(before) && Array.isArray(after)) {
-      const n = Math.max(before.length, after.length);
-      for (let i = 0; i < n; i++) {
-        const b = i < before.length ? before[i] : undefined;
-        const a = i < after.length ? after[i] : undefined;
-        const p = `${path}[${i}]`;
-        if (i >= before.length) out.push(mk(p, category, '', 'added', dStr(a)));
-        else if (i >= after.length) out.push(mk(p, category, dStr(b), 'removed', ''));
-        else if (dStr(b) !== dStr(a)) walk(p, category, b, a);
-      }
+      diffArrays(path, category, before, after);
       return;
     }
     if (dStr(before) !== dStr(after)) out.push(mk(path, category, dStr(before), 'changed', dStr(after)));
   };
-  const mk = (path: string, category: DriftCategory, before: string, op: DriftDiff['op'], after: string): DriftDiff => {
-    let node: string | undefined;
-    if (category === 'vm' && vmNode) {
-      const m = /^vm\.(\d+)/.exec(path);
-      if (m) node = vmNode[m[1]!];
+
+  /** Comparaison de deux listes : identifiants (D2) ou multiset JSON (repli). */
+  const diffArrays = (path: string, category: DriftCategory, before: unknown[], after: unknown[]): void => {
+    if (path === 'firewall.rules') {
+      diffFirewallRules(path, category, before, after);
+      return;
     }
-    return { path, op, before, after, category, ...(node ? { node } : {}) };
+    const idKeys = listIdKeys(category, path);
+    if (idKeys != null) {
+      const bById = indexById(before, idKeys);
+      const aById = indexById(after, idKeys);
+      for (const [id, b] of bById) {
+        const p = `${path}[${id}]`;
+        const a = aById.get(id);
+        if (a === undefined) {
+          out.push(mk(p, category, dStr(b), 'removed', ''));
+          continue;
+        }
+        if (dStr(b) !== dStr(a)) walk(p, category, b, a);
+      }
+      for (const [id, a] of aById) {
+        if (!bById.has(id)) out.push(mk(`${path}[${id}]`, category, '', 'added', dStr(a)));
+      }
+      return;
+    }
+    // Repli (D2) : multiset des valeurs JSON — jamais de comparaison positionnelle.
+    const bCount = countByJson(before);
+    const aCount = countByJson(after);
+    for (const [k, n] of bCount) {
+      const missing = n - (aCount.get(k) ?? 0);
+      for (let i = 0; i < missing; i++) out.push(mk(path, category, k, 'removed', ''));
+    }
+    for (const [k, n] of aCount) {
+      const extra = n - (bCount.get(k) ?? 0);
+      for (let i = 0; i < extra; i++) out.push(mk(path, category, '', 'added', k));
+    }
   };
+
+  /**
+   * D4 (plan 29) — règles firewall : ordre réel conservé par la normalisation ;
+   * appariement par contenu normalisé ; règle réordonnée → `moved` (positions
+   * `pos` connues des DEUX côtés) ; contenu comparé hors `pos` (la position
+   * n'est pas du contenu — un commentaire modifié = même règle, `changed`).
+   */
+  const diffFirewallRules = (path: string, category: DriftCategory, before: unknown[], after: unknown[]): void => {
+    const entries = (list: unknown[]): Array<{ id: string; rule: unknown; pos: string | null }> => {
+      const seen = new Map<string, number>();
+      return list.map((rule) => {
+        let id = firewallRuleId(rule);
+        const n = seen.get(id) ?? 0;
+        seen.set(id, n + 1);
+        if (n > 0) id = `${id}#${n + 1}`;
+        return { id, rule, pos: firewallRulePos(rule) };
+      });
+    };
+    const bList = entries(before);
+    const aList = entries(after);
+    const aById = new Map(aList.map((e) => [e.id, e]));
+    const matched = new Set<string>();
+    for (const b of bList) {
+      const p = `${path}[${b.id}]`;
+      const a = aById.get(b.id);
+      if (a === undefined) {
+        out.push(mk(p, category, dStr(b.rule), 'removed', ''));
+        continue;
+      }
+      matched.add(b.id);
+      if (b.pos != null && a.pos != null && b.pos !== a.pos) {
+        out.push(mk(p, category, b.pos, 'moved', a.pos));
+      }
+      const bc = withoutPos(b.rule);
+      const ac = withoutPos(a.rule);
+      if (dStr(bc) !== dStr(ac)) walk(p, category, bc, ac);
+    }
+    for (const a of aList) {
+      if (!matched.has(a.id)) out.push(mk(`${path}[${a.id}]`, category, '', 'added', dStr(a.rule)));
+    }
+  };
+
+  // D1 (plan 29) — éléments non lus : exclus de la comparaison.
+  const partialCats = new Set(current.partial?.categories ?? []);
+  const partialVmids = new Set(current.partial?.vmids ?? []);
+  const omitPartialVms = (v: unknown): unknown => {
+    if (!isPlainObject(v) || partialVmids.size === 0) return v;
+    const kept: Record<string, unknown> = {};
+    for (const [k, val] of Object.entries(v)) {
+      if (!partialVmids.has(Number(k))) kept[k] = val;
+    }
+    return kept;
+  };
+
   for (const cat of DRIFT_CATEGORIES) {
-    const b = baseline.categories[cat];
-    const a = current.categories[cat];
+    if (partialCats.has(cat)) continue; // D1 : catégorie non lue → aucun écart
+    let b = baseline.categories[cat];
+    let a = current.categories[cat];
+    if (cat === 'vm') {
+      b = omitPartialVms(b);
+      a = omitPartialVms(a);
+    }
     if (b === undefined && a === undefined) continue;
     if (b === undefined) {
       // Catégorie apparue : chaque élément top-level = added.
-      if (Array.isArray(a)) a.forEach((v, i) => out.push(mk(`${cat}[${i}]`, cat, '', 'added', dStr(v))));
+      if (Array.isArray(a)) diffArrays(cat, cat, [], a);
       else if (isPlainObject(a)) for (const k of Object.keys(a)) out.push(mk(`${cat}.${k}`, cat, '', 'added', dStr(a[k])));
       else out.push(mk(cat, cat, '', 'added', dStr(a)));
       continue;
     }
     if (a === undefined) {
-      if (Array.isArray(b)) b.forEach((v, i) => out.push(mk(`${cat}[${i}]`, cat, dStr(v), 'removed', '')));
+      if (Array.isArray(b)) diffArrays(cat, cat, b, []);
       else if (isPlainObject(b)) for (const k of Object.keys(b)) out.push(mk(`${cat}.${k}`, cat, dStr(b[k]), 'removed', ''));
       else out.push(mk(cat, cat, dStr(b), 'removed', ''));
       continue;

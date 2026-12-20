@@ -10,14 +10,16 @@ import { Card, CardContent } from '../../../components/ui/card';
 import { VersionBadge } from '../../../components/ui/version-badge';
 import { ReportChart } from '../../../components/report/report-chart';
 import { PrintHeader } from '../../../components/report/print-header';
-import { FileDiff, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, FileDiff, Printer, RefreshCw, ShieldCheck } from 'lucide-react';
 
 const OP_CLASS: Record<DriftDiff['op'], string> = {
   added: 'text-ok border-ok/40 bg-ok/10',
   removed: 'text-crit border-crit/40 bg-crit/10',
   changed: 'text-warn border-warn/40 bg-warn/10',
+  // D4 (plan 29) : règle firewall réordonnée — changement de sécurité réel.
+  moved: 'text-primary border-primary/40 bg-primary/10',
 };
-const OP_GLYPH: Record<DriftDiff['op'], string> = { added: '+', removed: '−', changed: '~' };
+const OP_GLYPH: Record<DriftDiff['op'], string> = { added: '+', removed: '−', changed: '~', moved: '⇄' };
 
 function fmtDateTime(t: number | null): string {
   if (t == null) return '—';
@@ -176,6 +178,20 @@ export function DriftPage() {
       </Card>
 
       {error && <div className="rounded-xl border border-crit/40 bg-crit/10 p-3 text-sm text-crit">{t('drift.error', { msg: error })}</div>}
+
+      {/* D1 (plan 29) — instantané partiel : éléments non lus repris du snapshot
+          précédent, EXCUS de la comparaison (aucun faux « tout supprimé »). */}
+      {detail?.partial && (detail.partial.categories.length > 0 || detail.partial.vmids.length > 0) && (
+        <div className="no-print flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/10 p-3 text-xs text-warn">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            {t('drift.partial', {
+              cats: detail.partial.categories.map((c) => t(`drift.cat.${c}`)).join(', ') || '—',
+              n: detail.partial.vmids.length,
+            })}
+          </span>
+        </div>
+      )}
 
       {detail && !detail.hasBaseline && (
         <div className="rounded-xl border p-4 text-xs text-muted-foreground">{t('drift.emptyNoBaseline')}</div>

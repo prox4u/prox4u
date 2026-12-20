@@ -635,20 +635,7 @@ export class Prox4uClient implements DataSource {
   async getBackupJobs(): Promise<PveBackupJob[]> {
     try {
       const list = await this.get<Record<string, unknown>[]>('/cluster/backup');
-      return list
-        .map((j) => ({
-          id: str(j.id) ?? '',
-          enabled: j.enabled === 1 || j.enabled === true || j.enabled === '1',
-          schedule: str(j.schedule),
-          storage: str(j.storage),
-          vmid: num(j.vmid) ?? undefined,
-          all: num(j.all) ?? undefined,
-          pool: str(j.pool),
-          node: str(j.node),
-          pruneBackups: str(j['prune-backups']),
-          notes: str(j.notes),
-        }))
-        .filter((j) => j.id !== '');
+      return parseBackupJobs(list);
     } catch {
       return [];
     }
@@ -662,20 +649,7 @@ export class Prox4uClient implements DataSource {
   async getStorageDefs(): Promise<StorageDefInfo[]> {
     try {
       const list = await this.get<Array<Record<string, unknown>>>('/storage');
-      return list
-        .map((s) => ({
-          storage: str(s.storage) ?? '',
-          // PVE renvoie `content`/`nodes` en ChaîNE CSV ('backup,iso' ou 'proxmox')
-          // — défensif si une version future renvoie des tableaux.
-          content: csvList(s.content) ?? [],
-          nodes: csvList(s.nodes),
-          // type + coordonnées PBS (issue #72) : un storage de type `pbs` ne se
-          // liste PAS via l'API content PVE — la vérité est sur le serveur PBS.
-          type: str(s.type),
-          server: str(s.server) ?? null,
-          datastore: str(s.datastore) ?? null,
-        }))
-        .filter((s) => s.storage !== '');
+      return parseStorageDefs(list);
     } catch {
       return [];
     }
@@ -1356,4 +1330,49 @@ export async function mapLimit<T>(items: T[], limit: number, fn: (item: T) => Pr
     }
   });
   await Promise.all(workers);
+}
+
+/**
+ * Parsing PUR d'une liste JSON `/cluster/backup` → PveBackupJob[].
+ * Extrait de `getBackupJobs()` (DRF-A D1, plan 29) : la dérive de config lit
+ * le JSON BRUT (`getPveJson` → `null` en échec, distinct de `[]` vide) puis
+ * applique CE MÊME parsing — shapes strictement identiques aux deux appelants.
+ */
+export function parseBackupJobs(list: Array<Record<string, unknown>>): PveBackupJob[] {
+  return list
+    .map((j) => ({
+      id: str(j.id) ?? '',
+      enabled: j.enabled === 1 || j.enabled === true || j.enabled === '1',
+      schedule: str(j.schedule),
+      storage: str(j.storage),
+      vmid: num(j.vmid) ?? undefined,
+      all: num(j.all) ?? undefined,
+      pool: str(j.pool),
+      node: str(j.node),
+      pruneBackups: str(j['prune-backups']),
+      notes: str(j.notes),
+    }))
+    .filter((j) => j.id !== '');
+}
+
+/**
+ * Parsing PUR d'une liste JSON `/storage` → StorageDefInfo[].
+ * Extrait de `getStorageDefs()` (DRF-A D1, plan 29) — même raison que
+ * `parseBackupJobs` : shapes identiques entre la collecte drift et le poller.
+ */
+export function parseStorageDefs(list: Array<Record<string, unknown>>): StorageDefInfo[] {
+  return list
+    .map((s) => ({
+      storage: str(s.storage) ?? '',
+      // PVE renvoie `content`/`nodes` en ChaîNE CSV ('backup,iso' ou 'proxmox')
+      // — défensif si une version future renvoie des tableaux.
+      content: csvList(s.content) ?? [],
+      nodes: csvList(s.nodes),
+      // type + coordonnées PBS (issue #72) : un storage de type `pbs` ne se
+      // liste PAS via l'API content PVE — la vérité est sur le serveur PBS.
+      type: str(s.type),
+      server: str(s.server) ?? null,
+      datastore: str(s.datastore) ?? null,
+    }))
+    .filter((s) => s.storage !== '');
 }

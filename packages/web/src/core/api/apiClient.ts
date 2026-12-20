@@ -346,6 +346,8 @@ export interface ConfigDriftDetail {
   lastSnapshotAt: number | null;
   diffs: DriftDiff[];
   counts: Partial<Record<DriftCategory, number>>;
+  /** D1 (plan 29) — éléments non lus du dernier snapshot (null = snapshot complet). */
+  partial?: { categories: DriftCategory[]; vmids: number[] } | null;
   categories: DriftCategory[];
   fetchedAt: number;
 }

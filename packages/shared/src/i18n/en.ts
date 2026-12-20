@@ -2111,6 +2111,8 @@ export const en: Record<string, string> = {
   'drift.op.added': 'Added',
   'drift.op.removed': 'Removed',
   'drift.op.changed': 'Changed',
+  'drift.op.moved': 'Moved',
+  'drift.partial': 'Partial snapshot — unread categories: {{cats}} · {{n}} VM(s) with unreadable config. These elements are carried over from the previous snapshot (no differences reported for them).',
   'drift.cat.vm': 'VM config',
   'drift.cat.storage': 'Storages',
   'drift.cat.network': 'Network (SDN)',

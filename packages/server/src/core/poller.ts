@@ -1014,7 +1014,9 @@ export class Poller implements CollectedData {
       const state = store.load(rt.id);
       if (state.lastSnapshotAt != null && now - state.lastSnapshotAt < DRIFT_SNAPSHOT_INTERVAL_MS) return;
       const guests: DriftGuest[] = st.lastVms.map((v) => ({ vmid: v.vmid, node: v.node, type: v.type }));
-      const snap = await collectDriftSnapshot({ source: rt.source, guests }, now);
+      // D1 (plan 29) : `prev` = dernier snapshot (ou baseline) — les éléments
+      // non lus de ce passage sont repris de `prev` (aucun faux « tout supprimé »).
+      const snap = await collectDriftSnapshot({ source: rt.source, guests }, now, state.lastSnapshot ?? state.baseline);
       if (snap == null) return; // endpoint down / rien ne répond → pas d'écrasement
       store.purgeAged(rt.id, now);
       const next: DriftState = {
@@ -1066,7 +1068,15 @@ export class Poller implements CollectedData {
     if (!st) return { ok: false, message: `endpoint « ${endpointId} » inconnu` };
     const now = Date.now();
     const guests: DriftGuest[] = st.lastVms.map((v) => ({ vmid: v.vmid, node: v.node, type: v.type }));
-    const snap = await collectDriftSnapshot({ source: st.rt.source, guests }, now);
+    // D1 (plan 29) : `prev` = dernier snapshot (ou baseline) — une catégorie en
+    // échec pendant la remise à zéro est REPRISE (baseline complète) plutôt que
+    // omise (qui parserait en « catégorie supprimée » au prochain écart).
+    const prevState = store.load(endpointId);
+    const snap = await collectDriftSnapshot(
+      { source: st.rt.source, guests },
+      now,
+      prevState.lastSnapshot ?? prevState.baseline,
+    );
     if (snap == null) return { ok: false, message: 'endpoint injoignable ou aucune réponse — baseline non modifiée' };
     store.purgeAged(endpointId, now);
     store.save(endpointId, {

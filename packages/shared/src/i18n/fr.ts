@@ -2112,6 +2112,8 @@ export const fr: Record<string, string> = {
   'drift.op.added': 'Ajouté',
   'drift.op.removed': 'Supprimé',
   'drift.op.changed': 'Modifié',
+  'drift.op.moved': 'Déplacée',
+  'drift.partial': 'Instantané partiel — catégories non lues : {{cats}} · {{n}} VM(s) avec config illisible. Ces éléments sont repris du snapshot précédent (aucun écart produit pour eux).',
   'drift.cat.vm': 'Config VM',
   'drift.cat.storage': 'Stockages',
   'drift.cat.network': 'Réseau (SDN)',

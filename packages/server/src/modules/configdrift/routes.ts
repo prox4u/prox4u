@@ -26,6 +26,8 @@ export function registerConfigDrift(app: FastifyInstance, ctx: AppContext, polle
         lastSnapshotAt: st.lastSnapshotAt,
         diffs: st.diffs,
         counts: driftCountByCategory(st.diffs),
+        /** D1 (plan 29) — éléments non lus du dernier snapshot (null = complet). */
+        partial: st.lastSnapshot?.partial ?? null,
         categories: DRIFT_CATEGORIES,
         fetchedAt,
       });
