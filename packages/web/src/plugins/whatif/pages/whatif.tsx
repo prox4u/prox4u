@@ -13,7 +13,7 @@ import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
 import { VersionBadge } from '../../../components/ui/version-badge';
 import { AlertTriangle, RefreshCw, ShieldAlert } from 'lucide-react';
-import type { WhatIfScenario } from '@prox4u/shared';
+import { whatIfElementId, type WhatIfScenario } from '@prox4u/shared';
 
 // W2 (plan 29) : le scénario PBS est RETIRÉ de la page (le moteur le simulait
 // comme un datastore de disques — « aucun impact » permanent) ; il sera réécrit
@@ -65,7 +65,11 @@ export function WhatIfPage() {
     try {
       const res = await fetchWhatIfElements(target, scenario);
       setElements(res);
-      setElementId((cur) => (res.elements.some((e) => e.id === cur) ? cur : res.elements[0]?.id ?? ''));
+      // W3 (plan 29) : les éléments locaux sont PAR NŒUD → l'identifiant unique
+      // est le composé `kind:id@node` (deux « vmbr0 » sur deux nœuds = deux
+      // éléments distincts ; l'id seul serait ambigu).
+      const ids = res.elements.map((e) => whatIfElementId(e));
+      setElementId((cur) => (ids.includes(cur) ? cur : ids[0] ?? ''));
     } catch (e) {
       setError((e as Error).message);
       setElements(null);
@@ -169,8 +173,8 @@ export function WhatIfPage() {
               aria-label={t('whatif.element')}
             >
               {(elements?.elements ?? []).map((el) => (
-                <option key={`${el.kind}:${el.id}`} value={el.id}>
-                  {t(`whatif.elementKind.${el.kind}`)} · {el.id}
+                <option key={whatIfElementId(el)} value={whatIfElementId(el)}>
+                  {t(`whatif.elementKind.${el.kind}`)} · {el.id}{el.node ? `@${el.node}` : ''}
                 </option>
               ))}
             </select>
@@ -202,6 +206,15 @@ export function WhatIfPage() {
             cpu: thresholds.cpuPct != null ? `${thresholds.cpuPct} %` : '—',
             ram: thresholds.ramPct != null ? `${thresholds.ramPct} %` : '—',
           })}
+        </div>
+      )}
+
+      {/* W6 (plan 29) : VMs dont la config PVE était illisible à la collecte —
+          toute panne qui POURRAIT les concerner donne un outcome « inconnu ». */}
+      {(elements?.mappingUnknownCount ?? 0) > 0 && (
+        <div className="flex items-center gap-2 rounded-xl border border-warn/40 bg-warn/10 p-2 text-xs text-warn">
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+          {t('whatif.mappingUnknownCount', { n: elements?.mappingUnknownCount ?? 0 })}
         </div>
       )}
 
@@ -272,13 +285,13 @@ export function WhatIfPage() {
           <div className="space-y-1.5">
             {spof.results.map((r) => (
               <button
-                key={`${r.element.kind}:${r.element.id}`}
-                onClick={() => setElementId(r.element.id)}
-                className={`block w-full rounded-lg border p-2 text-left text-xs transition-colors hover:bg-muted/30 ${elementId === r.element.id ? 'border-primary/40 bg-primary/5' : ''}`}
+                key={whatIfElementId(r.element)}
+                onClick={() => setElementId(whatIfElementId(r.element))}
+                className={`block w-full rounded-lg border p-2 text-left text-xs transition-colors hover:bg-muted/30 ${elementId === whatIfElementId(r.element) ? 'border-primary/40 bg-primary/5' : ''}`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="truncate font-medium">
-                    {t(`whatif.elementKind.${r.element.kind}`)} · {r.element.id}
+                    {t(`whatif.elementKind.${r.element.kind}`)} · {r.element.id}{r.element.node ? `@${r.element.node}` : ''}
                   </span>
                   <span className="shrink-0 tabular-nums text-muted-foreground">
                     {t('whatif.rankItem', { score: r.spofScore, n: r.affectedCount })}

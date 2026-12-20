@@ -332,6 +332,8 @@ export {
   mergeWhatIfCriticality,
   simulateWhatIf,
   rankWhatIfSpof,
+  whatIfElementId,
+  parseWhatIfElementId,
 } from './whatif.js';
 export type {
   WhatIfScenario,
@@ -347,6 +349,7 @@ export type {
   WhatIfResult,
   WhatIfInput,
   WhatIfSpofCandidate,
+  WhatIfHaRule,
 } from './whatif.js';
 export type {
   AlarmSeverity,

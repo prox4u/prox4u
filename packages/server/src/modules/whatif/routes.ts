@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import {
   WHATIF_DEFAULT_CRITICALITY,
+  parseWhatIfElementId,
   rankWhatIfSpof,
   simulateWhatIf,
   type WhatIfElement,
@@ -51,21 +52,53 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
   }
 
   /**
-   * Élément candidates selon le scénario : datastores (storage) ou bridges.
+   * Élément candidates selon le scénario.
    *
    * W2 (plan 29) : les datastores de TYPE `pbs` ne sont PLUS candidats — le
    * moteur les simulait comme des datastores de disques (impossible : un PBS
    * porte des sauvegardes, pas les disques des VM) → « aucun impact » permanent.
    * Le scénario sera réécrit au chantier D (perte des sauvegardes) ; `pbs_failure`
    * reste exploitable en API directe (compatibilité) mais n'est plus proposé.
+   *
+   * W3 (plan 29) — éléments PAR NŒUD : un bridge et un stockage non partagé (ou
+   * `shared` inconnu) existent sur chaque nœud → un élément par nœud
+   * (`{ id, node }`) ; un stockage partagé reste un élément unique (le moteur le
+   * limite aux nœuds de `PveStorage.nodes`).
    */
-  function candidates(topo: WhatIfTopology, scenario: WhatIfScenario): Array<{ kind: 'storage' | 'pbs' | 'bridge'; id: string }> {
+  function candidates(topo: WhatIfTopology, scenario: WhatIfScenario): Array<{ kind: 'storage' | 'pbs' | 'bridge'; id: string; node?: string }> {
     if (scenario === 'network_failure') {
-      const bridges = new Set<string>();
-      for (const vm of topo.vms) for (const n of vm.nets) bridges.add(n.bridge);
-      return [...bridges].sort().map((id) => ({ kind: 'bridge' as const, id }));
+      const bridges = new Map<string, { id: string; node: string }>();
+      for (const vm of topo.vms) {
+        for (const n of vm.nets) {
+          const key = `${n.bridge}@${vm.node}`;
+          if (!bridges.has(key)) bridges.set(key, { id: n.bridge, node: vm.node });
+        }
+      }
+      return [...bridges.values()]
+        .sort((a, b) => `${a.id}@${a.node}`.localeCompare(`${b.id}@${b.node}`))
+        .map((b) => ({ kind: 'bridge' as const, id: b.id, node: b.node }));
     }
-    return topo.storages.filter((s) => s.type !== 'pbs').map((s) => ({ kind: 'storage' as const, id: s.storage }));
+    const out: Array<{ kind: 'storage'; id: string; node?: string }> = [];
+    for (const s of topo.storages) {
+      if (s.type === 'pbs') continue; // W2 — chantier D
+      if (s.shared === true) {
+        out.push({ kind: 'storage', id: s.storage }); // élément unique (moteur : limité à s.nodes)
+        continue;
+      }
+      // Élément LOCAL : nœuds = PveStorage.nodes (quand connus), sinon déduits
+      // des VMs portant un disque sur ce stockage. Liste vide → élément legacy
+      // sans nœud (aucune VM affectée si aucune VM ne l'utilise).
+      const nodes =
+        s.nodes != null && s.nodes.length > 0
+          ? [...s.nodes].sort()
+          : [...new Set(topo.vms.filter((v) => v.diskStorages.includes(s.storage)).map((v) => v.node))].sort();
+      if (nodes.length === 0) {
+        out.push({ kind: 'storage', id: s.storage });
+        continue;
+      }
+      for (const node of nodes) out.push({ kind: 'storage', id: s.storage, node });
+    }
+    return out;
   }
 
   app.get('/api/whatif', async (req, reply) => {
@@ -77,8 +110,11 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     if (!elementId) return reply.code(400).send({ error: 'element requis' });
     const built = await topologyFor(endpointId);
     if (!built) return reply.code(404).send({ error: 'endpoint-inconnu', message: `endpoint « ${endpointId} » inconnu` });
+    // W3.3 (plan 29) — identifiant composé `kind:id@node` (éléments locaux par
+    // nœud) ; forme legacy (`element=local-lvm`) → repli sans nœud.
+    const parsed = parseWhatIfElementId(elementId);
     const kind = scenario === 'network_failure' ? ('bridge' as const) : scenario === 'pbs_failure' ? ('pbs' as const) : ('storage' as const);
-    const element: WhatIfElement = { kind, id: elementId };
+    const element: WhatIfElement = parsed ?? { kind, id: elementId };
     const vlanRaw = q.vlan;
     const vlan = vlanRaw != null && vlanRaw !== '' && Number.isFinite(Number(vlanRaw)) ? Number(vlanRaw) : null;
     const result = simulateWhatIf({
@@ -88,6 +124,7 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       vms: built.topo.vms,
       storages: built.topo.storages,
       haSids: built.topo.haSids,
+      haRules: built.topo.haRules,
       replicatedVmids: built.topo.replicatedVmids,
       criticality: config.getConfig(),
     });
@@ -107,6 +144,7 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
         vms: built.topo.vms,
         storages: built.topo.storages,
         haSids: built.topo.haSids,
+        haRules: built.topo.haRules,
         replicatedVmids: built.topo.replicatedVmids,
         criticality: config.getConfig(),
       },
@@ -129,6 +167,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       /** VMs connues (compteur d'aide UI). */
       vmCount: built.topo.vms.length,
       haCount: built.topo.haSids.length,
+      /** W6 (plan 29) — VMs dont la config PVE était illisible à la collecte. */
+      mappingUnknownCount: built.topo.vms.filter((v) => v.mappingUnknown).length,
       thresholds: built.topo.thresholds,
       fetchedAt: Date.now(),
     });

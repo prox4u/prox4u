@@ -223,6 +223,8 @@ export interface WhatIfElementsResponse {
   elements: WhatIfSpofCandidate[];
   vmCount: number;
   haCount: number;
+  /** W6 (plan 29) — VMs dont la config PVE était illisible à la collecte. */
+  mappingUnknownCount?: number;
   thresholds: { cpuPct: number | null; ramPct: number | null };
   fetchedAt: number;
 }

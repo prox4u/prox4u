@@ -2,6 +2,7 @@ import type {
   PveStorage,
   PveVmResource,
   VmSummary,
+  WhatIfHaRule,
   WhatIfStorage,
   WhatIfVm,
 } from '@prox4u/shared';
@@ -23,6 +24,8 @@ export interface WhatIfTopology {
   vms: WhatIfVm[];
   storages: WhatIfStorage[];
   haSids: string[];
+  /** W5 (plan 29) — règles HA détaillées (état + groupe + nœuds du groupe). */
+  haRules: WhatIfHaRule[];
   replicatedVmids: number[];
   /**
    * Lowest threshold of ACTIVE alarm rules (CPU/RAM) — used as "alert
@@ -48,6 +51,57 @@ export function parseHaSids(raw: unknown): string[] {
     }
   }
   return sids;
+}
+
+/**
+ * W5.1 (plan 29) — règles HA DÉTAILLÉES (`/cluster/ha/resources`) : sid +
+ * `state` (`disabled`/`ignored` = PAS de HA) + `group` + `max_relocate` /
+ * `max_restart` (lus pour les futures règles d'affinité PVE 9 — placement des
+ * champs « à confirmer au labo », absents = inconnus). Parsing LARGE.
+ */
+export function parseHaResources(raw: unknown): WhatIfHaRule[] {
+  if (!Array.isArray(raw)) return [];
+  const rules: WhatIfHaRule[] = [];
+  for (const entry of raw) {
+    if (entry == null || typeof entry !== 'object') continue;
+    const e = entry as { sid?: unknown; state?: unknown; group?: unknown; max_relocate?: unknown; max_restart?: unknown };
+    if (typeof e.sid !== 'string') continue;
+    rules.push({
+      sid: e.sid,
+      ...(typeof e.state === 'string' ? { state: e.state } : {}),
+      ...(typeof e.group === 'string' ? { group: e.group } : {}),
+      ...(typeof e.max_relocate === 'number' ? { maxRelocate: e.max_relocate } : {}),
+      ...(typeof e.max_restart === 'number' ? { maxRestart: e.max_restart } : {}),
+    });
+  }
+  return rules;
+}
+
+/**
+ * W5.4 (plan 29) — groupes HA PVE (`/cluster/ha/groups`) → id de groupe →
+ * nœuds. Parsing LARGE : `nodes` = 'all' (ou absent) → null (pas de
+ * restriction) ; 'pve1,pve2' → ['pve1','pve2']. Orthographes de la clé
+ * (`group`/`group_id`/`id`) tolérées — PVE 9 à confirmer au labo.
+ */
+export function parseHaGroups(raw: unknown): Map<string, string[] | null> {
+  const map = new Map<string, string[] | null>();
+  if (!Array.isArray(raw)) return map;
+  for (const entry of raw) {
+    if (entry == null || typeof entry !== 'object') continue;
+    const e = entry as { group?: unknown; group_id?: unknown; id?: unknown; nodes?: unknown };
+    const id =
+      typeof e.group === 'string' ? e.group :
+      typeof e.group_id === 'string' ? e.group_id :
+      typeof e.id === 'string' ? e.id : null;
+    if (id == null) continue;
+    let nodes: string[] | null = null;
+    if (typeof e.nodes === 'string' && e.nodes !== '' && e.nodes.toLowerCase() !== 'all') {
+      const list = e.nodes.split(',').map((s) => s.trim()).filter((s) => s !== '');
+      if (list.length > 0) nodes = list;
+    }
+    map.set(id, nodes);
+  }
+  return map;
 }
 
 /** Lowest threshold of active rules per metric family (null if no rule). */
@@ -85,9 +139,10 @@ export async function buildWhatIfTopology(args: {
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
   }
 
-  const [storagesRaw, haRaw, replications] = await Promise.all([
+  const [storagesRaw, haRaw, haGroupsRaw, replications] = await Promise.all([
     source.getStorage().catch(() => [] as PveStorage[]),
     source.getPveJson('/cluster/ha/resources').catch(() => null),
+    source.getPveJson('/cluster/ha/groups').catch(() => null),
     collected.getEndpointReplications(endpointId).catch(() => []),
   ]);
 
@@ -95,6 +150,15 @@ export async function buildWhatIfTopology(args: {
     storage: s.storage,
     type: s.type,
     shared: s.shared ?? null,
+    // W3 (plan 29) — nœuds qui portent le datastore (élément partagé limité à eux).
+    nodes: s.nodes,
+  }));
+
+  // W5 (plan 29) — règles HA détaillées ⊕ nœuds de leur groupe.
+  const haGroups = parseHaGroups(haGroupsRaw);
+  const haRules: WhatIfHaRule[] = parseHaResources(haRaw).map((r) => ({
+    ...r,
+    ...(r.group != null ? { groupNodes: haGroups.get(r.group) ?? null } : {}),
   }));
 
   // Parsed config per VM (disks, bridges, tags) — on failure → VM without
@@ -120,6 +184,9 @@ export async function buildWhatIfTopology(args: {
       autostart: v.autostart ?? cfg?.autostart,
       diskStorages: [...new Set((cfg?.disks ?? []).map((d) => d.storage))],
       nets: (cfg?.nets ?? []).map((n) => ({ bridge: n.bridge, tag: n.tag })),
+      // W6 (plan 29) — config ILLISIBLE → mapping inconnu : le moteur émettra
+      // `unknown` (config-unreadable) pour toute panne qui pourrait la concerner.
+      mappingUnknown: cfg == null,
     };
   });
 
@@ -130,6 +197,7 @@ export async function buildWhatIfTopology(args: {
     vms: whatIfVms,
     storages,
     haSids: parseHaSids(haRaw),
+    haRules,
     replicatedVmids,
     thresholds: activeThresholds(nsca?.listRules() ?? []),
   };

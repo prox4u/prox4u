@@ -6,7 +6,7 @@ import path from 'node:path';
 import type { AppContext, Poller } from '../../core/poller.js';
 import type { DataSource } from '../../core/data-source.js';
 import { WhatIfCriticalityStore } from '../../core/whatif-criticality.js';
-import { activeThresholds, buildWhatIfTopology, parseHaSids, resetWhatIfTopologyCache } from './collect.js';
+import { activeThresholds, buildWhatIfTopology, parseHaGroups, parseHaResources, parseHaSids, resetWhatIfTopologyCache } from './collect.js';
 import { registerWhatIf } from './routes.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -23,6 +23,36 @@ describe('parseHaSids', () => {
     expect(parseHaSids(null)).toEqual([]);
     expect(parseHaSids('x')).toEqual([]);
     expect(parseHaSids([null, 3, {}, { sid: 7 }])).toEqual([]);
+  });
+});
+
+describe('parseHaResources / parseHaGroups (W5, plan 29)', () => {
+  it('parseHaResources : sid + state + group (parsing LARGE)', () => {
+    expect(parseHaResources([
+      { sid: 'vm:105', state: 'started', group: 'g1' },
+      { sid: 'ct:300' },
+      { state: 'x' }, // sans sid → ignoré
+      null,
+      3,
+    ])).toEqual([
+      { sid: 'vm:105', state: 'started', group: 'g1' },
+      { sid: 'ct:300' },
+    ]);
+    expect(parseHaResources(null)).toEqual([]);
+    expect(parseHaResources('x')).toEqual([]);
+  });
+  it('parseHaGroups : nodes « all »/absent → null (pas de restriction) ; csv → liste', () => {
+    const m = parseHaGroups([
+      { group: 'g1', nodes: 'all' },
+      { group_id: 'g2', nodes: 'pve1,pve2' },
+      { id: 'g3' },
+      { nodes: 'pve1' }, // sans identifiant → ignoré
+    ]);
+    expect(m.get('g1')).toBeNull();
+    expect(m.get('g2')).toEqual(['pve1', 'pve2']);
+    expect(m.get('g3')).toBeNull();
+    expect(m.size).toBe(3);
+    expect(parseHaGroups(null).size).toBe(0);
   });
 });
 
@@ -129,7 +159,7 @@ describe('GET /api/whatif', () => {
     await app.close();
   });
 
-  it('règle HA lue depuis PVE (vm:105) → restarted sur datastore non partagé', async () => {
+  it('règle HA lue depuis PVE (vm:105) + stockage non partagé → down ha-no-storage (W5.2)', async () => {
     const { app, dir } = await buildApp('user');
     // La VM 105 a ses disques sur shared-nfs (partagé) → pour tester HA+local,
     // on simule un datastore partagé=false portant ses disques :
@@ -145,7 +175,9 @@ describe('GET /api/whatif', () => {
     const res = await app2.app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&element=local-lvm' });
     const body = res.json() as { outcomes: Array<{ vmid: number; kind: string; reason: string; assertion: string }> };
     const o105 = body.outcomes.find((o) => o.vmid === 105);
-    expect(o105).toMatchObject({ kind: 'restarted', reason: 'ha-restart', assertion: 'known' });
+    // W5.2 (plan 29) : la HA relancera la VM mais ses disques (stockage local
+    // en panne, sans réplication) sont perdus → down (plus « restarted »).
+    expect(o105).toMatchObject({ kind: 'down', reason: 'ha-no-storage', assertion: 'known' });
     rmSync(dir, { recursive: true, force: true });
     await app.close();
     await app2.app.close();
@@ -171,6 +203,45 @@ describe('GET /api/whatif', () => {
     await app.close();
   });
 
+  it('W3.3 (plan 29) : élément COMPOSÉ bridge:vmbr0@pve2 → seule la VM du nœud', async () => {
+    const { app, dir } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=network_failure&element=bridge:vmbr0@pve2' });
+    const body = res.json() as { outcomes: Array<{ vmid: number; kind: string; reason: string }> };
+    // VM 300 (pve2) : vmbr0 touché, vmbr1 = autre connectivité → degraded.
+    // 101/105 (pve1) : hors périmètre (nœud de l'élément).
+    expect(body.outcomes).toHaveLength(1);
+    expect(body.outcomes[0]).toMatchObject({ vmid: 300, kind: 'degraded', reason: 'net-degraded' });
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('W6 (plan 29) : config illisible → VM unknown (config-unreadable) + compteur /elements', async () => {
+    const { app, dir } = await buildApp('user', {
+      source: mockSource({
+        getVmConfig: async (_n: string, vmid: number) => {
+          if (vmid === 101) throw new Error('config illisible');
+          return {
+            cpuAlloc: 2, os: 'Linux', pool: null,
+            nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }],
+            disks: [{ storage: 'shared-nfs', sizeBytes: 16e9 }],
+            tags: undefined,
+            autostart: false,
+          };
+        },
+      }),
+    });
+    // Élément legacy local-lvm (sans nœud) : 101 (mapping inconnu) → unknown ;
+    // 105/300 (disques sur shared-nfs) → non affectés.
+    const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&element=local-lvm' });
+    const body = res.json() as { outcomes: Array<{ vmid: number; kind: string; reason: string; assertion: string }> };
+    expect(body.outcomes).toHaveLength(1);
+    expect(body.outcomes[0]).toMatchObject({ vmid: 101, kind: 'unknown', reason: 'config-unreadable', assertion: 'assumed' });
+    const els = await app.inject({ method: 'GET', url: '/api/whatif/elements?endpoint=e1' });
+    expect((els.json() as { mappingUnknownCount: number }).mappingUnknownCount).toBe(1);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
   it('endpoint inconnu → 404 ; sans element → 400', async () => {
     const { app, dir } = await buildApp('user');
     expect((await app.inject({ method: 'GET', url: '/api/whatif?endpoint=nope&element=x' })).statusCode).toBe(404);
@@ -181,38 +252,50 @@ describe('GET /api/whatif', () => {
 });
 
 describe('GET /api/whatif/spof + /elements', () => {
-  it('classement par élément (storage) : shared-nfs (2 VMs) devant local-lvm', async () => {
+  it('classement par élément (storage) : local-lvm@pve1 devant shared-nfs', async () => {
     const { app, dir } = await buildApp('user');
     const res = await app.inject({ method: 'GET', url: '/api/whatif/spof?endpoint=e1' });
     expect(res.statusCode).toBe(200);
-    const body = res.json() as { results: Array<{ element: { id: string }; spofScore: number; outcomes: unknown[] }> };
-    // W1 : local-lvm : 101 down ×1,0 (tag critical ×3) = 3 ; shared-nfs : 105+300 HA+partagé → moved ×0,05 chacun = 0,1
+    const body = res.json() as { results: Array<{ element: { id: string; node?: string }; spofScore: number; outcomes: unknown[] }> };
+    // W1 : local-lvm (élément PAR NŒUD pve1 — W3) : 101 down ×1,0 (tag critical ×3) = 3 ;
+    // W5.3 : shared-nfs (élément partagé + HA 105/300) → down ha-shared-down ×1,0 chacun = 2
     expect(body.results[0].element.id).toBe('local-lvm');
+    expect(body.results[0].element.node).toBe('pve1');
     expect(body.results[0].spofScore).toBe(3);
     expect(body.results[1].element.id).toBe('shared-nfs');
-    expect(body.results[1].spofScore).toBe(0.1);
+    expect(body.results[1].element.node).toBeUndefined();
+    expect(body.results[1].spofScore).toBe(2);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });
 
-  it('scénario réseau → candidates = bridges uniquement', async () => {
+  it('scénario réseau → candidates = bridges PAR NŒUD (W3)', async () => {
     const { app, dir } = await buildApp('user');
     const res = await app.inject({ method: 'GET', url: '/api/whatif/spof?endpoint=e1&scenario=network_failure' });
-    const body = res.json() as { results: Array<{ element: { kind: string; id: string } }> };
-    expect(body.results.map((r) => r.element.id).sort()).toEqual(['vmbr0', 'vmbr1']);
+    const body = res.json() as { results: Array<{ element: { kind: string; id: string; node?: string } }> };
+    // 101+105 sur pve1 (vmbr0 ; 105 a aussi vmbr1), 300 sur pve2 (vmbr0+vmbr1) → 4 éléments.
+    expect(body.results.map((r) => `${r.element.id}@${r.element.node}`).sort()).toEqual([
+      'vmbr0@pve1', 'vmbr0@pve2', 'vmbr1@pve1', 'vmbr1@pve2',
+    ]);
     expect(body.results.every((r) => r.element.kind === 'bridge')).toBe(true);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });
 
-  it('/elements liste datastores + bridges + compteurs', async () => {
+  it('/elements liste datastores (par nœud si local) + bridges + compteurs', async () => {
     const { app, dir } = await buildApp('user');
     const res = await app.inject({ method: 'GET', url: '/api/whatif/elements?endpoint=e1' });
-    const body = res.json() as { elements: Array<{ kind: string; id: string }>; vmCount: number; haCount: number };
+    const body = res.json() as { elements: Array<{ kind: string; id: string; node?: string }>; vmCount: number; haCount: number; mappingUnknownCount: number };
     expect(body.vmCount).toBe(3);
     expect(body.haCount).toBe(2);
     // W2 (plan 29) : les datastores de type PBS ne sont plus candidats.
-    expect(body.elements.map((e) => e.id).sort()).toEqual(['local-lvm', 'shared-nfs']);
+    // W3 : local-lvm (non partagé, sans `nodes` PVE) → élément par nœud déduit des VMs (pve1) ;
+    // shared-nfs (partagé) → élément unique.
+    expect(body.elements).toEqual([
+      { kind: 'storage', id: 'local-lvm', node: 'pve1' },
+      { kind: 'storage', id: 'shared-nfs' },
+    ]);
+    expect(body.mappingUnknownCount).toBe(0);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });

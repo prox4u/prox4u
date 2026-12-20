@@ -49,12 +49,37 @@ export type WhatIfAssertion = 'known' | 'calculated' | 'assumed';
 export type WhatIfReasonCode =
   /** Job de réplication actif (dernier résultat ok) — la VM bascule. */
   | 'ha-replicated'
-  /** Règle HA + datastore partagé — bascule automatique sur un autre nœud. */
+  /**
+   * W5.3 (plan 29) — panne d'élément LOCAL au nœud + disques sur stockage
+   * partagé : la HA relance la VM ailleurs, disques accessibles → bascule.
+   * (L'ancienne logique « HA + panne du stockage partagé lui-même → moved »
+   * faisait l'INVERSE — cf. `ha-shared-down`.)
+   */
   | 'ha-shared-moved'
   /** Règle HA mais datastore non partagé — redémarrage auto, démarrage incertain. */
   | 'ha-restart'
   /** Ni règle HA ni réplication — la VM restera éteinte. */
   | 'no-ha-down'
+  /**
+   * W5.2 (plan 29) — règle HA + stockage LOCAL en panne sans réplication : la
+   * HA relancera la VM mais ses disques sont perdus → éteinte.
+   */
+  | 'ha-no-storage'
+  /**
+   * W5.3 (plan 29) — panne du stockage PARTAGÉ lui-même : les disques sont
+   * indisponibles pour TOUS les nœuds, la HA ne compense pas → éteinte.
+   */
+  | 'ha-shared-down'
+  /**
+   * W5.4 (plan 29) — groupe HA restreint à des nœuds tous touchés par la panne
+   * → aucune bascule possible.
+   */
+  | 'ha-no-failover'
+  /**
+   * W6 (plan 29) — config VM illisible (mapping inconnu) : la panne POURRAIT
+   * la concerner → incertain (affirmation `assumed`).
+   */
+  | 'config-unreadable'
   /** 2ᵉ carte réseau sur un autre réseau — perte partielle de connectivité. */
   | 'net-degraded'
   /** Carte réseau unique sur l'élément en panne — connectivité perdue. */
@@ -80,6 +105,13 @@ export interface WhatIfVm {
   diskStorages: string[];
   /** interfaces réseau branchées (bridge + tag VLAN). */
   nets: WhatIfNetIf[];
+  /**
+   * W6 (plan 29) — config PVE ILLISIBLE au moment de la collecte : disques/réseaux
+   * inconnus. Toute panne qui POURRAIT la concerner (même nœud pour un élément
+   * local ; tout élément partagé) produit un outcome `unknown`
+   * (`config-unreadable`, affirmation `assumed`) au lieu de l'ignorer.
+   */
+  mappingUnknown?: boolean;
 }
 
 /** Datastore (vue plate de PveStorage — type + partage). */
@@ -89,6 +121,12 @@ export interface WhatIfStorage {
   type: string;
   /** stockage partagé (Ceph/NFS…) — null si inconnu (hypothèse prudente : non). */
   shared?: boolean | null;
+  /**
+   * W3 (plan 29) — nœuds qui EXPOSENT ce datastore (champ `nodes` de
+   * /cluster/storage) — vide/absent = inconnu. Un stockage partagé reste un
+   * élément unique limité à ces nœuds.
+   */
+  nodes?: string[];
 }
 
 /** Élément simulable (panne). */
@@ -96,6 +134,12 @@ export interface WhatIfElement {
   kind: 'storage' | 'pbs' | 'bridge';
   /** nom du datastore / du bridge. */
   id: string;
+  /**
+   * W3 (plan 29) — nœud d'un élément LOCAL (stockage non partagé ou `shared`
+   * inconnu, bridge) : seules les VMs de CE nœud sont touchées. Absent =
+   * élément global (stockage partagé — limité aux nœuds le portant).
+   */
+  node?: string;
 }
 
 /** Config de criticité (data/whatif-criticality.json, défauts intégrés). */
@@ -168,9 +212,35 @@ export interface WhatIfInput {
   storages: WhatIfStorage[];
   /** sids PVE des règles HA (`vm:<vmid>`, `ct:<vmid>`…). */
   haSids: string[];
+  /**
+   * W5 (plan 29) — règles HA DÉTAILLÉES (état + groupe) : `state`
+   * `disabled`/`ignored` = PAS de HA ; `groupNodes` restreint à des nœuds tous
+   * touchés = pas de bascule. Optionnel : absent → dérivé de `haSids` (chaque
+   * sid = HA valide, comportement historique).
+   */
+  haRules?: WhatIfHaRule[];
   /** VMIDs avec job de réplication frais (dernier résultat ok) — `moved`. */
   replicatedVmids: number[];
   criticality: WhatIfCriticalityConfig;
+}
+
+/**
+ * W5 (plan 29) — règle HA détaillée (parsing LARGE de `/cluster/ha/resources`
+ * ⊕ `/cluster/ha/groups` — champs PVE 9 « à confirmer au labo », absents =
+ * inconnus). `maxRelocate`/`maxRestart` sont lus (W5.1) pour les futures
+ * règles d'affinité PVE 9 — non consommés par le moteur actuel.
+ */
+export interface WhatIfHaRule {
+  /** sid PVE (`vm:<vmid>`, `ct:<vmid>`…). */
+  sid: string;
+  /** état PVE — `disabled`/`ignored` = PAS de HA. Absent = inconnu (HA supposée valide). */
+  state?: string;
+  /** groupe HA (quand PVE le rapporte sur la ressource). */
+  group?: string;
+  /** nœuds du groupe — `null` = « all »/inconnu (pas de restriction). */
+  groupNodes?: string[] | null;
+  maxRelocate?: number | null;
+  maxRestart?: number | null;
 }
 
 // --- Criticité ---------------------------------------------------------------
@@ -226,17 +296,22 @@ function outcomeWeightOf(cfg: WhatIfCriticalityConfig, kind: WhatIfOutcomeKind):
  *
  * Scénarios :
  *   - `storage_failure` / `pbs_failure` : les VM dont un DISQUE est sur le
- *     datastore. Ordre de résolution : réplication fraîche → `moved` ; sinon
- *     règle HA + datastore partagé → `moved` ; sinon règle HA → `restarted`
- *     (averti : datastore non partagé) ; sinon → `down` (hypothèse).
+ *     datastore. W3 (plan 29) : élément LOCAL → VMs du nœud uniquement ;
+ *     stockage partagé → nœuds le portant. Ordre de résolution (W5, plan 29) :
+ *     réplication fraîche → `moved` ; sinon PAS de HA (`disabled`/`ignored`) →
+ *     `down` ; sinon panne du stockage partagé LUI-MÊME → `down`
+ *     (`ha-shared-down` — la HA ne compense pas) ; sinon groupe HA restreint au
+ *     nœud en panne → `down` (`ha-no-failover`) ; sinon disques sur stockage
+ *     partagé → `moved` (`ha-shared-moved`) ; sinon → `down`
+ *     (`ha-no-storage` — la HA relance mais les disques sont perdus).
+ *     W6 : config illisible (`mappingUnknown`) → `unknown` (`config-unreadable`).
  *   - `network_failure` : les VM dont une CARTE est sur le bridge (et le tag
- *     VLAN si précisé). Autre carte HORS du périmètre de la panne (W7) →
- *     `degraded` ; sinon carte unique → `down` (la VM tourne mais est
- *     injoignable).
+ *     VLAN si précisé), du nœud de l'élément (W3). Autre carte HORS du
+ *     périmètre de la panne (W7) → `degraded` ; sinon carte unique → `down`
+ *     (la VM tourne mais est injoignable). W6 : `unknown` si mapping inconnu.
  */
 export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
-  const { scenario, element, vms, storages, haSids, replicatedVmids, criticality } = input;
-  const haSet = new Set(haSids);
+  const { scenario, element, vms, storages, replicatedVmids, criticality } = input;
   const replicated = new Set(replicatedVmids);
   const outcomes: WhatIfOutcome[] = [];
 
@@ -259,27 +334,77 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
   if (scenario === 'storage_failure' || scenario === 'pbs_failure') {
     const st = storages.find((s) => s.storage === element.id);
     const shared = st?.shared === true;
+    // W5.1 (plan 29) — règles HA PAR VMID : `disabled`/`ignored` = PAS de HA.
+    // Sans `haRules` (compatibilité) → chaque sid de `haSids` = HA valide.
+    const haByVmid = new Map<number, WhatIfHaRule>();
+    for (const r of input.haRules ?? input.haSids.map((sid): WhatIfHaRule => ({ sid }))) {
+      if (r.state === 'disabled' || r.state === 'ignored') continue;
+      const m = /^(?:vm|ct):(\d+)$/.exec(r.sid);
+      if (m) haByVmid.set(Number(m[1]), r);
+    }
     for (const vm of vms) {
+      // W3 (plan 29) — éléments PAR NŒUD : élément LOCAL → seules les VMs du
+      // nœud ; stockage partagé → élément unique limité aux nœuds qui le
+      // portent (PveStorage.nodes quand connus).
+      if (element.node != null) {
+        if (vm.node !== element.node) continue;
+      } else if (shared && st?.nodes != null && st.nodes.length > 0 && !st.nodes.includes(vm.node)) {
+        continue;
+      }
+      // W6 (plan 29) — config illisible : mapping inconnu → toute panne qui
+      // POURRAIT la concerner (élément local : même nœud — testé juste au-dessus ;
+      // élément partagé : tous les nœuds) → `unknown` au lieu de l'ignorer.
+      if (vm.mappingUnknown) {
+        push(vm, 'unknown', 'config-unreadable', 'assumed');
+        continue;
+      }
       if (!vm.diskStorages.includes(element.id)) continue;
       if (replicated.has(vm.vmid)) {
         // Réplication fraîche → la copie cible est joignable après la panne.
         push(vm, 'moved', 'ha-replicated', 'calculated');
-      } else if (haSet.has(`vm:${vm.vmid}`) || haSet.has(`ct:${vm.vmid}`)) {
-        if (shared) {
-          push(vm, 'moved', 'ha-shared-moved', 'known');
-        } else {
-          // HA connu, mais sans stockage partagé le redémarrage sur un autre
-          // nœud n'a pas accès aux disques → démarrage incertain (averti).
-          push(vm, 'restarted', 'ha-restart', 'known');
-        }
-      } else {
+        continue;
+      }
+      const ha = haByVmid.get(vm.vmid) ?? null;
+      if (ha == null) {
         push(vm, 'down', 'no-ha-down', 'assumed');
+      } else if (shared) {
+        // W5.3 — la HA ne compense PAS la panne du stockage partagé LUI-MÊME :
+        // les disques sont indisponibles pour tous les nœuds → éteinte. (La HA
+        // protège d'une panne de NŒUD — cf. le cas « élément local » plus bas.)
+        push(vm, 'down', 'ha-shared-down', 'known');
+      } else if (
+        element.node != null &&
+        ha.groupNodes != null &&
+        ha.groupNodes.length > 0 &&
+        ha.groupNodes.every((n) => n === element.node)
+      ) {
+        // W5.4 — groupe HA restreint au seul nœud en panne → pas de bascule.
+        // (groupNodes null/vide = « all »/inconnu → bascule supposée possible.)
+        push(vm, 'down', 'ha-no-failover', 'known');
+      } else if (vm.diskStorages.some((d) => storages.find((s) => s.storage === d)?.shared === true)) {
+        // W5.3 (cas VALIDE de `ha-shared-moved`) — panne d'élément LOCAL au
+        // nœud + disques sur stockage partagé : la HA relance la VM sur un
+        // autre nœud, disques accessibles → bascule.
+        push(vm, 'moved', 'ha-shared-moved', 'known');
+      } else {
+        // W5.2 — HA mais disques sur le stockage LOCAL en panne (sans
+        // réplication) : la HA relancera la VM mais ses disques sont perdus.
+        push(vm, 'down', 'ha-no-storage', 'known');
       }
     }
   } else {
     // network_failure
     const tag = input.vlanTag ?? null;
     for (const vm of vms) {
+      // W3 (plan 29) — les bridges sont des éléments PAR NŒUD : seules les VMs
+      // du nœud de l'élément (bridge sans nœud = URL legacy : toutes).
+      if (element.node != null && vm.node !== element.node) continue;
+      // W6 (plan 29) — config illisible : la panne pourrait la concerner →
+      // `unknown` (élément local : même nœud — testé juste au-dessus).
+      if (vm.mappingUnknown) {
+        push(vm, 'unknown', 'config-unreadable', 'assumed');
+        continue;
+      }
       // W7 (plan 29) : le périmètre de la panne = cartes dont le couple
       // (bridge, tag) est touché ; « autre connectivité » = carte HORS de ce
       // périmètre (une autre VLAN taguée sur le MÊME bridge survit — l'ancien
@@ -310,6 +435,31 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
 export interface WhatIfSpofCandidate {
   kind: 'storage' | 'pbs' | 'bridge';
   id: string;
+  /** W3 (plan 29) — nœud d'un élément local (voir `WhatIfElement.node`). */
+  node?: string;
+}
+
+/**
+ * W3.3 (plan 29) — identifiant d'élément dans l'API :
+ * `storage:local-zfs@pve1`, `bridge:vmbr0@pve2` (éléments locaux par nœud) ou
+ * `storage:shared-nfs` (élément global). Sert de valeur au sélecteur UI et au
+ * paramètre `?element=` des routes.
+ */
+export function whatIfElementId(el: { kind: string; id: string; node?: string }): string {
+  return el.node ? `${el.kind}:${el.id}@${el.node}` : `${el.kind}:${el.id}`;
+}
+
+/** Parse l'identifiant d'élément de l'API — null si forme inconnue (appelant → repli legacy). */
+export function parseWhatIfElementId(
+  raw: string,
+): { kind: 'storage' | 'pbs' | 'bridge'; id: string; node?: string } | null {
+  const m = /^(storage|pbs|bridge):([^@]+)(?:@(.+))?$/.exec(raw);
+  if (m == null || m[2] === '' || m[3] === '') return null;
+  return {
+    kind: m[1] as 'storage' | 'pbs' | 'bridge',
+    id: m[2],
+    ...(m[3] != null ? { node: m[3] } : {}),
+  };
 }
 
 /**
@@ -319,6 +469,6 @@ export interface WhatIfSpofCandidate {
  */
 export function rankWhatIfSpof(input: Omit<WhatIfInput, 'element'>, candidates: WhatIfSpofCandidate[]): WhatIfResult[] {
   return candidates
-    .map((c) => simulateWhatIf({ ...input, element: { kind: c.kind, id: c.id } }))
-    .sort((a, b) => b.spofScore - a.spofScore || a.element.id.localeCompare(b.element.id));
+    .map((c) => simulateWhatIf({ ...input, element: { kind: c.kind, id: c.id, ...(c.node != null ? { node: c.node } : {}) } }))
+    .sort((a, b) => b.spofScore - a.spofScore || whatIfElementId(a.element).localeCompare(whatIfElementId(b.element)));
 }

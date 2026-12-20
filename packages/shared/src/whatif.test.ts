@@ -4,6 +4,8 @@ import {
   SPOF_WEIGHTS,
   mergeWhatIfCriticality,
   whatIfCriticality,
+  whatIfElementId,
+  parseWhatIfElementId,
   simulateWhatIf,
   rankWhatIfSpof,
   type WhatIfInput,
@@ -73,7 +75,7 @@ describe('simulateWhatIf — storage_failure', () => {
     expect(r.spofScore).toBe(1); // W1 : down = 1,0
   });
 
-  it('règle HA + datastore partagé → moved (known)', () => {
+  it('W5.3 (plan 29) : HA + panne du stockage partagé LUI-MÊME → down (ha-shared-down)', () => {
     const r = simulateWhatIf(
       baseInput({
         vms: [vm({ vmid: 105, diskStorages: ['local-lvm'] })],
@@ -81,14 +83,59 @@ describe('simulateWhatIf — storage_failure', () => {
         haSids: ['vm:105'],
       }),
     );
-    expect(r.outcomes[0]).toMatchObject({ kind: 'moved', reason: 'ha-shared-moved', assertion: 'known' });
-    expect(r.spofScore).toBe(0.05); // W1 : moved = 0,05
+    // La HA protège d'une panne de NŒUD, pas du stockage partagé lui-même :
+    // les disques sont indisponibles pour tous les nœuds.
+    expect(r.outcomes[0]).toMatchObject({ kind: 'down', reason: 'ha-shared-down', assertion: 'known' });
+    expect(r.spofScore).toBe(1);
   });
 
-  it('règle HA + datastore local → restarted (known, averti)', () => {
+  it('W5.2 (plan 29) : HA + stockage local en panne sans réplication → down (ha-no-storage)', () => {
     const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 105, diskStorages: ['local-lvm'] })], haSids: ['vm:105'] }));
-    expect(r.outcomes[0]).toMatchObject({ kind: 'restarted', reason: 'ha-restart', assertion: 'known' });
-    expect(r.spofScore).toBe(0.3); // W1 : restarted = 0,3
+    // La HA relancera la VM mais ses disques (sur le stockage local en panne) sont perdus.
+    expect(r.outcomes[0]).toMatchObject({ kind: 'down', reason: 'ha-no-storage', assertion: 'known' });
+    expect(r.spofScore).toBe(1);
+  });
+
+  it('W5.3 (cas valide) : élément LOCAL en panne + disques sur partagé → moved (ha-shared-moved)', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        element: { kind: 'storage', id: 'local-lvm', node: 'pve1' },
+        vms: [vm({ vmid: 105, node: 'pve1', diskStorages: ['local-lvm', 'nfs-share'] })],
+        storages: [
+          { storage: 'local-lvm', type: 'zfs', shared: false },
+          { storage: 'nfs-share', type: 'nfs', shared: true },
+        ],
+        haSids: ['vm:105'],
+      }),
+    );
+    expect(r.outcomes[0]).toMatchObject({ kind: 'moved', reason: 'ha-shared-moved', assertion: 'known' });
+  });
+
+  it('W5.4 (plan 29) : groupe HA restreint au nœud en panne → down (ha-no-failover)', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        element: { kind: 'storage', id: 'local-lvm', node: 'pve1' },
+        vms: [vm({ vmid: 105, node: 'pve1', diskStorages: ['local-lvm', 'nfs-share'] })],
+        storages: [
+          { storage: 'local-lvm', type: 'zfs', shared: false },
+          { storage: 'nfs-share', type: 'nfs', shared: true },
+        ],
+        haRules: [{ sid: 'vm:105', state: 'started', group: 'g1', groupNodes: ['pve1'] }],
+      }),
+    );
+    expect(r.outcomes[0]).toMatchObject({ kind: 'down', reason: 'ha-no-failover', assertion: 'known' });
+  });
+
+  it('W5.1 (plan 29) : HA disabled/ignored = PAS de HA → down (no-ha-down)', () => {
+    for (const state of ['disabled', 'ignored']) {
+      const r = simulateWhatIf(
+        baseInput({
+          vms: [vm({ vmid: 105, diskStorages: ['local-lvm'] })],
+          haRules: [{ sid: 'vm:105', state }],
+        }),
+      );
+      expect(r.outcomes[0]).toMatchObject({ kind: 'down', reason: 'no-ha-down', assertion: 'assumed' });
+    }
   });
 
   it('réplication fraîche → moved (calculated) même sans HA', () => {
@@ -104,7 +151,9 @@ describe('simulateWhatIf — storage_failure', () => {
 
   it('sid LXC (ct:<id>) reconnu', () => {
     const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 300, diskStorages: ['local-lvm'] })], haSids: ['ct:300'] }));
-    expect(r.outcomes[0].kind).toBe('restarted');
+    // W5.2 : HA + stockage local → down (ha-no-storage), plus de « restarted ».
+    expect(r.outcomes[0].kind).toBe('down');
+    expect(r.outcomes[0].reason).toBe('ha-no-storage');
   });
 
   it('VM sans disque sur le datastore → non affectée', () => {
@@ -184,6 +233,33 @@ describe('simulateWhatIf — network_failure', () => {
     const r = simulateWhatIf(netInput({ vms: [vm({ vmid: 101, nets: [{ bridge: 'vmbr1', tag: null }] })] }));
     expect(r.outcomes).toHaveLength(0);
   });
+
+  it('W3 (plan 29) : bridge PAR NŒUD — seules les VMs du nœud de l\'élément', () => {
+    const r = simulateWhatIf(
+      netInput({
+        element: { kind: 'bridge', id: 'vmbr0', node: 'pve1' },
+        vms: [
+          vm({ vmid: 101, node: 'pve1', nets: [{ bridge: 'vmbr0', tag: null }] }),
+          vm({ vmid: 102, node: 'pve2', nets: [{ bridge: 'vmbr0', tag: null }] }),
+        ],
+      }),
+    );
+    expect(r.outcomes.map((o) => o.vmid)).toEqual([101]);
+  });
+
+  it('W6 (plan 29) : réseau + config illisible → unknown si le nœud correspond', () => {
+    const r = simulateWhatIf(
+      netInput({
+        element: { kind: 'bridge', id: 'vmbr0', node: 'pve1' },
+        vms: [
+          vm({ vmid: 101, node: 'pve1', nets: [], mappingUnknown: true }),
+          vm({ vmid: 102, node: 'pve2', nets: [], mappingUnknown: true }),
+        ],
+      }),
+    );
+    expect(r.outcomes.map((o) => o.vmid)).toEqual([101]);
+    expect(r.outcomes[0]).toMatchObject({ kind: 'unknown', reason: 'config-unreadable' });
+  });
 });
 
 describe('rankWhatIfSpof', () => {
@@ -249,6 +325,62 @@ describe('rankWhatIfSpof', () => {
     const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 101, diskStorages: ['local-lvm'] })], criticality: cfg }));
     expect(r.spofScore).toBe(10);
   });
+
+  it('W3 (plan 29) : élément local PAR NŒUD — seules les VMs du nœud sont touchées', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        element: { kind: 'storage', id: 'local-lvm', node: 'pve1' },
+        vms: [
+          vm({ vmid: 101, node: 'pve1', diskStorages: ['local-lvm'] }),
+          vm({ vmid: 102, node: 'pve2', diskStorages: ['local-lvm'] }),
+        ],
+      }),
+    );
+    expect(r.outcomes.map((o) => o.vmid)).toEqual([101]);
+  });
+
+  it('W3 (plan 29) : stockage partagé limité aux nœuds qui le portent (PveStorage.nodes)', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        element: { kind: 'storage', id: 'nfs-share' },
+        vms: [
+          vm({ vmid: 101, node: 'pve1', diskStorages: ['nfs-share'] }),
+          vm({ vmid: 102, node: 'pve2', diskStorages: ['nfs-share'] }),
+        ],
+        storages: [{ storage: 'nfs-share', type: 'nfs', shared: true, nodes: ['pve1'] }],
+      }),
+    );
+    expect(r.outcomes.map((o) => o.vmid)).toEqual([101]);
+  });
+
+  it('W6 (plan 29) : config illisible + élément local du MÊME nœud → unknown (config-unreadable)', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        element: { kind: 'storage', id: 'local-lvm', node: 'pve1' },
+        vms: [
+          vm({ vmid: 101, node: 'pve1', diskStorages: [], mappingUnknown: true }),
+          vm({ vmid: 102, node: 'pve2', diskStorages: [], mappingUnknown: true }),
+        ],
+      }),
+    );
+    expect(r.outcomes.map((o) => o.vmid)).toEqual([101]);
+    expect(r.outcomes[0]).toMatchObject({ kind: 'unknown', reason: 'config-unreadable', assertion: 'assumed' });
+  });
+
+  it('W6 (plan 29) : config illisible + élément partagé → unknown pour TOUTES les VMs', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        element: { kind: 'storage', id: 'nfs-share' },
+        vms: [
+          vm({ vmid: 101, node: 'pve1', diskStorages: [], mappingUnknown: true }),
+          vm({ vmid: 102, node: 'pve2', diskStorages: [], mappingUnknown: true }),
+        ],
+        storages: [{ storage: 'nfs-share', type: 'nfs', shared: true }],
+      }),
+    );
+    expect(r.outcomes.map((o) => o.vmid).sort()).toEqual([101, 102]);
+    expect(r.outcomes.every((o) => o.kind === 'unknown' && o.reason === 'config-unreadable')).toBe(true);
+  });
 });
 
 describe('SPOF_WEIGHTS', () => {
@@ -256,5 +388,19 @@ describe('SPOF_WEIGHTS', () => {
     expect(SPOF_WEIGHTS).toEqual({ down: 1, moved: 0.05, degraded: 0.4, restarted: 0.3, unknown: 0.8 });
     // Les défauts intégrés de la config portent la MÊME échelle (source réglable).
     expect(WHATIF_DEFAULT_CRITICALITY.outcomeWeights).toEqual(SPOF_WEIGHTS);
+  });
+});
+
+describe('whatIfElementId / parseWhatIfElementId (W3.3, plan 29)', () => {
+  it('identifiant API : kind:id@node (local) / kind:id (global)', () => {
+    expect(whatIfElementId({ kind: 'storage', id: 'local-zfs', node: 'pve1' })).toBe('storage:local-zfs@pve1');
+    expect(whatIfElementId({ kind: 'storage', id: 'shared-nfs' })).toBe('storage:shared-nfs');
+    expect(parseWhatIfElementId('bridge:vmbr0@pve2')).toEqual({ kind: 'bridge', id: 'vmbr0', node: 'pve2' });
+    expect(parseWhatIfElementId('storage:shared-nfs')).toEqual({ kind: 'storage', id: 'shared-nfs' });
+    // Formes inconnues / incomplètes → null (l'appelant replie sur le legacy).
+    expect(parseWhatIfElementId('local-lvm')).toBeNull();
+    expect(parseWhatIfElementId('storage:')).toBeNull();
+    expect(parseWhatIfElementId('storage:x@')).toBeNull();
+    expect(parseWhatIfElementId('nope:x')).toBeNull();
   });
 });
