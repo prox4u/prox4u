@@ -7,11 +7,13 @@ import { DRIFT_MAX_AGE_MS, DRIFT_MAX_DIFFS, driftEmptyState, type DriftState } f
  * JSON par endpoint : `data/config-drift/<endpointId>.json` (chmod 600,
  * gitignoré via data/).
  *
- * Contenu : `{ baselineAt, baseline, lastSnapshotAt, lastSnapshot, diffs }`
- * (types shared `DriftState`). Le journal des diffs est **borné** :
- * - `DRIFT_MAX_DIFFS` (500) — les plus récents survivent ;
- * - `DRIFT_MAX_AGE_MS` (30 j) — purge à chaque écriture (le poller snapshote
- *   toutes les 6 h, la purge quotidienne de la spéc est donc couverte).
+ * Contenu : `{ baselineAt, baseline, lastSnapshotAt, lastSnapshot, diffs,
+ * diffTotal }` (types shared `DriftState`). Le journal des diffs est **borné** :
+ * - `DRIFT_MAX_DIFFS` (500) — les plus récents survivent ; le total PRÉ-
+ *   troncature est persisté (`diffTotal`, D6-lite plan 29) ;
+ * - `DRIFT_MAX_AGE_MS` (30 j) — `purgeAged` filtre par âge RÉEL de chaque
+ *   diff (`lastSeenAt`, repli `lastSnapshotAt` pour les legacy) — le poller
+ *   snapshote toutes les 6 h, la purge quotidienne de la spéc est couverte.
  *
  * Robuste : une erreur d'écriture/lecture ne lève JAMAIS (le snapshot périodique
  * ne doit pas casser le poller) — warning.
@@ -51,6 +53,8 @@ export class ConfigDriftStore {
         lastSnapshotAt: typeof parsed.lastSnapshotAt === 'number' ? parsed.lastSnapshotAt : null,
         lastSnapshot: parsed.lastSnapshot ?? null,
         diffs: Array.isArray(parsed.diffs) ? parsed.diffs : [],
+        // D6-lite (plan 29) — add-only : fichier legacy sans diffTotal → absent.
+        ...(typeof parsed.diffTotal === 'number' ? { diffTotal: parsed.diffTotal } : {}),
       };
     } catch (err) {
       this.logger.warn(`config-drift : lecture ${endpointId} impossible — ${(err as Error).message}`);
@@ -60,13 +64,16 @@ export class ConfigDriftStore {
 
   /**
    * Persiste l'état (écriture ATOMIQUE tmp + rename, chmod 600) en appliquant
-   * les bornes sur les diffs (âge puis plafond). Ne lève jamais.
+   * les bornes sur les diffs (plafond par position ; l'âge est purgé par
+   * `purgeAged`). Ne lève jamais.
+   *
+   * D6-lite (plan 29) : le total PRÉ-plafond est persisté dans `diffTotal`
+   * (l'affichage « N affichés sur M » sait que le journal est tronqué) ;
+   * `diffs` ne porte que les plus récents (l'ordre du tableau suit l'ordre de
+   * collecte, chacun horodaté `firstSeenAt`/`lastSeenAt` par `driftMergeDiffs`).
    */
   save(endpointId: string, state: DriftState): void {
     try {
-      // Les diffs ne portent pas d'horodatage propre (celui du snapshot qui les
-      // a produits suffit : purgeAged) — on borne par POSITION : les plus
-      // récents survivent (l'ordre du tableau suit l'ordre de collecte).
       const bounded = state.diffs.slice(-this.maxDiffs);
       const payload: DriftState = {
         baselineAt: state.baselineAt,
@@ -74,6 +81,7 @@ export class ConfigDriftStore {
         lastSnapshotAt: state.lastSnapshotAt,
         lastSnapshot: state.lastSnapshot,
         diffs: bounded,
+        diffTotal: state.diffs.length,
       };
       const f = this.file(endpointId);
       mkdirSync(path.dirname(f), { recursive: true });
@@ -86,19 +94,29 @@ export class ConfigDriftStore {
   }
 
   /**
-   * Purge par ÂGE des diffs : appelés avec l'horodatage du snapshot ayant
-   * produit les diffs — les diffs plus vieux que maxAgeMs sont retirés
-   * (purge quotidienne couverte par le tick 6 h du poller).
+   * Purge par ÂGE RÉEL des diffs (D6-lite — plan 29) : l'ancienne version
+   * comparait l'horodatage du snapshot (`snapshotAt < now - maxAge`) — jamais
+   * vrai quand l'appelant passe l'heure courante (purge MORTE). Chaque diff
+   * est désormais filtré sur son âge : `lastSeenAt` (fusion `driftMergeDiffs`)
+   * si présent, sinon `lastSnapshotAt` (diffs legacy pré-5b) ; absent des deux
+   * → conservé (âge inconnu). `now` = heure courante (le poller passe l'heure
+   * du tick). Les diffs purgés sont ceux qui N'ONT PAS été reconfirmés par
+   * un snapshot depuis plus de maxAgeMs (endpoint down prolongé).
    */
-  purgeAged(endpointId: string, snapshotAt: number): void {
+  purgeAged(endpointId: string, now: number): void {
     try {
-      if (snapshotAt < Date.now() - this.maxAgeMs) {
-        const st = this.load(endpointId);
-        if (st.diffs.length > 0) {
-          st.diffs = [];
-          this.save(endpointId, st);
-          this.logger.info(`config-drift : purge ${endpointId} (diffs > ${Math.round(this.maxAgeMs / 86_400_000)} j)`);
-        }
+      const st = this.load(endpointId);
+      if (st.diffs.length === 0) return;
+      const kept = st.diffs.filter((d) => {
+        const seen = d.lastSeenAt ?? st.lastSnapshotAt;
+        return seen == null || now - seen <= this.maxAgeMs;
+      });
+      if (kept.length !== st.diffs.length) {
+        st.diffs = kept;
+        this.save(endpointId, st);
+        this.logger.info(
+          `config-drift : purge ${endpointId} (${kept.length} diff(s) conservé(s), ${st.diffs.length - kept.length} figé(s) > ${Math.round(this.maxAgeMs / 86_400_000)} j retiré(s))`,
+        );
       }
     } catch (err) {
       this.logger.warn(`config-drift : purge ${endpointId} impossible — ${(err as Error).message}`);

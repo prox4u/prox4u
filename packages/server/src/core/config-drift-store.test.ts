@@ -60,13 +60,50 @@ describe('ConfigDriftStore', () => {
     expect(loaded.diffs[9]!.path).toBe('dc.k24'); // les plus récents
   });
 
-  it('purgeAged : snapshot trop vieux → diffs purgés', () => {
+  it('D6-lite : diffTotal = total PRÉ-plafond (round-trip) ; fichier legacy sans → absent', () => {
+    const store = new ConfigDriftStore(dir, logger, 10);
+    store.save('ep1', stateWithDiffs(25));
+    const loaded = store.load('ep1');
+    expect(loaded.diffs).toHaveLength(10);
+    expect(loaded.diffTotal).toBe(25); // total réel avant troncature
+    // Fichier legacy (écrit avant le plan 29, sans diffTotal) → champ absent.
+    writeFileSync(
+      path.join(dir, 'ep2.json'),
+      JSON.stringify({ baselineAt: null, baseline: null, lastSnapshotAt: NOW, lastSnapshot: null, diffs: [] }),
+    );
+    expect(store.load('ep2').diffTotal).toBeUndefined();
+  });
+
+  it('purgeAged (D6-lite) : diffs figés au-delà de maxAge retirés (âge réel lastSeenAt)', () => {
     const store = new ConfigDriftStore(dir, logger, 500, 3_600_000); // 1 h
-    store.save('ep1', stateWithDiffs(5));
-    store.purgeAged('ep1', NOW - 7_200_000); // il y a 2 h > 1 h
+    const st = stateWithDiffs(3);
+    st.diffs = st.diffs.map((d, i) => ({ ...d, lastSeenAt: i === 2 ? NOW : NOW - 7_200_000 })); // 2 figés (2 h), 1 frais
+    store.save('ep1', st);
+    store.purgeAged('ep1', NOW);
+    const loaded = store.load('ep1');
+    expect(loaded.diffs).toHaveLength(1);
+    expect(loaded.diffs[0]!.lastSeenAt).toBe(NOW);
+    expect(loaded.diffTotal).toBe(1); // recalculé à la réécriture
+  });
+
+  it('purgeAged (D6-lite) : legacy sans lastSeenAt → repli lastSnapshotAt ; âge inconnu → conservé', () => {
+    const store = new ConfigDriftStore(dir, logger, 500, 3_600_000); // 1 h
+    store.save('ep1', stateWithDiffs(2)); // lastSnapshotAt = NOW, diffs sans horodatage
+    store.purgeAged('ep1', NOW + 7_200_000); // 2 h plus tard → lastSnapshotAt dépasse maxAge
     expect(store.load('ep1').diffs).toHaveLength(0);
-    store.purgeAged('ep1', NOW); // récent → rien ne change
-    expect(store.load('ep1').diffs).toHaveLength(0);
+    // Sans horodatage du tout (lastSnapshotAt null) → âge inconnu → conservés.
+    const st2 = stateWithDiffs(1);
+    st2.lastSnapshotAt = null;
+    store.save('ep2', st2);
+    store.purgeAged('ep2', NOW + 7_200_000);
+    expect(store.load('ep2').diffs).toHaveLength(1);
+  });
+
+  it('purgeAged (D6-lite) : diffs reconfirmés récemment → rien ne change', () => {
+    const store = new ConfigDriftStore(dir, logger, 500, 3_600_000);
+    store.save('ep1', stateWithDiffs(5)); // lastSnapshotAt = NOW
+    store.purgeAged('ep1', NOW);
+    expect(store.load('ep1').diffs).toHaveLength(5);
   });
 
   it('fichier corrompu → état vide (jamais d’exception)', () => {

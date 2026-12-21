@@ -32,6 +32,7 @@ import { AuditAckStore } from './modules/audit/acks.js';
 import { TimelineEventStore } from './core/timeline-store.js';
 import { TimelineCountersStore } from './core/timeline-counters.js';
 import { ConfigDriftStore } from './core/config-drift-store.js';
+import { DriftConfigStore } from './core/drift-config.js';
 import { ChargebackConfigStore } from './core/chargeback-config.js';
 import { WhatIfCriticalityStore } from './core/whatif-criticality.js';
 import { AuditWeightsStore } from './modules/audit/weights.js';
@@ -205,6 +206,10 @@ async function main(): Promise<void> {
   // + la métrique `config_drift` du moteur d'alarmes.
   const configDrift = new ConfigDriftStore(path.join(path.dirname(config.authFile), 'config-drift'), logger);
   configDrift.init();
+  // Intervalle des snapshots de dérive (D8-lite, plan 29) — data/drift.json
+  // { intervalHours } (défaut 6 h, plancher 15 min), hot-reload mtime, relu
+  // par driftTick à chaque tick.
+  const driftConfig = new DriftConfigStore(path.join(path.dirname(config.authFile), 'drift.json'), logger);
   // Analytics coûts/énergie (lot 3, GitHub #51) — taux dans data/chargeback.json
   // (hot-reload mtime, défauts intégrés si absent), relu par le module `costs`.
   const chargebackConfig = new ChargebackConfigStore(path.join(path.dirname(config.authFile), 'chargeback.json'), logger);
@@ -289,6 +294,7 @@ async function main(): Promise<void> {
     timeline,
     timelineCounters,
     configDrift,
+    driftConfig,
     chargebackConfig,
     whatifCriticality,
     tasks,

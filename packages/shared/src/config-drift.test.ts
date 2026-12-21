@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   DRIFT_CATEGORIES,
+  DRIFT_MIN_INTERVAL_MS,
+  DRIFT_SNAPSHOT_INTERVAL_MS,
   driftCountByCategory,
   driftDiffSnapshots,
   driftEmptyState,
+  driftMergeDiffs,
   driftNormalize,
   driftNormalizeSnapshot,
+  driftResolveIntervalMs,
   type DriftCategory,
+  type DriftDiff,
   type DriftSnapshot,
 } from './config-drift.js';
 
@@ -320,5 +325,86 @@ describe('driftCountByCategory + driftEmptyState', () => {
   it('état vide', () => {
     const s = driftEmptyState();
     expect(s).toEqual({ baselineAt: null, baseline: null, lastSnapshotAt: null, lastSnapshot: null, diffs: [] });
+  });
+});
+
+describe('D6-lite (plan 29) — driftMergeDiffs : journal fusionné', () => {
+  const d = (path: string, after: string, extra: Partial<DriftDiff> = {}): DriftDiff => ({
+    path,
+    op: 'changed',
+    before: 'a',
+    after,
+    category: 'dc',
+    ...extra,
+  });
+
+  it('écart connu → firstSeenAt CONSERVÉ + lastSeenAt = now ; nouveau → now/now ; résolu → retiré', () => {
+    const previous = [
+      d('dc.keyboard', 'en', { firstSeenAt: 100, lastSeenAt: 900 }), // connu (encore dans current)
+      d('dc.old', 'x', { firstSeenAt: 50, lastSeenAt: 800 }), // résolu (absent de current)
+    ];
+    const current = [d('dc.keyboard', 'en'), d('dc.new', 'y')];
+    const merged = driftMergeDiffs(previous, current, 1_000);
+    expect(merged).toHaveLength(2);
+    // Connu : première observation conservée, reconfirmé maintenant.
+    expect(merged[0]).toMatchObject({ path: 'dc.keyboard', firstSeenAt: 100, lastSeenAt: 1_000 });
+    // Nouveau : les deux horodatages = now.
+    expect(merged[1]).toMatchObject({ path: 'dc.new', firstSeenAt: 1_000, lastSeenAt: 1_000 });
+  });
+
+  it('même path mais `after` différent → écart NOUVEAU (firstSeenAt réinitialisé)', () => {
+    const previous = [d('vm.101.cores', '8', { firstSeenAt: 100, lastSeenAt: 900 })];
+    const current = [d('vm.101.cores', '16')];
+    const merged = driftMergeDiffs(previous, current, 1_000);
+    expect(merged[0]).toMatchObject({ firstSeenAt: 1_000, lastSeenAt: 1_000, after: '16' });
+  });
+
+  it('doublons (même path + after — repli multiset) : appariement en file d’ordre', () => {
+    const previous = [
+      d('dc.dup', 'x', { firstSeenAt: 100, lastSeenAt: 900 }),
+      d('dc.dup', 'x', { firstSeenAt: 200, lastSeenAt: 900 }),
+    ];
+    const current = [d('dc.dup', 'x'), d('dc.dup', 'x')];
+    const merged = driftMergeDiffs(previous, current, 1_000);
+    expect(merged.map((m) => m.firstSeenAt)).toEqual([100, 200]);
+    expect(merged.every((m) => m.lastSeenAt === 1_000)).toBe(true);
+  });
+
+  it('previous legacy SANS horodatage → firstSeenAt = now (pas d’invention)', () => {
+    const previous = [d('dc.legacy', 'z', { firstSeenAt: undefined, lastSeenAt: undefined })];
+    const merged = driftMergeDiffs(previous, [d('dc.legacy', 'z')], 1_000);
+    expect(merged[0]).toMatchObject({ firstSeenAt: 1_000, lastSeenAt: 1_000 });
+  });
+
+  it('previous vide → tout à now ; pureté (entrées non mutées, contenu frais de current)', () => {
+    const previous: DriftDiff[] = [];
+    const current = [d('dc.a', '1', { node: 'pve1' })];
+    const merged = driftMergeDiffs(previous, current, 1_000);
+    expect(merged[0]).toEqual({ path: 'dc.a', op: 'changed', before: 'a', after: '1', category: 'dc', node: 'pve1', firstSeenAt: 1_000, lastSeenAt: 1_000 });
+    expect(previous).toHaveLength(0);
+    expect(current[0]).not.toHaveProperty('firstSeenAt'); // entrée non mutée
+  });
+});
+
+describe('D8-lite (plan 29) — driftResolveIntervalMs', () => {
+  it('absent / invalide / ≤ 0 → défaut 6 h', () => {
+    expect(driftResolveIntervalMs(undefined)).toBe(DRIFT_SNAPSHOT_INTERVAL_MS);
+    expect(driftResolveIntervalMs(null)).toBe(DRIFT_SNAPSHOT_INTERVAL_MS);
+    expect(driftResolveIntervalMs(0)).toBe(DRIFT_SNAPSHOT_INTERVAL_MS);
+    expect(driftResolveIntervalMs(-2)).toBe(DRIFT_SNAPSHOT_INTERVAL_MS);
+    expect(driftResolveIntervalMs(Number.NaN)).toBe(DRIFT_SNAPSHOT_INTERVAL_MS);
+    expect(driftResolveIntervalMs(Number.POSITIVE_INFINITY)).toBe(DRIFT_SNAPSHOT_INTERVAL_MS);
+    expect(driftResolveIntervalMs('6' as unknown as number)).toBe(DRIFT_SNAPSHOT_INTERVAL_MS);
+  });
+
+  it('valeur positive → convertie en ms', () => {
+    expect(driftResolveIntervalMs(12)).toBe(12 * 3_600_000);
+    expect(driftResolveIntervalMs(0.5)).toBe(30 * 60_000);
+  });
+
+  it('plancher 15 min : 0,1 h (6 min) est RELEVÉ à DRIFT_MIN_INTERVAL_MS', () => {
+    expect(DRIFT_MIN_INTERVAL_MS).toBe(15 * 60_000);
+    expect(driftResolveIntervalMs(0.1)).toBe(DRIFT_MIN_INTERVAL_MS);
+    expect(driftResolveIntervalMs(0.25)).toBe(DRIFT_MIN_INTERVAL_MS); // 15 min pile
   });
 });

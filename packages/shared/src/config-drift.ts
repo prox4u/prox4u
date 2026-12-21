@@ -30,6 +30,13 @@
  * éléments non lus (catégories / vmids) — repris du snapshot précédent et
  * EXCUS de la comparaison (aucun faux « tout supprimé » sur une panne
  * passagère d'API).
+ *
+ * **Journal fusionné** (D6-lite, plan 29) : `driftMergeDiffs` conserve
+ * `firstSeenAt`/`lastSeenAt` par écart (écart connu = même path + même
+ * `after`), les écarts résolus sortent du journal ; `DriftState.diffTotal`
+ * porte le total PRÉ-troncature (journal borné à `DRIFT_MAX_DIFFS`).
+ * Intervalle des snapshots réglable via `data/drift.json` (D8-lite —
+ * `driftResolveIntervalMs`, plancher 15 min).
  */
 
 /** Catégories snapshottées (spec PegaProx — les 8, décision utilisateur). */
@@ -51,6 +58,15 @@ export interface DriftDiff {
   category: DriftCategory;
   /** Attribution nœud pour les diffs de config VM (vmid → nœud). */
   node?: string;
+  /**
+   * D6-lite (plan 29) — historique de l'écart, fusionné d'un tick à l'autre par
+   * `driftMergeDiffs` : premier instantané où l'écart a été OBSERVÉ (conservé
+   * tant que le même écart — même path + même `after` — persists) et dernier
+   * instantané où il a été RECONFIRMÉ. Absent = état legacy pré-5b (ou écart
+   * produit hors tick). Add-only.
+   */
+  firstSeenAt?: number;
+  lastSeenAt?: number;
 }
 
 /** Snapshot normalisé d'un endpoint (catégories → payloads nettoyés). */
@@ -73,6 +89,12 @@ export interface DriftState {
   lastSnapshot: DriftSnapshot | null;
   /** Écuts du dernier snapshot vs baseline — bornés (DRIFT_MAX_DIFFS / âge). */
   diffs: DriftDiff[];
+  /**
+   * D6-lite (plan 29) — nombre TOTAL d'écarts AVANT troncature au plafond
+   * (`diffs` ne contient que les plus récents). Absent = fichier legacy ou
+   * aucun plafonnement subi → l'affichage retombe sur `diffs.length`. Add-only.
+   */
+  diffTotal?: number;
 }
 
 /** Plafond du journal des diffs (les plus récents survivent). */
@@ -81,6 +103,12 @@ export const DRIFT_MAX_DIFFS = 500;
 export const DRIFT_MAX_AGE_MS = 30 * 24 * 3_600_000;
 /** Intervalle entre deux snapshots (spéc PegaProx : toutes les 6 h). */
 export const DRIFT_SNAPSHOT_INTERVAL_MS = 6 * 3_600_000;
+/**
+ * D8-lite (plan 29) — intervalle MINIMAL entre deux snapshots (15 min) :
+ * `data/drift.json` `{ intervalHours }` est borné par ce plancher (une valeur
+ * plus petite est relevée ; absent/invalide → défaut 6 h).
+ */
+export const DRIFT_MIN_INTERVAL_MS = 15 * 60_000;
 
 /**
  * D3 (plan 29) — clés volatiles PAR CATÉGORIE (remplace l'ancienne table
@@ -476,4 +504,48 @@ export function driftCountByCategory(diffs: DriftDiff[]): Partial<Record<DriftCa
 /** État vide (endpoint jamais snapshotté). */
 export function driftEmptyState(): DriftState {
   return { baselineAt: null, baseline: null, lastSnapshotAt: null, lastSnapshot: null, diffs: [] };
+}
+
+/**
+ * D8-lite (plan 29) — résout l'intervalle EFFECTIF entre deux snapshots à
+ * partir de `intervalHours` (fichier `data/drift.json`) : absent, non numérique,
+ * infini ou ≤ 0 → défaut 6 h ; valeur positive → bornée par
+ * `DRIFT_MIN_INTERVAL_MS` (15 min — 0,1 h = 6 min est relevé à 15 min).
+ */
+export function driftResolveIntervalMs(intervalHours: number | null | undefined): number {
+  if (typeof intervalHours !== 'number' || !Number.isFinite(intervalHours) || intervalHours <= 0) {
+    return DRIFT_SNAPSHOT_INTERVAL_MS;
+  }
+  return Math.max(Math.round(intervalHours * 3_600_000), DRIFT_MIN_INTERVAL_MS);
+}
+
+/**
+ * D6-lite (plan 29) — fusion du journal des écarts d'un tick à l'autre :
+ * - écart CONNU (même `path` + même `after` dans `previous`) → conserve son
+ *   `firstSeenAt` (première observation) et pose `lastSeenAt = now`
+ *   (reconfirmé par ce snapshot) — un précédent SANS horodatage (legacy pré-5b)
+ *   repart à `now` ;
+ * - écart NOUVEAU → `firstSeenAt = lastSeenAt = now` ;
+ * - écart de `previous` absent de `current` → RÉSOLU (retiré du journal) ;
+ * - doublons (même path + même after, ex. repli multiset D2) : appariement en
+ *   file d'attente (ordre d'occurrence stable).
+ *
+ * Sortie = contenu FRAÎCH de `current` (valeurs + attribution nœud à jour) +
+ * horodatages fusionnés ; ordre de `current` conservé. Pure (aucune mutation
+ * des entrées). `now` = horodatage du snapshot ayant produit `current`.
+ */
+export function driftMergeDiffs(previous: DriftDiff[], current: DriftDiff[], now: number): DriftDiff[] {
+  if (previous.length === 0) return current.map((d) => ({ ...d, firstSeenAt: now, lastSeenAt: now }));
+  const queues = new Map<string, DriftDiff[]>();
+  for (const p of previous) {
+    const k = `${p.path}\u0000${p.after}`;
+    const q = queues.get(k);
+    if (q) q.push(p);
+    else queues.set(k, [p]);
+  }
+  return current.map((d) => {
+    const k = `${d.path}\u0000${d.after}`;
+    const p = queues.get(k)?.shift();
+    return { ...d, firstSeenAt: p?.firstSeenAt ?? now, lastSeenAt: now };
+  });
 }

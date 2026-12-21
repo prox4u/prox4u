@@ -6,6 +6,7 @@ import {
   deriveQdeviceState,
   DRIFT_SNAPSHOT_INTERVAL_MS,
   driftEmptyState,
+  driftMergeDiffs,
   HA_PROBE_UNAVAILABLE,
   qdeviceStateFromCorosync,
   resolveNodeHa,
@@ -70,6 +71,7 @@ import type { DataSource } from './data-source.js';
 import type { TimelineEventStore } from './timeline-store.js';
 import type { StatusPageStore } from '../modules/statuspage/store.js';
 import type { ConfigDriftStore } from './config-drift-store.js';
+import type { DriftConfigStore } from './drift-config.js';
 import type { ChargebackConfigStore } from './chargeback-config.js';
 import type { WhatIfCriticalityStore } from './whatif-criticality.js';
 import { collectDriftSnapshot, driftDiffWithNodeAttribution, type DriftGuest } from '../modules/configdrift/collect.js';
@@ -219,6 +221,12 @@ export interface AppContext {
    * GET /api/config-drift + métrique `config_drift`. Optionnel (mocks).
    */
   configDrift?: ConfigDriftStore;
+  /**
+   * Config de la dérive (data/drift.json — D8-lite, plan 29) : intervalle des
+   * snapshots réglable (`intervalHours`, défaut 6 h, plancher 15 min),
+   * hot-reload mtime. Optionnel (mocks → défaut 6 h).
+   */
+  driftConfig?: DriftConfigStore;
   /**
    * Config des taux chargeback/énergie (data/chargeback.json — lot 3,
    * GitHub #51) : hot-reload mtime, module `costs`. Optionnel (mocks).
@@ -996,14 +1004,18 @@ export class Poller implements CollectedData {
   }
 
   /**
-   * Dérive de configuration (piste D1, GitHub #50) — snapshot toutes les
-   * `DRIFT_SNAPSHOT_INTERVAL_MS` (6 h) par endpoint, comparé à la baseline :
+   * Dérive de configuration (piste D1, GitHub #50) — snapshot à l'intervalle
+   * RÉGLABLE (`ctx.driftConfig` — D8-lite plan 29 : data/drift.json
+   * `intervalHours`, défaut 6 h, plancher 15 min) par endpoint, comparé à la
+   * baseline :
    * - premier snapshot → **baseline auto** (décision utilisateur 2026-12-11,
    *   pas de diff au démarrage) ;
    * - snapshots suivants → diffs `{path, op, before, after}` (sécrets déjà
-   *   hachés par la collecte) ;
+   *   hachés par la collecte), journal FUSIONNÉ (D6-lite : `driftMergeDiffs`
+   *   — un écart connu conserve son `firstSeenAt`, un écart résolu sort) ;
    * - snapshot vide (endpoint down / rien ne répond) → PAS d'écrasement ;
-   * - purge par âge des diffs à chaque snapshot (30 j).
+   * - purge par âge RÉEL des diffs à chaque snapshot (30 j — `purgeAged`
+   *   filtre sur `lastSeenAt`, repli `lastSnapshotAt`).
    * Fire-and-forget depuis le tick (le poller n'attend pas la collecte).
    */
   private async driftTick(st: EndpointState, now: number): Promise<void> {
@@ -1012,13 +1024,17 @@ export class Poller implements CollectedData {
     const rt = st.rt;
     try {
       const state = store.load(rt.id);
-      if (state.lastSnapshotAt != null && now - state.lastSnapshotAt < DRIFT_SNAPSHOT_INTERVAL_MS) return;
+      const intervalMs = this.ctx.driftConfig?.getIntervalMs() ?? DRIFT_SNAPSHOT_INTERVAL_MS;
+      if (state.lastSnapshotAt != null && now - state.lastSnapshotAt < intervalMs) return;
       const guests: DriftGuest[] = st.lastVms.map((v) => ({ vmid: v.vmid, node: v.node, type: v.type }));
       // D1 (plan 29) : `prev` = dernier snapshot (ou baseline) — les éléments
       // non lus de ce passage sont repris de `prev` (aucun faux « tout supprimé »).
       const snap = await collectDriftSnapshot({ source: rt.source, guests }, now, state.lastSnapshot ?? state.baseline);
       if (snap == null) return; // endpoint down / rien ne répond → pas d'écrasement
       store.purgeAged(rt.id, now);
+      // D6-lite : la purge peut avoir retiré des diffs figés du fichier — la
+      // fusion démarre du journal purgé.
+      const purged = store.load(rt.id);
       const next: DriftState = {
         baselineAt: state.baselineAt,
         baseline: state.baseline,
@@ -1032,7 +1048,8 @@ export class Poller implements CollectedData {
         next.diffs = [];
         this.ctx.logger.info(`config-drift ${rt.id} : baseline auto-posée (${Object.keys(snap.categories).join(', ')})`);
       } else {
-        next.diffs = driftDiffWithNodeAttribution(state.baseline, snap, guests);
+        const raw = driftDiffWithNodeAttribution(state.baseline, snap, guests);
+        next.diffs = driftMergeDiffs(purged.diffs, raw, snap.collectedAt);
         if (next.diffs.length > 0) {
           this.ctx.logger.info(`config-drift ${rt.id} : ${next.diffs.length} écart(s) vs baseline`);
         }
@@ -1088,6 +1105,57 @@ export class Poller implements CollectedData {
     });
     this.ctx.logger.info(`config-drift ${endpointId} : baseline réinitialisée (${Object.keys(snap.categories).join(', ')})`);
     return { ok: true, message: `baseline posée (${Object.keys(snap.categories).join(', ')})` };
+  }
+
+  /**
+   * D8-lite (plan 29) — instantané À LA DEMANDE (route POST
+   * /api/admin/config-drift/snapshot, admin + audit HMAC) : prend un
+   * snapshot FRAIS SANS toucher la référence (baseline conservée). Premier
+   * instantané (pas de baseline) → baseline auto-posée comme driftTick
+   * (message explicite). N'applique PAS l'intervalle périodique (requête
+   * admin explicite). Endpoint down / rien ne répond → `ok: false` (état
+   * inchangé, comme `resetDriftBaseline`).
+   */
+  async takeDriftSnapshot(endpointId: string): Promise<{ ok: boolean; message: string; diffCount?: number }> {
+    const store = this.ctx.configDrift;
+    if (!store) return { ok: false, message: 'store config-drift indisponible' };
+    const st = this.states.get(endpointId);
+    if (!st) return { ok: false, message: `endpoint « ${endpointId} » inconnu` };
+    const now = Date.now();
+    const guests: DriftGuest[] = st.lastVms.map((v) => ({ vmid: v.vmid, node: v.node, type: v.type }));
+    // D1 (plan 29) : `prev` = dernier snapshot (ou baseline) — reprise des
+    // éléments non lus (aucun faux « tout supprimé »).
+    const prevState = store.load(endpointId);
+    const snap = await collectDriftSnapshot(
+      { source: st.rt.source, guests },
+      now,
+      prevState.lastSnapshot ?? prevState.baseline,
+    );
+    if (snap == null) return { ok: false, message: 'endpoint injoignable ou aucune réponse — instantané non pris' };
+    store.purgeAged(endpointId, now);
+    const purged = store.load(endpointId);
+    const next: DriftState = {
+      baselineAt: prevState.baselineAt,
+      baseline: prevState.baseline,
+      lastSnapshotAt: snap.collectedAt,
+      lastSnapshot: snap,
+      diffs: prevState.diffs,
+    };
+    let message: string;
+    if (prevState.baseline == null || prevState.baselineAt == null) {
+      // D8-lite : pas de baseline → auto-posée comme driftTick (message explicite).
+      next.baseline = snap;
+      next.baselineAt = snap.collectedAt;
+      next.diffs = [];
+      message = `instantané pris — première collecte : baseline auto-posée (${Object.keys(snap.categories).join(', ')}), aucun écart au démarrage`;
+    } else {
+      const raw = driftDiffWithNodeAttribution(prevState.baseline, snap, guests);
+      next.diffs = driftMergeDiffs(purged.diffs, raw, snap.collectedAt);
+      message = `instantané pris — ${next.diffs.length} écart(s) vs baseline`;
+    }
+    store.save(endpointId, next);
+    this.ctx.logger.info(`config-drift ${endpointId} : instantané à la demande (${Object.keys(snap.categories).join(', ')})`);
+    return { ok: true, message, diffCount: next.diffs.length };
   }
 
   /**

@@ -2097,6 +2097,7 @@ export const en: Record<string, string> = {
   'drift.lastSnapshot': 'Last snapshot',
   'drift.diffs': 'diffs',
   'drift.count': '{{n}} difference(s) vs baseline',
+  'drift.countOf': '{{n}} shown of {{m}} differences (bounded journal — most recent kept)',
   'drift.setBaseline': 'Set as baseline',
   'drift.setBaselineConfirm': 'Set the CURRENT configuration of « {{endpoint}} » as the new baseline? Existing differences will be purged.',
   'drift.empty': 'No difference vs baseline — configuration matches the reference.',

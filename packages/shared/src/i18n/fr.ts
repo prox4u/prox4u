@@ -2098,6 +2098,7 @@ export const fr: Record<string, string> = {
   'drift.lastSnapshot': 'Dernier snapshot',
   'drift.diffs': 'écarts',
   'drift.count': '{{n}} écart(s) vs baseline',
+  'drift.countOf': '{{n}} affiché(s) sur {{m}} écarts (journal borné — les plus récents conservés)',
   'drift.setBaseline': 'Définir comme baseline',
   'drift.setBaselineConfirm': 'Poser la configuration ACTUELLE de « {{endpoint}} » comme nouvelle baseline ? Les écarts existants seront purgés.',
   'drift.empty': 'Aucun écart vs baseline — la configuration suit la référence.',

@@ -200,7 +200,13 @@ export function DriftPage() {
       {detail && detail.hasBaseline && (
         <>
           <div className="no-print flex flex-wrap items-center gap-2">
-            <span className="text-xs text-muted-foreground">{t('drift.count', { n: detail.diffs.length })}</span>
+            {/* D6-lite (plan 29) — journal borné : « N affichés sur M » quand la
+                troncature au plafond a masqué des écarts. */}
+            <span className="text-xs text-muted-foreground">
+              {detail.diffTotal != null && detail.diffTotal > detail.diffs.length
+                ? t('drift.countOf', { n: detail.diffs.length, m: detail.diffTotal })
+                : t('drift.count', { n: detail.diffs.length })}
+            </span>
             {catsWithCounts.map((c) => (
               <button
                 key={c}

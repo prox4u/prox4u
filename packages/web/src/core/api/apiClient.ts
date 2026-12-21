@@ -345,6 +345,8 @@ export interface ConfigDriftDetail {
   baselineAt: number | null;
   lastSnapshotAt: number | null;
   diffs: DriftDiff[];
+  /** D6-lite (plan 29) — total des écarts AVANT troncature (≥ diffs.length). */
+  diffTotal?: number;
   counts: Partial<Record<DriftCategory, number>>;
   /** D1 (plan 29) — éléments non lus du dernier snapshot (null = snapshot complet). */
   partial?: { categories: DriftCategory[]; vmids: number[] } | null;

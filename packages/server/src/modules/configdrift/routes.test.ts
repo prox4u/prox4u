@@ -22,8 +22,12 @@ function stateWithDiffs(): DriftState {
 
 function mockPoller(resetOk: boolean): Poller {
   return {
-    getEndpointDrift: (id: string) => (id === 'e1' ? stateWithDiffs() : driftEmptyState()),
+    getEndpointDrift: (id: string) =>
+      id === 'e-trunc' ? { ...stateWithDiffs(), diffTotal: 620 } : id === 'e1' ? stateWithDiffs() : driftEmptyState(),
     resetDriftBaseline: vi.fn(async () => (resetOk ? { ok: true, message: 'baseline posée (dc, vm)' } : { ok: false, message: 'endpoint injoignable' })),
+    takeDriftSnapshot: vi.fn(async () =>
+      resetOk ? { ok: true, message: 'instantané pris — 2 écart(s) vs baseline', diffCount: 2 } : { ok: false, message: 'endpoint injoignable' },
+    ),
   } as unknown as Poller;
 }
 
@@ -70,9 +74,20 @@ describe('GET /api/config-drift', () => {
   it('?endpoint=e1 → état complet + diffs + counts par catégorie', async () => {
     const { app } = await buildApp('user');
     const res = await app.inject({ method: 'GET', url: '/api/config-drift?endpoint=e1' });
-    const body = res.json() as { diffs: Array<{ path: string }>; counts: Record<string, number> };
+    const body = res.json() as { diffs: Array<{ path: string }>; counts: Record<string, number>; diffTotal: number };
     expect(body.diffs).toHaveLength(2);
     expect(body.counts).toEqual({ dc: 1, vm: 1 });
+    // D6-lite — état legacy sans diffTotal → repli sur diffs.length.
+    expect(body.diffTotal).toBe(2);
+    await app.close();
+  });
+
+  it('?endpoint=e-trunc → diffTotal = total pré-troncature (journal borné)', async () => {
+    const { app } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift?endpoint=e-trunc' });
+    const body = res.json() as { diffs: unknown[]; diffTotal: number };
+    expect(body.diffs).toHaveLength(2);
+    expect(body.diffTotal).toBe(620); // « N affichés sur M » côté web
     await app.close();
   });
 });
@@ -105,6 +120,40 @@ describe('POST /api/admin/config-drift/baseline', () => {
   it('endpoint injoignable (reset ko) → 422, pas d’audit', async () => {
     const { app, auditAppend } = await buildApp('admin', false);
     const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/baseline', payload: { endpoint: 'e1' } });
+    expect(res.statusCode).toBe(422);
+    expect(auditAppend).not.toHaveBeenCalled();
+    await app.close();
+  });
+});
+
+describe('POST /api/admin/config-drift/snapshot (D8-lite, plan 29)', () => {
+  it('non admin → 403', async () => {
+    const { app, auditAppend } = await buildApp('user');
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/snapshot', payload: { endpoint: 'e1' } });
+    expect(res.statusCode).toBe(403);
+    expect(auditAppend).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('sans endpoint → 400', async () => {
+    const { app } = await buildApp('admin');
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/snapshot', payload: {} });
+    expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('admin + endpoint → ok + audit HMAC « config-drift.snapshot »', async () => {
+    const { app, auditAppend } = await buildApp('admin');
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/snapshot', payload: { endpoint: 'e1' } });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, diffCount: 2 });
+    expect(auditAppend).toHaveBeenCalledWith({ id: 'u1', username: 'admin' }, 'config-drift.snapshot', 'e1');
+    await app.close();
+  });
+
+  it('endpoint injoignable (snapshot ko) → 422, pas d’audit', async () => {
+    const { app, auditAppend } = await buildApp('admin', false);
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/snapshot', payload: { endpoint: 'e1' } });
     expect(res.statusCode).toBe(422);
     expect(auditAppend).not.toHaveBeenCalled();
     await app.close();

@@ -1,6 +1,11 @@
-import { describe, expect, it } from 'vitest';
-import { DEFAULT_AUDIT_CONFIG, DEFAULT_HEALTH_CONFIG, type AgentFsUsage, type PveNodeStatus, type PveVmResource, type Site } from '@prox4u/shared';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { describe, expect, it, vi } from 'vitest';
+import { DEFAULT_AUDIT_CONFIG, DEFAULT_HEALTH_CONFIG, DRIFT_MIN_INTERVAL_MS, DRIFT_SNAPSHOT_INTERVAL_MS, type AgentFsUsage, type PveNodeStatus, type PveVmResource, type Site } from '@prox4u/shared';
 import { Poller, influxAlerts, vmDiskUsage, type AppContext, type EndpointRuntime } from './poller.js';
+import { ConfigDriftStore } from './config-drift-store.js';
+import { DriftConfigStore } from './drift-config.js';
 import type { DataSource } from './data-source.js';
 import type { InfluxClient } from './influx.js';
 
@@ -328,5 +333,148 @@ describe('vmDiskUsage (V6 — occupation disque réelle QEMU, correctif « 0 o �
     expect(u.diskSource).toBe('pve');
     expect(u.fs).toBeNull();
     expect(u.alloc).toBe(50 * GB);
+  });
+});
+
+describe('Poller config-drift — takeDriftSnapshot + journal fusionné (D6-lite/D8-lite, plan 29)', () => {
+  const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+  /** Source minimale : seule la catégorie `dc` (/cluster/options) répond. */
+  function dcSource(getDc: () => Record<string, unknown>): DataSource {
+    return {
+      getPveJson: async (p: string) => (p === '/cluster/options' ? getDc() : null),
+      getVmConfig: async () => null,
+    } as unknown as DataSource;
+  }
+
+  function makeDriftCtx(source: DataSource, driftIntervalMs?: number) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'drift-poller-'));
+    const store = new ConfigDriftStore(dir, logger);
+    store.init();
+    const rt: EndpointRuntime = { id: 'e1', name: 'e1', url: '', source, sites: [] };
+    const ctx = {
+      endpoints: [rt],
+      config: { health: DEFAULT_HEALTH_CONFIG, audit: DEFAULT_AUDIT_CONFIG },
+      configDrift: store,
+      ...(driftIntervalMs != null ? { driftConfig: { getIntervalMs: () => driftIntervalMs } as unknown as DriftConfigStore } : {}),
+      logger,
+    } as unknown as AppContext;
+    return { poller: new Poller(ctx, {} as AppContext['hub']), store, dir };
+  }
+
+  it('takeDriftSnapshot : baseline auto-posée (1er) → écart fusionné → firstSeenAt CONSERVÉ → résolu retiré ; référence intacte', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const { poller, store, dir } = makeDriftCtx(dcSource(() => dc));
+    try {
+      // 1. Premier instantané → baseline auto-posée (comme driftTick).
+      vi.setSystemTime(new Date('2026-12-21T10:00:00Z'));
+      const r1 = await poller.takeDriftSnapshot('e1');
+      expect(r1.ok).toBe(true);
+      expect(r1.message).toContain('baseline auto-posée');
+      expect(r1.diffCount).toBe(0);
+      let st = store.load('e1');
+      const baselineAt = st.baselineAt;
+      expect(baselineAt).not.toBeNull();
+
+      // 2. Config modifiée → écart NOUVEAU (firstSeenAt = lastSeenAt = now).
+      vi.setSystemTime(new Date('2026-12-21T12:00:00Z'));
+      dc = { keyboard: 'en' };
+      const r2 = await poller.takeDriftSnapshot('e1');
+      expect(r2.diffCount).toBe(1);
+      st = store.load('e1');
+      expect(st.diffs[0]).toMatchObject({ path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en' });
+      expect(st.diffs[0]!.firstSeenAt).toBe(new Date('2026-12-21T12:00:00Z').getTime());
+      expect(st.diffs[0]!.lastSeenAt).toBe(new Date('2026-12-21T12:00:00Z').getTime());
+      expect(st.baselineAt).toBe(baselineAt); // la référence n'est PAS touchée
+
+      // 3. Même config → écart CONNU reconfirmé : firstSeenAt conservé.
+      vi.setSystemTime(new Date('2026-12-21T14:00:00Z'));
+      const r3 = await poller.takeDriftSnapshot('e1');
+      expect(r3.diffCount).toBe(1);
+      st = store.load('e1');
+      expect(st.diffs[0]!.firstSeenAt).toBe(new Date('2026-12-21T12:00:00Z').getTime());
+      expect(st.diffs[0]!.lastSeenAt).toBe(new Date('2026-12-21T14:00:00Z').getTime());
+
+      // 4. Retour à la baseline → écart RÉSOLU (journal vidé, référence intacte).
+      vi.setSystemTime(new Date('2026-12-21T16:00:00Z'));
+      dc = { keyboard: 'fr' };
+      const r4 = await poller.takeDriftSnapshot('e1');
+      expect(r4.diffCount).toBe(0);
+      st = store.load('e1');
+      expect(st.diffs).toHaveLength(0);
+      expect(st.baselineAt).toBe(baselineAt);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('takeDriftSnapshot : endpoint inconnu → ok:false', async () => {
+    const { poller } = makeDriftCtx(dcSource(() => ({ keyboard: 'fr' })));
+    const r = await poller.takeDriftSnapshot('inconnu');
+    expect(r.ok).toBe(false);
+    expect(r.message).toContain('inconnu');
+  });
+
+  it('driftTick : intervalle lu de ctx.driftConfig (D8-lite) — tick trop tôt ignoré, sinon snapshot + fusion', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const { poller, store, dir } = makeDriftCtx(dcSource(() => dc), 6 * 3_600_000);
+    try {
+      const internals = poller as unknown as {
+        states: Map<string, { rt: EndpointRuntime; lastVms: unknown[] }>;
+        driftTick(st: unknown, now: number): Promise<void>;
+      };
+      const st = internals.states.get('e1')!;
+      const t0 = new Date('2026-12-21T10:00:00Z').getTime();
+
+      vi.setSystemTime(new Date(t0));
+      await internals.driftTick(st, t0); // 1er tick → baseline auto
+      expect(store.load('e1').baselineAt).toBe(t0);
+
+      vi.setSystemTime(new Date(t0 + 3_600_000));
+      dc = { keyboard: 'en' };
+      await internals.driftTick(st, t0 + 3_600_000); // < 6 h → IGNORÉ
+      expect(store.load('e1').lastSnapshotAt).toBe(t0);
+
+      vi.setSystemTime(new Date(t0 + 7 * 3_600_000));
+      await internals.driftTick(st, t0 + 7 * 3_600_000); // ≥ 6 h → snapshot + écart fusionné
+      const st2 = store.load('e1');
+      expect(st2.lastSnapshotAt).toBe(t0 + 7 * 3_600_000);
+      expect(st2.diffs).toHaveLength(1);
+      expect(st2.diffs[0]!.firstSeenAt).toBe(t0 + 7 * 3_600_000);
+      expect(st2.baselineAt).toBe(t0); // référence intacte
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('DriftConfigStore (D8-lite, plan 29) — data/drift.json hot-reload', () => {
+  const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+  it('fichier absent → défaut 6 h ; valeur du fichier → convertie ; plancher 15 min', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'drift-config-'));
+    // Granularité mtime du FS : un délai entre deux écritures garantit des
+    // mtime distincts (le cache hot-reload se base sur mtimeMs).
+    const touch = (): Promise<void> => new Promise((r) => setTimeout(r, 10));
+    try {
+      const file = path.join(dir, 'drift.json');
+      const store = new DriftConfigStore(file, logger);
+      expect(store.getIntervalMs()).toBe(DRIFT_SNAPSHOT_INTERVAL_MS); // absent → défaut
+      writeFileSync(file, JSON.stringify({ intervalHours: 12 }));
+      await touch();
+      expect(store.getIntervalMs()).toBe(12 * 3_600_000); // hot-reload mtime
+      writeFileSync(file, JSON.stringify({ intervalHours: 0.01 })); // 36 s < plancher
+      await touch();
+      expect(store.getIntervalMs()).toBe(DRIFT_MIN_INTERVAL_MS);
+      writeFileSync(file, '{pas-du-json'); // illisible → dernière bonne valeur
+      await touch();
+      expect(store.getIntervalMs()).toBe(DRIFT_MIN_INTERVAL_MS);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

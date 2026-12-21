@@ -304,9 +304,12 @@ export {
   DRIFT_MAX_DIFFS,
   DRIFT_MAX_AGE_MS,
   DRIFT_SNAPSHOT_INTERVAL_MS,
+  DRIFT_MIN_INTERVAL_MS,
   driftNormalize,
   driftNormalizeSnapshot,
   driftDiffSnapshots,
+  driftMergeDiffs,
+  driftResolveIntervalMs,
   driftCountByCategory,
   driftEmptyState,
 } from './config-drift.js';
