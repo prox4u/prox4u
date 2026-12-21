@@ -37,7 +37,7 @@ Dépliez ou repliez un LUN (**Déplier le LUN** / **Replier le LUN**) pour montr
 
 ### 3. Drill-down d'un datastore (grille personnalisable)
 
-1. Dépliez une ligne de la table (chevron) : une **grille personnalisable** s'ouvre avec **3 widgets** :
+1. Dépliez une ligne de la table (chevron) : une **grille personnalisable** s'ouvre avec **3 widgets** — l'historique d'**Occupation** et la **Capacity planning** sont **chargés à ce moment** (à la demande, pour le **seul datastore ouvert** — aucun préchargement de tous les datastores à l'ouverture de la page, d'où un drill-down plus léger) :
    - **Occupation** — graphe d'historique, période **1 an** ou **31 j** ;
    - **Capacity planning** — jours avant 90 % + pente ;
    - **VMs hébergées** — nom, vmid, taille disque, nœud, état (50 par page, **Afficher plus**).

@@ -53,6 +53,14 @@ Dans **Alarmes & Centreon**, le tableau liste toutes les règles avec :
 
 ![Règles de surveillance actives — tableau des règles](/screenshots/alarms.png)
 
+### 4. Suivre l'état des alarmes (KPIs, ack, maintenance)
+
+En tête de la page **Alarmes & Centreon**, une **rangée de KPIs** donne l'état courant d'un coup d'œil : **règles actives** / **inactives**, **provisionnés OK** / **échecs de provisioning**, **en alarme maintenant**, **inconnues** (pas de donnée), **acquittées**, **en maintenance**. La colonne **État** du tableau indique le statut de chaque règle (active / inactive / suppression en attente).
+
+- **Acquitter (ack — « j'ai vu »)** : pour une règle en alarme, un admin (ou un groupe autorisé) peut l'**acquitter** — un **marqueur** qui ne coupe **pas** la trame Centreon (l'alarme continue d'être émise vers le NOC). L'acquittement est **auto-résolu** : quand la condition se rétablit (récupération), l'ack est retiré. Chaque ack / retrait d'ack est tracé dans l'**audit admin** (qui, quand) — l'infobulle affiche « Ack par {{by}} le {{at}} ».
+- **Durée minimale d'alarme (suppression)** : un champ du formulaire de règle — une fois en alarme, la règle **reste en alarme au moins cette durée** (anti-flapping ; 0 = désactivé).
+- **Fenêtre de maintenance** : une règle peut être placée **en maintenance** (gérée via l'API des alarmes — l'UI de gestion est prévue) ; pendant la fenêtre, le moteur n'émet pas d'alerte (le KPI « En maintenance » les compte).
+
 ---
 
 ## Règles d'alarme capteurs (SMART / température / systemd / ZFS)
@@ -95,6 +103,7 @@ Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue le
 - Le **heartbeat OK n'est jamais envoyé si la règle est en alerte** (il ne masque pas une alerte en cours).
 - Le **check hôte** sort l'hôte Centreon de `Pending` **sans commande de check active** (l'état est déduit de Proxmox).
 - `okHeartbeatSeconds` / `stateHeartbeatSeconds` / `hostCheckSeconds` = **0** → désactivé.
+- **Cycle de vie v2 (tick 15 s)** : chaque règle a une **hystérésis** (seuil de récupération distinct → **zone morte** anti-flapping), une **durée minimale de firing** (suppression), un **ack** optionnel (marqueur, ne coupe pas la trame) et l'**auto-résolution** (la récupération retire l'ack). Les règles en **fenêtre de maintenance** n'émettent pas d'alerte.
 - **Fiabilité** : une trame dont l'envoi échoue est **renvoyée automatiquement** (délais croissants : 15 s → 5 min max) jusqu'au succès — aucune alarme perdue si le central est momentanément injoignable. Si une destination Centreon échoue 3 fois de suite, elle est **mise en pause 60 s** (les trames attendent puis repartent) ; un succès la réactive immédiatement. Les trames d'un même passage sont envoyées **en parallèle borné** (une par invocation `send_nsca` — le client NSCA du labo refuse le multi-trames par processus).
 - **Note NOC** : avec le heartbeat d'état, un service en alerte émet sa trame **toutes les 5 minutes par défaut** (au lieu d'une seule à la transition) — c'est voulu, pour que l'état survive aux redémarrages.
 

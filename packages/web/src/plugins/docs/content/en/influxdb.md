@@ -1,9 +1,9 @@
 # InfluxDB 3 Core
 
-Monitors the **health** of the **InfluxDB 3 Core** metrics database that powers all of Prox4u's charts, and lets you **act** on it (flush, archiving, export, **backup / restore** of databases, recreating / dropping databases and tables).
+Monitors the **health** of the **InfluxDB 3 Core** metrics database that powers all of Prox4u's charts, lets you **act** on it (flush, archiving, export, **backup / restore** of databases, recreating / dropping databases and tables) and — since **v2** — **diagnose, restart and repair** the container (corrupt WAL files).
 
 - **Who uses it**: the **IT department / admin** who monitors the database and intervenes on it, and the **NOC** who tracks health continuously.
-- **What it does**: Prox4u reads the state of the InfluxDB database (status, version, write queue, dropped lines, latency, file headroom), displays its health history (24 h / 7 d / 30 d), lists the databases and their retention, tracks CSV archiving, and offers administrative actions restricted to the authorized groups.
+- **What it does**: Prox4u reads the state of the InfluxDB database (status, version, write queue, dropped lines, latency, file headroom), displays its health history (24 h / 7 d / 30 d), lists the databases and their retention, tracks CSV archiving, offers administrative actions restricted to the authorized groups, and (the **Repair & restart** card, admin strict) diagnoses the Docker container, restarts it and puts corrupt WAL files in a **reversible quarantine**.
 
 ---
 
@@ -54,10 +54,11 @@ The **Actions** panel is only visible if your account is an **admin** or a membe
 3. **Caution actions** (🟠):
    - **Reset archive**: restarts the archiving from the beginning (next cycle will take longer);
    - **Restore a database**: re-injects the data of a **backup** (chosen from the server's backup list) into its **original database**. The database is recreated if missing; if the tables already exist, the rows are **appended** (duplicates possible). The restore runs as a **task** — **cancellable** while it runs (see [§5 — System tasks](#5-system-task-tracking)); a server restart during the operation marks it “interrupted by a server restart”.
-4. **Critical actions** (🔴, irreversible):
-   - **Recreate database**: drops then recreates the database (data lost), with an optional **retention** (e.g. `2y`, `365d` — empty = infinite);
-   - **Drop database**: permanently drops the database and all its tables — optional checkbox **“Save a safety copy before dropping”**: a full backup is created **before** the drop (the 🔴 validation says so, and the result offers the **Download** of the copy);
-   - **Drop table**: permanently drops a table from a database.
+4. **Critical actions** (🔴, irreversible) — **recreate database, drop database, drop table**: each one requires **retyping the name** (database or table) to unlock **Continue** (explicit gesture) and shows the **“N tables”** impact in the validation. A **prior backup** (safety copy) is offered:
+   - **Recreate database**: drops then recreates the database (data lost), with an optional **retention** (e.g. `2y`, `365d` — empty = infinite) — the **“Save a safety copy”** checkbox is **ticked by default**;
+   - **Drop database**: permanently drops the database and all its tables — the **“Save a safety copy before dropping”** checkbox is **unticked by default** (explicit gesture required);
+   - **Drop table**: permanently drops a table from a database — the **“Save a safety copy”** checkbox is **ticked by default**.
+   When the prior backup is made, the **result** offers the **Download** of the copy.
 5. The **result** of each action is displayed (success / failure) and the page refreshes.
 
 ### 5. System task tracking
@@ -89,6 +90,21 @@ When a single InfluxDB node is no longer enough (write volume, file headroom, qu
 - **Consolidation / archiving**: each instance consolidates and archives its own data (shards write to a `/<endpointId>/` subfolder).
 
 > **Note**: activating sharding (deploying per-endpoint instances + reconfiguring Telegraf + deciding on history migration) is a **deployment** step (Phase 1), not a simple click. The Phase 0 code is in place and dormant.
+
+### 7. Repair & restart (corrupt WAL files) — admin
+
+> New in **InfluxDB v2** (route `/influxdb`). The **“Repair & restart”** card automates the 2026-12 incident response procedure (container crash-loop, WAL files corrupted after a host shutdown).
+
+1. **Diagnose** (authorized groups): the card shows the **Docker container** state (status, health, restart count), the number of **corrupt WAL** files (detected in the container logs) and **zero-byte** ones (disk scan), plus recent **quarantine** entries. The **Diagnose** button (or the refresh icon) recomputes this state.
+2. **Restart** (admin): `docker restart -t 60` of the container + waits for the database to become reachable again. Brief metric write/read outage (~30-60 s), **no data lost**.
+3. **Repair WALs** (admin): stops the container, **quarantines** corrupt or zero-byte WAL files (**reversible move** to `data/influx-quarantine/<timestamp>/` — **never deletes**), then restarts. On a **healthy** container, it is a clean no-op (still restarts).
+4. Each operation goes through a **validation step** (what will happen + impact + risk level); the **report** is then displayed: server message, duration, health, number of WAL files quarantined (and files that could not be moved, if any), plus the **last log lines** on failure.
+
+> **Permissions (admin strict)**: the diagnostic is accessible to authorized groups (`canAct`), but the **Restart / Repair** buttons are only rendered for an **administrator** (explicit server-side check on top of the group guard). Every attempt is traced in the **admin audit** — including on failure.
+
+> **Docker unavailable**: if the server cannot reach the Docker CLI (containerized deployment, etc.), the card shows a **degradation banner** + a collapsible **manual runbook** (5 docker commands to follow by hand).
+
+> **Configuration**: container name (`.env` `INFLUX_CONTAINER_NAME`, default `prox4u-influxdb`) and data directory (`.env` `INFLUX_DATA_DIR`, default `data/influxdb`). The compose service carries `stop_grace_period: 60s` — the time for InfluxDB to flush its WAL files cleanly on stop, preventing their corruption on a host shutdown.
 
 ---
 
@@ -123,6 +139,8 @@ Prox4u continuously writes Proxmox metrics into InfluxDB 3 Core, then consolidat
 | Minimum archived age | `.env` `INFLUX_ARCHIVE_AGE_DAYS` | 90 d |
 | Archive directory | `.env` `INFLUX_ARCHIVE_DIR` | `data/influx-archive` |
 | Backup directory | `.env` `INFLUX_BACKUP_DIR` | `data/influx-backups` |
+| Docker container name (repair) | `.env` `INFLUX_CONTAINER_NAME` | `prox4u-influxdb` |
+| Host data directory (WAL, repair) | `.env` `INFLUX_DATA_DIR` | `data/influxdb` |
 | Consolidated database | `.env` `INFLUX_AGG_DB` | `consolidated` |
 | Shards per endpoint | `data/influx-shards.json` (admin UI) | empty (dormant) |
 | Consolidation window | code (fixed) | 5 min |
@@ -174,3 +192,9 @@ On the **server disk**, in the backup directory (`.env` `INFLUX_BACKUP_DIR`, def
 
 **How do I spread metrics across multiple InfluxDB instances (sharding)?**
 Via **Administration** → **InfluxDB shards**: add a shard per endpoint (instance URL, optional token/DBs/CA — empty = inherited from the global). The code is **dormant**: with no shard, everything stays on the global instance. For a full activation (Phase 1), you must also deploy the per-endpoint instances and **reconfigure Telegraf on each node** so it writes to its endpoint's shard — reads, meanwhile, are automatically fanned out (global + shards) and stay complete.
+
+**InfluxDB won't start / the container crash-loops with “corrupt WAL”?**
+The WAL files from the previous stop are corrupted (host shutdown during a write). Use the **“Repair & restart”** card (admin): **Repair WALs** quarantines the corrupt files **reversibly** (`data/influx-quarantine/`, never deletes) then restarts. If the Docker CLI is unreachable from the server, follow the **manual runbook** shown on the card. To prevent recurrence, check that the compose service carries `stop_grace_period: 60s` (time to flush the WAL on stop).
+
+**The “Restart / Repair” buttons do not appear?**
+These operations are **restricted to administrators** (the diagnostic, meanwhile, is visible to authorized groups). Log in with an admin account to see them.

@@ -36,7 +36,7 @@ Le tableau au-dessus du schéma liste **une ligne par réseau** (segment pont + 
 - **État** : Nominal / Dégradé / Hors service / Inconnu ;
 - **Impact si ça tombe** : combien de VMs seraient perdues ou dégradées.
 
-Cliquez sur une ligne pour la **déplier** et voir les VMs qui utilisent le réseau (interface, `MAC`, `IP`) — le clic sur un **nom de VM** l'ouvre directement dans la **Vue VM**. Le bouton **Export CSV** exporte la vue courante : une ligne par interface VM sur un réseau (serveur, réseau, VLAN, type, sous-réseau, nœud, `vmid`, VM, interface, IP, `MAC`, état) — fichier `inventaire-reseaux-<date>.csv`.
+Cliquez sur une ligne pour la **déplier** et voir les VMs qui utilisent le réseau (interface, `MAC`, `IP`) — les lignes dépliables sont aussi **accessibles au clavier** (navigation + Entrée/Espace, état annoncé via `aria-expanded`). Le clic sur un **nom de VM** l'ouvre directement dans la **Vue VM**. Le bouton **Export CSV** exporte la vue courante : une ligne par interface VM sur un réseau (serveur, réseau, VLAN, type, sous-réseau, nœud, `vmid`, VM, interface, IP, `MAC`, état) — fichier `inventaire-reseaux-<date>.csv`.
 
 ### 4. Simuler un incident réseau
 
@@ -88,6 +88,7 @@ Le clic sur un élément du schéma ouvre le panneau **Détails** :
 |---|---|---|
 | Vue (Tous les serveurs / endpoint) | haut de page (encodée dans l'URL) | Tous les serveurs |
 | Recherche / réseau / filtres | haut de page (encodés dans l'URL) | aucun |
+| Scénario incident / PRA N-1 | déroulés (encodés dans l'URL — `incident`/`sim`) | aucun |
 | Cache topologie | serveur | 5 min par endpoint |
 | Cache IPs guest agent | serveur | 60 s |
 
@@ -122,7 +123,7 @@ Les IPs live viennent du **guest agent** (QEMU uniquement, VM en marche). Sans a
 Le bouton **Réinitialiser le layout** relance le layout hiérarchique d'origine.
 
 **Comment partager une vue avec un collègue ?**
-L'URL est partageable : la vue (endpoint / tous les serveurs), la recherche et le réseau sélectionné sont encodés dans l'URL (`view`, `q`, `net`).
+L'URL est partageable : la vue (endpoint / tous les serveurs), la recherche, le réseau sélectionné, les filtres **et le scénario en cours** sont encodés dans l'URL — `view`, `q`, `net`, `filter`, **`incident`** (un élément en surbrillance : `sw:`/`vlan:`/`br:`/`nic:`/`nd:`) et **`sim`** (simulation PRA N-1). Un collègue qui ouvre le lien retrouve exactement le même état.
 
 **Que signifie « Impact si ça tombe » ?**
 Le nombre de VMs qui seraient **perdues** (toutes leurs interfaces coupées) ou **dégradées** (au moins une interface restante) si ce réseau ou cet élément tombait — calculé instantanément à partir de la topologie courante.

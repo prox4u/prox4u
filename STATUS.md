@@ -5097,6 +5097,97 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Chantier 30 : module InfluxDB V2 — réparation/redémarrage WAL (livré 2026-12-21)
+
+**Contexte** : automatisation de la procédure de l'incident InfluxDB 2026-12-20/21
+(débrief `29-incident-influxdb-debrief.md` — crash-loop, WAL corrompus après arrêt
+d'hôte, conflit de numérotation WAL, env Python) : diagnostic / redémarrage /
+réparation WAL désormais pilotables depuis l'app. Plan : `30-influxdb-restart-repair.md`
+(décisions figées D1–D4).
+
+**Décisions** : **D1** = restart/repair **admin strict** — le guard global
+`/api/influxdb/actions/*` laisse passer les groupes `INFLUX_ACTION_GROUPS`, d'où un
+contrôle `role === 'admin'` EXPLICITE en plus ; les kinds `influxdb.restart|repair`
+sont HORS de la whitelist `INFLUX_TASK_KINDS` du POST `/api/influxdb/tasks` générique
+(pas de contournement du admin-only). **D2** = exécution via les tâches K3 (socle
+existant, progression + annulation coopérative). **D3** = WAL corrompus →
+**quarantaine réversible** `data/influx-quarantine/<ts>/` (déplacement, JAMAIS de
+suppression). **D4** = documentation obligatoire (notice + runbook in-app).
+
+**Livré** (3 commits poussés origin + github) :
+- **Serveur `10b3393`** : module NEUF `modules/influxdb/repair.ts` — `runDocker` (argv
+  tableau FIXES, jamais de shell, timeout par commande), `probeDocker` (cache 60 s),
+  `containerState` (`docker inspect .State`), `parseCorruptWalPaths` (regex des logs
+  « Skipping corrupt WAL file … path= » — couvre les DEUX modes de corruption de
+  l'incident — + garde-fou traversal + dédoublonné), `scanZeroByteWals` (scan FS, utile
+  même sans docker), `quarantineWals` (rename + repli cross-FS + liste `failed`),
+  `restartInflux` (`docker restart -t 60` + attente de santé), `repairInfluxWal` (stop →
+  détection → quarantaine → start → santé, `onStep` 1-5 + `signal`), `repairStatus`
+  (diagnostic lecture seule) ; config `INFLUX_CONTAINER_NAME`/`INFLUX_DATA_DIR` ;
+  handlers tâches `influxdb.restart|repair` ; routes `GET /api/influxdb/repair-status`
+  (gate canAct) + `POST /api/influxdb/actions/restart|repair` (admin explicite, audit
+  tracé **même si ok:false → 422**) ; dégradation gracieuse docker KO → message runbook.
+  34 tests (23 `repair.test.ts` + 11 routes, `node:child_process` mocké).
+- **Web + shared `3be24bf`** : plugin NEUF `influxdb_v2` (copie AUTONOME de v1 — v1
+  intacte en rollback, v2 canonique de la famille, id `influxdb_v2` v2.0.0) + carte
+  NEUF `repair-card.tsx` (état conteneur/santé, WAL corrompus + 0 octet, quarantaine
+  récente, boutons **Diagnostiquer** (canAct) / **Redémarrer** / **Réparer les WAL**
+  rendus SEULEMENT si admin avec étape de validation risque+impact, bannière de rapport
+  + excerpts de logs, bandeau dégradation docker KO + **runbook manuel repliable**) ;
+  apiClient `fetchInfluxRepairStatus`/`postInfluxRestart`/`postInfluxRepair` (rapport
+  renvoyé même en 422 ok:false) ; types `InfluxRepairStatus`/`InfluxRestartReport`/
+  `InfluxRepairReport` ; i18n FR/EN 41 clés `influxdb.repair.*`.
+- **Infra `586f2d9` (A′)** : `stop_grace_period: 60s` sur le service `influxdb` du
+  compose (RC1 : grace Docker par défaut 10 s < drain/flush WAL ~30 s → arrêt hôte =
+  WAL corrompus) + `chown -R 1002:1002 data/influxdb` (propriété mixte 1500/1002
+  exposée par la recréation — débrief §6.2, `data/` gitignoré).
+
+**Recette** : shared 1121 + web 27 + server 1131 = **2279 tests verts** ; typecheck 0 ;
+builds OK. Conteneur `running/healthy`, `Config.StopTimeout = 60` (= 60 s, prouvé par
+test jetable compose), app récupérée (`flushed` +777/30 s, `dropped`/`failedBatches`
+figés, `queue` 0). **Item OUVERT préexistant** (débrief §7, PAS causé par A′) : erreurs
+`invalid column type for column 'type'` récurrentes depuis 192.168.1.201/.202 (autre
+écrivain sur un nœud Proxmox, base RRD `proxmox` ?) — diagnostic SUR le nœud, une
+mesure par écriture perdue, RRD du poller intactes.
+
+## ✅ Fait — Plan 29 : Phase 3 restants — quick wins front + INF-C/ALM-C/WIF-A/DRF-A (livré 2026-12-21)
+
+**Contexte** : phase 3 « scope MINIMAL » (priorité : facilité de maintenance) — les
+points restants des rétrospectives Phase 1/2. Plan : `29-phase3-restants-scope-minimal.md`
+(lots 1–5, reports consolidés R1–R10, décision D-1). Add-only strict (contrats
+`DataSource` non touchés — parsers exportés à la place).
+
+**Livré** (5 lots, 13 commits) :
+- **Lot 1 — quick wins front** : BKP-C (`?sort`/`?dir` dans l'URL page /backups), TOP-C
+  (accessibilité des lignes dépliables de la topologie : `aria-expanded`/`onKeyDown`),
+  TOP-B (deep-link des scénarios incident/PRA/filtre), STO-A (historique stockage chargé
+  à la demande — plus de `Promise.all` aveugle au montage).
+- **Lot 2 — INF-C** : protections des actions InfluxDB destructives — 2a serveur
+  (`activeDbs`, verrou `taskBusyOnDb` → 409, `force:true`), 2b web (sauvegarde préalable
+  généralisée, retape du nom, impact « N tables » dans la validation).
+- **Lot 3 — ALM-C cœur** (chemin critique) : R6 KPIs alarmes (transitions timeline +
+  en alarme / inconnues / acquittées / en maintenance), R7a audit admin (acquittement),
+  R7b fenêtres de maintenance consommées par le moteur d'évaluation.
+- **Lot 4 — WIF-A minimal** : W1 échelle de gravité + `outcomeWeights` admin, W2 PBS
+  retiré, W3 éléments par nœud `kind:id@node`, W5 matrice HA, W6 config illisible,
+  W7 périmètre réseau (W4 « réplication sans HA » reporté R5).
+- **Lot 5 — DRF-A minimal** : 5a cœur « faux écarts » (D1 échec ≠ vide `partial` +
+  reprise du snapshot précédent, D2 comparaison PAR identifiant, D3 volatiles par
+  catégorie, D4 **promu** op `moved` règles firewall, D5 clés passagères vm, D7
+  parallélisme `mapLimit` + `Promise.all`) ; 5b D6-lite (`firstSeenAt`/`lastSeenAt`,
+  `driftMergeDiffs`, purge par âge réel corrigée, `diffTotal` pré-plafond + web « N
+  affichés sur M ») + D8-lite (instantané à la demande `POST /api/admin/config-drift/
+  snapshot` admin+audit, intervalle réglable `data/drift.json`).
+
+**Décisions** : D-1 (2026-12-20) = D4 « moved » firewall **PROMU** (livré au lot 5, plus
+de report) ; W4 **reporté R5** ; reports consolidés R1–R10 tracés avec déclencheurs.
+
+**Recette** (lot 5b) : shared 1121 + web 27 + server 1097 = **2245 tests verts** ;
+typecheck 0 ; builds OK ; vérification navigateur Playwright /drift (0 erreur console).
+**Bruit ponctuel attendu après déploiement** (D3) : diffs `ha[…].state added` sur une
+baseline ancien format — transient, effaçable par « Définir comme baseline » ; les
+`after: "undefined"` existants sont des données pré-5a recalculées au prochain tick.
+
 ## ✅ Fait — Plan 28 : pénalité « Backup » du Health Score (livré 2026-12-19)
 
 **Contexte** : D1 reportée du plan 27 (OVW-B) — la pénalité Health Score « Backup »

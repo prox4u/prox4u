@@ -17,7 +17,7 @@ Ouvrez **Backups** dans le menu. Sélectionnez un **endpoint** (chaque cluster a
 - la table **backups par guest** : VMID, nom — **format « NomVm (Id) »** (ex. « Centreon (106) ») —, type (qemu/lxc), nœud, jobs couvrants, date du dernier backup, **âge** (colorisé si jamais backupé), statut du dernier essai vzdump, taille du fichier et — pour les VM backupées sur un **PBS supervisé** — le compteur **« Backups 30 j »** (exécutions de backup PBS des 30 derniers jours) ;
 - la table **jobs de backup** : identifiant, activé, calendrier, périmètre (VM ciblée / toutes les VM / pool), datastore, rétention, nœud forcé.
 
-La table des guests est **triable** (dont par âge — « jamais backupé » en premier) et **filtrable** par recherche (nom, VMID, nœud, job). Le bouton **Exporter CSV** télécharge la vue filtrée (séparateur `;`, compatible Excel FR).
+La table des guests est **triable** (dont par âge — « jamais backupé » en premier) et **filtrable** par recherche (nom, VMID, nœud, job). Le **tri** (colonne + sens) est **persisté dans l'URL** (`?sort=`/`?dir=`) — vue partageable ou mise en favori. Le bouton **Exporter CSV** télécharge la vue filtrée (séparateur `;`, compatible Excel FR).
 
 ### 2. Être alerté automatiquement
 

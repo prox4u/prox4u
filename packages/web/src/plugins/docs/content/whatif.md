@@ -1,6 +1,6 @@
 # What-if / SPOF
 
-Le **simulateur de panne** de Proxmox : choisissez un élément d'infrastructure (datastore, PBS, bridge réseau), et Proxmox prédit **ce qui arrivera à chaque VM** — éteinte, dégradée, basculée ou redémarrée — avec la **raison** et une **affirmation** typée qui dit jusqu'où va la prédiction. Le **classement SPOF** range ensuite les éléments par criticité pour savoir où investir en priorité (stockage partagé, HA, réplication).
+Le **simulateur de panne** de Proxmox : choisissez un élément d'infrastructure (datastore, bridge réseau — le scénario PBS arrive en Phase 5), et Proxmox prédit **ce qui arrivera à chaque VM** — éteinte, dégradée, basculée, redémarrée ou inconnue — avec la **raison** et une **affirmation** typée qui dit jusqu'où va la prédiction. Le **classement SPOF** range ensuite les éléments par criticité pour savoir où investir en priorité (stockage partagé, HA, réplication).
 
 - **Qui s'en sert** : l'admin infra qui prépare un plan de reprise, le DSI qui arbitre les investissements de résilience.
 - **Ce que ça fait** : croise les règles HA PVE, les jobs de réplication, les mappings VM↔disques/↔réseau et la criticité configurable. **100 % lecture seule** — rien n'est écrit côté PVE (décision 2026-12-10). La panne de **nœud** n'est PAS simulée ici : elle est déjà couverte par le PRA N-1.
@@ -13,8 +13,10 @@ Le **simulateur de panne** de Proxmox : choisissez un élément d'infrastructure
 
 Ouvrez **What-if / SPOF** dans le menu. Sélectionnez l'endpoint, le **scénario** et l'**élément en panne** :
 
-- **Panne datastore** / **Panne PBS** : toutes les VM dont un disque repose sur le datastore ;
-- **Panne réseau** : toutes les VM dont une carte est sur le bridge (tag VLAN optionnel pour cibler un segment).
+- **Panne datastore** : toutes les VM dont un disque repose sur le datastore ;
+- **Panne réseau** : toutes les VM dont une carte est sur le bridge (tag VLAN optionnel pour cibler un segment) ; « autre connectivité » (W7) = carte dont le couple `(bridge, tag)` est **hors** du périmètre de la panne.
+
+> Le scénario **PBS** a été **retiré de la page** (W2 — le moteur n'en pouvait pas tirer d'impact fiable) ; une **vraie panne PBS** (perte des sauvegardes, RPO, sync) est prévue en Phase 5. L'API conserve le scénario `pbs_failure`.
 
 La table affiche par VM : l'**outcome** (badge colorisé), la **raison**, l'**affirmation** et le **facteur de criticité** (avec sa source).
 
@@ -24,12 +26,16 @@ Le bloc « Classement SPOF » simule **tous** les éléments candidates et les r
 
 ### 3. Comprendre les outcomes
 
-| Outcome | Signification | Poids SPOF |
+Chaque outcome porte une **« gravité de l'impact »** (W1 — l'ancienne échelle était inversée : une VM *protégée* pesait plus lourd qu'une VM *dégradée*). La gravité est **réglable** (Administration → What-if / SPOF, `outcomeWeights`) :
+
+| Outcome | Signification | Gravité (défaut) |
 |---|---|---|
-| 🔴 **Down** | la VM restera éteinte / coupée | ×3 |
-| 🟢 **Basculée** | la VM continue ailleurs (bascule HA ou réplication) | ×2 |
-| 🟠 **Dégradé** | la VM survit avec perte partielle (2ᵉ carte réseau) | ×1 |
-| 🟡 **Redémarrée** | règle HA : redémarrage auto (démarrage incertain si datastore non partagé) | ×0,5 |
+| 🔴 **Down** | la VM restera éteinte / coupée | 1,0 |
+| ⚪ **Inconnu** | données insuffisantes pour trancher (config illisible — W6) — prudence | 0,8 |
+| 🟠 **Dégradé** | la VM survit avec perte partielle (2ᵉ carte réseau) | 0,4 |
+| 🟢 **Basculée** | la VM continue ailleurs (bascule HA ou réplication) — sans interruption | 0,05 |
+
+Un datastore **100 % protégé** se classe donc **sous** un datastore sans protection (c'est le but de l'échelle). L'échelle réserve aussi un poids `restarted` (0,3) — non émis depuis W5 (une VM « relancée par HA mais sans ses disques » est désormais **Down**, raison `ha-no-storage`).
 
 ### 4. Comprendre les affirmations
 
@@ -43,16 +49,21 @@ Chaque prédiction est **étiquetée** — Proxmox ne survend jamais sa certitud
 
 ## Le modèle (documenté)
 
-**Ordre de résolution** d'une panne datastore (par VM affectée) :
+**Éléments par nœud (W3)** : un stockage **non partagé** (ou `shared` inconnu) et un bridge sont des éléments **par nœud** (`storage:local-zfs@pve1`, `bridge:vmbr0@pve2`) — leur panne ne touche que les VMs **du nœud**. Un stockage **partagé** reste un élément unique, limité aux nœuds qui le portent.
 
-1. **Job de réplication frais** (dernier résultat ok) → **Basculée** (la copie cible est joignable) ;
-2. sinon **règle HA + datastore partagé** → **Basculée** (bascule automatique) ;
-3. sinon **règle HA** → **Redémarrée** — averti : le datastore n'est pas partagé, le démarrage sur un autre nœud est incertain ;
-4. sinon → **Down** (hypothèse).
+**Résolution d'une panne datastore** (par VM affectée, ordre W5) :
 
-**Panne réseau** : 2ᵉ carte sur un autre bridge → **Dégradé** ; carte unique → **Down** (la VM tourne mais est injoignable).
+1. **Config illisible** (mapping VM inconnu — W6) → **Inconnu** (prudence) ;
+2. **Job de réplication frais** (dernier résultat ok) → **Basculée** (la copie cible est joignable) ;
+3. sinon **pas de règle HA** (`disabled`/`ignored`) → **Down** (hypothèse) ;
+4. sinon la panne vise le **stockage partagé lui-même** → **Down** (`ha-shared-down` : la HA ne compense pas — les disques sont indisponibles pour tous les nœuds) ;
+5. sinon (élément **local au nœud**) groupe HA restreint au nœud en panne → **Down** (`ha-no-failover` : pas de bascule possible) ;
+6. sinon (élément local) disques sur un **stockage partagé** → **Basculée** (`ha-shared-moved` : la HA relance la VM ailleurs, disques accessibles) ;
+7. sinon (élément local) disques sur le **stockage local en panne** (sans réplication) → **Down** (`ha-no-storage` : la HA relance mais les disques sont perdus).
 
-**Score SPOF** d'un élément = `Σ poids(outcome) × criticité(VM)`.
+**Panne réseau** : VMs dont une carte est sur le bridge (du nœud de l'élément — W3) ; une **autre carte hors du périmètre** de la panne (W7) → **Dégradé** ; carte unique → **Down** (la VM tourne mais est injoignable). Config illisible → **Inconnu** (W6).
+
+**Score SPOF** d'un élément = `Σ gravité(outcome) × criticité(VM)` (échelle W1 ci-dessus, réglable). Retenir : la HA protège d'une panne de **nœud**, pas d'une panne du **stockage partagé** lui-même.
 
 **Criticité hybride** (priorité décroissante) : surcharge admin par VMID > tag PVE (poids réglables, défauts `critical` ×3, `important` ×2) > défaut ×1.
 
@@ -62,6 +73,7 @@ Chaque prédiction est **étiquetée** — Proxmox ne survend jamais sa certitud
 
 | Élément | Où | Défaut |
 |---|---|---|
+| Gravité par outcome (score SPOF, W1) | Administration → What-if / SPOF (`outcomeWeights`) | down 1,0 · unknown 0,8 · degraded 0,4 · restarted 0,3 · moved 0,05 |
 | Poids par tag | Administration → What-if / SPOF | critical ×3, important ×2 |
 | Surcharges par VM | idem (ou `data/whatif-criticality.json`) | aucune |
 | Cache topologie | serveur (constante) | 5 min |
@@ -81,8 +93,8 @@ Chaque prédiction est **étiquetée** — Proxmox ne survend jamais sa certitud
 
 ## FAQ / dépannage
 
-**Pourquoi une VM avec HA est-elle « Redémarrée » et non « Basculée » ?**
-Son datastore n'est pas partagé : la règle HA la redémarrera sur un autre nœud, mais sans accès aux disques le démarrage est incertain — c'est pourquoi l'outcome est averti (poids ×0,5, pas ×2).
+**Pourquoi une VM avec HA est-elle « Down » alors que la HA devrait la relancer ?**
+Parce que ses disques reposent sur le **stockage local en panne** (sans réplication) : la règle HA relancera bien la VM sur un autre nœud, mais **ses disques sont perdus** (raison `ha-no-storage`) — l'outcome est donc **Down**. À l'inverse, si ses disques sont sur un **stockage partagé**, la HA la bascule ailleurs → **Basculée** (`ha-shared-moved`) ; et si la panne vise le **stockage partagé lui-même**, la HA ne compense pas → **Down** (`ha-shared-down`).
 
 **Le classement ne bouge pas après un changement de criticité ?**
 La topologie est cachée 5 min côté serveur, mais la criticité est relue à chaque requête — cliquez sur « Rafraîchir ».

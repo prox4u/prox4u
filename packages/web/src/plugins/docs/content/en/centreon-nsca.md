@@ -53,6 +53,14 @@ In **Alarms & Centreon**, the table lists all rules with :
 
 ![Active monitoring rules — rules table](/screenshots/alarms.png)
 
+### 4. Track alarm state (KPIs, ack, maintenance)
+
+At the top of the **Alarms & Centreon** page, a **KPI row** gives the current state at a glance: **active rules** / **inactive**, **provisioned OK** / **provisioning failures**, **in alarm now**, **unknown** (no data), **acked**, **in maintenance**. The **State** column of the table shows each rule's status (active / inactive / pending deletion).
+
+- **Acknowledge (ack — "I've seen it")**: for a rule in alarm, an admin (or an authorized group) can **acknowledge** it — a **marker** that does **not** cut the Centreon frame (the alarm keeps being sent to the NOC). The ack is **auto-resolved**: when the condition recovers, the ack is removed. Every ack / unack is traced in the **admin audit** (who, when) — the tooltip shows "Ack by {{by}} on {{at}}".
+- **Minimum alarm duration (suppression)**: a rule-form field — once in alarm, the rule **stays in alarm for at least this duration** (anti-flapping; 0 = off).
+- **Maintenance window**: a rule can be placed **in maintenance** (managed via the alarms API — the management UI is planned); during the window, the engine emits no alert (the "In maintenance" KPI counts them).
+
 ---
 
 ## Sensor alarm rules (SMART / temperature / systemd / ZFS)
@@ -95,6 +103,7 @@ Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active
 - The **OK heartbeat is never sent if the rule is in alert** (it does not mask an ongoing alert).
 - The **host check** pulls the Centreon host out of `Pending` **without an active check command** (the state is inferred from Proxmox).
 - `okHeartbeatSeconds` / `stateHeartbeatSeconds` / `hostCheckSeconds` = **0** → disabled.
+- **v2 lifecycle (15 s tick)**: each rule has **hysteresis** (a distinct recovery threshold → **dead zone** against flapping), a **minimum firing duration** (suppression), an optional **ack** (marker, does not cut the frame) and **auto-resolution** (recovery removes the ack). Rules in a **maintenance window** emit no alert.
 - **Reliability** : a frame whose delivery failed is **resent automatically** (growing delays : 15 s → 5 min max) until it succeeds — no alert is lost when the central is momentarily unreachable. If a Centreon destination fails 3 times in a row it is **paused for 60 s** (frames wait then go out) ; a single success reactivates it immediately. Frames of the same pass are sent with **bounded parallelism** (one per `send_nsca` invocation — the lab NSCA client rejects multi-frame batches per process).
 - **NOC note** : with the state heartbeat, a service in alert emits its frame **every 5 minutes by default** (instead of once at the transition) — this is intended, so the state survives restarts.
 

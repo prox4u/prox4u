@@ -36,7 +36,7 @@ The table above the diagram lists **one row per network** (bridge + VLAN segment
 - **State**: Nominal / Degraded / Down / Unknown;
 - **Impact if it fails**: how many VMs would be lost or degraded.
 
-Click a row to **expand** it and see the VMs that use the network (interface, `MAC`, `IP`) — clicking a **VM name** opens it directly in **VM view**. The **CSV export** button exports the current view: one row per VM interface on a network (server, network, VLAN, type, subnet, node, `vmid`, VM, interface, IP, `MAC`, state) — file `inventaire-reseaux-<date>.csv`.
+Click a row to **expand** it and see the VMs that use the network (interface, `MAC`, `IP`) — expandable rows are also **keyboard accessible** (navigation + Enter/Space, state announced via `aria-expanded`). Clicking a **VM name** opens it directly in **VM view**. The **CSV export** button exports the current view: one row per VM interface on a network (server, network, VLAN, type, subnet, node, `vmid`, VM, interface, IP, `MAC`, state) — file `inventaire-reseaux-<date>.csv`.
 
 ### 4. Simulate a network incident
 
@@ -88,6 +88,7 @@ Clicking an element in the diagram opens the **Details** panel:
 |---|---|---|
 | View (All servers / endpoint) | top of page (encoded in the URL) | All servers |
 | Search / network / filters | top of page (encoded in the URL) | none |
+| Incident / N-1 PRA scenario | dropdowns (encoded in the URL — `incident`/`sim`) | none |
 | Topology cache | server | 5 min per endpoint |
 | Guest agent IP cache | server | 60 s |
 
@@ -122,7 +123,7 @@ Live IPs come from the **guest agent** (QEMU only, running VM). Without an insta
 The **Reset layout** button restarts the original hierarchical layout.
 
 **How do I share a view with a colleague?**
-The URL is shareable: the view (endpoint / all servers), the search and the selected network are encoded in the URL (`view`, `q`, `net`).
+The URL is shareable: the view (endpoint / all servers), the search, the selected network, the filters **and the current scenario** are encoded in the URL — `view`, `q`, `net`, `filter`, **`incident`** (a highlighted element: `sw:`/`vlan:`/`br:`/`nic:`/`nd:`) and **`sim`** (N-1 PRA simulation). A colleague opening the link finds exactly the same state.
 
 **What does "Impact if it fails" mean?**
 The number of VMs that would be **lost** (all their interfaces cut) or **degraded** (at least one interface remaining) if this network or this element went down — computed instantly from the current topology.

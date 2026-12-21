@@ -17,7 +17,7 @@ Open **Backups** in the menu. Pick an **endpoint** (each cluster has its own dat
 - the **per-guest backups** table: VMID, name — **« Name (Id) » format** (e.g. « Centreon (106) ») —, type (qemu/lxc), node, covering jobs, last backup date, **age** (highlighted if never backed up), last vzdump attempt status, file size and — for VMs backed up to a **supervised PBS** — the **“Backups 30d”** counter (PBS backup runs of the last 30 days);
 - the **backup jobs** table: identifier, enabled, schedule, scope (single VM / all VMs / pool), datastore, retention, forced node.
 
-The guest table is **sortable** (including by age — “never backed up” first) and **searchable** (name, VMID, node, job). The **Export CSV** button downloads the filtered view (`;` separator, Excel FR friendly).
+The guest table is **sortable** (including by age — “never backed up” first) and **searchable** (name, VMID, node, job). The **sort** (column + direction) is **persisted in the URL** (`?sort=`/`?dir=`) — a shareable or bookmarkable view. The **Export CSV** button downloads the filtered view (`;` separator, Excel FR friendly).
 
 ### 2. Get alerted automatically
 

@@ -1,6 +1,6 @@
 # What-if / SPOF
 
-Proxmox's **failure simulator**: pick an infrastructure element (datastore, PBS, network bridge), and Proxmox predicts **what will happen to each VM** — down, degraded, moved or restarted — with the **reason** and a typed **assertion** stating how far the prediction goes. The **SPOF ranking** then orders elements by criticality so you know where to invest first (shared storage, HA, replication).
+Proxmox's **failure simulator**: pick an infrastructure element (datastore, network bridge — the PBS scenario comes in Phase 5), and Proxmox predicts **what will happen to each VM** — down, degraded, moved, restarted or unknown — with the **reason** and a typed **assertion** stating how far the prediction goes. The **SPOF ranking** then orders elements by criticality so you know where to invest first (shared storage, HA, replication).
 
 - **Who uses it**: the infra admin preparing a recovery plan, the CIO arbitrating resilience investments.
 - **What it does**: cross-references PVE HA rules, replication jobs, VM↔disk/↔network mappings and configurable criticality. **100 % read-only** — nothing is written on the PVE side (2026-12-10 decision). **Node** failure is NOT simulated here: it is already covered by the N-1 PRA.
@@ -13,8 +13,10 @@ Proxmox's **failure simulator**: pick an infrastructure element (datastore, PBS,
 
 Open **What-if / SPOF** in the menu. Select the endpoint, the **scenario** and the **failed element**:
 
-- **Datastore failure** / **PBS failure**: every VM with a disk on the datastore;
-- **Network failure**: every VM with a NIC on the bridge (optional VLAN tag to target a segment).
+- **Datastore failure**: every VM with a disk on the datastore;
+- **Network failure**: every VM with a NIC on the bridge (optional VLAN tag to target a segment); "other connectivity" (W7) = a NIC whose `(bridge, tag)` pair is **outside** the failure scope.
+
+> The **PBS** scenario was **removed from the page** (W2 — the engine could not derive a reliable impact from it); a **real PBS failure** (backup loss, RPO, sync) is planned for Phase 5. The API keeps the `pbs_failure` scenario.
 
 The table shows per VM: the **outcome** (colored badge), the **reason**, the **assertion** and the **criticality factor** (with its source).
 
@@ -24,12 +26,16 @@ The "SPOF ranking" block simulates **all** candidate elements and orders them by
 
 ### 3. Understand the outcomes
 
-| Outcome | Meaning | SPOF weight |
+Each outcome carries an **"impact severity"** (W1 — the old scale was inverted: a *protected* VM weighed more than a *degraded* one). Severity is **adjustable** (Administration → What-if / SPOF, `outcomeWeights`):
+
+| Outcome | Meaning | Severity (default) |
 |---|---|---|
-| 🔴 **Down** | the VM will stay down / cut | ×3 |
-| 🟢 **Moved** | the VM continues elsewhere (HA failover or replication) | ×2 |
-| 🟠 **Degraded** | the VM survives with partial loss (second NIC) | ×1 |
-| 🟡 **Restarted** | HA rule: auto restart (start uncertain if datastore not shared) | ×0.5 |
+| 🔴 **Down** | the VM will stay down / cut | 1.0 |
+| ⚪ **Unknown** | insufficient data to decide (unreadable config — W6) — caution | 0.8 |
+| 🟠 **Degraded** | the VM survives with partial loss (second NIC) | 0.4 |
+| 🟢 **Moved** | the VM continues elsewhere (HA failover or replication) — no interruption | 0.05 |
+
+A **100 % protected** datastore therefore ranks **below** an unprotected one (that is the point of the scale). The scale also reserves a `restarted` weight (0.3) — not emitted since W5 (a VM "restarted by HA but without its disks" is now **Down**, reason `ha-no-storage`).
 
 ### 4. Understand the assertions
 
@@ -43,16 +49,21 @@ Every prediction is **labeled** — Proxmox never oversells its certainty:
 
 ## The model (documented)
 
-**Resolution order** for a datastore failure (per affected VM):
+**Per-node elements (W3)**: a **non-shared** storage (or unknown `shared`) and a bridge are **per-node** elements (`storage:local-zfs@pve1`, `bridge:vmbr0@pve2`) — their failure only affects the VMs **of that node**. A **shared** storage remains a single element, limited to the nodes that carry it.
 
-1. **Fresh replication job** (last result ok) → **Moved** (the target copy is reachable);
-2. otherwise **HA rule + shared datastore** → **Moved** (automatic failover);
-3. otherwise **HA rule** → **Restarted** — warned: the datastore is not shared, starting on another node is uncertain;
-4. otherwise → **Down** (assumption).
+**Datastore failure resolution** (per affected VM, W5 order):
 
-**Network failure**: second NIC on another bridge → **Degraded**; single NIC → **Down** (the VM runs but is unreachable).
+1. **Unreadable config** (VM mapping unknown — W6) → **Unknown** (caution);
+2. **Fresh replication job** (last result ok) → **Moved** (the target copy is reachable);
+3. otherwise **no HA rule** (`disabled`/`ignored`) → **Down** (assumption);
+4. otherwise the failure hits the **shared storage itself** → **Down** (`ha-shared-down`: HA does not compensate — the disks are unavailable to all nodes);
+5. otherwise (node-**local** element) HA group restricted to the failed node → **Down** (`ha-no-failover`: no failover possible);
+6. otherwise (local element) disks on a **shared storage** → **Moved** (`ha-shared-moved`: HA restarts the VM elsewhere, disks reachable);
+7. otherwise (local element) disks on the **failed local storage** (no replication) → **Down** (`ha-no-storage`: HA restarts but the disks are lost).
 
-**SPOF score** of an element = `Σ weight(outcome) × criticality(VM)`.
+**Network failure**: VMs with a NIC on the bridge (of the element's node — W3); **another NIC outside** the failure scope (W7) → **Degraded**; single NIC → **Down** (the VM runs but is unreachable). Unreadable config → **Unknown** (W6).
+
+**SPOF score** of an element = `Σ severity(outcome) × criticality(VM)` (W1 scale above, adjustable). Remember: HA protects against a **node** failure, not against a failure of the **shared storage** itself.
 
 **Hybrid criticality** (descending priority): admin per-VMID override > PVE tag (adjustable weights, defaults `critical` ×3, `important` ×2) > default ×1.
 
@@ -62,6 +73,7 @@ Every prediction is **labeled** — Proxmox never oversells its certainty:
 
 | Element | Where | Default |
 |---|---|---|
+| Severity per outcome (SPOF score, W1) | Administration → What-if / SPOF (`outcomeWeights`) | down 1.0 · unknown 0.8 · degraded 0.4 · restarted 0.3 · moved 0.05 |
 | Weight per tag | Administration → What-if / SPOF | critical ×3, important ×2 |
 | Per-VM overrides | same (or `data/whatif-criticality.json`) | none |
 | Topology cache | server (constant) | 5 min |
@@ -81,8 +93,8 @@ Every prediction is **labeled** — Proxmox never oversells its certainty:
 
 ## FAQ / troubleshooting
 
-**Why is a VM with HA "Restarted" and not "Moved"?**
-Its datastore is not shared: the HA rule will restart it on another node, but without disk access the start is uncertain — hence the warned outcome (weight ×0.5, not ×2).
+**Why is a VM with HA "Down" when HA should restart it?**
+Because its disks sit on the **failed local storage** (no replication): the HA rule will indeed restart the VM on another node, but **its disks are lost** (reason `ha-no-storage`) — hence the **Down** outcome. Conversely, if its disks are on a **shared storage**, HA moves it elsewhere → **Moved** (`ha-shared-moved`); and if the failure hits the **shared storage itself**, HA does not compensate → **Down** (`ha-shared-down`).
 
 **The ranking does not change after a criticality change?**
 The topology is cached 5 min server-side, but criticality is re-read on every request — click "Refresh".

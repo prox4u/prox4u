@@ -1,9 +1,9 @@
 # InfluxDB 3 Core
 
-Surveille la **santé** de la base de métriques **InfluxDB 3 Core** qui alimente tous les graphiques de Prox4u, et permet d'**agir** dessus (flush, archivage, export, **sauvegarde / restauration** de bases, recréation / suppression de bases et tables).
+Surveille la **santé** de la base de métriques **InfluxDB 3 Core** qui alimente tous les graphiques de Prox4u, permet d'**agir** dessus (flush, archivage, export, **sauvegarde / restauration** de bases, recréation / suppression de bases et tables) et — depuis la **v2** — de **diagnostiquer, redémarrer et réparer** le conteneur (WAL corrompus).
 
 - **Qui s'en sert** : la **DSI / admin** qui surveille la base et intervient dessus, et le **NOC** qui suit la santé en continu.
-- **Ce que ça fait** : Prox4u lit l'état de la base InfluxDB (état, version, file d'écriture, lignes abandonnées, latence, headroom fichiers), affiche son historique de santé (24 h / 7 j / 30 j), liste les bases et leur rétention, suit l'archivage CSV, et propose des actions d'administration restreintes aux groupes autorisés.
+- **Ce que ça fait** : Prox4u lit l'état de la base InfluxDB (état, version, file d'écriture, lignes abandonnées, latence, headroom fichiers), affiche son historique de santé (24 h / 7 j / 30 j), liste les bases et leur rétention, suit l'archivage CSV, propose des actions d'administration restreintes aux groupes autorisés, et (carte **Réparation & redémarrage**, admin strict) diagnostique le conteneur Docker, le redémarre et met en **quarantaine réversible** les WAL corrompus.
 
 ---
 
@@ -54,10 +54,11 @@ Le panneau **Actions** n'est visible que si votre compte est **admin** ou membre
 3. **Actions d'attention** (🟠) :
    - **Réinitialiser l'archivage** : relance l'archivage depuis le début (prochain cycle plus long) ;
    - **Restaurer une base** : réinjecte les données d'une **sauvegarde** (choisie dans la liste des sauvegardes du serveur) dans sa **base d'origine**. La base est recréée si absente ; si les tables existent déjà, les lignes sont **ajoutées** (doublons possibles). La restauration s'exécute en **tâche** — **annulable** tant qu'elle tourne (cf. [§5 — Suivi des tâches](#5-suivi-des-tâches-système)) ; un redémarrage du serveur pendant l'opération la marque « interrompue par un redémarrage ».
-4. **Actions critiques** (🔴, irréversibles) :
-   - **Recréer une base** : supprime puis recrée la base (données perdues), avec une **rétention** optionnelle (ex. `2y`, `365d` — vide = infinie) ;
-   - **Supprimer une base** : supprime définitivement la base et toutes ses tables — case optionnelle **« Sauvegarder une copie de sécurité avant suppression »** : une sauvegarde complète est créée **avant** le drop (la validation 🔴 l'indique, et le résultat propose le **Télécharger** de la copie) ;
-   - **Supprimer une table** : supprime définitivement une table d'une base.
+4. **Actions critiques** (🔴, irréversibles) — **recréer une base, supprimer une base, supprimer une table** : chacune exige de **retaper le nom** (base ou table) pour débloquer **Continuer** (geste explicite) et affiche dans la validation l'**impact « N tables »** concernées. Une **sauvegarde préalable** (copie de sécurité) est proposée :
+   - **Recréer une base** : supprime puis recrée la base (données perdues), avec une **rétention** optionnelle (ex. `2y`, `365d` — vide = infinie) — case **« Sauvegarder une copie de sécurité »** **cochée par défaut** ;
+   - **Supprimer une base** : supprime définitivement la base et toutes ses tables — case **« Sauvegarder une copie de sécurité avant suppression »** **décochée par défaut** (geste explicite requis) ;
+   - **Supprimer une table** : supprime définitivement une table d'une base — case **« Sauvegarder une copie de sécurité »** **cochée par défaut**.
+   Lorsque la sauvegarde préalable est effectuée, le **résultat** propose le **Télécharger** de la copie.
 5. Le **résultat** de chaque action s'affiche (succès / échec) et la page se rafraîchit.
 
 ### 5. Suivi des tâches système
@@ -89,6 +90,21 @@ Quand un seul nœud InfluxDB ne suffit plus (volume d'écriture, headroom fichie
 - **Consolidation / archivage** : chaque instance consolide et archive ses propres données (les shards écrivent dans un sous-dossier `/<endpointId>/`).
 
 > **À noter** : activer le sharding (déployer les instances par endpoint + reconfigurer Telegraf + décider de la migration de l'historique) est une étape de **déploiement** (Phase 1), pas un simple clic. Le code de la Phase 0 est en place et dormant.
+
+### 7. Réparation & redémarrage (WAL corrompus) — admin
+
+> Nouveauté de la **v2 InfluxDB** (route `/influxdb`). La carte **« Réparation & redémarrage »** automatise la procédure d'intervention de l'incident 2026-12 (conteneur en crash-loop, WAL corrompus après un arrêt d'hôte).
+
+1. **Diagnostiquer** (groupes autorisés) : la carte affiche l'état du **conteneur Docker** (statut, santé, nombre de redémarrages), le compteur de **WAL corrompus** (détectés dans les logs du conteneur) et de **WAL à 0 octet** (scan disque), ainsi que les entrées de **quarantaine** récentes. Le bouton **Diagnostiquer** (ou l'icône rafraîchir) recalcule cet état.
+2. **Redémarrer** (admin) : `docker restart -t 60` du conteneur + attente que la base redevienne joignable. Court arrêt des écritures/lectures de métriques (~30-60 s), **aucune donnée perdue**.
+3. **Réparer les WAL** (admin) : arrête le conteneur, met en **quarantaine** les fichiers WAL corrompus ou à 0 octet (**déplacement réversible** vers `data/influx-quarantine/<horodatage>/` — **jamais de suppression**), puis redémarre. Sur un conteneur **sain**, c'est un no-op propre (redémarrage quand même).
+4. Chaque opération passe par une **étape de validation** (ce qui va se produire + impact + niveau de risque) ; le **rapport** s'affiche ensuite : message du serveur, durée, santé, nombre de WAL mis en quarantaine (et fichiers non déplaçables s'il y en a), plus les **dernières lignes de logs** en cas d'échec.
+
+> **Droits (admin strict)** : le diagnostic est accessible aux groupes autorisés (`canAct`), mais les boutons **Redémarrer / Réparer** ne sont rendus que pour un **administrateur** (contrôle serveur explicite en plus du garde de groupe). Chaque tentative est tracée dans l'**audit admin** — y compris en cas d'échec.
+
+> **Docker indisponible** : si le serveur n'a pas accès au CLI docker (déploiement conteneurisé, etc.), la carte affiche un **bandeau de dégradation** + un **runbook manuel** repliable (5 commandes docker à suivre à la main).
+
+> **Configuration** : nom du conteneur (`.env` `INFLUX_CONTAINER_NAME`, défaut `prox4u-influxdb`) et dossier de données (`.env` `INFLUX_DATA_DIR`, défaut `data/influxdb`). Le service du compose porte `stop_grace_period: 60s` — le temps pour InfluxDB de vider (flush) ses WAL proprement à l'arrêt, évitant leur corruption lors d'un arrêt d'hôte.
 
 ---
 
@@ -123,6 +139,8 @@ Prox4u écrit en continu les métriques Proxmox dans InfluxDB 3 Core, puis les c
 | Âge minimal archivé | `.env` `INFLUX_ARCHIVE_AGE_DAYS` | 90 j |
 | Dossier d'archivage | `.env` `INFLUX_ARCHIVE_DIR` | `data/influx-archive` |
 | Dossier de sauvegardes | `.env` `INFLUX_BACKUP_DIR` | `data/influx-backups` |
+| Nom du conteneur Docker (réparation) | `.env` `INFLUX_CONTAINER_NAME` | `prox4u-influxdb` |
+| Dossier de données hôte (WAL, réparation) | `.env` `INFLUX_DATA_DIR` | `data/influxdb` |
 | Base consolidée | `.env` `INFLUX_AGG_DB` | `consolidated` |
 | Shards par endpoint | `data/influx-shards.json` (UI admin) | vide (dormant) |
 | Fenêtre de consolidation | code (fixe) | 5 min |
@@ -174,3 +192,9 @@ Sur le **disque du serveur**, dans le dossier de sauvegardes (`.env` `INFLUX_BAC
 
 **Comment répartir les métriques sur plusieurs instances InfluxDB (sharding) ?**
 Via **Administration** → **Shards InfluxDB** : ajoutez un shard par endpoint (URL de l'instance, token/bases/CA optionnels — vide = hérité du global). Le code est **dormant** : sans shard, tout reste sur l'instance globale. Pour une activation complète (Phase 1), il faut en plus déployer les instances par endpoint et **reconfigurer Telegraf sur chaque nœud** pour qu'il écrive dans le shard de son endpoint — les lectures, elles, sont automatiquement en fan-out (global + shards) et restent complètes.
+
+**InfluxDB ne démarre plus / le conteneur est en crash-loop avec « corrupt WAL » ?**
+Les fichiers WAL du précédent arrêt sont corrompus (arrêt d'hôte pendant une écriture). Utilisez la carte **« Réparation & redémarrage »** (admin) : **Réparer les WAL** met les fichiers corrompus en quarantaine de façon **réversible** (`data/influx-quarantine/`, jamais de suppression) puis redémarre. Si le CLI docker est inaccessible depuis le serveur, suivez le **runbook manuel** affiché sur la carte. Pour éviter la récurrence, vérifiez que le service du compose porte `stop_grace_period: 60s` (temps de vider les WAL à l'arrêt).
+
+**Les boutons « Redémarrer / Réparer » n'apparaissent pas ?**
+Ces opérations sont **réservées aux administrateurs** (le diagnostic, lui, est visible par les groupes autorisés). Connectez-vous avec un compte admin pour les voir.

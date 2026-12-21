@@ -1,9 +1,9 @@
 # Config drift
 
-Proxmox **drift detection**: a snapshot of your infrastructure configuration, taken **every 6 hours**, compared to a **baseline** reference — every difference is listed and can trigger an alarm.
+Proxmox **drift detection**: a snapshot of your infrastructure configuration, taken at a **configurable interval** (default **6 hours**), compared to a **baseline** reference — every difference is listed and can trigger an alarm.
 
 - **Who uses it**: the operator who wants to know « what changed since everything was last known good? » and the admin who validates planned changes.
-- **What it does**: snapshots 8 PVE configuration categories (read-only), normalizes them (volatile keys removed, lists sorted, secrets hashed) and compares to the baseline. Differences feed the page and an alarm metric.
+- **What it does**: snapshots 8 PVE configuration categories (read-only), normalizes them (volatile keys removed **per category**, lists compared **by identifier**, secrets hashed) and compares to the baseline. Differences feed the page and an alarm metric.
 
 ---
 
@@ -14,8 +14,9 @@ Proxmox **drift detection**: a snapshot of your infrastructure configuration, ta
 Open **Config drift** from the menu. Select the endpoint; the page shows:
 
 - the **baseline** and **last snapshot** dates;
-- the **difference count** and per-category filters (chips);
-- the differences table: operation (**+** added, **−** removed, **~** changed), category, **path** (e.g. `vm.101.cores`), **before → after** value (truncated, hover = full) and node for VM configs.
+- the **difference count** — if the list is capped, « **N shown of M** » (M = real total before truncation) — and per-category filters (chips);
+- a possible **« Partial snapshot »** banner: some categories could not be read (degraded endpoint) — their previous state is **resumed** rather than compared (see [behind the scenes](#what-happens-behind-the-scenes));
+- the differences table: operation (**+** added, **−** removed, **~** changed, **⇄** reordered — e.g. firewall rules whose order changed without their content changing), category, **path** (e.g. `vm.101.cores`, `storage.nfs1`, `ha[vm:101]` — lists are keyed by a stable identifier, not by position), **before → after** value (truncated, hover = full) and node for VM configs.
 
 ### 2. Set a new baseline
 
@@ -31,12 +32,12 @@ An alarm rule on the **`config_drift`** metric (cluster or node target, « > » 
 
 Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 
-1. **Every 6 h** (poller tick), per endpoint: VM configs (`qm`/`pct config` per guest), storage definitions, SDN network (zones/controllers), datacenter options, firewall (rules + options), HA rules, backup jobs, access/ACL;
-2. **Normalization**: volatile keys removed (`digest`, `state`, `pos`, `version` — recomputed or runtime), lists sorted by stable key (otherwise a PVE reordering would parse as drift), **sensitive values hashed (SHA-256)** — no password at rest;
-3. **Comparison** to the baseline → differences `{path, op, before, after}`; first snapshot = **automatic baseline** (no alert at startup);
-4. **Conservative posture**: a category whose read fails is omitted from the snapshot (never an empty list that would parse as « everything removed »); unreachable endpoint → no state overwrite.
+1. **At the configured interval** (poller tick; default **6 h**, adjustable via `data/drift.json`, floor 15 min), per endpoint: VM configs (`qm`/`pct config` per guest), storage definitions, SDN network (zones/controllers), datacenter options, firewall (rules + options), HA rules, backup jobs, access/ACL — categories are read in **parallel** (bounded concurrency);
+2. **Normalization**: volatile keys removed **per category** (`digest`+`version` everywhere; `state` KEPT for HA rules — a `started`→`disabled` is a real change; `pos` KEPT for the firewall — a rule's position is its identity; transient keys removed for VMs), lists compared **by stable identifier** (e.g. `storage.nfs1`, `ha[vm:101]` — otherwise a PVE reordering would parse as drift), **sensitive values hashed (SHA-256)** — no password at rest;
+3. **Comparison** to the baseline → differences `{path, op, before, after}`; a firewall rule reordered (content unchanged, position changed) yields the **`moved`** operation (⇄); first snapshot = **automatic baseline** (no alert at startup);
+4. **Conservative posture (failure ≠ empty)**: a category whose read fails marks the snapshot **`partial`** and the **previous snapshot is resumed** (never re-hashed empty — which would parse as « everything removed »); a successful `[]` = real empty, kept; unreachable endpoint with no previous state → no overwrite.
 
-**Retention**: the differences journal is bounded (500 differences / 30 days) and purged at each snapshot.
+**Difference tracking**: each difference keeps `firstSeenAt`/`lastSeenAt` — a known difference (same path + same value) keeps its first appearance; a difference that disappears = resolved. **Retention**: the journal is bounded (**500 differences / 30 days**, purged by **real age** since last observation) and the pre-truncation total is reported (`diffTotal` → « N shown of M »).
 
 ---
 
@@ -44,10 +45,11 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 
 | Item | Where | Default |
 |---|---|---|
-| Snapshot interval | server (constant) | 6 h |
+| Snapshot interval | `data/drift.json` (admin, hot-reloaded) | 6 h (floor 15 min) |
 | Initial baseline | automatic | first snapshot |
 | Baseline reset | page (admin only) | manual, HMAC audit |
-| Differences retention | server (constants) | 500 differences / 30 days |
+| On-demand snapshot | `POST /api/admin/config-drift/snapshot` (admin, HMAC audit) | on demand — without touching the reference |
+| Differences retention | server (constants) | 500 differences / 30 days (purge by real age) |
 | Alert | `config_drift` alarm rule | to create (opt-in) |
 
 ---
@@ -56,7 +58,7 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 
 - **No causation or approval**: the page lists differences; it does not know whether a change was planned (an « approved change plan » would be a future evolution).
 - **Network limited to SDN**: classic bridges/bonds live in `/etc/network/interfaces`, outside the PVE API — not snapshotted (VM network config remains covered via `net0…`).
-- **Non-atomic snapshots**: two reads of the same category at different instants are not atomic (theoretical false-difference risk if a change happens mid-collection — re-snapshot on demand via the reset or wait for the next tick).
+- **Non-atomic snapshots**: two reads of the same category at different instants are not atomic (theoretical false-difference risk if a change happens mid-collection). A category whose read fails is marked `partial` and its previous state is **resumed** (never a false « everything removed »); an on-demand re-snapshot is possible via `POST /api/admin/config-drift/snapshot` (admin) or by waiting for the next tick.
 - **Manual baseline after big changes**: forgetting to set it generates noise until the next reset.
 
 ---
@@ -74,3 +76,12 @@ No: values of sensitive keys (passwords, keys, tokens…) are replaced by a SHA-
 
 **Why doesn't my RAM/core change create an alarm?**
 The `config_drift` alarm is opt-in: create a rule (metric `config_drift`, cluster or node target, « > » operator, threshold 0) to be alerted.
+
+**What does the ⇄ (`moved`) operation mean?**
+A firewall rule whose **order** changed but not its **content** (action/type/source/dest/proto/ports). Prox4u identifies rules by their content, not their position — a reordering becomes `moved` rather than a false « remove + add ». If the reordering is intentional, redefine the baseline.
+
+**The « Partial snapshot » banner is shown?**
+One or more categories could not be read at the last snapshot (degraded endpoint, timeout). Instead of risking a false « everything removed », Prox4u **resumes the previous snapshot** for those categories. Check endpoint health; the next successful tick clears the banner.
+
+**The difference count went down / « N shown of M »?**
+Differences are now deduplicated by path + value (a known difference keeps its `firstSeenAt` date) and the journal is purged by **real age** (no more resolved differences piling up). « N shown of M » means the list is capped at 500, M = real total before truncation.
