@@ -48,6 +48,11 @@ services:
       timeout: 5s
       retries: 10
       start_period: 10s
+    # Incident 2026-12-20/21 (RC1) : le grace period Docker par défaut (10 s) est
+    # COURT devant le drain/flush des WAL d'InfluxDB à l'arrêt (~30 s) → un arrêt
+    # d'hôte pendant une écriture laisse des WAL corrompus (rejeu KO au boot).
+    # 60 s laissent le temps de vider proprement avant SIGKILL.
+    stop_grace_period: 60s
     restart: unless-stopped
 
   # UI officielle InfluxDB 3 (Explorer) : requêtes SQL + visualisations + admin
