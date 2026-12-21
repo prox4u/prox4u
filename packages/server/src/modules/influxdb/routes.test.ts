@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { AppContext } from '../../core/poller.js';
 import type { Role } from '@prox4u/shared';
@@ -12,8 +12,67 @@ import { TaskRunner } from '../../core/task-runner.js';
 import { LocalArtifactStore } from '../../core/artifact-store.js';
 import { registerInfluxDbRoutes, TASK_WAIT } from './routes.js';
 import { registerInfluxDbTasks, influxTaskAuditHook } from './tasks.js';
+import { resetDockerProbeCache } from './repair.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+// ---------- Chantier 30 : docker MOCKÉ ------------------------------------------------
+//
+// Le socle tâches est RÉEL (makeCtx) → les handlers `influxdb.restart|repair`
+// spawneraient le docker RÉEL de cette machine (INTERDIT : le conteneur
+// d'InfluxDB du labo ne doit jamais être redémarré par un test). `spawn` est
+// donc mocké pour tout le fichier : réponse par clé (jointure des argv), défaut
+// « pas de réponse » (échec explicite plutôt qu'un hang).
+
+interface DockerResp {
+  code: number;
+  stdout?: string;
+  stderr?: string;
+}
+
+const dockerState = vi.hoisted(() => ({
+  responses: new Map<string, DockerResp>(),
+  calls: [] as string[][],
+}));
+
+vi.mock('node:child_process', () => ({
+  spawn: (...args: unknown[]) => {
+    const argv = (args[1] ?? []) as string[];
+    dockerState.calls.push(argv);
+    const key = argv.join(' ');
+    const resp = dockerState.responses.get(key) ?? dockerState.responses.get('*') ?? { code: 1, stderr: `mock: pas de réponse pour « ${key} »` };
+    const stdoutCbs: Array<(d: Buffer) => void> = [];
+    const stderrCbs: Array<(d: Buffer) => void> = [];
+    const closeCbs: Array<(code: number | null) => void> = [];
+    const child = {
+      stdout: { on: (_ev: string, cb: (d: Buffer) => void) => stdoutCbs.push(cb) },
+      stderr: { on: (_ev: string, cb: (d: Buffer) => void) => stderrCbs.push(cb) },
+      on: (ev: string, cb: (...a: never[]) => void) => {
+        if (ev === 'close') closeCbs.push(cb as (code: number | null) => void);
+      },
+      kill: () => undefined,
+    };
+    // Réponse asynchrone (microtasks — comme un vrai processus).
+    queueMicrotask(() => {
+      if (resp.stdout) for (const cb of stdoutCbs) cb(Buffer.from(resp.stdout));
+      if (resp.stderr) for (const cb of stderrCbs) cb(Buffer.from(resp.stderr));
+      for (const cb of closeCbs) cb(resp.code);
+    });
+    return child;
+  },
+}));
+
+const PROBE_KEY = 'version --format {{.Server.Version}}';
+const INSPECT_KEY = 'inspect prox4u-influxdb --format {{json .State}}';
+const LOGS_500_KEY = 'logs --tail 500 prox4u-influxdb';
+
+/**
+ * Chantier 30 : racine DEDIÉE — data-dir + frère `influx-quarantine` uniques
+ * (évite toute collision avec repair.test.ts sur /tmp/influx-quarantine en
+ * exécution parallèle des fichiers de tests).
+ */
+const REPAIR_ROOT = mkdtempSync(path.join(tmpdir(), 'influxdb-repair-routes-'));
+const REPAIR_DATA_DIR = path.join(REPAIR_ROOT, 'data');
 
 // La suppression du fichier temporaire part de l'événement 'close' du stream
 // serveur, émis APRÈS que le client ait fini de lire la réponse (race mesurée
@@ -69,6 +128,10 @@ interface MockOpts {
   hangBackup?: boolean;
   /** ne pas câbler le socle tâches (tests 503 runner-missing, rôle edge) */
   noTasks?: boolean;
+  /** chantier 30 : dossier de données hôte d'InfluxDB (scan WAL — temporaire vide par défaut) */
+  dataDir?: string;
+  /** chantier 30 : nom du conteneur docker (sonde/diagnostic réparation) */
+  containerName?: string;
 }
 
 function makeCtx(over: MockOpts = {}): AppContext {
@@ -86,6 +149,10 @@ function makeCtx(over: MockOpts = {}): AppContext {
         queueMax: over.queueMax ?? 20_000,
         flushMaxLines: over.flushMaxLines ?? 1_000,
         queryFileLimit: over.queryFileLimit ?? 10_000,
+        // Chantier 30 : repair-status/restart/repair (spawn docker MOCKÉ en tête
+        // de fichier — aucune opération réelle ; data-dir temporaire vide).
+        containerName: over.containerName ?? 'prox4u-influxdb',
+        dataDir: over.dataDir ?? REPAIR_DATA_DIR,
       },
     } as AppContext['config'],
     endpoints: [],
@@ -1467,5 +1534,173 @@ describe('influxTaskAuditHook (C9)', () => {
     hook(baseTask({ status: 'queued', finishedAt: undefined }));
     hook(baseTask({ kind: 'other.job' }));
     expect(append).not.toHaveBeenCalled();
+  });
+});
+
+// ---------- Chantier 30 — repair-status / restart / repair (D1 : admin strict) ----------
+//
+// docker MOCKÉ en tête de fichier (le socle tâches est RÉEL → sans mock, un
+// test spawnerait le docker de cette machine). Audit : l'acteur résolu via
+// ctx.auth.store.userById → « tester » (mock du harnais), pas « admin ».
+
+describe('Chantier 30 — repair-status / restart / repair (admin strict, D1)', () => {
+  /** docker « standard disponible » + conteneur sain (sonde + inspect + logs bénins). */
+  function dockerHealthy(): void {
+    dockerState.responses.set(PROBE_KEY, { code: 0, stdout: '3.11.5' });
+    dockerState.responses.set(INSPECT_KEY, { code: 0, stdout: JSON.stringify({ Status: 'running', Health: { Status: 'healthy' }, RestartCount: 0 }) });
+    dockerState.responses.set(LOGS_500_KEY, { code: 0, stdout: 'INFO influxdb3_wal::object_store: replaying WAL file with details n_ops=1 wal_file_number=725168' });
+  }
+
+  beforeEach(() => {
+    resetDockerProbeCache();
+    dockerState.calls.length = 0;
+    dockerState.responses.clear();
+    dockerHealthy();
+  });
+
+  it('GET /api/influxdb/repair-status : userOther (hors groupes) → 403 (gate canAct, avant toute sonde)', async () => {
+    const app = await boot(makeCtx(), userOther);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/repair-status' });
+    expect(res.statusCode).toBe(403);
+    expect(dockerState.calls).toHaveLength(0);
+    await app.close();
+  });
+
+  it('GET repair-status : userAdmin (g-admin) → 200 + forme du diagnostic', async () => {
+    const app = await boot(makeCtx(), userAdmin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/repair-status' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.docker).toEqual({ available: true, version: '3.11.5' });
+    expect(body.container).toMatchObject({ status: 'running', health: 'healthy' });
+    expect(body.corruptWals).toEqual([]);
+    expect(body.zeroByteWals).toEqual([]);
+    expect(body.quarantined).toEqual([]);
+    expect(body.dataDir).toBe(REPAIR_DATA_DIR);
+    expect(body.containerName).toBe('prox4u-influxdb');
+    await app.close();
+  });
+
+  it('GET repair-status : docker KO → available:false + container null (scan FS conservé)', async () => {
+    dockerState.responses.set(PROBE_KEY, { code: 1, stderr: 'Cannot connect to the Docker daemon' });
+    const app = await boot(makeCtx(), admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/repair-status' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.docker.available).toBe(false);
+    expect(body.docker.reason).toContain('Cannot connect');
+    expect(body.container).toBeNull();
+    expect(body.corruptWals).toEqual([]);
+    await app.close();
+  });
+
+  it('POST /api/influxdb/actions/restart : userAdmin (groupe mais PAS admin) → 403 admin-only (D1)', async () => {
+    const app = await boot(makeCtx(), userAdmin);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/restart' });
+    expect(res.statusCode).toBe(403);
+    expect(res.json().code).toBe('admin-required');
+    expect(dockerState.calls).toHaveLength(0);
+    await app.close();
+  });
+
+  it('POST restart : userOther → 403', async () => {
+    const app = await boot(makeCtx(), userOther);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/restart' });
+    expect(res.statusCode).toBe(403);
+    await app.close();
+  });
+
+  it('POST restart : admin → 200 + rapport + audit (tentative tracée)', async () => {
+    dockerState.responses.set('restart -t 60 prox4u-influxdb', { code: 0 });
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/restart' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.ok).toBe(true);
+    expect(body.healthy).toBe(true);
+    expect(typeof body.durationMs).toBe('number');
+    expect((ctx.auth.audit.append as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
+      { id: 'u1', username: 'tester' },
+      'influxdb.action',
+      'restart',
+      { ok: true, durationMs: expect.any(Number), healthy: true },
+    );
+    await app.close();
+  });
+
+  it('POST restart : admin + docker KO → 422 + rapport ok:false + audit (tentative tracée aussi)', async () => {
+    dockerState.responses.set(PROBE_KEY, { code: 1, stderr: 'command not found' });
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/restart' });
+    expect(res.statusCode).toBe(422);
+    const body = res.json();
+    expect(body.ok).toBe(false);
+    expect(body.message).toContain('docker CLI inaccessible');
+    expect(dockerState.calls.some((c) => c[0] === 'restart')).toBe(false);
+    expect((ctx.auth.audit.append as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
+      { id: 'u1', username: 'tester' },
+      'influxdb.action',
+      'restart',
+      { ok: false, durationMs: 0, healthy: null },
+    );
+    await app.close();
+  });
+
+  it('POST /api/influxdb/actions/repair : userAdmin (groupe mais PAS admin) → 403 (D1)', async () => {
+    const app = await boot(makeCtx(), userAdmin);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/repair' });
+    expect(res.statusCode).toBe(403);
+    expect(dockerState.calls).toHaveLength(0);
+    await app.close();
+  });
+
+  it('POST repair : admin → 200 no-op propre (conteneur sain) + audit + ordre stop→logs→start', async () => {
+    dockerState.responses.set('stop -t 60 prox4u-influxdb', { code: 0 });
+    dockerState.responses.set('start prox4u-influxdb', { code: 0 });
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/repair' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.ok).toBe(true);
+    expect(body.quarantined).toEqual([]);
+    expect(body.failed).toEqual([]);
+    expect(body.message).toContain('aucun WAL corrompu');
+    const ops = dockerState.calls.map((c) => c[0]);
+    expect(ops.indexOf('stop')).toBeLessThan(ops.indexOf('logs'));
+    expect(ops.indexOf('logs')).toBeLessThan(ops.indexOf('start'));
+    expect((ctx.auth.audit.append as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
+      { id: 'u1', username: 'tester' },
+      'influxdb.action',
+      'repair',
+      { ok: true, durationMs: expect.any(Number), healthy: true, quarantined: 0, failed: 0 },
+    );
+    await app.close();
+  });
+
+  it('POST repair : admin + docker KO → 422 + audit', async () => {
+    dockerState.responses.set(PROBE_KEY, { code: 1, stderr: 'cannot connect' });
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/repair' });
+    expect(res.statusCode).toBe(422);
+    expect(res.json().message).toContain('runbook');
+    expect((ctx.auth.audit.append as ReturnType<typeof vi.fn>)).toHaveBeenCalledOnce();
+    await app.close();
+  });
+
+  it('POST /api/influxdb/tasks : kinds restart/repair HORS whitelist → 400 bad-kind (pas de contournement D1)', async () => {
+    // userAdmin passe le gate canAct de la route générique — mais les kinds
+    // d'infra ne sont PAS dans INFLUX_TASK_KINDS : refus 400 avant tout submit.
+    const app = await boot(makeCtx(), userAdmin);
+    for (const kind of ['influxdb.restart', 'influxdb.repair']) {
+      const res = await app.inject({ method: 'POST', url: '/api/influxdb/tasks', payload: { kind, params: {} } });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('bad-kind');
+    }
+    expect(dockerState.calls).toHaveLength(0);
+    await app.close();
   });
 });

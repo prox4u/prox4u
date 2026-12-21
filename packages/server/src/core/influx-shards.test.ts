@@ -37,6 +37,8 @@ function makeGlobal(): InfluxClient {
     archiveAgeMs: 86400_000,
     archiveDir: '/tmp',
     backupDir: '/tmp',
+    containerName: 'test-influx',
+    dataDir: '/tmp/influx-data',
   });
 }
 
@@ -138,6 +140,7 @@ function globalCfg() {
     rrdDb: 'proxmox', caCert: '', queueMax: 1000, flushMaxLines: 100, flushMaxRetries: 3,
     queryChunkDays: 30, queryFileLimit: 10000, archiveIntervalMs: 3600_000, archiveAgeMs: 86400_000,
     archiveDir: '/tmp', backupDir: '/tmp',
+    containerName: 'test-influx', dataDir: '/tmp/influx-data',
   };
 }
 

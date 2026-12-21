@@ -1,17 +1,22 @@
 import type { AppContext } from '../../core/poller.js';
 import type { TaskHandlerContext } from '../../core/task-runner.js';
 import { TERMINAL_STATUSES, type SystemTask } from '../../core/task-store.js';
+import { repairInfluxWal, restartInflux } from './repair.js';
 
 /**
  * Tâches système InfluxDB (plan 20, lot 20.4 — INF-A, I2) : PREMIER
  * consommateur du socle K3 (`TaskStore` / `TaskRunner` / `ArtifactStore`).
  *
- * Quatre kinds, enregistrés auprès du TaskRunner (`registerInfluxDbTasks`,
- * appelé depuis `registerInfluxDbModule`) :
+ * Six handlers, enregistrés auprès du TaskRunner (`registerInfluxDbTasks`,
+ * appelé depuis `registerInfluxDbModule`) — les quatre premiers dans la
+ * whitelist générique `INFLUX_TASK_KINDS` :
  *  - `influxdb.backup`      { db }                          → backupDatabase (progression par table)
  *  - `influxdb.restore`     { file }                        → restoreBackup (signal 20.2)
  *  - `influxdb.export`      { tables, from, to, format }    → buildTablesZip + artefact K4 (putFile)
  *  - `influxdb.archive.run` { }                             → runNow
+ *  - `influxdb.restart`     { }   (chantier 30 — HORS whitelist : admin strict,
+ *                                  routes /actions/restart uniquement)
+ *  - `influxdb.repair`      { }   (chantier 30 — idem, /actions/repair)
  *
  * La validation des params est DANS le handler (le handler est le contrat :
  * mêmes regex que les routes) — un paramètre invalide produit une tâche
@@ -122,6 +127,19 @@ export function registerInfluxDbTasks(ctx: AppContext): void {
     const archiver = requireArchiver(ctx);
     return archiver.runNow();
   });
+
+  // Chantier 30 — redémarrage / réparation WAL d'InfluxDB (module V2) :
+  // ENREGISTRÉS auprès du runner mais VOLONTAIREMENT HORS de `INFLUX_TASK_KINDS`
+  // (whitelist de POST /api/influxdb/tasks — gate canAct groupes) : ces ops
+  // d'infra sont ADMIN STRICTES (décision D1, 2026-12-21) et ne passent que par
+  // les routes legacy /actions/restart|repair (contrôle admin explicite).
+  // L'audit terminal `influxdb.task` (hook) les couvre déjà (préfixe `influxdb.*`).
+  runner.register('influxdb.restart', async ({ report, signal }: TaskHandlerContext) =>
+    restartInflux(ctx, { onStep: (current, total, label) => report({ current, total, label }), signal }),
+  );
+  runner.register('influxdb.repair', async ({ report, signal }: TaskHandlerContext) =>
+    repairInfluxWal(ctx, { onStep: (current, total, label) => report({ current, total, label }), signal }),
+  );
 }
 
 /**

@@ -9,6 +9,7 @@ import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '..
 import { shardClients } from '../../core/influx-shards.js';
 import { TERMINAL_STATUSES, TaskBusyError, type SystemTask, type TaskStatus } from '../../core/task-store.js';
 import { INFLUX_TASK_KINDS } from './tasks.js';
+import { repairStatus, type RepairReport, type RestartReport } from './repair.js';
 
 /**
  * Module « InfluxDB 3 Core » — vision + action (plan-module-influxdb.md).
@@ -55,6 +56,23 @@ import { INFLUX_TASK_KINDS } from './tasks.js';
  *                                                     `backup: true` → sauvegarde
  *                                                     préalable obligatoire.
  *  - POST /api/influxdb/actions/table/drop          : supprime une table (destructif).
+ *
+ * CHANTIER 30 (module InfluxDB V2 — diagnostic / redémarrage / réparation WAL) :
+ *  - GET  /api/influxdb/repair-status               : diagnostic (gate canAct) —
+ *                                                     sonde docker + état conteneur
+ *                                                     + WAL corrompus/0 octet +
+ *                                                     quarantaine récente.
+ *  - POST /api/influxdb/actions/restart             : ADMIN STRICT (contrôle
+ *                                                     explicite en plus du guard
+ *                                                     canAct) — `docker restart`
+ *                                                     + attente de santé (tâche
+ *                                                     K3 `influxdb.restart`).
+ *  - POST /api/influxdb/actions/repair              : ADMIN STRICT — stop → WAL
+ *                                                     corrompus en QUANTAINE
+ *                                                     réversible → start → santé
+ *                                                     (tâche K3 `influxdb.repair`).
+ *                                                     Kinds HORS whitelist générique
+ *                                                     POST /tasks (pas de contournement).
  *
  * LECTURE sauvegardes (ouverte à toute session, comme /tables) :
  *  - GET /api/influxdb/backups                      : liste des sauvegardes (manifeste).
@@ -725,6 +743,54 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     await ctx.influx.dropTable(body.db, body.table);
     auditAction(ctx, req, 'table/drop', { db: body.db, table: body.table, backup: backupFile });
     return { ok: true, db: body.db, table: body.table, backup: backupFile };
+  });
+
+  // ---------- CHANTIER 30 — diagnostic / redémarrage / réparation (module V2) ----------
+  //
+  // D1 (décision utilisateur 2026-12-21) : restart/repair = ADMIN STRICT — le
+  // guard global /api/influxdb/actions/* laisse passer les groupes
+  // INFLUX_ACTION_GROUPS, d'où le contrôle admin EXPLICITE en plus ; repair-status
+  // = gate canAct. Les kinds `influxdb.restart|repair` ne sont PAS dans
+  // INFLUX_TASK_KINDS (soumission générique POST /tasks = canAct → contournement
+  // du admin-only : interdit). Single-flight : verrou « une tâche active » du
+  // store K3 (409 busy).
+
+  app.get('/api/influxdb/repair-status', async (req, reply) => {
+    if (!canAct(ctx, req)) return reply.code(403).send({ error: 'forbidden', code: 'influx-actions-group' });
+    try {
+      reply.send(await repairStatus(ctx));
+    } catch (err) {
+      reply.code(500).send({ error: 'internal', code: 'repair-status', message: (err as Error).message });
+    }
+  });
+
+  app.post('/api/influxdb/actions/restart', async (req, reply) => {
+    const user = req.authUser;
+    if (!user || user.role !== 'admin') return reply.code(403).send({ error: 'admin-only', code: 'admin-required' });
+    const r = await submitAndWait(ctx, req, reply, 'influxdb.restart', {});
+    if (r === WAIT_FAILED) return;
+    const res = r as RestartReport;
+    // Audit même en échec (ok:false → 422) : la TENTATIVE est tracée (ops d'infra).
+    auditAction(ctx, req, 'restart', { ok: res.ok, durationMs: res.durationMs, healthy: res.healthy });
+    if (!res.ok) return reply.code(422).send(res);
+    reply.send(res);
+  });
+
+  app.post('/api/influxdb/actions/repair', async (req, reply) => {
+    const user = req.authUser;
+    if (!user || user.role !== 'admin') return reply.code(403).send({ error: 'admin-only', code: 'admin-required' });
+    const r = await submitAndWait(ctx, req, reply, 'influxdb.repair', {});
+    if (r === WAIT_FAILED) return;
+    const res = r as RepairReport;
+    auditAction(ctx, req, 'repair', {
+      ok: res.ok,
+      durationMs: res.durationMs,
+      healthy: res.healthy,
+      quarantined: res.quarantined?.length ?? 0,
+      failed: res.failed?.length ?? 0,
+    });
+    if (!res.ok) return reply.code(422).send(res);
+    reply.send(res);
   });
 
   // ---------- TÂCHES (lot 20.4, INF-A/I2 — socle K3) ----------

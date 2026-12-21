@@ -75,6 +75,11 @@ const envSchema = z.object({
   INFLUX_ARCHIVE_AGE_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
   INFLUX_ARCHIVE_DIR: z.string().default('data/influx-archive'),
   INFLUX_BACKUP_DIR: z.string().default('data/influx-backups'),
+  // Chantier 30 (module InfluxDB V2) — diagnostic/redémarrage/réparation WAL :
+  // le conteneur Docker d'InfluxDB (défaut aligné docker-compose.yml) et son
+  // dossier de données hôte (WAL corrompus, quarantaine data/influx-quarantine/).
+  INFLUX_CONTAINER_NAME: z.string().min(1).default('prox4u-influxdb'),
+  INFLUX_DATA_DIR: z.string().default('data/influxdb'),
   // Groupes autorisés à lancer les ACTIONS InfluxDB (POST /api/influxdb/actions/*) :
   // noms de groupes séparés par des virgules. Le rôle admin passe toujours.
   // Vide = seules les actions du rôle admin (aucun groupe).
@@ -132,6 +137,14 @@ export interface InfluxConfig {
   archiveDir: string;
   /** sauvegardes de bases : dossier de sortie (chemin absolu) */
   backupDir: string;
+  /**
+   * Chantier 30 (module InfluxDB V2) — nom du conteneur Docker d'InfluxDB
+   * (diagnostic/redémarrage/réparation ; validé `/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/`
+   * avant tout usage en argv).
+   */
+  containerName: string;
+  /** Chantier 30 — dossier de données hôte d'InfluxDB (WAL ; chemin absolu). */
+  dataDir: string;
 }
 
 /** Un endpoint Proxmox surveillé (cluster ou nœud autonome). */
@@ -788,6 +801,8 @@ export function loadConfig(): AppConfig {
       archiveAgeMs: env.INFLUX_ARCHIVE_AGE_DAYS * 86_400_000,
       archiveDir: resolvePath(env.INFLUX_ARCHIVE_DIR),
       backupDir: resolvePath(env.INFLUX_BACKUP_DIR),
+      containerName: env.INFLUX_CONTAINER_NAME,
+      dataDir: resolvePath(env.INFLUX_DATA_DIR),
     },
     authFile: resolvePath('data/auth.json'),
     auditFile: resolvePath('data/admin-audit.jsonl'),

@@ -25,6 +25,8 @@ const cfg: InfluxConfig = {
   archiveAgeMs: 90 * 86_400_000,
   archiveDir: 'data/influx-archive',
   backupDir: 'data/influx-backups',
+  containerName: 'test-influx',
+  dataDir: 'data/influxdb',
 };
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>): MockedFetch {
