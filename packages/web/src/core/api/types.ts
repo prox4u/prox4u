@@ -122,6 +122,42 @@ export interface InfluxSizingResponse {
 }
 
 /**
+ * Chantier 30 (module InfluxDB V2) — diagnostic « Réparation & redémarrage »
+ * (GET /api/influxdb/repair-status, gate canAct). Lecture seule : sonde docker +
+ * état du conteneur + WAL corrompus (logs) / 0 octet (scan FS) + quarantaine.
+ */
+export interface InfluxRepairStatus {
+  docker: { available: boolean; version?: string; reason?: string };
+  container: { status: string; health?: string; restartCount?: number; startedAt?: string } | null;
+  /** WAL déclarés corrompus par les logs du conteneur (chemins absolus). */
+  corruptWals: string[];
+  /** WAL de 0 octet (scan FS — disponible même sans docker). */
+  zeroByteWals: string[];
+  quarantined: Array<{ dir: string; files: number }>;
+  dataDir: string;
+  containerName: string;
+}
+
+/** Rapport de redémarrage/réparation (POST /api/influxdb/actions/restart|repair — admin strict). */
+export interface InfluxRestartReport {
+  ok: boolean;
+  message: string;
+  durationMs: number;
+  /** null = santé non vérifiée (client influx désactivé). */
+  healthy: boolean | null;
+  container: { status: string; health?: string; restartCount?: number; startedAt?: string } | null;
+  /** Dernières lignes de logs si échec (diagnostic). */
+  logExcerpt?: string[];
+}
+
+/** Rapport de réparation : en plus du redémarrage, les WAL mis en quarantaine. */
+export interface InfluxRepairReport extends InfluxRestartReport {
+  quarantined: string[];
+  /** Fichiers détectés mais NON déplaçables (permissions…) — traitement manuel. */
+  failed: string[];
+}
+
+/**
  * Réponse GET /api/api-latency (piste G5, GitHub #55) — latences PVE mesurées
  * par le poller (table Influx pve_api_latency). Types dupliqués côté web (comme
  * TasksResponse) pour éviter une dépendance shared du seul front.

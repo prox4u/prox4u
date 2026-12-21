@@ -40,6 +40,9 @@ import type {
   InfluxDbResponse,
   InfluxSizingResponse,
   InfluxTaskRow,
+  InfluxRepairStatus,
+  InfluxRestartReport,
+  InfluxRepairReport,
   MetricsResponse,
   NetworkTopologyResponse,
   OvercommitRiskResponse,
@@ -610,4 +613,45 @@ export async function postInfluxAction(action: string, body?: Record<string, unk
     throw err;
   }
   return json;
+}
+
+/**
+ * Chantier 30 (module InfluxDB V2) — diagnostic « Réparation & redémarrage »
+ * (GET /api/influxdb/repair-status, gate canAct). Lecture seule.
+ */
+export function fetchInfluxRepairStatus(): Promise<InfluxRepairStatus> {
+  return getJson<InfluxRepairStatus>('/api/influxdb/repair-status');
+}
+
+/**
+ * Chantier 30 — opération d'infra sur le conteneur InfluxDB (POST
+ * /api/influxdb/actions/restart|repair — ADMIN STRICT). Le RAPPORT est renvoyé
+ * même en 422 (`ok:false`) : il porte le message de diagnostic utile à l'écran.
+ * Seuls les refus d'accès (403), le verrou « déjà en cours » (409) et les
+ * indisponibilités (503/504) lèvent une erreur (avec `.code`/`.status`).
+ */
+async function postInfluxOps<T>(action: 'restart' | 'repair'): Promise<T> {
+  const res = await fetch(`/api/influxdb/actions/${action}`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+  });
+  const json = (await res.json().catch(() => ({}))) as T & { code?: string };
+  if (res.status === 422) return json; // ok:false — rapport diagnostic
+  if (!res.ok) {
+    const err = new Error(`${action} → HTTP ${res.status}`) as Error & { code?: string; status: number };
+    err.code = typeof json.code === 'string' ? json.code : undefined;
+    err.status = res.status;
+    throw err;
+  }
+  return json;
+}
+
+/** Redémarre le conteneur InfluxDB + attend la santé (admin strict). */
+export function postInfluxRestart(): Promise<InfluxRestartReport> {
+  return postInfluxOps<InfluxRestartReport>('restart');
+}
+
+/** Répare les WAL corrompus (quarantaine réversible) + redémarre (admin strict). */
+export function postInfluxRepair(): Promise<InfluxRepairReport> {
+  return postInfluxOps<InfluxRepairReport>('repair');
 }

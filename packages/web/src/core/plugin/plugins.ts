@@ -20,6 +20,7 @@ import { taskCenterPlugin } from '../../plugins/task-center';
 import { nodeSensorsPlugin } from '../../plugins/node-sensors';
 import { auditPlugin } from '../../plugins/audit';
 import { influxdbPlugin } from '../../plugins/influxdb';
+import { influxdbPluginV2 } from '../../plugins/influxdb_v2';
 import { docsPlugin } from '../../plugins/docs';
 import { FEATURES } from '../config/features';
 import type { Plugin } from './types';
@@ -68,9 +69,12 @@ export const PLUGINS: Plugin[] = [
   // Famille audit : 2ᵉ score de configuration (best-practices, P3) — checks purs,
   // audit dans le snapshot WS, constats cliquables vers la VM/nœud/stockage.
   ...(FEATURES.USE_PLUGIN_AUDIT ? [auditPlugin] : []),
-  // Famille influxdb : vision + action sur InfluxDB 3 Core (KPIs, graphiques,
-  // bases, archivage, actions restreintes aux groupes INFLUX_ACTION_GROUPS).
-  ...(FEATURES.USE_PLUGIN_INFLUXDB ? [influxdbPlugin] : []),
+  // Famille influxdb : v1 (rollback) + v2 (CHANTIER 30 — carte « Réparation &
+  // redémarrage » : diagnostic conteneur, redémarrage et réparation WAL par
+  // quarantaine réversible ; opérations admin strictes). Vision + action sur
+  // InfluxDB 3 Core (KPIs, graphiques, bases, archivage, actions restreintes aux
+  // groupes INFLUX_ACTION_GROUPS).
+  ...(FEATURES.USE_PLUGIN_INFLUXDB ? [influxdbPlugin, influxdbPluginV2] : []),
   // Famille docs : notices d'utilisation par module (Markdown → HTML, accès
   // par module = visibleModuleIds).
   ...(FEATURES.USE_PLUGIN_DOCS ? [docsPlugin] : []),
