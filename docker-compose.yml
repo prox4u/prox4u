@@ -30,6 +30,13 @@ services:
       # requêtes du mois (30 j) sur la base consolidated → erreur « file limit ».
       # 10000 = marge de plusieurs années à ~30 fichiers/jour/table.
       - --query-file-limit=10000
+      # Incident 2026-12-20/21 : le Processing Engine tente d'initialiser l'env
+      # Python bundled (plugins) au démarrage — découverte pip KO dans le conteneur
+      # → crash-loop « Python environment initialization failed: pip package
+      # manager is not available ». Prox4u n'utilise AUCUN plugin/trigger du
+      # Processing Engine (que du SQL write/query) → gestion des paquets désactivée
+      # (drapeau officiel ; les endpoints d'installation de paquets sont refusés).
+      - --disable-package-management
     secrets:
       - admin-token
     volumes:
