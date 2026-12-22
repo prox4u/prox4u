@@ -493,6 +493,53 @@ describe('InfluxClient plan 20 — forEachSqlChunk (dévèrement par tranche, IN
       }),
     ).rejects.toThrow(/disk full/);
   });
+
+  it('lot 4c — limite de string V8 (~512 Mo) : fenêtre divisée par 2 (récursif) jusqu’à tenir', async () => {
+    const LIMIT_ERR = 'Invalid string length: Cannot create a string longer than 0x1fffffe8 characters';
+    const bounds: Array<[number, number]> = [];
+    mockFetch((_url, init) => {
+      const body = JSON.parse(String(init?.body)) as { q: string };
+      const m = body.q.match(/time >= '([^']+)' AND time < '([^']+)'/);
+      const f = m ? Date.parse(m[1]!) : 0;
+      const t = m ? Date.parse(m[2]!) : 0;
+      bounds.push([f, t]);
+      // Réponse ≥ 12 h « dépasserait » 512 Mo → RangeError comme res.json() sur un corps géant.
+      if (t - f >= 12 * 3600 * 1000) {
+        return { ok: true, json: async () => { throw new RangeError(LIMIT_ERR); } } as unknown as Response;
+      }
+      return Response.json([{ t: m?.[1] ?? '?', n: 1 }]);
+    });
+    const client = new InfluxClient(cfg);
+    const from = 1_700_000_000;
+    const to = from + 24 * 3600; // une journée en une tranche 1 j → 24h KO → 2×12h KO → 4×6h OK
+    const seen: number[] = [];
+    const total = await client.forEachSqlChunk(
+      'raw',
+      (f, t) => `SELECT * FROM m WHERE time >= '${f}' AND time < '${t}'`,
+      from,
+      to,
+      (rows) => { seen.push(rows.length); },
+      { chunkDays: 1 },
+    );
+    expect(total).toBe(4);
+    expect(seen).toEqual([1, 1, 1, 1]); // une remise par sous-fenêtre réussie
+    expect(bounds).toHaveLength(7); // 1 + 2 + 4 appels (échecs compris)
+    // Sous-fenêtres RÉUSSIES : contiguës et dans l'ordre chronologique.
+    const ok = bounds.filter(([f, t]) => t - f < 12 * 3600 * 1000);
+    const h = (n: number) => (from + n * 3600) * 1000;
+    expect(ok).toEqual([[h(0), h(6)], [h(6), h(12)], [h(12), h(18)], [h(18), h(24)]]);
+  });
+
+  it('lot 4c — plancher 1 h : limite de string persistante → erreur propagée', async () => {
+    const LIMIT_ERR = 'Cannot create a string longer than 0x1fffffe8 characters';
+    mockFetch(() => ({ ok: true, json: async () => { throw new RangeError(LIMIT_ERR); } }) as unknown as Response);
+    const client = new InfluxClient(cfg);
+    const from = 1_700_000_000;
+    // 2 h → division 2h→1h ; à 1 h le plancher est atteint (t-f > 3600 faux) → propagation.
+    await expect(
+      client.forEachSqlChunk('raw', (f, t) => `SELECT * FROM m WHERE time >= '${f}' AND time < '${t}'`, from, from + 2 * 3600, () => {}, { chunkDays: 1 }),
+    ).rejects.toThrow(/string longer than/i);
+  });
 });
 
 describe('InfluxClient P2 — querySqlRaw / querySqlChunkedRaw (Parquet, GitHub #15)', () => {

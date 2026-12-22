@@ -205,6 +205,67 @@ describe('InfluxArchiver', () => {
     expect(existsSync(`${full}.part`)).toBe(false);
   });
 
+  it('backupDatabase : tranche SQL réduite (lot 4c — limite string V8 ~512 Mo sur les grosses tables)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    let capturedOpts: { chunkDays?: number } | undefined;
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['cpu'],
+          tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }),
+          // min/max RÉELS : sans plage, backupDatabase saute le streaming
+          // (`p.from && p.max` falsy → forEachSqlChunk jamais appelé).
+          querySql: async () => [{ min: '2026-01-01T00:00:00Z', max: '2026-01-02T00:00:00Z' }],
+          getServerInfo: async () => ({ version: '3.11.5', raw: {} }),
+          forEachSqlChunk: async (
+            _db: string,
+            _buildSql: (f: string, t: string) => string,
+            _from: number,
+            _to: number,
+            _onChunk: (rows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+            opts?: { chunkDays?: number },
+          ) => {
+            capturedOpts = opts;
+            return 0;
+          },
+        },
+        backupDir,
+      ),
+    );
+    const r = await archiver.backupDatabase('raw', { auto: true });
+    // La fenêtre 30 j dépassait la limite de chaîne V8 sur raw/rrd (mesuré en
+    // live le 2026-12-22, premier cycle auto) → la sauvegarde découpe en 1 j
+    // (contenu CSV identique, requêtes plus petites).
+    expect(capturedOpts?.chunkDays).toBe(1);
+    // Manifeste compagnon : drapeau auto (la purge ne touche que celles-ci).
+    const companion = JSON.parse(
+      readFileSync(path.join(backupDir, r.file.slice(0, -'.zip'.length) + '.manifest.json'), 'utf8'),
+    ) as { auto?: boolean; endpointId?: string };
+    expect(companion.auto).toBe(true);
+    expect(companion.endpointId).toBeUndefined(); // global → champ absent
+  });
+
+  it('backupDatabase : shard → nommage à plat backup-<endpointId>-<db>-… + manifeste endpointId (lot 4a)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    // Client shard factice (opts.client remplace le global — backupDatabase le respecte).
+    const shardClient = {
+      listTables: async () => [],
+      tableSchema: async () => null,
+      querySql: async () => [],
+      getServerInfo: async () => ({ version: '3.11.5', raw: {} }),
+      forEachSqlChunk: async () => 0,
+    };
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, backupDir));
+    const r = await archiver.backupDatabase('raw', { auto: true, endpointId: 'ep-a', client: shardClient as never });
+    expect(r.file).toMatch(/^backup-ep-a-raw-\d{4}-\d{2}-\d{2}-\d{6}\.zip$/);
+    const companion = JSON.parse(
+      readFileSync(path.join(backupDir, r.file.slice(0, -'.zip'.length) + '.manifest.json'), 'utf8'),
+    ) as { auto?: boolean; endpointId?: string };
+    expect(companion).toMatchObject({ auto: true, endpointId: 'ep-a' });
+  });
+
   it('backupDatabase : plusieurs tranches → en-tête une seule fois, CSV identique à la v1', async () => {
     const t0 = 1767225600; // 2026-01-01T00:00:00Z
     const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');

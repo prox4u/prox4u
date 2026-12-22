@@ -41,6 +41,17 @@ const ARCHIVE_TABLES = [
 const FIRST_RUN_LOOKBACK_SEC = 365 * 86_400;
 /** Tranche de requête (jours) — reste sous --query-file-limit. */
 const ARCHIVE_CHUNK_DAYS = 30;
+/**
+ * Tranche de requête des SAUVEGARDES (jours) — bien plus petite que l'archive :
+ * chaque fenêtre SQL est lue en UN seul string (`res.json()` dans querySqlOnce)
+ * et V8 plafonne les chaînes à ~512 Mo (0x1fffffe8) — mesuré en live le
+ * 2026-12-22 : fenêtre 30 j sur les grosses tables `raw`/rrd (« Cannot create a
+ * string longer than 0x1fffffe8 »). La sauvegarde part de 1 j et `forEachSqlChunk`
+ * DIVISE RÉCURSIVEMENT la fenêtre par 2 (plancher 1 h) si la limite est touchée
+ * (`systemd_units` : 1,3 M lignes/j) — robuste quel que soit le volume. Le
+ * contenu CSV produit est IDENTIQUE (seulement des requêtes plus petites).
+ */
+const BACKUP_CHUNK_DAYS = 1;
 // Taille des tranches de PUSH vers le writer (ZIP ou fichier) : borne le bloc
 // synchrone construction du body CSV + strToU8 + deflate par push. Une tranche
 // SQL de 30 j (jusqu'à ~100 k lignes) poussée d'un bloc = ~0,4 s de gel mesuré
@@ -697,7 +708,7 @@ export class InfluxArchiver {
               const e = entry;
               await this.pushCsvRows(chunkRows, columns, (body) => e.push(strToU8(body)));
             },
-            { chunkDays: ARCHIVE_CHUNK_DAYS },
+            { chunkDays: BACKUP_CHUNK_DAYS },
           );
           // `entry` est assigné dans le callback forEachSqlChunk (invisible au
           // CFA de TS, qui le croit toujours `null`) : assertion pour échapper

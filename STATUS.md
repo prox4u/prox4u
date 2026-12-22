@@ -5171,6 +5171,16 @@ globale seule, sans scheduling ; archivage auto = `consolidated` > 90 j seulemen
   hint neutralisés en mode (plus de « CLI docker »/« incident 2026-12 ») ; notices FR/EN :
   §7 neutre, §8 += « Limites & sauvegardes automatiques », table config += 2 variables,
   FAQ « couverture périmètre » ; i18n FR==EN (23 clés lot 4b).
+- **4c correctif live (2026-12-22)** : premier cycle auto → `raw`/`proxmox` en échec
+  « Cannot create a string longer than 0x1fffffe8 » — **bug latent préexistant** (limite
+  string V8 ~512 Mo : réponse SQL lue en un string par fenêtre de 30 j ; `systemd_units`
+  = 1,3 M lignes/j ; aucun backup `raw` manuel n'avait jamais été tenté). Corrigé :
+  `forEachSqlChunk` **divise la fenêtre par 2 récursivement** sur cette seule erreur
+  (plancher 1 h, fenêtres réussies jamais re-requêtées) + `BACKUP_CHUNK_DAYS = 1` pour
+  les sauvegardes ; 4 tests (division, plancher, chunkDays, nommage shard). **Vérifié en
+  réel** : cycle complet `files: 3, errors: []` — raw 426 Mo/27 tables/44,5 M lignes,
+  proxmox 127 Mo/7,2 M lignes, consolidated 2 Mo — manifestes `auto: true`, manuels
+  intacts, ~6 min/cycle.
 
 ## ✅ Fait — Chantier 30 : module InfluxDB V2 — réparation/redémarrage WAL (livré 2026-12-21)
 

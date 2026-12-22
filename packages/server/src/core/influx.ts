@@ -396,6 +396,8 @@ export class InfluxClient {
    * ACCUMULE tout (insuffisant pour les sauvegardes volumineuses : C1).
    * Sémantique d'erreur identique : tranche « table/champ absent » ignorée
    * (TABLE_ABSENT_RE), tout autre échec (requête OU onChunk) propagé.
+    * Lot 4c : sur limite de string V8 (~512 Mo — réponse lue en un string),
+    * la fenêtre est divisée par 2 récursivement (plancher 1 h) au lieu d'échouer.
    * Renvoie le nombre total de lignes remises.
    */
   async forEachSqlChunk<T extends SqlRow = SqlRow>(
@@ -409,18 +411,36 @@ export class InfluxClient {
     const chunkSec = (opts?.chunkDays ?? this.cfg.queryChunkDays) * 86_400;
     const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
     let total = 0;
+    // Lot 4c — chaque fenêtre est lue en UN seul string (`res.json()` dans
+    // querySqlOnce) et V8 plafonne les chaînes à ~512 Mo (0x1fffffe8) : mesuré
+    // en live le 2026-12-22 (premier cycle de sauvegarde auto), une fenêtre 30 j
+    // — voire 1 j sur `systemd_units` (1,3 M lignes/j) — dépassait la limite sur
+    // la base `raw`. Sur CETTE seule erreur, la fenêtre est récursivement divisée
+    // par 2 (plancher 1 h) ; sémantique inchangée ailleurs (table/champ absent
+    // ignoré, tout autre échec propagé). Les fenêtres réussies ne sont jamais
+    // re-requêtées (pas de doublons dans le flux déversé).
+    const MIN_WINDOW_SEC = 3_600;
+    const dump = async (f: number, t: number): Promise<void> => {
+      try {
+        const chunk = await this.querySql<T>(db, buildSql(iso(f), iso(t)));
+        await onChunk(chunk, f, t);
+        total += chunk.length;
+      } catch (err) {
+        const msg = (err as Error).message ?? '';
+        if (TABLE_ABSENT_RE.test(msg)) return; // table/champ absent → ignoré
+        if (/string longer than/i.test(msg) && t - f > MIN_WINDOW_SEC) {
+          const mid = f + Math.floor((t - f) / 2);
+          await dump(f, mid);
+          await dump(mid, t);
+          return;
+        }
+        throw err;
+      }
+    };
     let cursor = from;
     while (cursor < to) {
       const end = Math.min(cursor + chunkSec, to);
-      try {
-        const chunk = await this.querySql<T>(db, buildSql(iso(cursor), iso(end)));
-        await onChunk(chunk, cursor, end);
-        total += chunk.length;
-      } catch (err) {
-        if (!TABLE_ABSENT_RE.test((err as Error).message ?? '')) {
-          throw err;
-        }
-      }
+      await dump(cursor, end);
       cursor = end;
     }
     return total;
