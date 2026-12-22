@@ -5210,6 +5210,18 @@ globale seule, sans scheduling ; archivage auto = `consolidated` > 90 j seulemen
   sauvegardes) pour éviter « carte dans carte » ; `admin/index.tsx` inchangé,
   zéro clé i18n nouvelle, zéro changement serveur. Recette : web typecheck 0,
   web 27/27, build web OK.
+- **4g menu admin en deux barres 50/50 centrées (2026-12-22)** : la barre à 16
+  onglets débordait (items coupés, pas de wrap ni scroll) — au lieu de fusionner
+  des onglets sans lien (What-if+audit-weights, trio Annonces/Notifications/
+  Status page : écartés, trouvéabilité préservée), le menu passe en **DEUX barres
+  50/50** : liste des onglets extraite en constante `tabs` (`as const`), coupe
+  automatique `Math.ceil(length/2)` (8+8 — s'ajuste si la liste change), deux
+  rangées bordées empilées (`gap-1`) dans un conteneur **`self-center`** → les
+  barres restent **centrées à chaque redimensionnement** (CSS pur, même largeur =
+  bords alignés), chaque rangée en `flex-wrap` (sur écran étroit les items
+  replient en sous-lignes au lieu de déborder). Boutons/état actif/contenu/
+  titre inchangés ; zéro changement i18n/serveur/shared/docs. Recette : web
+  typecheck 0, web 27/27, build web OK.
 
 ## ✅ Fait — Chantier 30 : module InfluxDB V2 — réparation/redémarrage WAL (livré 2026-12-21)
 

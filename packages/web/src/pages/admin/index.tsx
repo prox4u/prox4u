@@ -49,42 +49,52 @@ export function AdminPage() {
     void load();
   }, [load]);
 
+  // Lot 4g — menu admin en DEUX barres 50/50 (coupe automatique : la
+  // moitié s'ajuste si la liste d'onglets change). Conteneur `self-center`
+  // : les barres restent centrées à chaque redimensionnement (CSS pur).
+  // Chaque rangée en flex-wrap : sur écran étroit les items replient en
+  // sous-lignes au lieu de déborder.
+  const tabs = [
+    { id: 'catalog', label: t('admin.tab.catalog'), icon: Boxes },
+    { id: 'groups', label: t('admin.tab.groups'), icon: Users },
+    { id: 'users', label: t('admin.tab.users'), icon: UserCog },
+    { id: 'nsca', label: t('admin.tab.nsca'), icon: Siren },
+    { id: 'thresholds', label: t('admin.tab.thresholds'), icon: Thermometer },
+    { id: 'costs', label: t('admin.tab.costs'), icon: Coins },
+    { id: 'whatif', label: t('admin.tab.whatif'), icon: ShieldAlert },
+    { id: 'announcements', label: t('admin.tab.announcements'), icon: Megaphone },
+    { id: 'notify', label: t('admin.tab.notify'), icon: Webhook },
+    { id: 'statusPage', label: t('admin.tab.statusPage'), icon: Globe },
+    { id: 'prometheus', label: t('admin.tab.prometheus'), icon: Activity },
+    { id: 'auditWeights', label: t('admin.tab.auditWeights'), icon: Scale },
+    { id: 'influxdb', label: t('admin.tab.influxdb'), icon: Database },
+    { id: 'audit', label: t('admin.tab.audit'), icon: ScrollText },
+    { id: 'backup', label: t('admin.tab.backup'), icon: Archive },
+    { id: 'health', label: t('admin.tab.health'), icon: HeartPulse },
+  ] as const;
+  const half = Math.ceil(tabs.length / 2);
+
   return (
     <div className="flex flex-col gap-4">
       <h1 className="text-lg font-semibold tracking-tight">{t('admin.title')}</h1>
 
-      <div className="flex gap-1 self-start rounded-xl border bg-card p-1">
-        {(
-          [
-            { id: 'catalog', label: t('admin.tab.catalog'), icon: Boxes },
-            { id: 'groups', label: t('admin.tab.groups'), icon: Users },
-            { id: 'users', label: t('admin.tab.users'), icon: UserCog },
-            { id: 'nsca', label: t('admin.tab.nsca'), icon: Siren },
-            { id: 'thresholds', label: t('admin.tab.thresholds'), icon: Thermometer },
-            { id: 'costs', label: t('admin.tab.costs'), icon: Coins },
-            { id: 'whatif', label: t('admin.tab.whatif'), icon: ShieldAlert },
-            { id: 'announcements', label: t('admin.tab.announcements'), icon: Megaphone },
-            { id: 'notify', label: t('admin.tab.notify'), icon: Webhook },
-            { id: 'statusPage', label: t('admin.tab.statusPage'), icon: Globe },
-            { id: 'prometheus', label: t('admin.tab.prometheus'), icon: Activity },
-            { id: 'auditWeights', label: t('admin.tab.auditWeights'), icon: Scale },
-            { id: 'influxdb', label: t('admin.tab.influxdb'), icon: Database },
-            { id: 'audit', label: t('admin.tab.audit'), icon: ScrollText },
-            { id: 'backup', label: t('admin.tab.backup'), icon: Archive },
-            { id: 'health', label: t('admin.tab.health'), icon: HeartPulse },
-          ] as const
-        ).map(({ id, label, icon: Icon }) => (
-          <button
-            key={id}
-            type="button"
-            onClick={() => setTab(id)}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
-              tab === id ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
-            }`}
-          >
-            <Icon className="h-3.5 w-3.5" />
-            {label}
-          </button>
+      <div className="flex flex-col gap-1 self-center">
+        {[tabs.slice(0, half), tabs.slice(half)].map((row, ri) => (
+          <div key={ri} className="flex flex-wrap gap-1 rounded-xl border bg-card p-1">
+            {row.map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setTab(id)}
+                className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  tab === id ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-secondary hover:text-foreground'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
 
