@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Gauge, RotateCcw, Save } from 'lucide-react';
 import type { OvercommitConfig } from '@prox4u/shared';
 import { Button } from '../ui/button';
+import { CollapsibleSection } from '../ui/collapsible-section';
 import { Input } from '../ui/input';
 
 /**
@@ -168,61 +169,67 @@ export function OvercommitConfig() {
         </p>
       )}
 
-      <section className="space-y-1">
-        <div className="flex items-center gap-2">
-          <Gauge className="h-4 w-4" />
-          <h3 className="text-sm font-semibold">{t('overcommitConfig.title')}</h3>
+      <CollapsibleSection
+        title={
+          <span className="flex items-center gap-2">
+            <Gauge className="h-4 w-4 text-muted-foreground" aria-hidden />
+            {t('overcommitConfig.title')}
+          </span>
+        }
+        defaultOpen
+      >
+        <div className="space-y-4 p-4">
+          <p className="text-xs text-muted-foreground">{t('overcommitConfig.hint')}</p>
+          {file && <p className="break-all text-[11px] text-muted-foreground/70">{file}</p>}
+
+          <section className="space-y-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('overcommitConfig.usageTitle')}</h4>
+            {row(t('overcommitConfig.usage'), [
+              ['usage.warnPct', t('overcommitConfig.warn')],
+              ['usage.critPct', t('overcommitConfig.crit')],
+            ])}
+            {row(t('overcommitConfig.provision'), [['hostRamProvisionPct', '%']])}
+          </section>
+
+          <section className="space-y-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('overcommitConfig.scaleTitle')}</h4>
+            {row(t('overcommitConfig.cpu'), [
+              ['cpu.okMax', t('overcommitConfig.okMax')],
+              ['cpu.warnMax', t('overcommitConfig.warnMax')],
+            ])}
+            {row(t('overcommitConfig.ram'), [
+              ['ram.okMax', t('overcommitConfig.okMax')],
+              ['ram.warnMax', t('overcommitConfig.warnMax')],
+            ])}
+            {row(t('overcommitConfig.disk'), [
+              ['disk.okMax', t('overcommitConfig.okMax')],
+              ['disk.warnMax', t('overcommitConfig.warnMax')],
+            ])}
+          </section>
+
+          <section className="space-y-2">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('overcommitConfig.riskTitle')}</h4>
+            {row(t('overcommitConfig.risk'), [
+              ['risk.warnPct', `${t('overcommitConfig.warn')} (%)`],
+              ['risk.critPct', `${t('overcommitConfig.crit')} (%)`],
+              ['risk.warnRatio', `${t('overcommitConfig.warn')} (×)`],
+              ['risk.critRatio', `${t('overcommitConfig.crit')} (×)`],
+            ])}
+          </section>
+
+          <div className="flex items-center gap-2">
+            <Button variant="outline" size="md" onClick={() => void save()} disabled={busy}>
+              <Save className="h-3.5 w-3.5" /> {busy ? '…' : t('overcommitConfig.save')}
+            </Button>
+            <Button variant="ghost" size="md" onClick={() => void load()} disabled={busy}>
+              <RotateCcw className="h-3.5 w-3.5" /> {t('overcommitConfig.reload')}
+            </Button>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            {t('overcommitConfig.auditNote')}
+          </p>
         </div>
-        <p className="text-xs text-muted-foreground">{t('overcommitConfig.hint')}</p>
-        {file && <p className="break-all text-[11px] text-muted-foreground/70">{file}</p>}
-      </section>
-
-      <section className="space-y-2">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('overcommitConfig.usageTitle')}</h4>
-        {row(t('overcommitConfig.usage'), [
-          ['usage.warnPct', t('overcommitConfig.warn')],
-          ['usage.critPct', t('overcommitConfig.crit')],
-        ])}
-        {row(t('overcommitConfig.provision'), [['hostRamProvisionPct', '%']])}
-      </section>
-
-      <section className="space-y-2">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('overcommitConfig.scaleTitle')}</h4>
-        {row(t('overcommitConfig.cpu'), [
-          ['cpu.okMax', t('overcommitConfig.okMax')],
-          ['cpu.warnMax', t('overcommitConfig.warnMax')],
-        ])}
-        {row(t('overcommitConfig.ram'), [
-          ['ram.okMax', t('overcommitConfig.okMax')],
-          ['ram.warnMax', t('overcommitConfig.warnMax')],
-        ])}
-        {row(t('overcommitConfig.disk'), [
-          ['disk.okMax', t('overcommitConfig.okMax')],
-          ['disk.warnMax', t('overcommitConfig.warnMax')],
-        ])}
-      </section>
-
-      <section className="space-y-2">
-        <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{t('overcommitConfig.riskTitle')}</h4>
-        {row(t('overcommitConfig.risk'), [
-          ['risk.warnPct', `${t('overcommitConfig.warn')} (%)`],
-          ['risk.critPct', `${t('overcommitConfig.crit')} (%)`],
-          ['risk.warnRatio', `${t('overcommitConfig.warn')} (×)`],
-          ['risk.critRatio', `${t('overcommitConfig.crit')} (×)`],
-        ])}
-      </section>
-
-      <div className="flex items-center gap-2">
-        <Button variant="outline" size="md" onClick={() => void save()} disabled={busy}>
-          <Save className="h-3.5 w-3.5" /> {busy ? '…' : t('overcommitConfig.save')}
-        </Button>
-        <Button variant="ghost" size="md" onClick={() => void load()} disabled={busy}>
-          <RotateCcw className="h-3.5 w-3.5" /> {t('overcommitConfig.reload')}
-        </Button>
-      </div>
-      <p className="text-[11px] text-muted-foreground">
-        {t('overcommitConfig.auditNote')}
-      </p>
+      </CollapsibleSection>
     </div>
   );
 }

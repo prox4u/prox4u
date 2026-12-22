@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Database, Plus, RotateCcw, Save, Trash2, Wifi } from 'lucide-react';
 import { Button } from '../ui/button';
+import { CollapsibleSection } from '../ui/collapsible-section';
 import { Input, Select } from '../ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
 import { influxShardsApi, type InfluxShard } from '../../plugins/influxdb/lib/influx-shards-api';
@@ -165,145 +166,151 @@ export function InfluxShards({ onDone }: Props) {
         <p role="status" className="rounded-lg border border-ok/30 bg-ok/10 px-3 py-2 text-xs text-ok">{t('influxShards.saved')}</p>
       )}
 
-      <section className="space-y-1">
-        <div className="flex items-center gap-2">
-          <Database className="h-4 w-4" />
-          <h3 className="text-sm font-semibold">{t('influxShards.title')}</h3>
-        </div>
-        <p className="text-xs text-muted-foreground">{t('influxShards.hint')}</p>
-      </section>
+      <CollapsibleSection
+        title={
+          <span className="flex items-center gap-2">
+            <Database className="h-4 w-4 text-muted-foreground" aria-hidden />
+            {t('influxShards.title')}
+          </span>
+        }
+        defaultOpen
+      >
+        <div className="space-y-4 p-4">
+          <p className="text-xs text-muted-foreground">{t('influxShards.hint')}</p>
 
-      {shards.length === 0 ? (
-        <p className="rounded-lg border border-dashed px-4 py-8 text-center text-xs text-muted-foreground">
-          {t('influxShards.dormant')}
-        </p>
-      ) : (
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>{t('influxShards.endpoint')}</TableHead>
-              <TableHead>{t('influxShards.url')}</TableHead>
-              <TableHead>{t('influxShards.rawDb')}</TableHead>
-              <TableHead>{t('influxShards.aggDb')}</TableHead>
-              <TableHead className="w-24">{t('influxShards.actions')}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {shards.map((s) => {
-              const tr = testResult[s.endpointId];
-              return (
-                <TableRow key={s.endpointId}>
-                  <TableCell className="font-medium">{endpointName(s.endpointId)}</TableCell>
-                  <TableCell className="max-w-52 truncate" title={s.url}>{s.url}</TableCell>
-                  <TableCell className="text-muted-foreground">{s.rawDb ?? '—'}</TableCell>
-                  <TableCell className="text-muted-foreground">{s.aggDb ?? '—'}</TableCell>
-                  <TableCell>
-                    <div className="flex items-center gap-1">
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void testConnection(s.endpointId)}
-                        title={t('influxShards.test')}
-                      >
-                        <Wifi className={`h-3.5 w-3.5 ${tr === true ? 'text-ok' : tr === false ? 'text-crit' : 'text-muted-foreground'}`} />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => startEdit(s)}
-                        title={t('influxShards.edit')}
-                      >
-                        <Save className="h-3.5 w-3.5 text-muted-foreground" />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => void removeOne(s)}
-                        disabled={busy}
-                        title={t('influxShards.remove')}
-                      >
-                        <Trash2 className="h-3.5 w-3.5 text-crit" />
-                      </Button>
-                    </div>
-                  </TableCell>
+          {shards.length === 0 ? (
+            <p className="rounded-lg border border-dashed px-4 py-8 text-center text-xs text-muted-foreground">
+              {t('influxShards.dormant')}
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{t('influxShards.endpoint')}</TableHead>
+                  <TableHead>{t('influxShards.url')}</TableHead>
+                  <TableHead>{t('influxShards.rawDb')}</TableHead>
+                  <TableHead>{t('influxShards.aggDb')}</TableHead>
+                  <TableHead className="w-24">{t('influxShards.actions')}</TableHead>
                 </TableRow>
-              );
-            })}
-          </TableBody>
-        </Table>
-      )}
+              </TableHeader>
+              <TableBody>
+                {shards.map((s) => {
+                  const tr = testResult[s.endpointId];
+                  return (
+                    <TableRow key={s.endpointId}>
+                      <TableCell className="font-medium">{endpointName(s.endpointId)}</TableCell>
+                      <TableCell className="max-w-52 truncate" title={s.url}>{s.url}</TableCell>
+                      <TableCell className="text-muted-foreground">{s.rawDb ?? '—'}</TableCell>
+                      <TableCell className="text-muted-foreground">{s.aggDb ?? '—'}</TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-1">
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void testConnection(s.endpointId)}
+                            title={t('influxShards.test')}
+                          >
+                            <Wifi className={`h-3.5 w-3.5 ${tr === true ? 'text-ok' : tr === false ? 'text-crit' : 'text-muted-foreground'}`} />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => startEdit(s)}
+                            title={t('influxShards.edit')}
+                          >
+                            <Save className="h-3.5 w-3.5 text-muted-foreground" />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={() => void removeOne(s)}
+                            disabled={busy}
+                            title={t('influxShards.remove')}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-crit" />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
 
-      {/* Formulaire d'ajout/édition */}
-      {editing ? (
-        <section className="space-y-3 rounded-xl border bg-card p-4">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className="space-y-1">
-              <label className="text-xs font-medium">{t('influxShards.endpoint')}</label>
-              <Select
-                value={draft.endpointId}
-                onChange={(e) => setDraftField('endpointId', e.target.value)}
-                disabled={shards.some((s) => s.endpointId === draft.endpointId)}
-              >
-                {endpoints.map((e) => (
-                  <option key={e.id} value={e.id} disabled={shards.some((s) => s.endpointId === e.id && e.id !== draft.endpointId)}>
-                    {e.name} ({e.id})
-                  </option>
-                ))}
-              </Select>
+          {/* Formulaire d'ajout/édition */}
+          {editing ? (
+            <section className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">{t('influxShards.endpoint')}</label>
+                  <Select
+                    value={draft.endpointId}
+                    onChange={(e) => setDraftField('endpointId', e.target.value)}
+                    disabled={shards.some((s) => s.endpointId === draft.endpointId)}
+                  >
+                    {endpoints.map((e) => (
+                      <option key={e.id} value={e.id} disabled={shards.some((s) => s.endpointId === e.id && e.id !== draft.endpointId)}>
+                        {e.name} ({e.id})
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">{t('influxShards.url')}</label>
+                  <Input
+                    value={draft.url}
+                    onChange={(e) => setDraftField('url', e.target.value)}
+                    placeholder={t('influxShards.urlPlaceholder')}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">{t('influxShards.token')}</label>
+                  <Input
+                    type="password"
+                    value={draft.token}
+                    onChange={(e) => setDraftField('token', e.target.value)}
+                    autoComplete="new-password"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">{t('influxShards.caCert')}</label>
+                  <Input
+                    value={draft.caCert}
+                    onChange={(e) => setDraftField('caCert', e.target.value)}
+                    placeholder="data/tls/influxdb-cert.pem"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">{t('influxShards.rawDb')}</label>
+                  <Input value={draft.rawDb} onChange={(e) => setDraftField('rawDb', e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">{t('influxShards.aggDb')}</label>
+                  <Input value={draft.aggDb} onChange={(e) => setDraftField('aggDb', e.target.value)} />
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button variant="outline" size="md" onClick={() => void save()} disabled={busy || !draft.endpointId || !draft.url.trim()}>
+                  <Save className="h-3.5 w-3.5" /> {busy ? '…' : t('influxShards.save')}
+                </Button>
+                <Button variant="ghost" size="md" onClick={cancel}>
+                  {t('influxShards.cancel')}
+                </Button>
+              </div>
+            </section>
+          ) : (
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="md" onClick={startAdd} disabled={endpoints.length === 0}>
+                <Plus className="h-3.5 w-3.5" /> {t('influxShards.add')}
+              </Button>
+              <Button variant="ghost" size="md" onClick={() => void clearAll()} disabled={busy || shards.length === 0}>
+                <RotateCcw className="mr-1 h-3.5 w-3.5 text-crit" /> {t('influxShards.clearAll')}
+              </Button>
             </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">{t('influxShards.url')}</label>
-              <Input
-                value={draft.url}
-                onChange={(e) => setDraftField('url', e.target.value)}
-                placeholder={t('influxShards.urlPlaceholder')}
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">{t('influxShards.token')}</label>
-              <Input
-                type="password"
-                value={draft.token}
-                onChange={(e) => setDraftField('token', e.target.value)}
-                autoComplete="new-password"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">{t('influxShards.caCert')}</label>
-              <Input
-                value={draft.caCert}
-                onChange={(e) => setDraftField('caCert', e.target.value)}
-                placeholder="data/tls/influxdb-cert.pem"
-              />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">{t('influxShards.rawDb')}</label>
-              <Input value={draft.rawDb} onChange={(e) => setDraftField('rawDb', e.target.value)} />
-            </div>
-            <div className="space-y-1">
-              <label className="text-xs font-medium">{t('influxShards.aggDb')}</label>
-              <Input value={draft.aggDb} onChange={(e) => setDraftField('aggDb', e.target.value)} />
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" size="md" onClick={() => void save()} disabled={busy || !draft.endpointId || !draft.url.trim()}>
-              <Save className="h-3.5 w-3.5" /> {busy ? '…' : t('influxShards.save')}
-            </Button>
-            <Button variant="ghost" size="md" onClick={cancel}>
-              {t('influxShards.cancel')}
-            </Button>
-          </div>
-        </section>
-      ) : (
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="md" onClick={startAdd} disabled={endpoints.length === 0}>
-            <Plus className="h-3.5 w-3.5" /> {t('influxShards.add')}
-          </Button>
-          <Button variant="ghost" size="md" onClick={() => void clearAll()} disabled={busy || shards.length === 0}>
-            <RotateCcw className="mr-1 h-3.5 w-3.5 text-crit" /> {t('influxShards.clearAll')}
-          </Button>
+          )}
         </div>
-      )}
+      </CollapsibleSection>
     </div>
   );
 }

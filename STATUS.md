@@ -5198,6 +5198,18 @@ globale seule, sans scheduling ; archivage auto = `consolidated` > 90 j seulemen
   (node-sensors ×2/langue, centreon-nsca ×2/langue) et skills alignées
   (« Administration → Seuils ») — titres de fonctionnalités « Seuils capteurs
   personnalisés » conservés ; aucun changement serveur, onglet non persisté.
+- **4f séparation visuelle des sections fusionnées (2026-12-22)** : demande
+  utilisateur « mieux marquer la séparation » (options carte bordée + repliable
+  retenues conjointement) — les 4 composants admin des pages fusionnées passent
+  en **`CollapsibleSection`** (carte bordée `rounded-xl border bg-card` + en-tête
+  chevron accessible, pattern `tasks-card`) : `sensor-thresholds` (+ `count` =
+  nb capteurs), `overcommit-config`, `influx-shards`, `influx-backup` — en-têtes
+  internes (icône + h3 + hint) remplacés par le titre de la section, bannières
+  erreur/sauvé conservées DEHORS (visibles replié), hint déplacé dans le contenu,
+  blocs bordés internes dépromus (formulaire shards ; état + configuration
+  sauvegardes) pour éviter « carte dans carte » ; `admin/index.tsx` inchangé,
+  zéro clé i18n nouvelle, zéro changement serveur. Recette : web typecheck 0,
+  web 27/27, build web OK.
 
 ## ✅ Fait — Chantier 30 : module InfluxDB V2 — réparation/redémarrage WAL (livré 2026-12-21)
 
