@@ -27,6 +27,7 @@ const cfg: InfluxConfig = {
   backupDir: 'data/influx-backups',
   containerName: 'test-influx',
   dataDir: 'data/influxdb',
+  deployMode: 'docker' as const, systemdUnit: 'influxdb3', sshTarget: '', sshKey: '', k8sPod: '', k8sNamespace: '',
 };
 
 function mockFetch(handler: (url: string, init?: RequestInit) => Response | Promise<Response>): MockedFetch {

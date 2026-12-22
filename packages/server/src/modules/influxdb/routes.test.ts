@@ -153,6 +153,14 @@ function makeCtx(over: MockOpts = {}): AppContext {
         // de fichier — aucune opération réelle ; data-dir temporaire vide).
         containerName: over.containerName ?? 'prox4u-influxdb',
         dataDir: over.dataDir ?? REPAIR_DATA_DIR,
+        // Chantier 31 : mode docker par défaut (argv inchangés) — les modes
+        // systemd/ssh/k8s sont couverts par runtime.test.ts.
+        deployMode: 'docker',
+        systemdUnit: 'influxdb3',
+        sshTarget: '',
+        sshKey: '',
+        k8sPod: '',
+        k8sNamespace: '',
       },
     } as AppContext['config'],
     endpoints: [],

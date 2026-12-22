@@ -80,6 +80,20 @@ const envSchema = z.object({
   // dossier de données hôte (WAL corrompus, quarantaine data/influx-quarantine/).
   INFLUX_CONTAINER_NAME: z.string().min(1).default('prox4u-influxdb'),
   INFLUX_DATA_DIR: z.string().default('data/influxdb'),
+  // Chantier 31 — InfluxDB HORS docker : mode de déploiement de l'adaptateur de
+  // réparation (runtime.ts). 'docker' = comportement historique (CLI docker local) ;
+  // 'systemd' = package sur l'hôte Prox4u ; 'ssh-systemd' / 'ssh-docker' = cible
+  // sur un serveur AUTRE (INFLUX_SSH_TARGET) ; 'k8s' = Kubernetes (INFLUX_K8S_POD).
+  INFLUX_DEPLOY_MODE: z.enum(['docker', 'systemd', 'ssh-systemd', 'ssh-docker', 'k8s']).default('docker'),
+  // Mode 'systemd' / 'ssh-systemd' : unité systemd d'InfluxDB (package).
+  INFLUX_SYSTEMD_UNIT: z.string().min(1).default('influxdb3'),
+  // Modes ssh-* : cible `user@hôte` + clé privée optionnelle (BatchMode=yes :
+  // jamais de demande interactive — échec explicite si l'auth ssh ne passe pas).
+  INFLUX_SSH_TARGET: z.string().default(''),
+  INFLUX_SSH_KEY: z.string().default(''),
+  // Mode k8s : pod exact + namespace optionnel (vide = namespace du contexte).
+  INFLUX_K8S_POD: z.string().default(''),
+  INFLUX_K8S_NAMESPACE: z.string().default(''),
   // Groupes autorisés à lancer les ACTIONS InfluxDB (POST /api/influxdb/actions/*) :
   // noms de groupes séparés par des virgules. Le rôle admin passe toujours.
   // Vide = seules les actions du rôle admin (aucun groupe).
@@ -145,6 +159,21 @@ export interface InfluxConfig {
   containerName: string;
   /** Chantier 30 — dossier de données hôte d'InfluxDB (WAL ; chemin absolu). */
   dataDir: string;
+  /**
+   * Chantier 31 — mode de déploiement (adaptateur de réparation runtime.ts) :
+   * docker (défaut) · systemd · ssh-systemd · ssh-docker · k8s.
+   */
+  deployMode: 'docker' | 'systemd' | 'ssh-systemd' | 'ssh-docker' | 'k8s';
+  /** Chantier 31 — unité systemd d'InfluxDB (modes systemd / ssh-systemd). */
+  systemdUnit: string;
+  /** Chantier 31 — cible ssh `user@hôte` (modes ssh-*). */
+  sshTarget: string;
+  /** Chantier 31 — clé privée ssh optionnelle (modes ssh-*). */
+  sshKey: string;
+  /** Chantier 31 — nom de pod (mode k8s). */
+  k8sPod: string;
+  /** Chantier 31 — namespace k8s optionnel (mode k8s). */
+  k8sNamespace: string;
 }
 
 /** Un endpoint Proxmox surveillé (cluster ou nœud autonome). */
@@ -803,6 +832,12 @@ export function loadConfig(): AppConfig {
       backupDir: resolvePath(env.INFLUX_BACKUP_DIR),
       containerName: env.INFLUX_CONTAINER_NAME,
       dataDir: resolvePath(env.INFLUX_DATA_DIR),
+      deployMode: env.INFLUX_DEPLOY_MODE,
+      systemdUnit: env.INFLUX_SYSTEMD_UNIT,
+      sshTarget: env.INFLUX_SSH_TARGET,
+      sshKey: env.INFLUX_SSH_KEY,
+      k8sPod: env.INFLUX_K8S_POD,
+      k8sNamespace: env.INFLUX_K8S_NAMESPACE,
     },
     authFile: resolvePath('data/auth.json'),
     auditFile: resolvePath('data/admin-audit.jsonl'),
