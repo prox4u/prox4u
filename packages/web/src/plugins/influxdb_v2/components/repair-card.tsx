@@ -26,6 +26,61 @@ function healthTone(health: string | undefined): 'ok' | 'warn' | 'crit' | 'defau
   return 'default';
 }
 
+/** Chantier 31 — modes où la cible est hors de l'hôte Prox4u (D2 : auto + manuel). */
+const REMOTE_MODES = new Set(['ssh-systemd', 'ssh-docker', 'k8s']);
+
+/**
+ * Chantier 31 — commandes du runbook manuel PAR mode de déploiement. Texte
+ * technique universel (syntaxe docker/systemctl/ssh/kubectl) — pas d'i18n ;
+ * les libellés d'étapes (s1…s5) restent i18n et neutres en mode.
+ */
+function runbookCmds(mode: string, target: string | undefined): string[] {
+  const t = target ?? '<cible>';
+  switch (mode) {
+    case 'systemd':
+      return [
+        `systemctl status ${t}`,
+        `journalctl -u ${t} --no-pager -n 100`,
+        `systemctl restart ${t}`,
+        `systemctl stop ${t} && mkdir -p data/influx-quarantine/ && mv <wal-corrompu> data/influx-quarantine/ && systemctl start ${t}`,
+        'curl -s http://localhost:8181/health',
+      ];
+    case 'ssh-systemd':
+      return [
+        'ssh <cible> -- systemctl status <unité>',
+        'ssh <cible> -- journalctl -u <unité> --no-pager -n 100',
+        'ssh <cible> -- systemctl restart <unité>',
+        'ssh <cible> -- systemctl stop <unité> && ssh <cible> -- mv <wal-corrompu> <quarantaine>/ && ssh <cible> -- systemctl start <unité>',
+        'curl -s http://localhost:8181/health',
+      ];
+    case 'ssh-docker':
+      return [
+        'ssh <cible> -- docker ps -a --filter name=<conteneur>',
+        'ssh <cible> -- docker logs --tail 100 <conteneur>',
+        'ssh <cible> -- docker restart -t 60 <conteneur>',
+        'ssh <cible> -- docker stop -t 60 <conteneur> && ssh <cible> -- mv <wal-corrompu> <quarantaine>/ && ssh <cible> -- docker start <conteneur>',
+        'curl -s http://localhost:8181/health',
+      ];
+    case 'k8s':
+      return [
+        'kubectl get pod <pod>',
+        'kubectl logs <pod> --tail 100',
+        'kubectl delete pod <pod>',
+        'kubectl exec <pod> -- mv <wal-corrompu> <quarantaine>/ && kubectl delete pod <pod>',
+        'curl -s http://localhost:8181/health',
+      ];
+    case 'docker':
+    default:
+      return [
+        `docker ps -a --filter name=${t}`,
+        `docker logs --tail 100 ${t}`,
+        `docker restart -t 60 ${t}`,
+        `docker stop -t 60 ${t} && mv <wal-corrompu> data/influx-quarantine/ && docker start ${t}`,
+        'curl -s http://localhost:8181/health',
+      ];
+  }
+}
+
 /**
  * Chantier 30 (module InfluxDB V2) — carte « Réparation & redémarrage » :
  * diagnostic du conteneur InfluxDB (sonde docker + état + WAL corrompus/0 octet
@@ -118,6 +173,7 @@ export function InfluxRepairCard({
   };
 
   const dockerDown = status != null && !status.docker.available;
+  const isRemoteMode = status != null && REMOTE_MODES.has(status.mode);
   const corrupt = (status?.corruptWals.length ?? 0) + (status?.zeroByteWals.length ?? 0);
 
   return (
@@ -149,12 +205,16 @@ export function InfluxRepairCard({
             {/* État du conteneur + sondes docker. */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <Badge tone={status.docker.available ? 'ok' : 'crit'}>
-                {status.docker.available ? t('influxdb.repair.docker', { version: status.docker.version ?? '' }) : t('influxdb.repair.dockerKo')}
+                {status.docker.available
+                  ? status.mode === 'docker'
+                    ? t('influxdb.repair.docker', { version: status.docker.version ?? '' })
+                    : t(`influxdb.repair.mode.${status.mode}`)
+                  : t('influxdb.repair.dockerKo')}
               </Badge>
               {status.container ? (
                 <>
                   <Badge tone="default">
-                    {t('influxdb.repair.container', { name: status.containerName })} : {status.container.status}
+                    {t(`influxdb.repair.target.${status.mode}`, { name: status.target })} : {status.container.status}
                   </Badge>
                   {status.container.health != null && (
                     <Badge tone={healthTone(status.container.health)}>{t(`influxdb.repair.health.${status.container.health}`)}</Badge>
@@ -279,11 +339,10 @@ export function InfluxRepairCard({
           <summary className="cursor-pointer font-medium">{t('influxdb.repair.runbook.title')}</summary>
           <div className="mt-2 space-y-2 text-muted-foreground">
             <p>{t('influxdb.repair.runbook.intro')}</p>
-            <RunbookStep label={t('influxdb.repair.runbook.s1')} cmd={`docker ps -a --filter name=${status?.containerName ?? 'prox4u-influxdb'}`} />
-            <RunbookStep label={t('influxdb.repair.runbook.s2')} cmd="docker logs --tail 100 prox4u-influxdb" />
-            <RunbookStep label={t('influxdb.repair.runbook.s3')} cmd="docker restart -t 60 prox4u-influxdb" />
-            <RunbookStep label={t('influxdb.repair.runbook.s4')} cmd="docker stop -t 60 prox4u-influxdb && mv <wal-corrompu> data/influx-quarantine/ && docker start prox4u-influxdb" />
-            <RunbookStep label={t('influxdb.repair.runbook.s5')} cmd="curl -s http://localhost:8181/health" />
+            {isRemoteMode && <p className="text-warn">{t('influxdb.repair.runbook.remoteNote')}</p>}
+            {runbookCmds(status?.mode ?? 'docker', status?.target).map((cmd, i) => (
+              <RunbookStep key={i} label={t(`influxdb.repair.runbook.s${i + 1}`)} cmd={cmd} />
+            ))}
           </div>
         </details>
 

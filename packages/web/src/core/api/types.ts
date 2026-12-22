@@ -136,6 +136,9 @@ export interface InfluxRepairStatus {
   quarantined: Array<{ dir: string; files: number }>;
   dataDir: string;
   containerName: string;
+  /** Chantier 31 — mode de déploiement actif + cible (conteneur/unité/pod). */
+  mode: 'docker' | 'systemd' | 'ssh-systemd' | 'ssh-docker' | 'k8s';
+  target: string;
 }
 
 /** Rapport de redémarrage/réparation (POST /api/influxdb/actions/restart|repair — admin strict). */
@@ -148,6 +151,9 @@ export interface InfluxRestartReport {
   container: { status: string; health?: string; restartCount?: number; startedAt?: string } | null;
   /** Dernières lignes de logs si échec (diagnostic). */
   logExcerpt?: string[];
+  /** Chantier 31 — mode de déploiement actif + cible (add-only). */
+  mode?: string;
+  target?: string;
 }
 
 /** Rapport de réparation : en plus du redémarrage, les WAL mis en quarantaine. */
