@@ -134,7 +134,8 @@ possible loss covers data written since the **last backup**. To minimize it:
   every shard** × their **raw/agg/rrd** databases (ZIP + manifest — restorable
   from the Actions panel). **Enabled by default**: **24 h** interval, **7** kept
   per (instance, database) — the loss window is therefore **≤ interval**.
-- **Configuration**: **Administration → “InfluxDB backups”** tab (admin) —
+- **Configuration**: **Administration → “InfluxDB”** tab (admin, “Automatic
+  backups” section) —
   enable, interval (1–720 h), retention. Or `.env` (initial values):
   `INFLUX_BACKUP_INTERVAL_HOURS` (default `24`, `0` = disabled at startup) and
   `INFLUX_BACKUP_KEEP_PER_DB` (default `7`).
@@ -256,7 +257,7 @@ the card shows the active mode as a badge.
 **Do automatic backups cover the whole InfluxDB perimeter (lot 4a)?**
 Yes — each cycle backs up the **global instance and every shard** × their
 **raw/agg/rrd** databases. Enabled by default (24 h interval, 7 kept per database),
-they are configured in **Administration → “InfluxDB backups”**. Purging only removes
+they are configured in **Administration → “InfluxDB”**. Purging only removes
 automatic backups; manual ones are kept. On corrupt WAL, the loss window is therefore
 **≤ interval** — restore the affected database from the closest backup (Actions
 panel → Restore database).

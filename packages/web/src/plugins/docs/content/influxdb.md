@@ -140,7 +140,8 @@ sauvegarde**. Pour la limiter au minimum :
   restaurable depuis le panneau Actions). **Activées par défaut** : intervalle
   **24 h**, conservation **7** par (instance, base) — la fenêtre de perte est
   donc **≤ intervalle**.
-- **Configuration** : onglet **Administration → « Sauvegardes InfluxDB »**
+- **Configuration** : onglet **Administration → « InfluxDB »** (section
+  « Sauvegardes automatiques InfluxDB »)
   (admin) — activation, intervalle (1–720 h), conservation. Ou `.env` (valeurs
   initiales) : `INFLUX_BACKUP_INTERVAL_HOURS` (défaut `24`, `0` = désactivé au
   démarrage) et `INFLUX_BACKUP_KEEP_PER_DB` (défaut `7`).
@@ -264,7 +265,7 @@ clé acceptée (`BatchMode=yes` : aucune demande interactive) ; **Kubernetes** �
 **Les sauvegardes automatiques couvrent-elles tout le périmètre InfluxDB (lot 4a) ?**
 Oui — chaque cycle sauvegarde l'instance **globale et chaque shard** × leurs bases
 **raw/agg/rrd**. Activées par défaut (intervalle 24 h, conservation 7/base), elles se
-configurent dans **Administration → « Sauvegardes InfluxDB »**. La purge ne supprime que
+configurent dans **Administration → « InfluxDB »**. La purge ne supprime que
 des sauvegardes automatiques ; les manuelles sont conservées. En cas de WAL corrompu, la
 fenêtre de perte est donc **≤ intervalle** — restaurez la base concernée depuis la
 sauvegarde la plus proche (panneau Actions → Restaurer une base).

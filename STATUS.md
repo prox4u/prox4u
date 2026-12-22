@@ -5182,6 +5182,14 @@ globale seule, sans scheduling ; archivage auto = `consolidated` > 90 j seulemen
   proxmox 127 Mo/7,2 M lignes, consolidated 2 Mo — manifestes `auto: true`, manuels
   intacts, ~6 min/cycle.
 
+- **4d fusion des onglets admin (2026-12-22)** : demande utilisateur « une seule
+  entrée InfluxDB » — l'onglet admin `influxShards` + `influxBackup` fusionnés en
+  **une entrée unique « InfluxDB »** (`tab === 'influxdb'` → les deux composants
+  autonomes empilés `space-y-6`, chacun avec son titre/état/bouton) ; i18n :
+  `admin.tab.influxdb` remplace les 2 clés ; formulation « Administration →
+  “InfluxDB” » alignée (carte `scope.limites`, notices FR/EN §8+FAQ, skill
+  `general`) ; aucun changement serveur, onglet non persisté (pas de migration).
+
 ## ✅ Fait — Chantier 30 : module InfluxDB V2 — réparation/redémarrage WAL (livré 2026-12-21)
 
 **Contexte** : automatisation de la procédure de l'incident InfluxDB 2026-12-20/21

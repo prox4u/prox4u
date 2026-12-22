@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Activity, Archive, ArchiveRestore, Boxes, Coins, Database, Gauge, Globe, HeartPulse, Megaphone, Scale, ScrollText, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
+import { Activity, Archive, Boxes, Coins, Database, Gauge, Globe, HeartPulse, Megaphone, Scale, ScrollText, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
 import { parsePluginVersion } from '@prox4u/shared';
 import { adminApi, type AdminState } from '../../lib/auth-api';
 import { registry } from '../../core/plugin/registry';
@@ -23,7 +23,7 @@ import { InfluxShards } from '../../components/admin/influx-shards';
 import { InfluxBackup } from '../../components/admin/influx-backup';
 import { UserManager } from '../../components/admin/user-manager';
 
-type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxShards' | 'influxBackup' | 'audit' | 'backup' | 'health';
+type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxdb' | 'audit' | 'backup' | 'health';
 
 /**
  * Page d'administration (rôle admin uniquement — protégée par ProtectedRoute).
@@ -69,8 +69,7 @@ export function AdminPage() {
             { id: 'statusPage', label: t('admin.tab.statusPage'), icon: Globe },
             { id: 'prometheus', label: t('admin.tab.prometheus'), icon: Activity },
             { id: 'auditWeights', label: t('admin.tab.auditWeights'), icon: Scale },
-            { id: 'influxShards', label: t('admin.tab.influxShards'), icon: Database },
-            { id: 'influxBackup', label: t('admin.tab.influxBackup'), icon: ArchiveRestore },
+            { id: 'influxdb', label: t('admin.tab.influxdb'), icon: Database },
             { id: 'audit', label: t('admin.tab.audit'), icon: ScrollText },
             { id: 'backup', label: t('admin.tab.backup'), icon: Archive },
             { id: 'health', label: t('admin.tab.health'), icon: HeartPulse },
@@ -132,12 +131,14 @@ export function AdminPage() {
       ) : tab === 'auditWeights' ? (
         // Poids des checks du score de configuration — autonome (chargement propre).
         <AuditWeights />
-      ) : tab === 'influxShards' ? (
-        // Shards InfluxDB (GitHub #18) : autonome (chargement propre), comme AuditLog.
-        <InfluxShards onDone={() => void load()} />
-      ) : tab === 'influxBackup' ? (
-        // Sauvegardes automatiques InfluxDB (chantier 31 lot 4a) : autonome.
-        <InfluxBackup onDone={() => void load()} />
+      ) : tab === 'influxdb' ? (
+        // InfluxDB (lot 4d — entrée unique) : shards (GitHub #18) + sauvegardes
+        // automatiques (chantier 31 lot 4a) — deux sections autonomes empilées,
+        // chacune avec son titre, son chargement et son bouton Enregistrer.
+        <div className="space-y-6">
+          <InfluxShards onDone={() => void load()} />
+          <InfluxBackup onDone={() => void load()} />
+        </div>
       ) : tab === 'groups' ? (
         // Les groupes autorisent des FAMILLES entières (pas des versions) —
         // une entrée par famille (id + nom) pour l'affichage lisible.

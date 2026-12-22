@@ -923,8 +923,7 @@ export const en: Record<string, string> = {
   'admin.tab.nsca': 'Centreon (NSCA)',
   'admin.tab.sensorThresholds': 'Sensor thresholds',
   'admin.tab.auditWeights': 'Audit weights',
-  'admin.tab.influxShards': 'InfluxDB shards',
-  'admin.tab.influxBackup': 'InfluxDB backups',
+  'admin.tab.influxdb': 'InfluxDB',
   'admin.catalog.hint': 'Modules enabled here are visible to every user, in addition to those authorized per group. Each module version (_vN) is a separate, available entry; the newest one is the default on the shared URL (the others stay reachable via ?v=). Each version has its own "for everyone" toggle: enabling v1 has no effect on v2, and vice versa.',
   'admin.catalog.global': 'Enabled for everyone',
   'admin.catalog.versionsCount': '{{n}} version(s)',
@@ -2005,7 +2004,7 @@ export const en: Record<string, string> = {
   // --- Scope & limitations (Repair & restart card — chantier 31 lot 4b) ---
   'influxdb.repair.scope.title': 'Scope & limitations',
   'influxdb.repair.scope.cadre': 'Scope\n• Scenario: InfluxDB crash-looping / corrupt WALs — diagnostics, restart and WAL quarantine.\n• Covers the 5 deployment modes (badge = active mode read from server config): docker, systemd, SSH (systemd or docker), Kubernetes.\n• Repair = REVERSIBLE quarantine (moved to data/influx-quarantine/ — local, or remote folder on the server/pod); never deleted.\n• Health checked over HTTP (INFLUX_URL) regardless of mode.\n• Restart/repair: administrators only (traced in the audit log); diagnostics: allowed groups.',
-  'influxdb.repair.scope.limites': 'Limitations\n• Does not restore data: quarantined WALs are not re-injected — possible data loss since the last backup.\n• Automatic backups: global instance + each shard × raw/agg/rrd databases — enabled by default (24 h interval, 7 kept per database), configurable in Administration → “InfluxDB backups”; loss window ≤ interval.\n• Restart/repair = brief InfluxDB outage (seconds to minutes).\n• Does not fix the root cause (disk, abrupt power loss…) — if it recurs, diagnose the host.\n• Remote modes: require an SSH key accepted by the target (BatchMode — never an interactive prompt) or a valid kubectl context; otherwise explicit failure.\n• Restart/repair only target the configured (global) instance — InfluxDB shards are managed as separate instances.',
+  'influxdb.repair.scope.limites': 'Limitations\n• Does not restore data: quarantined WALs are not re-injected — possible data loss since the last backup.\n• Automatic backups: global instance + each shard × raw/agg/rrd databases — enabled by default (24 h interval, 7 kept per database), configurable in Administration → “InfluxDB”; loss window ≤ interval.\n• Restart/repair = brief InfluxDB outage (seconds to minutes).\n• Does not fix the root cause (disk, abrupt power loss…) — if it recurs, diagnose the host.\n• Remote modes: require an SSH key accepted by the target (BatchMode — never an interactive prompt) or a valid kubectl context; otherwise explicit failure.\n• Restart/repair only target the configured (global) instance — InfluxDB shards are managed as separate instances.',
   'influxdb.repair.scope.docsLink': 'Full procedure per scenario (docker · systemd · SSH · Kubernetes) → InfluxDB documentation',
   'backups.title': 'PVE Backups',
   'backups.hint': 'Native PVE backups (vzdump): declared jobs, per-guest backup status (last file age, last attempt, covering jobs) and “VMs without backup” summary. Age = ctime of the last backup file (authoritative source); the RPO is defined by the alarm rule threshold (backup_age / backup_coverage).',
