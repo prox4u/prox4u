@@ -77,7 +77,7 @@ En plus des métriques VM / nœud / cluster (API Proxmox), vous pouvez créer de
 
 **Comment ça marche** :
 - Ces règles lisent **InfluxDB** (agent Telegraf), **pas** l'API Proxmox → elles fonctionnent **même si l'endpoint Proxmox est injoignable**.
-- **Seuil effectif** : pour la température capteur, le seuil appliqué est le **seuil effectif** (seuil personnalisé ≤ seuil firmware, réglé dans **Administration → Seuils capteurs**) — la règle suit l'onglet admin (le seuil saisi dans la règle n'est utilisé que si aucun seuil n'est défini pour le capteur).
+- **Seuil effectif** : pour la température capteur, le seuil appliqué est le **seuil effectif** (seuil personnalisé ≤ seuil firmware, réglé dans **Administration → Seuils**) — la règle suit l'onglet admin (le seuil saisi dans la règle n'est utilisé que si aucun seuil n'est défini pour le capteur).
 - **Inconnu ≠ dégradé** : si la cible est inconnue (unité introuvable, pool absent, disque sans SMART), la règle n'alerte **pas** (pas de faux positif).
 - **Pool ZFS** : l'état des pools est fourni par le script Telegraf `prox4u-telegraf-zpool.sh` (déploiement `60-telegraf-nodes.sh`) — **l'agent doit être déployé sur le nœud** pour que la règle pool ZFS fonctionne.
 
@@ -160,4 +160,4 @@ Action **Tester** sur une règle : envoie une trame de test vers Centreon.
 **Une règle capteur (SMART / température / systemd / ZFS) n'alerte pas ?**
 1. L'**agent Telegraf** est-il déployé sur le nœud (`60-telegraf-nodes.sh`) ? La règle **pool ZFS** exige aussi le script `zpool` (déployé avec l'agent).
 2. La **cible** correspond-elle exactement à l'identifiant (disque `nvme0n1` sans `/dev/`, puce + feature, nom d'unité, nom de pool) ? Une cible inconnue ne déclenche jamais (pas d'erreur, pas de faux positif).
-3. Pour la **température capteur**, le **seuil effectif** (Administration → Seuils capteurs) est-il bien en dessous de la température courante ? C'est lui qui prime sur le seuil saisi dans la règle.
+3. Pour la **température capteur**, le **seuil effectif** (Administration → Seuils) est-il bien en dessous de la température courante ? C'est lui qui prime sur le seuil saisi dans la règle.

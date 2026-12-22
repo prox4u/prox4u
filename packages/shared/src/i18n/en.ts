@@ -921,7 +921,7 @@ export const en: Record<string, string> = {
   'admin.tab.groups': 'Groups',
   'admin.tab.users': 'Users',
   'admin.tab.nsca': 'Centreon (NSCA)',
-  'admin.tab.sensorThresholds': 'Sensor thresholds',
+  'admin.tab.thresholds': 'Thresholds',
   'admin.tab.auditWeights': 'Audit weights',
   'admin.tab.influxdb': 'InfluxDB',
   'admin.catalog.hint': 'Modules enabled here are visible to every user, in addition to those authorized per group. Each module version (_vN) is a separate, available entry; the newest one is the default on the shared URL (the others stay reachable via ?v=). Each version has its own "for everyone" toggle: enabling v1 has no effect on v2, and vice versa.',
@@ -1391,7 +1391,6 @@ export const en: Record<string, string> = {
   'sensorThresholds.noData': 'No sensor detected yet.',
 
   // --- Usage thresholds (admin tab — overcommit.json) ---
-  'admin.tab.overcommit': 'Usage thresholds',
   'admin.tab.costs': 'Costs & energy',
   'overcommitConfig.title': 'Usage & overcommit thresholds',
   'overcommitConfig.hint': 'Overcommit policy (overcommit.json file). Usage thresholds drive the color code (badges, bars) AND the bands + "warn"/"crit" lines of the charts. Validated server-side immediately (crit ≥ warn, bounds); applied everywhere instantly — charts update without a page reload.',

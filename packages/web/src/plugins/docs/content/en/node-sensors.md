@@ -37,7 +37,7 @@ Displays the **local metrics** that the Proxmox API does not provide — disk **
 
 ### 3. Set a custom sensor threshold (admin)
 
-1. Open **Administration → Sensor thresholds**.
+1. Open **Administration → Thresholds**.
 2. For each sensor (node / chip / sensor), enter a **custom threshold** — **always ≤ the firmware threshold** (the value is clamped).
 3. The **Temperatures (sensors)** table colors temperatures according to the **effective threshold** (custom, otherwise firmware): **critical** if the threshold is reached, **warning** within the 20 °C margin below the threshold, **OK** otherwise.
 4. **Reset** a threshold (per row) or **Reset all**.
@@ -80,7 +80,7 @@ These views are read-only, no configuration required — the data is already in 
 | `raw` database retention | InfluxDB | 31 days |
 | `raw` → `consolidated` consolidation | Prox4u (auto) | 15 min (min / max) |
 | Prox4u cache | Prox4u (auto) | 1 min |
-| Custom sensor thresholds | Admin → Sensor thresholds | firmware threshold |
+| Custom sensor thresholds | Admin → Thresholds | firmware threshold |
 | SMART critical threshold | fixed | 80 °C (warning 60 °C) |
 | Temperature warning margin | fixed | 20 °C below the threshold |
 

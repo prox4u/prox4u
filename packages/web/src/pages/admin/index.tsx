@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Activity, Archive, Boxes, Coins, Database, Gauge, Globe, HeartPulse, Megaphone, Scale, ScrollText, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
+import { Activity, Archive, Boxes, Coins, Database, Globe, HeartPulse, Megaphone, Scale, ScrollText, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
 import { parsePluginVersion } from '@prox4u/shared';
 import { adminApi, type AdminState } from '../../lib/auth-api';
 import { registry } from '../../core/plugin/registry';
@@ -23,7 +23,7 @@ import { InfluxShards } from '../../components/admin/influx-shards';
 import { InfluxBackup } from '../../components/admin/influx-backup';
 import { UserManager } from '../../components/admin/user-manager';
 
-type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'sensorThresholds' | 'overcommit' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxdb' | 'audit' | 'backup' | 'health';
+type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'thresholds' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxdb' | 'audit' | 'backup' | 'health';
 
 /**
  * Page d'administration (rôle admin uniquement — protégée par ProtectedRoute).
@@ -60,8 +60,7 @@ export function AdminPage() {
             { id: 'groups', label: t('admin.tab.groups'), icon: Users },
             { id: 'users', label: t('admin.tab.users'), icon: UserCog },
             { id: 'nsca', label: t('admin.tab.nsca'), icon: Siren },
-            { id: 'sensorThresholds', label: t('admin.tab.sensorThresholds'), icon: Thermometer },
-            { id: 'overcommit', label: t('admin.tab.overcommit'), icon: Gauge },
+            { id: 'thresholds', label: t('admin.tab.thresholds'), icon: Thermometer },
             { id: 'costs', label: t('admin.tab.costs'), icon: Coins },
             { id: 'whatif', label: t('admin.tab.whatif'), icon: ShieldAlert },
             { id: 'announcements', label: t('admin.tab.announcements'), icon: Megaphone },
@@ -105,11 +104,14 @@ export function AdminPage() {
         />
       ) : tab === 'nsca' ? (
         <NscaConfig onDone={() => void load()} />
-      ) : tab === 'sensorThresholds' ? (
-        <SensorThresholds onDone={() => void load()} />
-      ) : tab === 'overcommit' ? (
-        // Seuils d'usage (overcommit.json) — autonome (chargement propre), comme AuditWeights.
-        <OvercommitConfig />
+      ) : tab === 'thresholds' ? (
+        // Seuils (lot 4e — entrée unique) : capteurs personnalisés + usage /
+        // surallocation (overcommit.json) — deux sections autonomes empilées,
+        // chacune avec son titre, son chargement et son bouton Enregistrer.
+        <div className="space-y-6">
+          <SensorThresholds onDone={() => void load()} />
+          <OvercommitConfig />
+        </div>
       ) : tab === 'costs' ? (
         // Taux chargeback/énergie (chargeback.json — lot 3 GitHub #51) — autonome.
         <ChargebackConfig />
@@ -163,7 +165,7 @@ export function AdminPage() {
         <BackupManager />
       ) : tab === 'health' ? (
         // Pénalité « Backup » du Health Score (health.json section `backup`,
-        // plan 28) — autonome (chargement propre), comme overcommit.
+        // plan 28) — autonome (chargement propre), comme thresholds.
         <HealthBackupConfig />
       ) : (
         <UserManager users={state.users} groups={state.groups} onDone={() => void load()} />

@@ -77,7 +77,7 @@ In addition to the VM / node / cluster metrics (Proxmox API), you can create rul
 
 **How it works** :
 - These rules read **InfluxDB** (Telegraf agent), **not** the Proxmox API → they work **even if the Proxmox endpoint is unreachable**.
-- **Effective threshold** : for the sensor temperature, the applied threshold is the **effective threshold** (custom threshold ≤ firmware threshold, set in **Administration → Sensor thresholds**) — the rule follows the admin tab (the threshold entered in the rule is only used if no threshold is defined for the sensor).
+- **Effective threshold** : for the sensor temperature, the applied threshold is the **effective threshold** (custom threshold ≤ firmware threshold, set in **Administration → Thresholds**) — the rule follows the admin tab (the threshold entered in the rule is only used if no threshold is defined for the sensor).
 - **Unknown ≠ degraded** : if the target is unknown (unit not found, pool absent, disk without SMART), the rule does **not** alert (no false positive).
 - **ZFS pool** : the pool state is provided by the Telegraf script `prox4u-telegraf-zpool.sh` (deployment `60-telegraf-nodes.sh`) — **the agent must be deployed on the node** for the ZFS pool rule to work.
 
@@ -160,4 +160,4 @@ The **Test** action on a rule : sends a test frame to Centreon.
 **A sensor rule (SMART / temperature / systemd / ZFS) does not alert ?**
 1. Is the **Telegraf agent** deployed on the node (`60-telegraf-nodes.sh`) ? The **ZFS pool** rule also requires the `zpool` script (deployed with the agent).
 2. Does the **target** exactly match the identifier (disk `nvme0n1` without `/dev/`, chip + feature, unit name, pool name) ? An unknown target never triggers (no error, no false positive).
-3. For the **sensor temperature**, is the **effective threshold** (Administration → Sensor thresholds) actually below the current temperature ? It takes precedence over the threshold entered in the rule.
+3. For the **sensor temperature**, is the **effective threshold** (Administration → Thresholds) actually below the current temperature ? It takes precedence over the threshold entered in the rule.

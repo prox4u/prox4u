@@ -37,7 +37,7 @@ Affiche les **métriques locales** que l'API Proxmox ne donne pas — **SMART** 
 
 ### 3. Régler un seuil capteur personnalisé (admin)
 
-1. Ouvrez **Administration → Seuils capteurs**.
+1. Ouvrez **Administration → Seuils**.
 2. Pour chaque capteur (nœud / puce / feature), saisissez un **seuil perso** — **toujours ≤ au seuil firmware** (la valeur est bornée).
 3. Le tableau **Capteurs** colore les températures selon le **seuil effectif** (perso sinon firmware) : **critique** si le seuil est atteint, **alerte** dans la marge de 20 °C sous le seuil, **OK** sinon.
 4. **Réinitialiser** un seuil (par ligne) ou **tout réinitialiser**.
@@ -80,7 +80,7 @@ Ces vues sont en lecture seule, aucune configuration requise — les données so
 | Rétention base `raw` | InfluxDB | 31 j |
 | Consolidation `raw` → `consolidated` | Prox4u (auto) | 15 min (min / max) |
 | Cache Prox4u | Prox4u (auto) | 1 min |
-| Seuils capteurs perso | Admin → Seuils capteurs | seuil firmware |
+| Seuils capteurs perso | Admin → Seuils | seuil firmware |
 | Seuil SMART critique | fixe | 80 °C (alerte 60 °C) |
 | Marge d'alerte température | fixe | 20 °C sous le seuil |
 

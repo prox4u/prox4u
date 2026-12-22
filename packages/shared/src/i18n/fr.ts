@@ -922,7 +922,7 @@ export const fr: Record<string, string> = {
   'admin.tab.groups': 'Groupes',
   'admin.tab.users': 'Utilisateurs',
   'admin.tab.nsca': 'Centreon (NSCA)',
-  'admin.tab.sensorThresholds': 'Seuils capteurs',
+  'admin.tab.thresholds': 'Seuils',
   'admin.tab.auditWeights': 'Poids d’audit',
   'admin.tab.influxdb': 'InfluxDB',
   'admin.catalog.hint': 'Les modules activés ici sont visibles par tous les utilisateurs, en plus de ceux autorisés par groupe. Chaque version d’un module (_vN) est une entrée distincte et disponible ; la plus récente sert de version par défaut sur l’URL partagée (les autres restent accessibles via ?v=). Chaque version a son propre basculement « pour tout le monde » : activer v1 n’a aucun effet sur v2, et réciproque.',
@@ -1392,7 +1392,6 @@ export const fr: Record<string, string> = {
   'sensorThresholds.noData': 'Aucun capteur détecté pour l’instant.',
 
   // --- Seuils d'usage (onglet admin — overcommit.json) ---
-  'admin.tab.overcommit': 'Seuils d’usage',
   'admin.tab.costs': 'Coûts & énergie',
   'overcommitConfig.title': 'Seuils d’usage et surallocation',
   'overcommitConfig.hint': 'Politique de surallocation (fichier overcommit.json). Les seuils d’usage pilotent le code couleur (badges, barres) ET les bandes + lignes « warn »/« crit » des graphiques. Validation immédiate côté serveur (critique ≥ alerte, bornes) ; application instantanée partout — les graphiques se mettent à jour sans recharger la page.',

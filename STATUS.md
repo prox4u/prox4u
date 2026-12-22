@@ -5189,6 +5189,15 @@ globale seule, sans scheduling ; archivage auto = `consolidated` > 90 j seulemen
   `admin.tab.influxdb` remplace les 2 clés ; formulation « Administration →
   “InfluxDB” » alignée (carte `scope.limites`, notices FR/EN §8+FAQ, skill
   `general`) ; aucun changement serveur, onglet non persisté (pas de migration).
+- **4e fusion des onglets « Seuils » (2026-12-22)** : demande utilisateur — les
+  onglets admin `sensorThresholds` (« Seuils capteurs ») + `overcommit` (« Seuils
+  d'usage ») fusionnés en **une entrée unique « Seuils »** (icône Thermometer, même
+  position) empilant les deux composants autonomes **sans modification interne**
+  (`space-y-6`, chacun garde son titre/état/bouton) ; i18n `admin.tab.thresholds`
+  (FR « Seuils » / EN « Thresholds ») remplace les 2 clés ; refs docs FR/EN
+  (node-sensors ×2/langue, centreon-nsca ×2/langue) et skills alignées
+  (« Administration → Seuils ») — titres de fonctionnalités « Seuils capteurs
+  personnalisés » conservés ; aucun changement serveur, onglet non persisté.
 
 ## ✅ Fait — Chantier 30 : module InfluxDB V2 — réparation/redémarrage WAL (livré 2026-12-21)
 
