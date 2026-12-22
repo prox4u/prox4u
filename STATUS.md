@@ -5097,6 +5097,59 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
+
+**Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.
+L'utilisateur a demandé **la même gestion de crash** pour un InfluxDB **hors docker**
+(package systemd local ou sur serveur autre, compose distant, Kubernetes) — décision
+2026-12-22 : **les 5 modes d'un coup** + **page de procédure point par point, une
+colonne par scénario** (D3) + **réparation distante automatique ET runbook manuel**
+(D2). Scope : `31-influxdb-hors-docker.md`.
+
+**Décisions** : **D1** = 5 modes (`docker` défaut / `systemd` / `ssh-systemd` /
+`ssh-docker` / `k8s`) · **D2** = distant : quarantaine automatique via SSH/kubectl exec
+**et** runbook manuel dans la procédure · **D3** = page de procédure = matrice une
+colonne par scénario (section §8 de la notice InfluxDB, FR+EN) · **D4** = k8s
+redémarrage = `kubectl delete pod --wait=false` (restartPolicy recreate) ; `stop()` =
+no-op documenté (la quarantaine `kubectl exec mv` dans le volume PVC **précède** le
+delete — survit à la recréation) · **D5** = UI : badge du mode lu depuis la config
+serveur (pas de sélecteur), commandes du runbook **par mode** (texte technique universel).
+
+**Livré** (3 commits poussés origin + github) :
+- **Serveur `e8476f4`** : NEUF `modules/influxdb/runtime.ts` — interface `InfluxRuntime`
+  (probe/state/logs/restart/stop/start + `WalStore` exists/mkdirp/move/scan/list) +
+  `createRuntime()` + 5 adaptateurs + `runCmd` argv fixes + cache sonde 60 s par clé
+  mode+cible ; argv **docker identiques** au chantier 30 (compat tests) ; ssh =
+  `ssh -o BatchMode=yes -o ConnectTimeout=10 [-i clé] cible -- cmd` (jamais de shell) ;
+  k8s = `kubectl get pod json|jsonpath` / `logs --tail` / `delete pod` / `exec mv|find|ls` ;
+  `repair.ts` réécrit en orchestration runtime (helpers purs conservés/ré-exportés,
+  `parseCorruptWalPaths` + paramètre `exists` pour les modes distants) ; `RestartReport`/
+  `RepairStatus` += `mode`+`target` (add-only) ; config add-only `INFLUX_DEPLOY_MODE`/
+  `INFLUX_SYSTEMD_UNIT`/`INFLUX_SSH_TARGET`/`INFLUX_SSH_KEY`/`INFLUX_K8S_POD`/
+  `INFLUX_K8S_NAMESPACE` ; NEUF `runtime.test.ts` 21 tests (argv exacts par mode, stores,
+  parseurs, invalidReason — spawn mocké).
+- **Web + shared `0d36a27`** : types += `mode`+`target` ; carte : badge du mode +
+  badge cible adapté (conteneur/service/service distant/conteneur distant/pod),
+  **runbook manuel par mode** + note D2 pour les modes distants ; i18n FR/EN 11 clés
+  (`mode.*` ×5, `target.*` ×5, `runbook.remoteNote`) + hint/dockerKo/s1 neutres en mode
+  (52 clés `influxdb.repair.*` FR == EN).
+- **Docs** : notice `influxdb.md` FR+EN **§8 « Procédure par scénario de déploiement »**
+  (matrice 7 étapes × 5 colonnes), table config += 6 variables, FAQ « quel mode choisir ? » ;
+  skills `api` (champs mode/target + variables).
+
+**Invariants repris sans concession** : admin strict restart/repair · audit même en échec ·
+quarantaine **réversible jamais de suppression** · argv fixes sans shell + regex d'entrée ·
+timeouts/commande · dégradation gracieuse par mode · santé vérifiée en HTTP
+(mode-indépendant) · annulation coopérative.
+
+**Recette** : typecheck 0 · shared 1121 + web 27 + server 1152 = **2300 tests verts** ·
+builds web OK · build web de contrôle docs OK.
+
+**Notes** : les modes `ssh-*` exigent une clé SSH acceptée par la cible (BatchMode — pas
+de demande interactive ; sans clé → échec explicite + runbook) ; `INFLUX_DATA_DIR` doit
+être **absolu** pour les modes distants ; les lectures/health restent pilotées par
+`INFLUX_URL` quel que soit le mode.
+
 ## ✅ Fait — Chantier 30 : module InfluxDB V2 — réparation/redémarrage WAL (livré 2026-12-21)
 
 **Contexte** : automatisation de la procédure de l'incident InfluxDB 2026-12-20/21

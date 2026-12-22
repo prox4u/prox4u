@@ -106,6 +106,29 @@ Quand un seul nœud InfluxDB ne suffit plus (volume d'écriture, headroom fichie
 
 > **Configuration** : nom du conteneur (`.env` `INFLUX_CONTAINER_NAME`, défaut `prox4u-influxdb`) et dossier de données (`.env` `INFLUX_DATA_DIR`, défaut `data/influxdb`). Le service du compose porte `stop_grace_period: 60s` — le temps pour InfluxDB de vider (flush) ses WAL proprement à l'arrêt, évitant leur corruption lors d'un arrêt d'hôte.
 
+### 8. Procédure par scénario de déploiement (docker · systemd · SSH · Kubernetes)
+
+La carte « Réparation & redémarrage » ne dépend plus de docker : elle suit le **mode de
+déploiement** configuré (`INFLUX_DEPLOY_MODE`, défaut `docker` = comportement historique).
+Les **lectures** (santé, requêtes, archivage) sont **indépendantes du mode** — `INFLUX_URL`
+désigne toujours le point d'entrée HTTP d'InfluxDB, qu'il soit local ou distant.
+Choisissez la colonne de votre scénario :
+
+| Étape | `docker` (compose même machine) | `systemd` (package hôte Prox4u) | `ssh-systemd` (package serveur autre) | `ssh-docker` (compose serveur autre) | `k8s` (Kubernetes) |
+|---|---|---|---|---|---|
+| **1. Config `.env`** | `INFLUX_DEPLOY_MODE=docker` · `INFLUX_CONTAINER_NAME` · `INFLUX_DATA_DIR` | `INFLUX_DEPLOY_MODE=systemd` · `INFLUX_SYSTEMD_UNIT=influxdb3` · `INFLUX_DATA_DIR` (chemin hôte) | `INFLUX_DEPLOY_MODE=ssh-systemd` · `INFLUX_SSH_TARGET=user@hôte` (+ `INFLUX_SSH_KEY`) · `INFLUX_SYSTEMD_UNIT` · `INFLUX_DATA_DIR` (chemin **absolu distant**) | `INFLUX_DEPLOY_MODE=ssh-docker` · `INFLUX_SSH_TARGET` (+ clé) · `INFLUX_CONTAINER_NAME` · `INFLUX_DATA_DIR` distant | `INFLUX_DEPLOY_MODE=k8s` · `INFLUX_K8S_POD` (+ `INFLUX_K8S_NAMESPACE`) · `INFLUX_DATA_DIR` (chemin dans le pod) |
+| **2. Appliquer** | redémarrer le service Prox4u | idem | idem | idem | idem |
+| **3. Vérifier l'état** | carte (badge Docker + conteneur) ou `docker ps` | carte (badge « Service systemd ») ou `systemctl status <unité>` | carte (« Service distant ») ou `ssh <cible> -- systemctl status <unité>` | carte (« Conteneur distant ») ou `ssh <cible> -- docker ps` | carte (« Pod Kubernetes ») ou `kubectl get pod <pod>` |
+| **4. Redémarrer** | carte (admin) ou `docker restart -t 60 <conteneur>` | carte (admin) ou `systemctl restart <unité>` | carte (admin) ou `ssh <cible> -- systemctl restart <unité>` | carte (admin) ou `ssh <cible> -- docker restart -t 60 <conteneur>` | carte (admin) ou `kubectl delete pod <pod>` |
+| **5. Réparer les WAL (auto)** | carte (admin) — quarantaine locale `data/influx-quarantine/` | carte (admin) — quarantaine locale | carte (admin) — quarantaine **distant** via `ssh … -- mv` | carte (admin) — quarantaine **distant** via `ssh … -- mv` | carte (admin) — quarantaine **dans le pod** via `kubectl exec … -- mv` (volume PVC : survit au pod) |
+| **6. Réparer les WAL (manuel — D2)** | runbook carte (commandes docker) | runbook carte (`systemctl stop` → `mv` → `start`) | `ssh <cible> -- systemctl stop <unité>` → `ssh <cible> -- mv <wal> <quarantaine>/` → `ssh <cible> -- systemctl start <unité>` | `ssh <cible> -- docker stop -t 60 <conteneur>` → `ssh <cible> -- mv <wal> <quarantaine>/` → `ssh <cible> -- docker start <conteneur>` | `kubectl exec <pod> -- mv <wal> <quarantaine>/` → `kubectl delete pod <pod>` |
+| **7. Contrôler la santé** | bandeau carte + `/api/health` Prox4u + `curl -sk https://<influx>:8181/health` | idem | idem (santé = HTTP, donc distante sans SSH) | idem | idem |
+
+> **Modes distants (SSH / k8s)** : l'authentification SSH est en `BatchMode=yes` — **jamais
+> de demande interactive** ; sans clé acceptée par la cible, les opérations échuent
+> explicitement (le diagnostic et le runbook manuel restent disponibles). La quarantaine
+> reste **réversible** dans tous les modes (déplacement, jamais de suppression).
+
 ---
 
 ## Ce qui se passe en fond
@@ -141,6 +164,12 @@ Prox4u écrit en continu les métriques Proxmox dans InfluxDB 3 Core, puis les c
 | Dossier de sauvegardes | `.env` `INFLUX_BACKUP_DIR` | `data/influx-backups` |
 | Nom du conteneur Docker (réparation) | `.env` `INFLUX_CONTAINER_NAME` | `prox4u-influxdb` |
 | Dossier de données hôte (WAL, réparation) | `.env` `INFLUX_DATA_DIR` | `data/influxdb` |
+| Mode de déploiement (réparation, chantier 31) | `.env` `INFLUX_DEPLOY_MODE` | `docker` |
+| Unité systemd (modes systemd / ssh-systemd) | `.env` `INFLUX_SYSTEMD_UNIT` | `influxdb3` |
+| Cible SSH `user@hôte` (modes ssh-*) | `.env` `INFLUX_SSH_TARGET` | vide |
+| Clé SSH optionnelle (modes ssh-*) | `.env` `INFLUX_SSH_KEY` | vide |
+| Pod Kubernetes (mode k8s) | `.env` `INFLUX_K8S_POD` | vide |
+| Namespace Kubernetes optionnel (mode k8s) | `.env` `INFLUX_K8S_NAMESPACE` | vide |
 | Base consolidée | `.env` `INFLUX_AGG_DB` | `consolidated` |
 | Shards par endpoint | `data/influx-shards.json` (UI admin) | vide (dormant) |
 | Fenêtre de consolidation | code (fixe) | 5 min |
@@ -198,3 +227,11 @@ Les fichiers WAL du précédent arrêt sont corrompus (arrêt d'hôte pendant un
 
 **Les boutons « Redémarrer / Réparer » n'apparaissent pas ?**
 Ces opérations sont **réservées aux administrateurs** (le diagnostic, lui, est visible par les groupes autorisés). Connectez-vous avec un compte admin pour les voir.
+
+**Quel mode de déploiement choisir pour la réparation (chantier 31) ?**
+Selon l'emplacement d'InfluxDB : **compose sur la machine Prox4u** → `docker` (défaut) ;
+**package installé sur l'hôte Prox4u** → `systemd` ; **InfluxDB sur un serveur autre** →
+`ssh-systemd` (package) ou `ssh-docker` (compose), avec une cible SSH `user@hôte` et une
+clé acceptée (`BatchMode=yes` : aucune demande interactive) ; **Kubernetes** → `k8s`
+(pod + `kubectl`). Les lectures et le contrôle de santé sont **indépendants du mode**
+(`INFLUX_URL` désigne le point d'entrée HTTP) ; la carte affiche le mode actif en badge.
