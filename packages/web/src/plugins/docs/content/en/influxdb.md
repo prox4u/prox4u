@@ -93,7 +93,7 @@ When a single InfluxDB node is no longer enough (write volume, file headroom, qu
 
 ### 7. Repair & restart (corrupt WAL files) — admin
 
-> New in **InfluxDB v2** (route `/influxdb`). The **“Repair & restart”** card automates the 2026-12 incident response procedure (container crash-loop, WAL files corrupted after a host shutdown).
+> New in **InfluxDB v2** (route `/influxdb`). The **“Repair & restart”** card automates diagnostics, restart, and reversible quarantine of corrupt WAL files (crash-loop at startup, host shutdown) — regardless of the deployment mode (§8).
 
 1. **Diagnose** (authorized groups): the card shows the **Docker container** state (status, health, restart count), the number of **corrupt WAL** files (detected in the container logs) and **zero-byte** ones (disk scan), plus recent **quarantine** entries. The **Diagnose** button (or the refresh icon) recomputes this state.
 2. **Restart** (admin): `docker restart -t 60` of the container + waits for the database to become reachable again. Brief metric write/read outage (~30-60 s), **no data lost**.
@@ -124,6 +124,25 @@ The “Repair & restart” card no longer depends on Docker: it follows the conf
 > interactive prompt**; without a key accepted by the target, operations fail explicitly
 > (diagnostics and the manual runbook remain available). Quarantine stays **reversible**
 > in every mode (move, never delete).
+
+#### Limitations & automatic backups
+
+The card **does not restore data**: quarantined WAL files are not re-injected —
+possible loss covers data written since the **last backup**. To minimize it:
+
+- **Automatic backups** (lot 4a): each cycle backs up the **global instance and
+  every shard** × their **raw/agg/rrd** databases (ZIP + manifest — restorable
+  from the Actions panel). **Enabled by default**: **24 h** interval, **7** kept
+  per (instance, database) — the loss window is therefore **≤ interval**.
+- **Configuration**: **Administration → “InfluxDB backups”** tab (admin) —
+  enable, interval (1–720 h), retention. Or `.env` (initial values):
+  `INFLUX_BACKUP_INTERVAL_HOURS` (default `24`, `0` = disabled at startup) and
+  `INFLUX_BACKUP_KEEP_PER_DB` (default `7`).
+- **Purging**: only **automatic** backups beyond the retention are removed (per
+  instance × database); **manual** backups are **never** purged.
+- **Out of scope**: the root cause of a corruption (disk, abrupt power loss…) is
+  not fixed — if it recurs, diagnose the host; restart/repair only target the
+  configured **global** instance (shards are managed as separate instances).
 
 ---
 
@@ -166,6 +185,8 @@ Prox4u continuously writes Proxmox metrics into InfluxDB 3 Core, then consolidat
 | Optional SSH key (ssh-* modes) | `.env` `INFLUX_SSH_KEY` | empty |
 | Kubernetes pod (k8s mode) | `.env` `INFLUX_K8S_POD` | empty |
 | Optional Kubernetes namespace (k8s mode) | `.env` `INFLUX_K8S_NAMESPACE` | empty |
+| Automatic backup interval (hours, lot 4a) | `.env` `INFLUX_BACKUP_INTERVAL_HOURS` | `24` (`0` = disabled at startup) |
+| Automatic backup retention per database | `.env` `INFLUX_BACKUP_KEEP_PER_DB` | `7` |
 | Consolidated database | `.env` `INFLUX_AGG_DB` | `consolidated` |
 | Shards per endpoint | `data/influx-shards.json` (admin UI) | empty (dormant) |
 | Consolidation window | code (fixed) | 5 min |
@@ -231,3 +252,11 @@ Depends on where InfluxDB runs: **compose on the Prox4u machine** → `docker` (
 (`BatchMode=yes`: no interactive prompt); **Kubernetes** → `k8s` (pod + `kubectl`). Reads
 and health checks are **mode-independent** (`INFLUX_URL` points at the HTTP entrypoint);
 the card shows the active mode as a badge.
+
+**Do automatic backups cover the whole InfluxDB perimeter (lot 4a)?**
+Yes — each cycle backs up the **global instance and every shard** × their
+**raw/agg/rrd** databases. Enabled by default (24 h interval, 7 kept per database),
+they are configured in **Administration → “InfluxDB backups”**. Purging only removes
+automatic backups; manual ones are kept. On corrupt WAL, the loss window is therefore
+**≤ interval** — restore the affected database from the closest backup (Actions
+panel → Restore database).

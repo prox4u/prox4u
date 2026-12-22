@@ -93,7 +93,7 @@ Quand un seul nœud InfluxDB ne suffit plus (volume d'écriture, headroom fichie
 
 ### 7. Réparation & redémarrage (WAL corrompus) — admin
 
-> Nouveauté de la **v2 InfluxDB** (route `/influxdb`). La carte **« Réparation & redémarrage »** automatise la procédure d'intervention de l'incident 2026-12 (conteneur en crash-loop, WAL corrompus après un arrêt d'hôte).
+> Nouveauté de la **v2 InfluxDB** (route `/influxdb`). La carte **« Réparation & redémarrage »** automatise le diagnostic, le redémarrage et la mise en quarantaine réversible des WAL corrompus (crash-loop au démarrage, arrêt d'hôte) — quel que soit le mode de déploiement (§8).
 
 1. **Diagnostiquer** (groupes autorisés) : la carte affiche l'état du **conteneur Docker** (statut, santé, nombre de redémarrages), le compteur de **WAL corrompus** (détectés dans les logs du conteneur) et de **WAL à 0 octet** (scan disque), ainsi que les entrées de **quarantaine** récentes. Le bouton **Diagnostiquer** (ou l'icône rafraîchir) recalcule cet état.
 2. **Redémarrer** (admin) : `docker restart -t 60` du conteneur + attente que la base redevienne joignable. Court arrêt des écritures/lectures de métriques (~30-60 s), **aucune donnée perdue**.
@@ -128,6 +128,29 @@ Choisissez la colonne de votre scénario :
 > de demande interactive** ; sans clé acceptée par la cible, les opérations échuent
 > explicitement (le diagnostic et le runbook manuel restent disponibles). La quarantaine
 > reste **réversible** dans tous les modes (déplacement, jamais de suppression).
+
+#### Limites & sauvegardes automatiques
+
+La carte **ne restaure pas les données** : les WAL mis en quarantaine ne sont pas
+réinjectés — la perte possible s'étend aux données écrites depuis la **dernière
+sauvegarde**. Pour la limiter au minimum :
+
+- **Sauvegardes automatiques** (lot 4a) : chaque cycle sauvegarde l'**instance
+  globale et chaque shard** × leurs bases **raw/agg/rrd** (ZIP + manifeste —
+  restaurable depuis le panneau Actions). **Activées par défaut** : intervalle
+  **24 h**, conservation **7** par (instance, base) — la fenêtre de perte est
+  donc **≤ intervalle**.
+- **Configuration** : onglet **Administration → « Sauvegardes InfluxDB »**
+  (admin) — activation, intervalle (1–720 h), conservation. Ou `.env` (valeurs
+  initiales) : `INFLUX_BACKUP_INTERVAL_HOURS` (défaut `24`, `0` = désactivé au
+  démarrage) et `INFLUX_BACKUP_KEEP_PER_DB` (défaut `7`).
+- **Purge** : seules les sauvegardes **automatiques** au-delà de la conservation
+  sont supprimées (par instance × base) ; les sauvegardes **manuelles** ne sont
+  **jamais** purgées.
+- **Hors périmètre** : la cause racine d'une corruption (disque, coupure
+  brutale…) n'est pas corrigée — en cas de récidive, diagnostiquer l'hôte ;
+  le redémarrage/la réparation ne ciblent que l'instance **globale** configurée
+  (les shards se gèrent comme des instances distinctes).
 
 ---
 
@@ -170,6 +193,8 @@ Prox4u écrit en continu les métriques Proxmox dans InfluxDB 3 Core, puis les c
 | Clé SSH optionnelle (modes ssh-*) | `.env` `INFLUX_SSH_KEY` | vide |
 | Pod Kubernetes (mode k8s) | `.env` `INFLUX_K8S_POD` | vide |
 | Namespace Kubernetes optionnel (mode k8s) | `.env` `INFLUX_K8S_NAMESPACE` | vide |
+| Intervalle des sauvegardes auto (heures, lot 4a) | `.env` `INFLUX_BACKUP_INTERVAL_HOURS` | `24` (`0` = désactivé au démarrage) |
+| Conservation des sauvegardes auto par base | `.env` `INFLUX_BACKUP_KEEP_PER_DB` | `7` |
 | Base consolidée | `.env` `INFLUX_AGG_DB` | `consolidated` |
 | Shards par endpoint | `data/influx-shards.json` (UI admin) | vide (dormant) |
 | Fenêtre de consolidation | code (fixe) | 5 min |
@@ -235,3 +260,11 @@ Selon l'emplacement d'InfluxDB : **compose sur la machine Prox4u** → `docker` 
 clé acceptée (`BatchMode=yes` : aucune demande interactive) ; **Kubernetes** → `k8s`
 (pod + `kubectl`). Les lectures et le contrôle de santé sont **indépendants du mode**
 (`INFLUX_URL` désigne le point d'entrée HTTP) ; la carte affiche le mode actif en badge.
+
+**Les sauvegardes automatiques couvrent-elles tout le périmètre InfluxDB (lot 4a) ?**
+Oui — chaque cycle sauvegarde l'instance **globale et chaque shard** × leurs bases
+**raw/agg/rrd**. Activées par défaut (intervalle 24 h, conservation 7/base), elles se
+configurent dans **Administration → « Sauvegardes InfluxDB »**. La purge ne supprime que
+des sauvegardes automatiques ; les manuelles sont conservées. En cas de WAL corrompu, la
+fenêtre de perte est donc **≤ intervalle** — restaurez la base concernée depuis la
+sauvegarde la plus proche (panneau Actions → Restaurer une base).

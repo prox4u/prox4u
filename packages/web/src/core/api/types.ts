@@ -67,6 +67,27 @@ export interface InfluxDbResponse {
   /** état d'archivage (consolidated → CSV) — null si l'archiver n'est pas monté. */
   archive: { lastArchivedTs: number; archiveDir: string; fileCount: number; totalBytes: number } | null;
   canAct: boolean;
+  /**
+   * Chantier 31 lot 4a — état des sauvegardes automatiques InfluxDB (add-only) :
+   * config effective + dernier/prochain cycle. null si le planificateur n'est
+   * pas monté (mocks de tests). Détail complet : GET /api/admin/influx-backup.
+   */
+  autoBackup?: InfluxAutoBackupState | null;
+}
+
+/** État du planificateur de sauvegardes automatiques (GET /api/influxdb.autoBackup). */
+export interface InfluxAutoBackupState {
+  enabled: boolean;
+  intervalHours: number;
+  keepPerDb: number;
+  /** Un cycle est en cours (verrou anti-réentrance). */
+  running: boolean;
+  /** ISO du dernier cycle terminé (null = jamais dans ce process/fichier). */
+  lastRunAt: string | null;
+  /** Epoch ms du prochain cycle programmé (null = inactif). */
+  nextRunAt: number | null;
+  /** Détail du dernier cycle (process courant uniquement). */
+  lastResult: { files: number; errors: string[]; pruned: number } | null;
 }
 
 /**

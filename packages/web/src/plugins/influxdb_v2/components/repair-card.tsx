@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Link } from 'react-router-dom';
 import { AlertTriangle, Archive, RefreshCw, RotateCw, ServerCog, Stethoscope, Wrench } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Button } from '../../../components/ui/button';
@@ -334,12 +335,32 @@ export function InfluxRepairCard({
           </div>
         )}
 
+        {/* Cadre & limites (chantier 31 lot 4b) — périmètre, ce que la carte ne
+            fait PAS, et lien vers la procédure complète (notice /docs/influxdb). */}
+        <details className="rounded-md border p-2 text-xs">
+          <summary className="cursor-pointer font-medium">{t('influxdb.repair.scope.title')}</summary>
+          <div className="mt-2 space-y-2 text-muted-foreground">
+            <p className="whitespace-pre-line">{t('influxdb.repair.scope.cadre')}</p>
+            <p className="whitespace-pre-line">{t('influxdb.repair.scope.limites')}</p>
+            <p>
+              <Link to="/docs/influxdb" className="underline">
+                {t('influxdb.repair.scope.docsLink')}
+              </Link>
+            </p>
+          </div>
+        </details>
+
         {/* Runbook manuel (toujours visible — docker KO ou procédure de secours). */}
         <details className="rounded-md border p-2 text-xs">
           <summary className="cursor-pointer font-medium">{t('influxdb.repair.runbook.title')}</summary>
           <div className="mt-2 space-y-2 text-muted-foreground">
             <p>{t('influxdb.repair.runbook.intro')}</p>
             {isRemoteMode && <p className="text-warn">{t('influxdb.repair.runbook.remoteNote')}</p>}
+            <p>
+              <Link to="/docs/influxdb" className="underline">
+                {t('influxdb.repair.scope.docsLink')}
+              </Link>
+            </p>
             {runbookCmds(status?.mode ?? 'docker', status?.target).map((cmd, i) => (
               <RunbookStep key={i} label={t(`influxdb.repair.runbook.s${i + 1}`)} cmd={cmd} />
             ))}

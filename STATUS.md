@@ -5150,6 +5150,28 @@ de demande interactive ; sans clé → échec explicite + runbook) ; `INFLUX_DAT
 être **absolu** pour les modes distants ; les lectures/health restent pilotées par
 `INFLUX_URL` quel que soit le mode.
 
+**Lot 4 (2026-12-22) — sauvegardes automatiques + cadre/limites de la carte** (demande
+utilisateur : « perdre le moins de data » — audit : backup manuel = par base, instance
+globale seule, sans scheduling ; archivage auto = `consolidated` > 90 j seulement) :
+- **4a serveur `d0e3287`** : NEUF `core/influx-auto-backup.ts` — `InfluxBackupConfigStore`
+  (`data/influx-backup.json`, atomique, fail-fast, `lastRunAt` persisté = rattrapage <60 s
+  après redémarrage) + `InfluxAutoBackup` (cycle : **globale + chaque shard** × raw/agg/rrd
+  via `backupDatabase(client, auto, endpointId)` — nommage à plat `backup-<endpointId>-<db>-…`
+  compatible listBackups/restore ; tolérance partielle ; purge `keepPerDb` **auto-only** —
+  manuels et v1 jamais purgés) ; routes `GET/PUT /api/admin/influx-backup` (guard admin,
+  validation, audit `influxBackup.update`, reschedule immédiat — pattern health-backup) ;
+  `GET /api/influxdb` += `autoBackup` (add-only) ; config add-only
+  `INFLUX_BACKUP_INTERVAL_HOURS` (24, 0=désactivé au démarrage) + `INFLUX_BACKUP_KEEP_PER_DB`
+  (7) ; 23 tests (store/planificateur/purge/routes).
+- **4b web+docs** : onglet admin **« Sauvegardes InfluxDB »** (activation, intervalle
+  1–720 h, conservation, état dernier/prochain cycle) ; carte réparation : bloc replié
+  **« Cadre & limites »** (sans mention incident — cadre 5 modes/quarantaine réversible,
+  limites : pas de restauration, perte ≤ dernière sauvegarde, cause racine, clés SSH,
+  instance globale seule) + **lien `/docs/influxdb`** (bloc + runbook) ; runbook intro et
+  hint neutralisés en mode (plus de « CLI docker »/« incident 2026-12 ») ; notices FR/EN :
+  §7 neutre, §8 += « Limites & sauvegardes automatiques », table config += 2 variables,
+  FAQ « couverture périmètre » ; i18n FR==EN (23 clés lot 4b).
+
 ## ✅ Fait — Chantier 30 : module InfluxDB V2 — réparation/redémarrage WAL (livré 2026-12-21)
 
 **Contexte** : automatisation de la procédure de l'incident InfluxDB 2026-12-20/21
