@@ -94,6 +94,14 @@ const envSchema = z.object({
   // Mode k8s : pod exact + namespace optionnel (vide = namespace du contexte).
   INFLUX_K8S_POD: z.string().default(''),
   INFLUX_K8S_NAMESPACE: z.string().default(''),
+  // Chantier 31 lot 4a — sauvegardes automatiques InfluxDB (toutes les instances
+  // globales + shards, bases raw/agg/rrd). Valeurs INITIALES du store
+  // data/influx-backup.json (absent = créé avec ces défauts) ; la page admin
+  // (/api/admin/influx-backup) modifie ensuite le fichier (source d'écriture).
+  // 0 = désactivé au démarrage. La conservation (keep) ne purge que les
+  // sauvegardes AUTO (jamais les manuelles).
+  INFLUX_BACKUP_INTERVAL_HOURS: z.coerce.number().int().min(0).max(720).default(24),
+  INFLUX_BACKUP_KEEP_PER_DB: z.coerce.number().int().min(1).max(365).default(7),
   // Groupes autorisés à lancer les ACTIONS InfluxDB (POST /api/influxdb/actions/*) :
   // noms de groupes séparés par des virgules. Le rôle admin passe toujours.
   // Vide = seules les actions du rôle admin (aucun groupe).
@@ -174,6 +182,13 @@ export interface InfluxConfig {
   k8sPod: string;
   /** Chantier 31 — namespace k8s optionnel (mode k8s). */
   k8sNamespace: string;
+  /**
+   * Chantier 31 lot 4a — sauvegardes automatiques : défauts INITIAUX du store
+   * data/influx-backup.json (intervalle heures, 0 = désactivé ; conservation
+   * par base). Le store (édité par la page admin) fait foi une fois écrit.
+   */
+  backupIntervalHours: number;
+  backupKeepPerDb: number;
 }
 
 /** Un endpoint Proxmox surveillé (cluster ou nœud autonome). */
@@ -838,6 +853,8 @@ export function loadConfig(): AppConfig {
       sshKey: env.INFLUX_SSH_KEY,
       k8sPod: env.INFLUX_K8S_POD,
       k8sNamespace: env.INFLUX_K8S_NAMESPACE,
+      backupIntervalHours: env.INFLUX_BACKUP_INTERVAL_HOURS,
+      backupKeepPerDb: env.INFLUX_BACKUP_KEEP_PER_DB,
     },
     authFile: resolvePath('data/auth.json'),
     auditFile: resolvePath('data/admin-audit.jsonl'),

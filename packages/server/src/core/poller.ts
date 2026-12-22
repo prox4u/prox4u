@@ -80,6 +80,7 @@ import { AGENT_CONCURRENCY, mapLimit } from './prox4u-client.js';
 import { buildLine, querySchemaTolerant, type InfluxClient } from './influx.js';
 import { shardFor, type InfluxShardRouter, type InfluxShardStore } from './influx-shards.js';
 import type { InfluxArchiver } from './influx-archiver.js';
+import type { InfluxAutoBackup, InfluxBackupConfigStore } from './influx-auto-backup.js';
 import type { WsHub } from './ws-hub.js';
 import type { AuthContext } from '../modules/auth/runtime.js';
 import type { UserConfigStore } from '../modules/userconfig/store.js';
@@ -128,6 +129,17 @@ export interface AppContext {
    * qui ne testent pas les actions ; toujours posé en production (index.ts).
    */
   archiver?: InfluxArchiver;
+  /**
+   * Store de la config des sauvegardes automatiques (data/influx-backup.json) —
+   * routes admin GET/PUT /api/admin/influx-backup (lot 4a). Optionnel : absent
+   * des mocks de tests ; toujours posé en production (index.ts).
+   */
+  influxBackupStore?: InfluxBackupConfigStore;
+  /**
+   * Planificateur des sauvegardes automatiques InfluxDB (lot 4a) — état
+   * (GET /api/influxdb.autoBackup) + reschedule après PUT admin. Optionnel.
+   */
+  autoBackup?: InfluxAutoBackup;
   /** runtime d'authentification (store data/auth.json, sessions, provider, journal d'audit) */
   auth: AuthContext;
   /** personnalisation d'interface par user (data/user-configs/<userId>.json) */

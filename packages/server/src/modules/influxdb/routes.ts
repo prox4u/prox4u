@@ -7,6 +7,7 @@ import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
 import { shardClients } from '../../core/influx-shards.js';
+import type { InfluxAutoBackupState } from '../../core/influx-auto-backup.js';
 import { TERMINAL_STATUSES, TaskBusyError, type SystemTask, type TaskStatus } from '../../core/task-store.js';
 import { INFLUX_TASK_KINDS } from './tasks.js';
 import { repairStatus, type RepairReport, type RestartReport } from './repair.js';
@@ -317,6 +318,11 @@ export interface InfluxDbResponse {
    * configuré (sharding dormant). L'instance globale est le corps de la réponse.
    */
   shards: InfluxShardHealth[];
+  /**
+   * Chantier 31 lot 4a — état des sauvegardes automatiques (add-only) : config
+   * effective + dernier/prochain cycle. null si le planificateur n'est pas monté.
+   */
+  autoBackup?: InfluxAutoBackupState | null;
 }
 
 /** Santé d'un shard (même forme que le corps global, sans archive/canAct). */
@@ -400,6 +406,7 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
         archive,
         canAct: can,
         shards,
+        autoBackup: ctx.autoBackup?.getState() ?? null,
       };
     }
     // Sous-lectures indépendantes et bornées : une qui échoue ne casse pas la route.
@@ -415,6 +422,7 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
       archive,
       canAct: can,
       shards,
+      autoBackup: ctx.autoBackup?.getState() ?? null,
     };
   });
 

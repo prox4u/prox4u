@@ -40,6 +40,7 @@ function makeGlobal(): InfluxClient {
     containerName: 'test-influx',
     dataDir: '/tmp/influx-data',
     deployMode: 'docker' as const, systemdUnit: 'influxdb3', sshTarget: '', sshKey: '', k8sPod: '', k8sNamespace: '',
+    backupIntervalHours: 24, backupKeepPerDb: 7,
   });
 }
 
@@ -143,6 +144,7 @@ function globalCfg() {
     archiveDir: '/tmp', backupDir: '/tmp',
     containerName: 'test-influx', dataDir: '/tmp/influx-data',
     deployMode: 'docker' as const, systemdUnit: 'influxdb3', sshTarget: '', sshKey: '', k8sPod: '', k8sNamespace: '',
+    backupIntervalHours: 24, backupKeepPerDb: 7,
   };
 }
 

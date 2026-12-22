@@ -108,6 +108,10 @@ interface BackupManifest {
   createdAt: string;
   influxVersion: string | null;
   tables: BackupTableManifest[];
+  /** Lot 4a — true si créé par le planificateur de sauvegardes automatiques. */
+  auto?: boolean;
+  /** Lot 4a — endpoint du shard (null/absent = instance globale). */
+  endpointId?: string | null;
 }
 
 /**
@@ -599,9 +603,18 @@ export class InfluxArchiver {
    */
   async backupDatabase(
     db: string,
-    opts?: { signal?: AbortSignal; onTable?: (done: number, total: number, table: string) => void },
+    opts?: {
+      signal?: AbortSignal;
+      onTable?: (done: number, total: number, table: string) => void;
+      /** Lot 4a — client cible (défaut = instance globale) ; sert les shards. */
+      client?: InfluxClient;
+      /** Lot 4a — marqueur « sauvegarde automatique » (manifeste ; la purge ne touche que celles-ci). */
+      auto?: boolean;
+      /** Lot 4a — endpoint du shard (nommage + manifeste ; absent = global). */
+      endpointId?: string | null;
+    },
   ): Promise<{ file: string; tables: Array<{ table: string; rows: number }>; totalRows: number }> {
-    const influx = this.ctx.influx;
+    const influx = opts?.client ?? this.ctx.influx;
     const backupDir = this.ctx.config.influx.backupDir;
     const signal = opts?.signal;
     const throwIfAborted = (): void => {
@@ -631,7 +644,11 @@ export class InfluxArchiver {
     const version = info?.version ?? null;
     const day = new Date().toISOString().slice(0, 10);
     const hhmmss = new Date().toISOString().slice(11, 19).replace(/:/g, '');
-    const file = `backup-${db}-${day}-${hhmmss}.zip`;
+    // Lot 4a : shards — préfixe `endpointId` (sanitizé) pour un nommage À PLAT
+    // compatible avec listBackups/restore (regex `backup-[\w.-]+\.zip`) sans
+    // collision entre instances ; global = nommage d'origine inchangé.
+    const prefix = opts?.endpointId ? `${opts.endpointId.replace(/[^\w.-]/g, '_')}-` : '';
+    const file = `backup-${prefix}${db}-${day}-${hhmmss}.zip`;
     mkdirSync(backupDir, { recursive: true });
     const tableResults: Array<{ table: string; rows: number }> = [];
     let totalRows = 0;
@@ -640,6 +657,9 @@ export class InfluxArchiver {
       createdAt: '', // posé juste avant sérialisation (heure de fin, comme la v1)
       influxVersion: version,
       tables: [],
+      // Lot 4a — add-only : la purge (pruneAutoBackups) ne touche que `auto`.
+      ...(opts?.auto ? { auto: true } : {}),
+      ...(opts?.endpointId ? { endpointId: opts.endpointId } : {}),
     };
     // Phase 3 : écriture en flux — 1 entrée CSV par table (tranches poussées au
     // fil de l'eau) + manifest.json en dernière entrée (ordre v1 conservé).
@@ -1010,9 +1030,66 @@ export class InfluxArchiver {
         size,
         tables: manifest.tables.length,
         rows: manifest.tables.reduce((s, t) => s + t.rows, 0),
+        // Lot 4a — add-only : drapeaux auto/shard (la purge s'en sert).
+        ...(manifest.auto ? { auto: true } : {}),
+        ...(manifest.endpointId ? { endpointId: manifest.endpointId } : {}),
       });
     }
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  /**
+   * Lot 4a — purge des sauvegardes AUTOMATIQUES : par groupe (instance, base),
+   * ne conserve que les `keepPerDb` plus récents et supprime les ZIP + manifestes
+   * compagnons plus anciens. Garde-fous : les sauvegardes MANUELLES (manifeste
+   * sans `auto: true`) ne sont JAMAIS purgées, ni les ZIP v1 sans compagnon
+   * (drapeau inconnu → préservé). Retourne les fichiers supprimés (journal).
+   */
+  pruneAutoBackups(keepPerDb: number): { deleted: string[]; kept: number } {
+    const backupDir = this.ctx.config.influx.backupDir;
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(backupDir);
+    } catch {
+      return { deleted: [], kept: 0 };
+    }
+    const keep = Math.max(1, Math.floor(keepPerDb));
+    const groups = new Map<string, Array<{ file: string; createdAt: string }>>();
+    for (const f of entries) {
+      if (!/^backup-[\w.-]+\.zip$/.test(f)) continue;
+      const companion = path.join(backupDir, `${f.slice(0, -'.zip'.length)}.manifest.json`);
+      let manifest: BackupManifest;
+      try {
+        manifest = JSON.parse(readFileSync(companion, 'utf8')) as BackupManifest;
+      } catch {
+        continue; // v1 (pas de compagnon) ou illisible → JAMAIS purgé
+      }
+      if (manifest.auto !== true) continue; // manuel → JAMAIS purgé
+      const key = `${manifest.endpointId ?? ''}|${manifest.db}`;
+      const g = groups.get(key) ?? [];
+      g.push({ file: f, createdAt: manifest.createdAt });
+      groups.set(key, g);
+    }
+    const deleted: string[] = [];
+    let kept = 0;
+    for (const g of groups.values()) {
+      g.sort((a, b) => b.createdAt.localeCompare(a.createdAt)); // plus récent d'abord (ISO)
+      kept += Math.min(g.length, keep);
+      for (const old of g.slice(keep)) {
+        try {
+          unlinkSync(path.join(backupDir, old.file));
+        } catch {
+          continue; // disparu entre-temps → compagnon probablement déjà parti
+        }
+        try {
+          unlinkSync(path.join(backupDir, `${old.file.slice(0, -'.zip'.length)}.manifest.json`));
+        } catch {
+          // compagnon déjà absent — le ZIP est parti, c'est l'essentiel
+        }
+        deleted.push(old.file);
+      }
+    }
+    return { deleted, kept };
   }
 
   /**

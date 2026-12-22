@@ -9,6 +9,7 @@ import { sitesFromTopology, type Site } from '@prox4u/shared';
 import { loadConfig, resolveEndpointTls } from './core/config.js';
 import { InfluxClient } from './core/influx.js';
 import { InfluxShardRouter, InfluxShardStore } from './core/influx-shards.js';
+import { InfluxAutoBackup, InfluxBackupConfigStore } from './core/influx-auto-backup.js';
 import { InfluxConsolidator } from './core/influx-consolidator.js';
 import { InfluxArchiver } from './core/influx-archiver.js';
 import { MockSource, MOCK_SITES } from './core/mock-source.js';
@@ -249,6 +250,15 @@ async function main(): Promise<void> {
     trustCa: trustInfluxCa,
   });
   influxShards.reload(influxShardStore.getShards());
+  // Sauvegardes automatiques InfluxDB (chantier 31 lot 4a) : store
+  // data/influx-backup.json (initialisé depuis l'env, édité par la page admin)
+  // + planificateur démarré après la création de l'archiver (ctx.archiver).
+  const influxBackupStore = new InfluxBackupConfigStore(
+    path.join(path.dirname(config.authFile), 'influx-backup.json'),
+    logger,
+    { intervalHours: config.influx.backupIntervalHours, keepPerDb: config.influx.backupKeepPerDb },
+  );
+  influxBackupStore.init();
   // Bus d'événements en mémoire (règle K5 — S1.2) : événements ponctuels entre
   // producteurs (routes admin) et consommateurs (hub WS…). En Kubernetes, une
   // implémentation Redis pub/sub prendra le relais derrière la même interface.
@@ -279,6 +289,7 @@ async function main(): Promise<void> {
     influx,
     influxShards,
     influxShardStore,
+    influxBackupStore,
     auth: { store: authStore, sessions, provider: new LocalProvider(authStore), audit },
     userConfig,
     hub,
@@ -309,6 +320,10 @@ async function main(): Promise<void> {
   // (routes d'actions) → on le crée après ctx puis on le pose dessus.
   const archiver = new InfluxArchiver(ctx);
   ctx.archiver = archiver;
+  // Planificateur des sauvegardes automatiques (lot 4a) — après ctx.archiver.
+  const autoBackup = new InfluxAutoBackup(ctx, archiver, influxBackupStore);
+  ctx.autoBackup = autoBackup;
+  autoBackup.start();
 
   // https.Server hérite de http.Server : le cast est structurellement sûr
   const app = (config.tls
@@ -383,6 +398,7 @@ async function main(): Promise<void> {
     logger.info('arrêt en cours…');
     poller.stop();
     consolidator.stop();
+    autoBackup.stop();
     archiver.stop();
     influxShards.stop();
     influx.stop();

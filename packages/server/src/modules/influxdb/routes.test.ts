@@ -161,6 +161,8 @@ function makeCtx(over: MockOpts = {}): AppContext {
         sshKey: '',
         k8sPod: '',
         k8sNamespace: '',
+        backupIntervalHours: 24,
+        backupKeepPerDb: 7,
       },
     } as AppContext['config'],
     endpoints: [],
