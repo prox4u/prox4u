@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { BackupGuestState, BackupsEndpointData, PbsServerData, PbsSummary } from '@prox4u/shared';
@@ -93,6 +93,9 @@ export function BackupsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const endpointId = searchParams.get('ep') ?? '';
   const search = searchParams.get('q') ?? '';
+  // BKP-B : recherche différée pour la section PBS (saisie fluide, agrégats PBS
+  // mémoïsés par serveur) — la table PVE garde `search` immédiate (filtrage léger).
+  const deferredSearch = useDeferredValue(search);
   // Deep-link (BKP-C reste) : `sort`/`dir` dérivés de l'URL — valeur invalide →
   // défauts (age/desc), jamais de crash. Valeurs par défaut omises de l'URL.
   const sortKeyParam = searchParams.get('sort');
@@ -390,7 +393,9 @@ export function BackupsPage() {
             <h2 className="text-sm font-semibold tracking-tight">{t('pbs.title')}</h2>
             <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('pbs.hint')}</p>
           </div>
-          <PbsSection servers={pbsServers} search={search} vmNames={vmNames} />
+          {/* BKP-B : recherche différée — la frappe reste fluide, les blocs PBS
+              (mémoïsés par serveur) ne se filtent qu'au render différé. */}
+          <PbsSection servers={pbsServers} search={deferredSearch} vmNames={vmNames} />
         </div>
       )}
     </div>

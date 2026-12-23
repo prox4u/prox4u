@@ -5136,6 +5136,18 @@ déploiement depuis /storage, chevron seul — tous ✓.
   pas des listes ; inventaire = 1 ligne par segment avec drill-down propre, piloté
   par la recherche) ; item optionnel 3 (rendu paresseux du graphe) écarté.
   Recette : web typecheck 0, web 27/27, build web OK (contrôle docs inclus).
+- **Vague 1 — BKP-B perf section PBS (2026-12-23)** : corps de chaque serveur
+  extrait en **`PbsServerBlock`** (1 composant par serveur — les hooks sont
+  impossibles dans le callback `map`) : agrégats **indépendants de la recherche
+  mémoïsés par données serveur** (`guestRows`, snapshots **triés une seule fois**
+  — auparavant re-flatMap + re-tri de TOUS les snapshots à chaque frappe,
+  `backupCounts`, `taskSummary`), filtrage dépendant de la recherche séparé
+  (`useMemo([base, q])`, copie avant tri — plus de mutation d'un tableau mémoïsé) ;
+  `nowSec` figé par version de données (âges recalculés au refresh, pas à chaque
+  rendu) ; recherche **différée** (`useDeferredValue` dans `backups.tsx` — la
+  table PVE garde la recherche immédiate, filtrage léger) ; « tout afficher »
+  des snapshots simplifié en booléen par bloc (BKP-E). Zéro changement visuel,
+  zéro i18n/serveur/shared. Recette : web typecheck 0, web 27/27, build web OK.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
