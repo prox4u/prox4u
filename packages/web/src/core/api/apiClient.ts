@@ -207,6 +207,8 @@ export interface WhatIfSimResponse {
   spofScore: number;
   affectedCount: number;
   thresholds: { cpuPct: number | null; ramPct: number | null };
+  /** W8.4 (plan 10) — instant de la COLLECTE de topologie (stable en cache 5 min). */
+  collectedAt?: number;
   fetchedAt: number;
 }
 
@@ -215,7 +217,10 @@ export interface WhatIfSpofResponse {
   endpointId: string;
   scenario: WhatIfScenario;
   results: WhatIfResult[];
-  thresholds: { cpuPct: number | null; ramPct: number | null };
+  /** W8.3 (plan 10) — `?endpoint=all` : seuils par endpoint ≠ un seul seuil → null. */
+  thresholds: { cpuPct: number | null; ramPct: number | null } | null;
+  /** W8.4 (plan 10) — instant de la COLLECTE (max des clusters en vue all). */
+  collectedAt?: number | null;
   fetchedAt: number;
 }
 
@@ -229,28 +234,48 @@ export interface WhatIfElementsResponse {
   /** W6 (plan 29) — VMs dont la config PVE était illisible à la collecte. */
   mappingUnknownCount?: number;
   thresholds: { cpuPct: number | null; ramPct: number | null };
+  /** W8.4 (plan 10) — instant de la COLLECTE de topologie (stable en cache 5 min). */
+  collectedAt?: number;
   fetchedAt: number;
 }
 
 /** Shape éditable de whatif-criticality.json (onglet admin). */
 export interface WhatIfCriticalityAdminResponse {
-  file: { tagWeights?: Record<string, number>; vms?: Record<string, number>; outcomeWeights?: Record<string, number> };
+  file: {
+    tagWeights?: Record<string, number>;
+    /** W8.1 (plan 10) — surcharge de poids de tag PAR cluster. */
+    clusterTagWeights?: Record<string, Record<string, number>>;
+    /** W8.1 (plan 10) — poids par pool PVE. */
+    poolWeights?: Record<string, number>;
+    vms?: Record<string, number>;
+    outcomeWeights?: Record<string, number>;
+  };
   defaults: WhatIfCriticalityConfig;
 }
 
-export function fetchWhatIf(endpoint: string, scenario: WhatIfScenario, element: string, vlan?: number | null): Promise<WhatIfSimResponse> {
+export function fetchWhatIf(endpoint: string, scenario: WhatIfScenario, element: string, vlan?: number | null, refresh = false): Promise<WhatIfSimResponse> {
   const vlanQ = vlan != null ? `&vlan=${encodeURIComponent(String(vlan))}` : '';
+  const refreshQ = refresh ? '&refresh=1' : '';
   return getJson<WhatIfSimResponse>(
-    `/api/whatif?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}&element=${encodeURIComponent(element)}${vlanQ}`,
+    `/api/whatif?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}&element=${encodeURIComponent(element)}${vlanQ}${refreshQ}`,
   );
 }
 
-export function fetchWhatIfSpof(endpoint: string, scenario: WhatIfScenario): Promise<WhatIfSpofResponse> {
-  return getJson<WhatIfSpofResponse>(`/api/whatif/spof?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}`);
+export function fetchWhatIfSpof(
+  endpoint: string,
+  scenario: WhatIfScenario,
+  opts?: { vlan?: number | null; refresh?: boolean },
+): Promise<WhatIfSpofResponse> {
+  const vlanQ = opts?.vlan != null ? `&vlan=${encodeURIComponent(String(opts.vlan))}` : '';
+  const refreshQ = opts?.refresh ? '&refresh=1' : '';
+  return getJson<WhatIfSpofResponse>(
+    `/api/whatif/spof?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}${vlanQ}${refreshQ}`,
+  );
 }
 
-export function fetchWhatIfElements(endpoint: string, scenario: WhatIfScenario): Promise<WhatIfElementsResponse> {
-  return getJson<WhatIfElementsResponse>(`/api/whatif/elements?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}`);
+export function fetchWhatIfElements(endpoint: string, scenario: WhatIfScenario, refresh = false): Promise<WhatIfElementsResponse> {
+  const refreshQ = refresh ? '&refresh=1' : '';
+  return getJson<WhatIfElementsResponse>(`/api/whatif/elements?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}${refreshQ}`);
 }
 
 export function fetchWhatIfCriticalityAdmin(): Promise<WhatIfCriticalityAdminResponse> {

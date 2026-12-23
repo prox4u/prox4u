@@ -1,10 +1,13 @@
 import type { FastifyInstance } from 'fastify';
 import {
   WHATIF_DEFAULT_CRITICALITY,
+  migrateWhatIfVmsKeys,
   parseWhatIfElementId,
   rankWhatIfSpof,
   simulateWhatIf,
+  whatIfElementId,
   type WhatIfElement,
+  type WhatIfResult,
   type WhatIfScenario,
 } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
@@ -18,6 +21,15 @@ function parseScenario(raw: unknown): WhatIfScenario {
 
 /** W1 (plan 29) — kinds d'outcome acceptés dans `outcomeWeights` (contrat closed). */
 const OUTCOME_KINDS: readonly string[] = ['down', 'restarted', 'degraded', 'moved', 'unknown'];
+
+/**
+ * W8.3 (plan 10) — tamponne `endpointId` sur un résultat ET ses outcomes
+ * (le moteur est pur, il ne connaît pas l'endpoint) : liens VM + colonne
+ * cluster de la vue tous-clusters. Additif (D6) — la v1 l'ignore.
+ */
+function stampResult(r: WhatIfResult, endpointId: string): WhatIfResult {
+  return { ...r, endpointId, outcomes: r.outcomes.map((o) => ({ ...o, endpointId })) };
+}
 
 /**
  * Module What-if / SPOF (E5, GitHub #52) — simulateur de panne 100 % lecture
@@ -35,7 +47,7 @@ const OUTCOME_KINDS: readonly string[] = ['down', 'restarted', 'degraded', 'move
  */
 export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected: CollectedData, config: WhatIfCriticalityStore): void {
   /** Topologie d'un endpoint (snapshot courant + collecteur caché). null si endpoint inconnu. */
-  async function topologyFor(endpointId: string): Promise<{ ep: (typeof ctx.endpoints)[number]; topo: WhatIfTopology } | null> {
+  async function topologyFor(endpointId: string, force = false): Promise<{ ep: (typeof ctx.endpoints)[number]; topo: WhatIfTopology } | null> {
     const ep = ctx.endpoints.find((e) => e.id === endpointId);
     if (!ep) return null;
     const multi = collected.getMulti();
@@ -47,6 +59,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       collected,
       nsca: ctx.nsca,
       vms,
+      // W8.4 (plan 10) — `?refresh=1` : force la collecte (sinon cache 5 min).
+      force,
     });
     return { ep, topo };
   }
@@ -108,7 +122,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     const scenario = parseScenario(q.scenario);
     const elementId = typeof q.element === 'string' && q.element !== '' ? q.element : undefined;
     if (!elementId) return reply.code(400).send({ error: 'element requis' });
-    const built = await topologyFor(endpointId);
+    // W8.4 (plan 10) — `?refresh=1` : invalide le cache de topologie (collecte fraîche).
+    const built = await topologyFor(endpointId, q.refresh === '1');
     if (!built) return reply.code(404).send({ error: 'endpoint-inconnu', message: `endpoint « ${endpointId} » inconnu` });
     // W3.3 (plan 29) — identifiant composé `kind:id@node` (éléments locaux par
     // nœud) ; forme legacy (`element=local-lvm`) → repli sans nœud.
@@ -120,6 +135,9 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     const result = simulateWhatIf({
       scenario,
       element,
+      // W8.1 (plan 10) — endpointId au moteur : surcharges `endpoint/vmid` et
+      // `clusterTagWeights` de la config de criticité.
+      endpointId,
       vlanTag: vlan,
       vms: built.topo.vms,
       storages: built.topo.storages,
@@ -128,7 +146,15 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       replicatedVmids: built.topo.replicatedVmids,
       criticality: config.getConfig(),
     });
-    reply.send({ endpointId, scenario, ...result, thresholds: built.topo.thresholds, fetchedAt: Date.now() });
+    reply.send({
+      endpointId,
+      scenario,
+      ...result,
+      thresholds: built.topo.thresholds,
+      // W8.4 (plan 10) — instant de la COLLECTE (stable en cache) + requête.
+      collectedAt: built.topo.collectedAt,
+      fetchedAt: Date.now(),
+    });
   });
 
   app.get('/api/whatif/spof', async (req, reply) => {
@@ -136,21 +162,66 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     const endpointId = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
     if (!endpointId) return reply.code(400).send({ error: 'endpoint requis' });
     const scenario = parseScenario(q.scenario);
-    const built = await topologyFor(endpointId);
-    if (!built) return reply.code(404).send({ error: 'endpoint-inconnu' });
-    const results = rankWhatIfSpof(
-      {
+    // W8.4 (plan 10) — `?refresh=1` : collecte fraîche (invalide le cache 5 min).
+    const force = q.refresh === '1';
+    // W9.5 (plan 10) — VLAN taguée pris en compte par le CLASSEMENT réseau
+    // (sinon le classement simulait tout le bridge pendant que la simulation
+    // détaillée ne regardait qu'une VLAN).
+    const vlanRaw = q.vlan;
+    const vlan = vlanRaw != null && vlanRaw !== '' && Number.isFinite(Number(vlanRaw)) ? Number(vlanRaw) : null;
+
+    /** Classement d'UN endpoint (outcomes tamponnés `endpointId` — vue all). */
+    async function rankOne(epId: string) {
+      const built = await topologyFor(epId, force);
+      if (!built) return null;
+      const results = rankWhatIfSpof(
+        {
+          scenario,
+          endpointId: epId,
+          ...(scenario === 'network_failure' && vlan != null ? { vlanTag: vlan } : {}),
+          vms: built.topo.vms,
+          storages: built.topo.storages,
+          haSids: built.topo.haSids,
+          haRules: built.topo.haRules,
+          replicatedVmids: built.topo.replicatedVmids,
+          criticality: config.getConfig(),
+        },
+        candidates(built.topo, scenario),
+      );
+      return { topo: built.topo, results: results.map((r) => stampResult(r, epId)) };
+    }
+
+    // W8.3 (plan 10) — `?endpoint=all` : fusion des classements PAR CLUSTER
+    // (colonne cluster côté page). Les endpoints sont peu nombreux ; chaque
+    // collecte est déjà bornée en interne (mapLimit).
+    if (endpointId === 'all') {
+      const perEp = await Promise.all(ctx.endpoints.map((ep) => rankOne(ep.id)));
+      const ok = perEp.filter((x): x is NonNullable<typeof x> => x != null);
+      const results = ok
+        .flatMap((x) => x.results)
+        .sort((a, b) => b.spofScore - a.spofScore || whatIfElementId(a.element).localeCompare(whatIfElementId(b.element)));
+      reply.send({
+        endpointId: 'all',
         scenario,
-        vms: built.topo.vms,
-        storages: built.topo.storages,
-        haSids: built.topo.haSids,
-        haRules: built.topo.haRules,
-        replicatedVmids: built.topo.replicatedVmids,
-        criticality: config.getConfig(),
-      },
-      candidates(built.topo, scenario),
-    );
-    reply.send({ endpointId, scenario, results, thresholds: built.topo.thresholds, fetchedAt: Date.now() });
+        results,
+        // Seuils par endpoint ≠ un seul seuil : pas de fusion sémantique → null.
+        thresholds: null,
+        collectedAt: ok.length > 0 ? Math.max(...ok.map((x) => x.topo.collectedAt)) : null,
+        fetchedAt: Date.now(),
+      });
+      return;
+    }
+
+    const one = await rankOne(endpointId);
+    if (!one) return reply.code(404).send({ error: 'endpoint-inconnu' });
+    reply.send({
+      endpointId,
+      scenario,
+      results: one.results,
+      thresholds: one.topo.thresholds,
+      collectedAt: one.topo.collectedAt,
+      fetchedAt: Date.now(),
+    });
   });
 
   app.get('/api/whatif/elements', async (req, reply) => {
@@ -158,7 +229,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     const endpointId = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
     if (!endpointId) return reply.code(400).send({ error: 'endpoint requis' });
     const scenario = parseScenario(q.scenario);
-    const built = await topologyFor(endpointId);
+    // W8.4 (plan 10) — `?refresh=1` : collecte fraîche (invalide le cache 5 min).
+    const built = await topologyFor(endpointId, q.refresh === '1');
     if (!built) return reply.code(404).send({ error: 'endpoint-inconnu' });
     reply.send({
       endpointId,
@@ -170,6 +242,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       /** W6 (plan 29) — VMs dont la config PVE était illisible à la collecte. */
       mappingUnknownCount: built.topo.vms.filter((v) => v.mappingUnknown).length,
       thresholds: built.topo.thresholds,
+      // W8.4 (plan 10) — instant de la COLLECTE (stable en cache).
+      collectedAt: built.topo.collectedAt,
       fetchedAt: Date.now(),
     });
   });
@@ -186,8 +260,20 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
   app.put('/api/admin/whatif-criticality', async (req, reply) => {
     const user = req.authUser;
     if (!user || user.role !== 'admin') return reply.code(403).send({ error: 'admin-only' });
-    const body = (req.body ?? {}) as { tagWeights?: unknown; vms?: unknown; outcomeWeights?: unknown };
-    const next: { tagWeights?: Record<string, number>; vms?: Record<string, number>; outcomeWeights?: Record<string, number> } = {};
+    const body = (req.body ?? {}) as {
+      tagWeights?: unknown;
+      clusterTagWeights?: unknown;
+      poolWeights?: unknown;
+      vms?: unknown;
+      outcomeWeights?: unknown;
+    };
+    const next: {
+      tagWeights?: Record<string, number>;
+      clusterTagWeights?: Record<string, Record<string, number>>;
+      poolWeights?: Record<string, number>;
+      vms?: Record<string, number>;
+      outcomeWeights?: Record<string, number>;
+    } = {};
     if (body.tagWeights !== undefined) {
       if (typeof body.tagWeights !== 'object' || body.tagWeights === null || Array.isArray(body.tagWeights)) {
         return reply.code(400).send({ error: 'bad-tag-weights' });
@@ -208,13 +294,57 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       }
       const out: Record<string, number> = {};
       for (const [k, v] of Object.entries(body.vms as Record<string, unknown>)) {
-        if (!/^\d+$/.test(k)) return reply.code(400).send({ error: 'bad-vmid', message: `vmid « ${k} » invalide` });
+        // W8.1 (plan 10) — clés : `endpoint/vmid`, joker `*/vmid` ou legacy
+        // `vmid` nu (= toutes clusters — ACCEPTÉ, migré en `*/vmid` ci-dessous).
+        if (!/^(\d+|[A-Za-z0-9._-]+\/\d+|\*\/\d+)$/.test(k)) {
+          return reply.code(400).send({ error: 'bad-vmid', message: `clé « ${k} » invalide (attendu : endpoint/vmid, */vmid ou vmid)` });
+        }
         if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1000) {
           return reply.code(400).send({ error: 'bad-vm-weight', message: `poids de la VM ${k} invalide (nombre 0–1000)` });
         }
         out[k] = v;
       }
-      next.vms = out;
+      // W8.1 — MIGRATION à l'écriture : les clés legacy `vmid` nu deviennent
+      // la forme joker `*/vmid` (la lecture accepte les deux formes).
+      next.vms = migrateWhatIfVmsKeys(out);
+    }
+    // W8.1 (plan 10) — surcharges de poids de tag PAR CLUSTER (clé = endpointId).
+    if (body.clusterTagWeights !== undefined) {
+      if (typeof body.clusterTagWeights !== 'object' || body.clusterTagWeights === null || Array.isArray(body.clusterTagWeights)) {
+        return reply.code(400).send({ error: 'bad-cluster-tag-weights' });
+      }
+      const out: Record<string, Record<string, number>> = {};
+      for (const [ep, weights] of Object.entries(body.clusterTagWeights as Record<string, unknown>)) {
+        if (ep === '' || ep.length > 64) return reply.code(400).send({ error: 'bad-cluster-tag-weight', message: `endpoint « ${ep} » invalide` });
+        if (typeof weights !== 'object' || weights === null || Array.isArray(weights)) {
+          return reply.code(400).send({ error: 'bad-cluster-tag-weight', message: `poids de « ${ep} » invalide (objet tag → nombre)` });
+        }
+        const perTag: Record<string, number> = {};
+        for (const [tag, v] of Object.entries(weights as Record<string, unknown>)) {
+          if (tag === '' || tag.length > 64) return reply.code(400).send({ error: 'bad-cluster-tag-weight', message: `tag « ${tag} » invalide` });
+          if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1000) {
+            return reply.code(400).send({ error: 'bad-cluster-tag-weight', message: `poids du tag « ${tag} » invalide (nombre 0–1000)` });
+          }
+          perTag[tag] = v;
+        }
+        out[ep] = perTag;
+      }
+      next.clusterTagWeights = out;
+    }
+    // W8.1 (plan 10) — poids par POOL PVE (clé = nom du pool).
+    if (body.poolWeights !== undefined) {
+      if (typeof body.poolWeights !== 'object' || body.poolWeights === null || Array.isArray(body.poolWeights)) {
+        return reply.code(400).send({ error: 'bad-pool-weights' });
+      }
+      const out: Record<string, number> = {};
+      for (const [pool, v] of Object.entries(body.poolWeights as Record<string, unknown>)) {
+        if (pool === '' || pool.length > 64) return reply.code(400).send({ error: 'bad-pool-weight', message: `pool « ${pool} » invalide` });
+        if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 1000) {
+          return reply.code(400).send({ error: 'bad-pool-weight', message: `poids du pool « ${pool} » invalide (nombre 0–1000)` });
+        }
+        out[pool] = v;
+      }
+      next.poolWeights = out;
     }
     // W1 (plan 29) — gravité par outcome : clés bornées aux 5 kinds, poids 0–1000.
     if (body.outcomeWeights !== undefined) {
@@ -231,8 +361,13 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       }
       next.outcomeWeights = out;
     }
-    if (!config.save(next)) return reply.code(500).send({ error: 'save-failed' });
+    // W8.1 (plan 10) — fusion AU NIVEAU DES CLÉS : un PUT partiel ne doit pas
+    // effacer les champs non envoyés (ex. clusterTagWeights/poolWeights édités
+    // depuis la page v2 pendant qu'un autre onglet admin enregistre). L'onglet
+    // admin envoie la shape complète → comportement inchangé pour lui.
+    const merged = { ...config.getFile(), ...next };
+    if (!config.save(merged)) return reply.code(500).send({ error: 'save-failed' });
     ctx.auth.audit.append({ id: user.id, username: user.username }, 'whatif.criticality', 'whatif-criticality.json');
-    reply.send({ ok: true, file: next });
+    reply.send({ ok: true, file: merged });
   });
 }

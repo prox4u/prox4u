@@ -11,18 +11,22 @@ Le **simulateur de panne** de Proxmox : choisissez un élément d'infrastructure
 
 ### 1. Simuler une panne
 
-Ouvrez **What-if / SPOF** dans le menu. Sélectionnez l'endpoint, le **scénario** et l'**élément en panne** :
+Ouvrez **What-if / SPOF** dans le menu. Sélectionnez l'endpoint (ou **« Tous les clusters »**), le **scénario** et l'**élément en panne** :
 
 - **Panne datastore** : toutes les VM dont un disque repose sur le datastore ;
 - **Panne réseau** : toutes les VM dont une carte est sur le bridge (tag VLAN optionnel pour cibler un segment) ; « autre connectivité » (W7) = carte dont le couple `(bridge, tag)` est **hors** du périmètre de la panne.
 
 > Le scénario **PBS** a été **retiré de la page** (W2 — le moteur n'en pouvait pas tirer d'impact fiable) ; une **vraie panne PBS** (perte des sauvegardes, RPO, sync) est prévue en Phase 5. L'API conserve le scénario `pbs_failure`.
 
-La table affiche par VM : l'**outcome** (badge colorisé), la **raison**, l'**affirmation** et le **facteur de criticité** (avec sa source).
+La table affiche par VM : l'**outcome** (badge colorisé), la **raison**, l'**affirmation** et le **facteur de criticité** (avec sa source). Elle est **triable** (VM, nœud, outcome, criticité — en-têtes accessibles au clavier), **filtrable** par outcome (chips avec compteurs) et **searchable** (nom, VMID, nœud, raison) ; le nom de la VM est un **lien** vers sa fiche détaillée. **Survolez la raison** : la chaîne « pourquoi ce résultat » affiche les règles du moteur dans l'ordre (disques sur l'élément → réplication → HA → nature du stockage). Un **admin** peut **éditer la criticité directement depuis la table** (clic sur le facteur — Entrée valide, Échap annule ; audit HMAC).
+
+L'état de la vue (endpoint, scénario, élément, VLAN) vit dans **l'URL** (`?ep/scenario/element/vlan`) — une simulation partageable ou mise en favori. La date de **collecte** de la topologie est affichée sous le titre.
 
 ### 2. Lire le classement SPOF
 
 Le bloc « Classement SPOF » simule **tous** les éléments candidates et les range par score décroissant (barres colorées). Un clic sur un élément le charge dans la simulation. Un score de 0 = « aucun impact prédit » (à garder en vue : c'est votre marge de sécurité).
+
+Le classement est **filtrable par type** d'élément (datastores / bridges), **triable** (score, VMs affectées, nom), **restreint à la VLAN** saisie en scénario réseau, et limité aux **10 premiers** avec un bouton « Afficher les N suivants ». En vue **« Tous les clusters »**, le classement **fusionne tous les clusters** avec une colonne cluster — un clic ouvre le cluster concerné avec l'élément sélectionné (la simulation détaillée reste par cluster : un élément `storage:local` existe par nœud/cluster).
 
 ### 3. Comprendre les outcomes
 
@@ -65,7 +69,7 @@ Chaque prédiction est **étiquetée** — Proxmox ne survend jamais sa certitud
 
 **Score SPOF** d'un élément = `Σ gravité(outcome) × criticité(VM)` (échelle W1 ci-dessus, réglable). Retenir : la HA protège d'une panne de **nœud**, pas d'une panne du **stockage partagé** lui-même.
 
-**Criticité hybride** (priorité décroissante) : surcharge admin par VMID > tag PVE (poids réglables, défauts `critical` ×3, `important` ×2) > défaut ×1.
+**Criticité hybride** (priorité décroissante, W8.1) : surcharge admin par VM — clé `endpoint/vmid` (cluster précis) ou joker `*/vmid` (tous clusters ; l'ancien format `vmid` nu reste **accepté** et est migré à la prochaine écriture admin) > tag PVE avec **surcharge par cluster** (`clusterTagWeights`) puis poids globaux (`critical` ×3, `important` ×2 par défaut) > **poids par pool PVE** (`poolWeights`) > défaut ×1.
 
 ---
 
@@ -75,8 +79,10 @@ Chaque prédiction est **étiquetée** — Proxmox ne survend jamais sa certitud
 |---|---|---|
 | Gravité par outcome (score SPOF, W1) | Administration → What-if / SPOF (`outcomeWeights`) | down 1,0 · unknown 0,8 · degraded 0,4 · restarted 0,3 · moved 0,05 |
 | Poids par tag | Administration → What-if / SPOF | critical ×3, important ×2 |
-| Surcharges par VM | idem (ou `data/whatif-criticality.json`) | aucune |
-| Cache topologie | serveur (constante) | 5 min |
+| Poids par tag **par cluster** (W8.1) | `data/whatif-criticality.json` (`clusterTagWeights`) | aucune surcharge |
+| Poids par **pool** PVE (W8.1) | Administration → What-if / SPOF (`poolWeights`) | aucun |
+| Surcharges par VM | Administration (ou page v2 — clic sur le facteur), `data/whatif-criticality.json` | aucune |
+| Cache topologie | serveur (constante) | 5 min — **« Rafraîchir » le force** (`?refresh=1`) |
 | Seuils affichés | plus bas des règles d'alarme actives (CPU/RAM) | — |
 
 ---
@@ -97,10 +103,13 @@ Chaque prédiction est **étiquetée** — Proxmox ne survend jamais sa certitud
 Parce que ses disques reposent sur le **stockage local en panne** (sans réplication) : la règle HA relancera bien la VM sur un autre nœud, mais **ses disques sont perdus** (raison `ha-no-storage`) — l'outcome est donc **Down**. À l'inverse, si ses disques sont sur un **stockage partagé**, la HA la bascule ailleurs → **Basculée** (`ha-shared-moved`) ; et si la panne vise le **stockage partagé lui-même**, la HA ne compense pas → **Down** (`ha-shared-down`).
 
 **Le classement ne bouge pas après un changement de criticité ?**
-La topologie est cachée 5 min côté serveur, mais la criticité est relue à chaque requête — cliquez sur « Rafraîchir ».
+La criticité est relue à chaque requête ; la **topologie** est cachée 5 min côté serveur. « Rafraîchir » force une collecte fraîche (les deux) — le bouton recalcule simulation ET classement.
+
+**La vue « Tous les clusters » ne montre pas la table des VMs ?**
+La simulation détaillée est **par cluster** (un élément `storage:local` ou `bridge` existe par nœud/cluster — pas d'identifiant unique inter-clusters). La vue tous-clusters fusionne le **classement** ; cliquez un élément pour ouvrir son cluster avec la simulation.
 
 **Que signifie « seuils d'alerte actifs » ?**
 Le plus bas des seuils CPU/RAM de vos règles d'alarme actives — contexte pour juger si une bascule tiendrait la charge.
 
 **Faut-il des droits admin pour simulator ?**
-Non : la simulation est en lecture (session utilisateur). Seule l'édition de la criticité (onglet Administration) est réservée admin (audit HMAC).
+Non : la simulation est en lecture (session utilisateur). Seule l'**édition de la criticité** est réservée admin — depuis la page (clic sur le facteur d'une VM) ou l'onglet Administration (audit HMAC dans les deux cas).

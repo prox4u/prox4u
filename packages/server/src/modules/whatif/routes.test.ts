@@ -249,6 +249,21 @@ describe('GET /api/whatif', () => {
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });
+
+  it('W8.1 (plan 10) : surcharge endpoint/vmid > tag ; collectedAt tracé', async () => {
+    const { app, store, dir } = await buildApp('user');
+    store.save({ vms: { 'e1/101': 5 } });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=storage_failure&element=local-lvm' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { outcomes: Array<{ vmid: number; criticality: number; criticalitySource: string }>; collectedAt: number };
+    const o101 = body.outcomes.find((o) => o.vmid === 101);
+    // Surcharge exacte e1/101 = 5 — gagne sur le tag « critical » ×3 (défaut).
+    expect(o101).toMatchObject({ criticality: 5, criticalitySource: 'override' });
+    // W8.4 (plan 10) — instant de la collecte (stable en cache).
+    expect(body.collectedAt).toBeTypeOf('number');
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
 });
 
 describe('GET /api/whatif/spof + /elements', () => {
@@ -299,6 +314,45 @@ describe('GET /api/whatif/spof + /elements', () => {
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });
+
+  it('W8.3 (plan 10) : ?endpoint=all — fusion + endpointId tamponné (résultat ET outcomes)', async () => {
+    const { app, dir } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/whatif/spof?endpoint=all&scenario=storage_failure' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      endpointId: string;
+      thresholds: null;
+      collectedAt: number;
+      results: Array<{ endpointId?: string; outcomes: Array<{ endpointId?: string }> }>;
+    };
+    expect(body.endpointId).toBe('all');
+    // Seuils par endpoint ≠ un seul seuil → pas de fusion sémantique.
+    expect(body.thresholds).toBeNull();
+    expect(body.collectedAt).toBeTypeOf('number');
+    expect(body.results.length).toBeGreaterThan(0);
+    for (const r of body.results) {
+      expect(r.endpointId).toBe('e1');
+      for (const o of r.outcomes) expect(o.endpointId).toBe('e1');
+    }
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('W9.5 (plan 10) : classement réseau prend en compte la VLAN taguée', async () => {
+    const { app, dir } = await buildApp('user');
+    const noVlan = await app.inject({ method: 'GET', url: '/api/whatif/spof?endpoint=e1&scenario=network_failure' });
+    const withVlan = await app.inject({ method: 'GET', url: '/api/whatif/spof?endpoint=e1&scenario=network_failure&vlan=10' });
+    const a = noVlan.json() as { results: Array<{ element: { id: string }; affectedCount: number }> };
+    const b = withVlan.json() as { results: Array<{ element: { id: string }; affectedCount: number }> };
+    // Sans VLAN : vmbr0 touche 101 (carte unique → down). Avec VLAN 10 : aucune
+    // carte taguée 10 dans le mock → 0 impact (la VLAN restreint le périmètre).
+    const br0 = a.results.find((r) => r.element.id === 'vmbr0');
+    const br0v = b.results.find((r) => r.element.id === 'vmbr0');
+    expect(br0?.affectedCount).toBeGreaterThan(0);
+    expect(br0v?.affectedCount).toBe(0);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
 });
 
 describe('buildWhatIfTopology', () => {
@@ -339,7 +393,8 @@ describe('/api/admin/whatif-criticality', () => {
     const res = await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { tagWeights: { critical: 5 }, vms: { '105': 4 } } });
     expect(res.statusCode).toBe(200);
     expect(auditAppend).toHaveBeenCalledWith({ id: 'u1', username: 'admin' }, 'whatif.criticality', 'whatif-criticality.json');
-    expect(store.getConfig()).toMatchObject({ tagWeights: { critical: 5, important: 2 }, vms: { '105': 4 } });
+    // W8.1 (plan 10) : la clé legacy « 105 » est MIGRÉE en forme joker « */105 » à l'écriture.
+    expect(store.getConfig()).toMatchObject({ tagWeights: { critical: 5, important: 2 }, vms: { '*/105': 4 } });
     // vmid invalide
     expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { vms: { 'abc': 1 } } })).statusCode).toBe(400);
     // poids hors bornes
@@ -374,6 +429,30 @@ describe('/api/admin/whatif-criticality', () => {
     expect(res.statusCode).toBe(403);
     expect(auditAppend).not.toHaveBeenCalled();
     expect(store.getFile()).toEqual({});
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('W8.1 (plan 10) : PUT admin — clés endpoint/vmid + joker acceptées, legacy migré, clusterTagWeights/poolWeights validés', async () => {
+    const { app, store, dir } = await buildApp('admin');
+    const ok = await app.inject({
+      method: 'PUT',
+      url: '/api/admin/whatif-criticality',
+      payload: {
+        vms: { 'e1/105': 4, '*/106': 3, '107': 2 },
+        clusterTagWeights: { e1: { critical: 7 } },
+        poolWeights: { prod: 5 },
+      },
+    });
+    expect(ok.statusCode).toBe(200);
+    // Legacy « 107 » migré en forme joker « */107 » ; les formes nouvelles inchangées.
+    expect(store.getFile().vms).toEqual({ 'e1/105': 4, '*/106': 3, '*/107': 2 });
+    expect(store.getFile().clusterTagWeights).toEqual({ e1: { critical: 7 } });
+    expect(store.getFile().poolWeights).toEqual({ prod: 5 });
+    // Clés / poids invalides → 400 sans écriture.
+    expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { vms: { 'e1/abc': 1 } } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { poolWeights: { prod: -1 } } })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { clusterTagWeights: { e1: { critical: 'x' } } } })).statusCode).toBe(400);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });

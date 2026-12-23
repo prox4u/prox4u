@@ -17,6 +17,7 @@ import { driftPlugin } from '../../plugins/drift';
 import { driftPluginV2 } from '../../plugins/drift_v2';
 import { costsPlugin } from '../../plugins/costs';
 import { whatifPlugin } from '../../plugins/whatif';
+import { whatifPluginV2 } from '../../plugins/whatif_v2';
 import { taskCenterPlugin } from '../../plugins/task-center';
 import { nodeSensorsPlugin } from '../../plugins/node-sensors';
 import { auditPlugin } from '../../plugins/audit';
@@ -62,8 +63,10 @@ export const PLUGINS: Plugin[] = [
   ...(FEATURES.USE_PLUGIN_DRIFT ? [driftPlugin, driftPluginV2] : []),
   // Famille costs : analytics coûts/énergie/right-sizing (lot 3, GitHub #51).
   ...(FEATURES.USE_PLUGIN_COSTS ? [costsPlugin] : []),
-  // Famille whatif : simulateur de panne / classement SPOF (E5, GitHub #52).
-  ...(FEATURES.USE_PLUGIN_WHATIF ? [whatifPlugin] : []),
+  // Famille whatif : simulateur de panne / classement SPOF (E5, GitHub #52)
+  // + v2 (WIF-B plan 32 : URL, tableau triable, vue tous clusters, édition
+  //   criticité — v1 en rollback, moteur E5 enrichi W8 serveur).
+  ...(FEATURES.USE_PLUGIN_WHATIF ? [whatifPlugin, whatifPluginV2] : []),
   // Famille task-center : tâches PVE récentes/échouées/migrations (C2, GitHub #53).
   ...(FEATURES.USE_PLUGIN_TASK_CENTER ? [taskCenterPlugin] : []),
   // Famille node-sensors : métriques locales Telegraf (SMART, capteurs, ZFS, unités).

@@ -106,6 +106,11 @@ export interface WhatIfVm {
   /** interfaces réseau branchées (bridge + tag VLAN). */
   nets: WhatIfNetIf[];
   /**
+   * W8.1 (plan 10) — pool PVE de la VM (config `pool`) — sert aux
+   * `poolWeights` de la config de criticité. null/absent = sans pool.
+   */
+  pool?: string | null;
+  /**
    * W6 (plan 29) — config PVE ILLISIBLE au moment de la collecte : disques/réseaux
    * inconnus. Toute panne qui POURRAIT la concerner (même nœud pour un élément
    * local ; tout élément partagé) produit un outcome `unknown`
@@ -144,9 +149,24 @@ export interface WhatIfElement {
 
 /** Config de criticité (data/whatif-criticality.json, défauts intégrés). */
 export interface WhatIfCriticalityConfig {
-  /** poids par tag PVE (ex. { critical: 3, important: 2 }). */
+  /** poids par tag PVE (ex. { critical: 3, important: 2 }) — GLOBAUX (tous clusters). */
   tagWeights: Record<string, number>;
-  /** surcharges admin par VMID (clé = String(vmid)) — PRIORITAIRE sur les tags. */
+  /**
+   * W8.1 (plan 10) — surcharge de `tagWeights` PAR CLUSTER (clé = endpointId) :
+   * les tags d'un cluster peuvent peser différemment des poids globaux.
+   */
+  clusterTagWeights?: Record<string, Record<string, number>>;
+  /**
+   * W8.1 (plan 10) — poids par POOL PVE (clé = nom du pool) : appliqué après
+   * les tags (l'ordre de résolution est documenté sur `whatIfCriticality`).
+   */
+  poolWeights?: Record<string, number>;
+  /**
+   * Surcharges admin par VM — PRIORITAIRES sur les tags. Clés (W8.1, plan 10) :
+   * `endpoint/vmid` (cluster précis), la forme joker (`*` + `/vmid`, tous
+   * clusters) ou l'ancien format `vmid` (= tous clusters — ACCEPTÉ, migré vers
+   * la forme joker à la prochaine écriture admin).
+   */
   vms: Record<string, number>;
   /**
    * W1 (plan 29) — gravité par outcome pour le score SPOF (réglable). Absent
@@ -188,8 +208,14 @@ export interface WhatIfOutcome {
   assertion: WhatIfAssertion;
   /** facteur de criticité appliqué (≥ 1). */
   criticality: number;
-  /** source du facteur : surcharge JSON admin / tag PVE / défaut. */
-  criticalitySource: 'override' | 'tag' | 'default';
+  /** source du facteur : surcharge JSON admin / tag PVE / pool / défaut. */
+  criticalitySource: 'override' | 'tag' | 'pool' | 'default';
+  /**
+   * W8.3 (plan 10) — endpoint d'origine, TAMPOSÉ par les routes serveur
+   * (le moteur est pur, il ne connaît pas l'endpoint) — sert aux liens VM
+   * et à la colonne cluster de la vue tous-clusters. Optionnel (D6).
+   */
+  endpointId?: string;
 }
 
 /** Résultat d'une simulation (un élément en panne). */
@@ -200,12 +226,25 @@ export interface WhatIfResult {
   spofScore: number;
   /** VMs au moins dégradées (down + moved + restarted + degraded). */
   affectedCount: number;
+  /**
+   * W8.3 (plan 10) — endpoint d'origine, TAMPOSÉ par la route serveur dans la
+   * vue tous-clusters (`?endpoint=all`) — colonne cluster du classement.
+   * Optionnel (D6).
+   */
+  endpointId?: string;
 }
 
 /** Entrée du moteur (topologie complète, assemblée par le collecteur). */
 export interface WhatIfInput {
   scenario: WhatIfScenario;
   element: WhatIfElement;
+  /**
+   * W8.1 (plan 10) — endpointId de la simulation (résolution des surcharges
+   * de criticité `endpoint/vmid` et des `clusterTagWeights`). Optionnel :
+   * absent → seule la forme joker (`*` + `/vmid`) et le legacy `vmid`
+   * s'appliquent.
+   */
+  endpointId?: string;
   /** Tag VLAN filter (scénario réseau uniquement) — null = tout le bridge. */
   vlanTag?: number | null;
   vms: WhatIfVm[];
@@ -245,25 +284,67 @@ export interface WhatIfHaRule {
 
 // --- Criticité ---------------------------------------------------------------
 
-/** Facteur de criticité d'une VM — priorité override JSON > tag > défaut ×1. */
+/**
+ * Facteur de criticité d'une VM — ordre de résolution (W8.1, plan 10) :
+ * 1. surcharge admin EXACTE `endpoint/vmid` ;
+ * 2. surcharge admin TOUTES CLUSTERS (forme joker `*` + `/vmid`) ;
+ * 3. surcharge admin LEGACY `vmid` (= toutes clusters — acceptée, migrée vers
+ *    la forme joker à la prochaine écriture admin) ;
+ * 4. tag PVE via `clusterTagWeights[endpoint]` (le plus élevé si plusieurs) ;
+ * 5. tag PVE via `tagWeights` globaux (le plus élevé si plusieurs) ;
+ * 6. pool PVE via `poolWeights[pool]` ;
+ * 7. défaut ×1.
+ */
 export function whatIfCriticality(
   vmid: number,
   tags: string[] | undefined,
   cfg: WhatIfCriticalityConfig,
-): { factor: number; source: 'override' | 'tag' | 'default'; tag?: string } {
-  const override = cfg.vms[String(vmid)];
-  if (typeof override === 'number' && Number.isFinite(override) && override > 0) {
-    return { factor: override, source: 'override' };
+  ctx?: { endpointId?: string; pool?: string | null },
+): { factor: number; source: 'override' | 'tag' | 'pool' | 'default'; tag?: string } {
+  const id = String(vmid);
+  // 1–3. Surcharges admin : exacte → wildcard → legacy (VMID nu).
+  if (ctx?.endpointId != null) {
+    const exact = cfg.vms[`${ctx.endpointId}/${id}`];
+    if (typeof exact === 'number' && Number.isFinite(exact) && exact > 0) return { factor: exact, source: 'override' };
   }
+  const wildcard = cfg.vms[`*/${id}`];
+  if (typeof wildcard === 'number' && Number.isFinite(wildcard) && wildcard > 0) return { factor: wildcard, source: 'override' };
+  const legacy = cfg.vms[id];
+  if (typeof legacy === 'number' && Number.isFinite(legacy) && legacy > 0) return { factor: legacy, source: 'override' };
+  // 4–5. Tags PVE : surcharge par cluster d'abord, puis poids globaux.
+  const tagScopes = [ctx?.endpointId != null ? cfg.clusterTagWeights?.[ctx.endpointId] : undefined, cfg.tagWeights];
   let best: { factor: number; tag: string } | null = null;
-  for (const tag of tags ?? []) {
-    const w = cfg.tagWeights[tag];
-    if (typeof w === 'number' && Number.isFinite(w) && (best == null || w > best.factor)) {
-      best = { factor: w, tag };
+  for (const scope of tagScopes) {
+    if (scope == null) continue;
+    for (const tag of tags ?? []) {
+      const w = scope[tag];
+      if (typeof w === 'number' && Number.isFinite(w) && (best == null || w > best.factor)) {
+        best = { factor: w, tag };
+      }
     }
   }
   if (best != null) return { factor: best.factor, source: 'tag', tag: best.tag };
+  // 6. Pool PVE (après les tags — cf. ordre de la config W8.1).
+  if (ctx?.pool != null && ctx.pool !== '') {
+    const w = cfg.poolWeights?.[ctx.pool];
+    if (typeof w === 'number' && Number.isFinite(w) && w > 0) return { factor: w, source: 'pool' };
+  }
   return { factor: 1, source: 'default' };
+}
+
+/**
+ * W8.1 (plan 10) — migration des clés `vms` legacy : un VMID nu est réécrit
+ * en forme joker (`*` + `/<vmid>`, toutes clusters, forme canonique). Les clés
+ * `endpoint/vmid` et la forme joker sont laissées telles quelles. Pure —
+ * appliquée par la route admin à CHAQUE écriture (l'ancien format reste
+ * ACCEPTÉ en lecture).
+ */
+export function migrateWhatIfVmsKeys(vms: Record<string, number>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(vms)) {
+    out[/^\d+$/.test(k) ? `*/${k}` : k] = v;
+  }
+  return out;
 }
 
 /** Fusionne une config partiellement fournie avec les défauts intégrés. */
@@ -272,7 +353,12 @@ export function mergeWhatIfCriticality(
 ): WhatIfCriticalityConfig {
   return {
     tagWeights: { ...WHATIF_DEFAULT_CRITICALITY.tagWeights, ...(partial?.tagWeights ?? {}) },
+    // W8.1 : surcharges par cluster (fusion superficielle par cluster — les
+    // défauts n'en définissent aucune).
+    ...(partial?.clusterTagWeights != null ? { clusterTagWeights: { ...partial.clusterTagWeights } } : {}),
     vms: { ...(partial?.vms ?? {}) },
+    // W8.1 : poids par pool (les défauts n'en définissent aucun).
+    ...(partial?.poolWeights != null ? { poolWeights: { ...partial.poolWeights } } : {}),
     // W1 (plan 29) : fusion PARTIELLE des poids d'outcome — une clé absente
     // de la config garde sa gravité par défaut.
     outcomeWeights: { ...WHATIF_DEFAULT_CRITICALITY.outcomeWeights, ...(partial?.outcomeWeights ?? {}) },
@@ -315,7 +401,8 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
   const replicated = new Set(replicatedVmids);
   const outcomes: WhatIfOutcome[] = [];
 
-  const critOf = (vm: WhatIfVm) => whatIfCriticality(vm.vmid, vm.tags, criticality);
+  const critOf = (vm: WhatIfVm) =>
+    whatIfCriticality(vm.vmid, vm.tags, criticality, { endpointId: input.endpointId, pool: vm.pool });
 
   const push = (vm: WhatIfVm, kind: WhatIfOutcomeKind, reason: WhatIfReasonCode, assertion: WhatIfAssertion): void => {
     const c = critOf(vm);
@@ -471,4 +558,53 @@ export function rankWhatIfSpof(input: Omit<WhatIfInput, 'element'>, candidates: 
   return candidates
     .map((c) => simulateWhatIf({ ...input, element: { kind: c.kind, id: c.id, ...(c.node != null ? { node: c.node } : {}) } }))
     .sort((a, b) => b.spofScore - a.spofScore || whatIfElementId(a.element).localeCompare(whatIfElementId(b.element)));
+}
+// --- « Pourquoi ce résultat » (W9.4, plan 10) ----------------------------------
+
+/**
+ * Règles vérifiées par le moteur, DANS L'ORDRE, pour chaque raison — la page
+ * les affiche en chaîne (« pourquoi ce résultat »). Clés i18n `whatif.why.*`
+ * (la conclusion reste la colonne outcome/raison). Pur et déterministe ;
+ * raison inconnue → [] (défensif).
+ *
+ * Les étapes reflètent la chaîne de décision de `simulateWhatIf` : disques/cartes
+ * sur l'élément → réplication fraîche → règle HA (état + groupe) → nature du
+ * stockage (local vs partagé lui-même) → autres cartes réseau.
+ */
+const WHY_STEPS: Record<WhatIfReasonCode, string[]> = {
+  'ha-replicated': ['whatif.why.disks-on-element', 'whatif.why.replication-fresh'],
+  'ha-shared-moved': [
+    'whatif.why.disks-on-element',
+    'whatif.why.replication-fresh',
+    'whatif.why.ha-rule',
+    'whatif.why.shared-disk-available',
+  ],
+  'ha-restart': ['whatif.why.disks-on-element', 'whatif.why.replication-fresh', 'whatif.why.ha-rule'],
+  'no-ha-down': ['whatif.why.disks-on-element', 'whatif.why.replication-fresh', 'whatif.why.ha-disabled'],
+  'ha-no-storage': [
+    'whatif.why.disks-on-element',
+    'whatif.why.replication-fresh',
+    'whatif.why.ha-rule',
+    'whatif.why.local-storage-lost',
+  ],
+  'ha-shared-down': [
+    'whatif.why.disks-on-element',
+    'whatif.why.replication-fresh',
+    'whatif.why.ha-rule',
+    'whatif.why.shared-storage-itself',
+  ],
+  'ha-no-failover': [
+    'whatif.why.disks-on-element',
+    'whatif.why.replication-fresh',
+    'whatif.why.ha-rule',
+    'whatif.why.ha-group-restricted',
+  ],
+  'config-unreadable': ['whatif.why.config-unreadable'],
+  'net-degraded': ['whatif.why.nics-on-element', 'whatif.why.other-nic-survives'],
+  'net-down': ['whatif.why.nics-on-element', 'whatif.why.no-other-nic'],
+};
+
+/** Étapes « pourquoi ce résultat » (clés i18n `whatif.why.*`, ordre du moteur). */
+export function whatIfWhySteps(reason: WhatIfReasonCode): readonly string[] {
+  return WHY_STEPS[reason] ?? [];
 }

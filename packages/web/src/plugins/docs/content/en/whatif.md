@@ -11,18 +11,22 @@ Proxmox's **failure simulator**: pick an infrastructure element (datastore, netw
 
 ### 1. Simulate a failure
 
-Open **What-if / SPOF** in the menu. Select the endpoint, the **scenario** and the **failed element**:
+Open **What-if / SPOF** in the menu. Select the endpoint (or « All clusters »), the **scenario** and the **failed element**:
 
 - **Datastore failure**: every VM with a disk on the datastore;
 - **Network failure**: every VM with a NIC on the bridge (optional VLAN tag to target a segment); "other connectivity" (W7) = a NIC whose `(bridge, tag)` pair is **outside** the failure scope.
 
 > The **PBS** scenario was **removed from the page** (W2 — the engine could not derive a reliable impact from it); a **real PBS failure** (backup loss, RPO, sync) is planned for Phase 5. The API keeps the `pbs_failure` scenario.
 
-The table shows per VM: the **outcome** (colored badge), the **reason**, the **assertion** and the **criticality factor** (with its source).
+The table shows per VM: the **outcome** (colored badge), the **reason**, the **assertion** and the **criticality factor** (with its source). It is **sortable** (VM, node, outcome, criticality — keyboard-accessible headers), **filterable** by outcome (chips with counters) and **searchable** (name, VMID, node, reason); the VM name is a **link** to its detail view. **Hover the reason**: the "why this result" chain shows the engine rules in order (disks on the element → replication → HA → storage nature). An **admin** can **edit the criticality right from the table** (click the factor — Enter saves, Esc cancels; HMAC audit).
+
+The view state (endpoint, scenario, element, VLAN) lives in the **URL** (`?ep/scenario/element/vlan`) — a shareable or bookmarkable simulation. The topology **collection date** is shown under the title.
 
 ### 2. Read the SPOF ranking
 
 The "SPOF ranking" block simulates **all** candidate elements and orders them by descending score (colored bars). Click an element to load it into the simulation. A score of 0 = "no predicted impact" (keep it in view: it is your safety margin).
+
+The ranking is **filterable by element type** (datastores / bridges), **sortable** (score, affected VMs, name), **restricted to the VLAN** entered in the network scenario, and capped at the **top 10** with a "Show N more" button. In the **« All clusters »** view, the ranking **merges all clusters** with a cluster column — clicking an element opens its cluster with the element selected (the detailed simulation stays per cluster: a `storage:local` element exists per node/cluster).
 
 ### 3. Understand the outcomes
 
@@ -65,7 +69,7 @@ Every prediction is **labeled** — Proxmox never oversells its certainty:
 
 **SPOF score** of an element = `Σ severity(outcome) × criticality(VM)` (W1 scale above, adjustable). Remember: HA protects against a **node** failure, not against a failure of the **shared storage** itself.
 
-**Hybrid criticality** (descending priority): admin per-VMID override > PVE tag (adjustable weights, defaults `critical` ×3, `important` ×2) > default ×1.
+**Hybrid criticality** (descending priority, W8.1): admin per-VM override — key `endpoint/vmid` (one cluster) or wildcard `*/vmid` (all clusters; the old bare `vmid` format stays **accepted** and is migrated on the next admin write) > PVE tag with **per-cluster override** (`clusterTagWeights`) then global weights (`critical` ×3, `important` ×2 by default) > **PVE pool weight** (`poolWeights`) > default ×1.
 
 ---
 
@@ -75,8 +79,10 @@ Every prediction is **labeled** — Proxmox never oversells its certainty:
 |---|---|---|
 | Severity per outcome (SPOF score, W1) | Administration → What-if / SPOF (`outcomeWeights`) | down 1.0 · unknown 0.8 · degraded 0.4 · restarted 0.3 · moved 0.05 |
 | Weight per tag | Administration → What-if / SPOF | critical ×3, important ×2 |
-| Per-VM overrides | same (or `data/whatif-criticality.json`) | none |
-| Topology cache | server (constant) | 5 min |
+| Tag weight **per cluster** (W8.1) | `data/whatif-criticality.json` (`clusterTagWeights`) | no override |
+| Weight per **PVE pool** (W8.1) | Administration → What-if / SPOF (`poolWeights`) | none |
+| Per-VM overrides | Administration (or v2 page — click the factor), `data/whatif-criticality.json` | none |
+| Topology cache | server (constant) | 5 min — **« Refresh » forces it** (`?refresh=1`) |
 | Displayed thresholds | lowest of the active alarm rules (CPU/RAM) | — |
 
 ---
@@ -97,10 +103,13 @@ Every prediction is **labeled** — Proxmox never oversells its certainty:
 Because its disks sit on the **failed local storage** (no replication): the HA rule will indeed restart the VM on another node, but **its disks are lost** (reason `ha-no-storage`) — hence the **Down** outcome. Conversely, if its disks are on a **shared storage**, HA moves it elsewhere → **Moved** (`ha-shared-moved`); and if the failure hits the **shared storage itself**, HA does not compensate → **Down** (`ha-shared-down`).
 
 **The ranking does not change after a criticality change?**
-The topology is cached 5 min server-side, but criticality is re-read on every request — click "Refresh".
+Criticality is re-read on every request; the **topology** is cached 5 min server-side. "Refresh" forces a fresh collection (both) — it recomputes simulation AND ranking.
+
+**The "All clusters" view does not show the VM table?**
+The detailed simulation is **per cluster** (a `storage:local` or `bridge` element exists per node/cluster — no unique cross-cluster identifier). The all-clusters view merges the **ranking**; click an element to open its cluster with the simulation.
 
 **What does "active alert thresholds" mean?**
 The lowest CPU/RAM thresholds of your active alarm rules — context to judge whether a failover would hold the load.
 
 **Do I need admin rights to simulate?**
-No: simulation is read-only (user session). Only editing criticality (Administration tab) is admin-only (HMAC audit).
+No: simulation is read-only (user session). Only **editing criticality** is admin-only — from the page (click a VM's factor) or the Administration tab (HMAC audit in both cases).

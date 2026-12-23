@@ -14,8 +14,13 @@ import { JsonDocStore } from './doc-store.js';
  * Shape :
  * ```json
  * {
- *   "tagWeights": { "critical": 3, "important": 2 },  // poids par tag PVE
- *   "vms": { "105": 5 },                              // surcharges admin par VMID
+ *   "tagWeights": { "critical": 3, "important": 2 },  // poids par tag PVE (globaux)
+ *   "clusterTagWeights": { "e1": { "critical": 5 } }, // W8.1 — surcharge PAR cluster
+ *   "poolWeights": { "prod": 4 },                     // W8.1 — poids par pool PVE
+ *   "vms": { "e1/105": 5 },                            // surcharges admin (W8.1 :
+ *                                                     // clé endpoint/vmid, ou joker astérisque
+ *                                                     // + /vmid = toutes clusters ; legacy
+ *                                                     // "105" nu = toutes clusters)
  *   "outcomeWeights": { "down": 1, "moved": 0.05 }   // gravité par outcome (W1, plan 29)
  * }
  * ```
@@ -24,6 +29,10 @@ import { JsonDocStore } from './doc-store.js';
  */
 export interface WhatIfCriticalityFile {
   tagWeights?: Record<string, number>;
+  /** W8.1 (plan 10) — surcharge de `tagWeights` par cluster (clé = endpointId). */
+  clusterTagWeights?: Record<string, Record<string, number>>;
+  /** W8.1 (plan 10) — poids par pool PVE (clé = nom du pool). */
+  poolWeights?: Record<string, number>;
   vms?: Record<string, number>;
   /** W1 (plan 29) — gravité par outcome pour le score SPOF (fusion partielle avec les défauts). */
   outcomeWeights?: Partial<Record<WhatIfOutcomeKind, number>>;

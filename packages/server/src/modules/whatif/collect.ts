@@ -9,6 +9,7 @@ import type {
 import type { VmConfigInfo } from '@prox4u/shared';
 import type { DataSource } from '../../core/data-source.js';
 import type { CollectedData } from '../../core/collected-data.js';
+import { AGENT_CONCURRENCY, mapLimit } from '../../core/prox4u-client.js';
 import type { NscaStore } from '../centreonnsca/store.js';
 
 /**
@@ -18,6 +19,11 @@ import type { NscaStore } from '../centreonnsca/store.js';
  * replications (poller cache audit) and active alarm thresholds (NscaStore).
  *
  * 100% READ-ONLY on the PVE side (decision 2026-12-10).
+ *
+ * W8 (plan 10) : lectures des configs VM bornées par `mapLimit`
+ * (AGENT_CONCURRENCY — 1000 VMs ≠ 1000 appels simultanés, D7) ; le cache
+ * client 1 h de `getVmConfig` évite les relectures ; `collectedAt` tracé pour
+ * l'affichage (« date de collecte ») ; pool PVE joint aux VM (`poolWeights`).
  */
 
 export interface WhatIfTopology {
@@ -32,6 +38,8 @@ export interface WhatIfTopology {
    * threshold" context for the simulation (null if no rule).
    */
   thresholds: { cpuPct: number | null; ramPct: number | null };
+  /** W8.4 (plan 10) — instant de cette collecte (stable en cache — affiché par la page). */
+  collectedAt: number;
 }
 
 const CACHE_TTL_MS = 5 * 60_000;
@@ -161,18 +169,18 @@ export async function buildWhatIfTopology(args: {
     ...(r.group != null ? { groupNodes: haGroups.get(r.group) ?? null } : {}),
   }));
 
-  // Parsed config per VM (disks, bridges, tags) — on failure → VM without
+  // Parsed config per VM (disks, bridges, tags, pool) — on failure → VM without
   // mapping (conservative: not affected by the storage/network scenario).
+  // W8.2 (plan 10, D7) : concurrence bornée à AGENT_CONCURRENCY (le cache client
+  // 1 h de getVmConfig évite les relectures entre deux collectes).
   const cfgByVmid = new Map<number, VmConfigInfo | null>();
-  await Promise.all(
-    vms.map(async (v) => {
-      try {
-        cfgByVmid.set(v.vmid, await source.getVmConfig(v.node, v.vmid, v.type));
-      } catch {
-        cfgByVmid.set(v.vmid, null);
-      }
-    }),
-  );
+  await mapLimit(vms, AGENT_CONCURRENCY, async (v) => {
+    try {
+      cfgByVmid.set(v.vmid, await source.getVmConfig(v.node, v.vmid, v.type));
+    } catch {
+      cfgByVmid.set(v.vmid, null);
+    }
+  });
 
   const whatIfVms: WhatIfVm[] = vms.map((v) => {
     const cfg = cfgByVmid.get(v.vmid) ?? null;
@@ -184,6 +192,8 @@ export async function buildWhatIfTopology(args: {
       autostart: v.autostart ?? cfg?.autostart,
       diskStorages: [...new Set((cfg?.disks ?? []).map((d) => d.storage))],
       nets: (cfg?.nets ?? []).map((n) => ({ bridge: n.bridge, tag: n.tag })),
+      // W8.1 (plan 10) — pool PVE (config `pool`) → poolWeights de la criticité.
+      pool: cfg?.pool ?? null,
       // W6 (plan 29) — config ILLISIBLE → mapping inconnu : le moteur émettra
       // `unknown` (config-unreadable) pour toute panne qui pourrait la concerner.
       mappingUnknown: cfg == null,
@@ -200,6 +210,7 @@ export async function buildWhatIfTopology(args: {
     haRules,
     replicatedVmids,
     thresholds: activeThresholds(nsca?.listRules() ?? []),
+    collectedAt: Date.now(),
   };
   cache.set(endpointId, { at: Date.now(), value });
   return value;

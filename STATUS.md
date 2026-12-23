@@ -5166,6 +5166,30 @@ déploiement depuis /storage, chevron seul — tous ✓.
   `driftSeverity`/`driftObjectOf` + 11 tests ; i18n +30 clés FR==EN ; docs
   FR/EN. Recette : shared build + 1132/1132, web typecheck 0, web 27/27,
   build web OK.
+- **Vague 2 — WIF-B whatif_v2 + multi-clusters (2026-12-23)** : chantier le plus
+  lourd de la vague 2 (W8 serveur + W9 page). **Shared** : criticité par cluster
+  — clés `vms` `endpoint/vmid` + joker `*/vmid` + legacy `vmid` nu (ACCEPTÉ en
+  lecture, **migré à l'écriture** via `migrateWhatIfVmsKeys`), `clusterTagWeights`
+  (surcharges de tags par cluster), `poolWeights` (poids par pool PVE) — ordre de
+  résolution documenté et testé ; `whatIfWhySteps` (règles du moteur dans
+  l'ordre → « pourquoi ce résultat », 12 étapes) ; `WhatIfVm.pool`,
+  `WhatIfInput.endpointId`, `endpointId` tamponné sur outcomes/résultats (D6).
+  **Serveur** : lectures de configs VM bornées `mapLimit(AGENT_CONCURRENCY)`
+  (D7 — le cache client 1 h fait le reste) ; `?endpoint=all` (fusion des
+  classements + colonne cluster) ; `?refresh=1` (cache topologie invalidé) ;
+  `?vlan=` au CLASSEMENT réseau (W9.5) ; `collectedAt` (date de collecte) ;
+  PUT admin : clés `endpoint/vmid`/joker/legacy validées + **fusion au niveau
+  des clés** (un PUT partiel n'efface plus les champs non envoyés) ; shape
+  fichier étendue. **Web** : plugin `whatif_v2` (v1 en rollback) — état URL
+  `?ep/scenario/element/vlan`, bug `loading` v1 corrigé, tableau outcomes
+  TRIABLE (`SortableHead`, `scope=col`) + filtres outcome + recherche + liens
+  VM (`vmLink`) + « pourquoi ce résultat » au survol, édition criticité depuis
+  la page (admin — clic facteur, PUT shape complète), classement filtre type +
+  VLAN + tri + top 10 « voir tout », vue tous clusters (clic → ouvre le
+  cluster), scénarios `aria-pressed`, date de collecte affichée ; onglet admin :
+  section « Poids par pool » + clés VM au nouveau format. i18n +40 clés FR==EN ;
+  docs FR/EN. Recette : shared build + 1143/1143, server typecheck 0 +
+  1183/1183, web typecheck 0, web 27/27, build web OK.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

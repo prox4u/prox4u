@@ -3,11 +3,14 @@ import {
   WHATIF_DEFAULT_CRITICALITY,
   SPOF_WEIGHTS,
   mergeWhatIfCriticality,
+  migrateWhatIfVmsKeys,
   whatIfCriticality,
   whatIfElementId,
   parseWhatIfElementId,
   simulateWhatIf,
   rankWhatIfSpof,
+  whatIfWhySteps,
+  type WhatIfCriticalityConfig,
   type WhatIfInput,
   type WhatIfVm,
 } from './whatif.js';
@@ -402,5 +405,99 @@ describe('whatIfElementId / parseWhatIfElementId (W3.3, plan 29)', () => {
     expect(parseWhatIfElementId('storage:')).toBeNull();
     expect(parseWhatIfElementId('storage:x@')).toBeNull();
     expect(parseWhatIfElementId('nope:x')).toBeNull();
+  });
+});
+describe('whatIfCriticality — W8.1 (plan 10) : endpoint / wildcard / legacy / pool', () => {
+  const cfg = (over: Partial<WhatIfCriticalityConfig> = {}): WhatIfCriticalityConfig => ({
+    tagWeights: { critical: 3, important: 2 },
+    vms: {},
+    ...over,
+  });
+
+  it('surcharge EXACTE endpoint/vmid > wildcard */vmid > legacy vmid', () => {
+    const c = cfg({ vms: { 'e1/101': 10, '*/101': 5, '101': 4 } });
+    expect(whatIfCriticality(101, undefined, c, { endpointId: 'e1' })).toEqual({ factor: 10, source: 'override' });
+    // Autre cluster : pas de clé exacte e2/101 → wildcard.
+    expect(whatIfCriticality(101, undefined, c, { endpointId: 'e2' })).toEqual({ factor: 5, source: 'override' });
+    // Sans endpointId : wildcard d'abord, puis legacy.
+    expect(whatIfCriticality(101, undefined, c)).toEqual({ factor: 5, source: 'override' });
+  });
+
+  it('legacy vmid nu = toutes clusters (ACCEPTÉ en lecture)', () => {
+    const c = cfg({ vms: { '101': 4 } });
+    expect(whatIfCriticality(101, undefined, c, { endpointId: 'e1' })).toEqual({ factor: 4, source: 'override' });
+  });
+
+  it('tags : la surcharge par cluster prime, puis les poids globaux', () => {
+    const c = cfg({ tagWeights: { critical: 3 }, clusterTagWeights: { e1: { critical: 7 } } });
+    expect(whatIfCriticality(101, ['critical'], c, { endpointId: 'e1' })).toEqual({ factor: 7, source: 'tag', tag: 'critical' });
+    expect(whatIfCriticality(101, ['critical'], c, { endpointId: 'e2' })).toEqual({ factor: 3, source: 'tag', tag: 'critical' });
+  });
+
+  it('pool APRÈS les tags ; pool absent/vide → défaut', () => {
+    const c = cfg({ poolWeights: { prod: 5 } });
+    expect(whatIfCriticality(101, undefined, c, { pool: 'prod' })).toEqual({ factor: 5, source: 'pool' });
+    // Le tag gagne sur le pool (ordre de résolution documenté).
+    const c2 = cfg({ tagWeights: { critical: 3 }, poolWeights: { prod: 5 } });
+    expect(whatIfCriticality(101, ['critical'], c2, { pool: 'prod' })).toEqual({ factor: 3, source: 'tag', tag: 'critical' });
+    expect(whatIfCriticality(101, undefined, c, { pool: null })).toEqual({ factor: 1, source: 'default' });
+    expect(whatIfCriticality(101, undefined, c)).toEqual({ factor: 1, source: 'default' });
+  });
+
+  it('moteur : surcharge endpoint + pool via WhatIfInput.endpointId', () => {
+    const c = cfg({ vms: { 'e1/101': 2 }, poolWeights: { prod: 4 } });
+    const r = simulateWhatIf(
+      baseInput({
+        vms: [vm({ vmid: 101, diskStorages: ['local-lvm'], pool: 'prod' })],
+        criticality: c,
+        endpointId: 'e1',
+      }),
+    );
+    // Surcharge exacte e1/101 = 2 (gagne sur le pool ×4) → down ×1 ×2.
+    expect(r.outcomes[0]?.criticality).toBe(2);
+    expect(r.outcomes[0]?.criticalitySource).toBe('override');
+    expect(r.spofScore).toBe(2);
+  });
+});
+
+describe('migrateWhatIfVmsKeys (W8.1, plan 10)', () => {
+  it('vmid nu → */vmid ; endpoint/vmid et */vmid inchangés', () => {
+    expect(migrateWhatIfVmsKeys({ '101': 5, 'e1/102': 3, '*/103': 2 })).toEqual({ '*/101': 5, 'e1/102': 3, '*/103': 2 });
+  });
+  it('pur — entrée non mutée', () => {
+    const src = { '101': 5 };
+    migrateWhatIfVmsKeys(src);
+    expect(src).toEqual({ '101': 5 });
+  });
+});
+
+describe('mergeWhatIfCriticality — champs W8.1', () => {
+  it('clusterTagWeights / poolWeights copiés (fusion partielle)', () => {
+    const m = mergeWhatIfCriticality({ clusterTagWeights: { e1: { critical: 9 } }, poolWeights: { prod: 4 } });
+    expect(m.clusterTagWeights).toEqual({ e1: { critical: 9 } });
+    expect(m.poolWeights).toEqual({ prod: 4 });
+    expect(m.tagWeights).toEqual(WHATIF_DEFAULT_CRITICALITY.tagWeights);
+  });
+  it('absents → undefined (aucun défaut intégré)', () => {
+    const m = mergeWhatIfCriticality({});
+    expect(m.clusterTagWeights).toBeUndefined();
+    expect(m.poolWeights).toBeUndefined();
+  });
+});
+
+describe('whatIfWhySteps (W9.4, plan 10)', () => {
+  it('chaque raison du moteur → étapes ordonnées (clés i18n whatif.why.*)', () => {
+    expect(whatIfWhySteps('ha-replicated')).toEqual(['whatif.why.disks-on-element', 'whatif.why.replication-fresh']);
+    expect(whatIfWhySteps('no-ha-down')).toEqual([
+      'whatif.why.disks-on-element',
+      'whatif.why.replication-fresh',
+      'whatif.why.ha-disabled',
+    ]);
+    expect(whatIfWhySteps('ha-shared-down')).toHaveLength(4);
+    expect(whatIfWhySteps('net-degraded')).toEqual(['whatif.why.nics-on-element', 'whatif.why.other-nic-survives']);
+    expect(whatIfWhySteps('net-down')).toEqual(['whatif.why.nics-on-element', 'whatif.why.no-other-nic']);
+  });
+  it('raison inconnue → [] (défensif)', () => {
+    expect(whatIfWhySteps('inconnu' as never)).toEqual([]);
   });
 });

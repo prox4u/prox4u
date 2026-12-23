@@ -336,10 +336,12 @@ export {
   SPOF_WEIGHTS,
   whatIfCriticality,
   mergeWhatIfCriticality,
+  migrateWhatIfVmsKeys,
   simulateWhatIf,
   rankWhatIfSpof,
   whatIfElementId,
   parseWhatIfElementId,
+  whatIfWhySteps,
 } from './whatif.js';
 export type {
   WhatIfScenario,
