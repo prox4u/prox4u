@@ -15,7 +15,7 @@ Open **Backups** in the menu. Pick an **endpoint** (each cluster has its own dat
 
 - the **coverage KPIs**: number of VMs, with backup, **without backup** (in red if any), oldest backup age, scanned datastores, collection timestamp;
 - the **per-guest backups** table: VMID, name — **« Name (Id) » format** (e.g. « Centreon (106) ») —, type (qemu/lxc), node, covering jobs, last backup date, **age** (highlighted if never backed up), last vzdump attempt status, file size and — for VMs backed up to a **supervised PBS** — the **“Backups 30d”** counter (PBS backup runs of the last 30 days);
-- the **backup jobs** table: identifier, enabled, schedule, scope (single VM / all VMs / pool), datastore, retention, forced node.
+- the **backup jobs** table: identifier, enabled, schedule, scope (single VM / all VMs / pool), datastore, retention, forced node (collapsible **section**, open by default, with counter).
 
 The guest table is **sortable** (including by age — “never backed up” first) and **searchable** (name, VMID, node, job). The **sort** (column + direction) is **persisted in the URL** (`?sort=`/`?dir=`) — a shareable or bookmarkable view. The **Export CSV** button downloads the filtered view (`;` separator, Excel FR friendly).
 
@@ -43,6 +43,8 @@ If at least one **PBS** server is declared in the `pbs` section of `clusters.jso
 - **“Tasks (30 days)” table**: summary per worker type (Backups, Prune, Sync, Verify, Garbage collection…) with OK / warnings / errors / running counters — the mirror of the PBS dashboard “Task Summary”;
 - **PBS jobs**: prune / sync / verify — schedule, last run (OK / Warning / Error badge), next run;
 - **recent tasks**: the server's 10 latest tasks (type, user, start/end, status).
+
+Each table is a **collapsible section** (title + counter) — **collapsed by default beyond 20 rows** to keep the page readable (KPIs stay always visible); the “Available backups” table shows the latest 100 then a **« Show N hidden backups »** button that expands them all.
 
 ### Set up a PBS server
 

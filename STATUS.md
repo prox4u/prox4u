@@ -5112,6 +5112,16 @@ déploiement depuis /storage, chevron seul — tous ✓.
   libellé seul, pas de `valuenow`) ; **aucun changement visuel**, zéro changement
   serveur/logique (i18n +1 clé). Recette : shared build + 1121/1121, web typecheck 0,
   web 27/27, build web OK.
+- **Vague 1 — BKP-E listes repliables backups (2026-12-23)** : table **jobs PVE** +
+  **6 tables PBS** (datastores, guests, sauvegardes disponibles, tâches 30 j, jobs,
+  tâches récentes) → `CollapsibleSection` (composant S5, premiers consommateurs
+  applicatifs) : compteur en en-tête, **repliées par défaut au-delà de 20 lignes**
+  (`COLLAPSE_THRESHOLD` — les jobs PVE restent ouverts, liste courte opérationnelle) ;
+  troncature silencieuse des snapshots à 100 → vrai bouton **« Afficher les N
+  sauvegardes masquées »** (état local par serveur PBS — v1 sans persistance, plan
+  03 §E.6) ; i18n `backups.collapse.expand/collapse` + `pbs.snaps.showAll` (remplace
+  `pbs.snaps.truncated`, FR==EN) ; zéro changement serveur. Recette : shared build +
+  1121/1121, web typecheck 0, web 27/27, build web OK.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

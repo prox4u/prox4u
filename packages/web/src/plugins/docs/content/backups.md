@@ -15,7 +15,7 @@ Ouvrez **Backups** dans le menu. Sélectionnez un **endpoint** (chaque cluster a
 
 - les **KPIs de couverture** : nombre de VMs, avec backup, **sans backup** (en rouge s'il y en a), âge du backup le plus vieux, datastores scannés, instant de la collecte ;
 - la table **backups par guest** : VMID, nom — **format « NomVm (Id) »** (ex. « Centreon (106) ») —, type (qemu/lxc), nœud, jobs couvrants, date du dernier backup, **âge** (colorisé si jamais backupé), statut du dernier essai vzdump, taille du fichier et — pour les VM backupées sur un **PBS supervisé** — le compteur **« Backups 30 j »** (exécutions de backup PBS des 30 derniers jours) ;
-- la table **jobs de backup** : identifiant, activé, calendrier, périmètre (VM ciblée / toutes les VM / pool), datastore, rétention, nœud forcé.
+- la table **jobs de backup** : identifiant, activé, calendrier, périmètre (VM ciblée / toutes les VM / pool), datastore, rétention, nœud forcé (section **repliable**, ouverte par défaut, avec compteur).
 
 La table des guests est **triable** (dont par âge — « jamais backupé » en premier) et **filtrable** par recherche (nom, VMID, nœud, job). Le **tri** (colonne + sens) est **persisté dans l'URL** (`?sort=`/`?dir=`) — vue partageable ou mise en favori. Le bouton **Exporter CSV** télécharge la vue filtrée (séparateur `;`, compatible Excel FR).
 
@@ -43,6 +43,8 @@ Si au moins un serveur **PBS** est déclaré dans la section `pbs` de `clusters.
 - **table « Tâches (30 jours) »** : résumé par type de worker (Backups, Prune, Sync, Verify, Garbage collection…) avec les compteurs OK / avertissements / erreurs / en cours — le miroir du « Task Summary » du tableau de bord PBS ;
 - **jobs PBS** : prune / sync / verify — calendrier, dernier run (badge OK / Warning / Error), prochain run ;
 - **tâches récentes** : les 10 dernières tâches du serveur (type, utilisateur, début/fin, état).
+
+Chaque table est une **section repliable** (titre + compteur) — **repliée par défaut au-delà de 20 lignes** pour garder la page lisible (les KPIs restent toujours visibles) ; la table « Sauvegardes disponibles » affiche les 100 dernières puis un bouton **« Afficher les N sauvegardes masquées »** qui les déploie toutes.
 
 ### Mettre en place un serveur PBS
 

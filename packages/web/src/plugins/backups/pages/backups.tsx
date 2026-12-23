@@ -7,6 +7,7 @@ import { fetchBackups, fetchPbs } from '../../../core/api/apiClient';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
@@ -80,6 +81,8 @@ function jobTarget(j: { vmid?: number; all?: number; pool?: string }, t: (k: str
  */
 export function BackupsPage() {
   const { t } = useTranslation();
+  // BKP-E : libellés i18n des sections repliables (boutons aria-expanded).
+  const sectionLabels = { expand: t('backups.collapse.expand'), collapse: t('backups.collapse.collapse') };
   const [data, setData] = useState<BackupsEndpointData[] | null>(null);
   const [pbsServers, setPbsServers] = useState<Array<PbsServerData & { summary: PbsSummary }>>([]);
   const [loading, setLoading] = useState(true);
@@ -341,8 +344,9 @@ export function BackupsPage() {
               )}
             </div>
 
-            <div className="rounded-xl border bg-card">
-              <div className="border-b px-4 py-2 text-sm font-medium">{t('backups.jobs.title')}</div>
+            {/* BKP-E : section repliable — les jobs PVE restent OUVERTS par défaut
+                (liste courte et opérationnelle, plan 03 §E étape 3) + compteur. */}
+            <CollapsibleSection title={t('backups.jobs.title')} count={(ep.jobs ?? []).length} labels={sectionLabels}>
               {(ep.jobs ?? []).length === 0 ? (
                 <div className="p-4 text-xs text-muted-foreground">{t('backups.jobs.empty')}</div>
               ) : (
@@ -375,7 +379,7 @@ export function BackupsPage() {
                   </TableBody>
                 </Table>
               )}
-            </div>
+            </CollapsibleSection>
           </>
         )
       )}

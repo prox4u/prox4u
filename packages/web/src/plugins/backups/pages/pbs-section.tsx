@@ -1,8 +1,10 @@
+import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { PbsGuestBackup, PbsJob, PbsServerData, PbsSummary, PbsTask, PbsTaskCounts } from '@prox4u/shared';
 import { fmtSize, pbsBackupCountsByGuest, pbsGuestAgeHours, pbsStateTone, pbsTaskSummary, pbsUsagePct, BACKUP_STALE_HOURS } from '@prox4u/shared';
 import { Badge } from '../../../components/ui/badge';
 import { Card, CardContent } from '../../../components/ui/card';
+import { CollapsibleSection, COLLAPSE_THRESHOLD } from '../../../components/ui/collapsible-section';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 
 type T = (k: string, o?: Record<string, unknown>) => string;
@@ -78,6 +80,11 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
   const { t } = useTranslation();
   const nowSec = Math.floor(Date.now() / 1000);
   const q = search.trim().toLowerCase();
+  // BKP-E : les 6 tables PBS passent en sections repliables — repliées par défaut
+  // au-delà de COLLAPSE_THRESHOLD lignes ; « tout afficher » pour les snapshots
+  // tronqués à 100 (par serveur PBS, état local — v1 sans persistance, plan 03 §E).
+  const sectionLabels = { expand: t('backups.collapse.expand'), collapse: t('backups.collapse.collapse') };
+  const [snapsExpanded, setSnapsExpanded] = useState<Set<string>>(new Set());
 
   if (servers.length === 0) return null;
 
@@ -107,7 +114,9 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
           .filter((r) => !q || r.store.toLowerCase().includes(q) || pbsGuestLabel(r.sn.backupType, r.sn.backupId, vmNames).toLowerCase().includes(q) || r.sn.backupType.includes(q))
           .sort((a, b) => b.sn.backupTimeSec - a.sn.backupTimeSec);
         const SNAPS_MAX = 100;
-        const shownSnaps = snapRows.slice(0, SNAPS_MAX);
+        // BKP-E : « tout afficher » remplace la troncature silencieuse à 100.
+        const showAllSnaps = snapsExpanded.has(s.id);
+        const shownSnaps = showAllSnaps ? snapRows : snapRows.slice(0, SNAPS_MAX);
 
         // Résumé des tâches par type de worker (fenêtre 30 j).
         const taskSummary = pbsTaskSummary(s.tasks, nowSec);
@@ -166,8 +175,7 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
             </div>
 
             {/* Datastores */}
-            <div className="rounded-xl border bg-card">
-              <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.ds.title')}</div>
+            <CollapsibleSection title={t('pbs.ds.title')} count={s.datastores.length} defaultOpen={s.datastores.length <= COLLAPSE_THRESHOLD} labels={sectionLabels}>
               {s.datastores.length === 0 ? (
                 <div className="p-4 text-xs text-muted-foreground">{t('pbs.ds.empty')}</div>
               ) : (
@@ -213,11 +221,10 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
                   </TableBody>
                 </Table>
               )}
-            </div>
+            </CollapsibleSection>
 
             {/* Âge par guest */}
-            <div className="rounded-xl border bg-card">
-              <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.guests.title')}</div>
+            <CollapsibleSection title={t('pbs.guests.title')} count={filteredGuests.length} defaultOpen={filteredGuests.length <= COLLAPSE_THRESHOLD} labels={sectionLabels}>
               {filteredGuests.length === 0 ? (
                 <div className="p-4 text-xs text-muted-foreground">{t('pbs.guests.empty')}</div>
               ) : (
@@ -253,11 +260,11 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
                   </TableBody>
                 </Table>
               )}
-            </div>
+            </CollapsibleSection>
 
-            {/* Sauvegardes disponibles (tous les snapshots conservés) */}
-            <div className="rounded-xl border bg-card">
-              <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.snaps.title')}</div>
+            {/* Sauvegardes disponibles (tous les snapshots conservés) — BKP-E :
+                compteur = total conservé ; « tout afficher » remplace la note de troncature. */}
+            <CollapsibleSection title={t('pbs.snaps.title')} count={snapRows.length} defaultOpen={snapRows.length <= COLLAPSE_THRESHOLD} labels={sectionLabels}>
               {shownSnaps.length === 0 ? (
                 <div className="p-4 text-xs text-muted-foreground">{t('pbs.snaps.empty')}</div>
               ) : (
@@ -292,16 +299,23 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
                       ))}
                     </TableBody>
                   </Table>
-                  {snapRows.length > SNAPS_MAX && (
-                    <div className="border-t px-4 py-2 text-xs text-muted-foreground">{t('pbs.snaps.truncated', { n: snapRows.length - SNAPS_MAX })}</div>
+                  {snapRows.length > SNAPS_MAX && !showAllSnaps && (
+                    <div className="border-t px-4 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setSnapsExpanded((cur) => new Set(cur).add(s.id))}
+                        className="text-xs font-medium text-primary transition-colors hover:underline"
+                      >
+                        {t('pbs.snaps.showAll', { n: snapRows.length - SNAPS_MAX })}
+                      </button>
+                    </div>
                   )}
                 </>
               )}
-            </div>
+            </CollapsibleSection>
 
             {/* Résumé des tâches par type (fenêtre 30 j — miroir du Task Summary PBS) */}
-            <div className="rounded-xl border bg-card">
-              <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.summary30.title')}</div>
+            <CollapsibleSection title={t('pbs.summary30.title')} count={taskSummary.length} defaultOpen={taskSummary.length <= COLLAPSE_THRESHOLD} labels={sectionLabels}>
               {taskSummary.length === 0 ? (
                 <div className="p-4 text-xs text-muted-foreground">{t('pbs.summary30.empty')}</div>
               ) : (
@@ -330,12 +344,11 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
                   </TableBody>
                 </Table>
               )}
-            </div>
+            </CollapsibleSection>
 
             <div className="grid gap-4 lg:grid-cols-2">
               {/* Jobs PBS */}
-              <div className="rounded-xl border bg-card">
-                <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.jobs.title')}</div>
+              <CollapsibleSection title={t('pbs.jobs.title')} count={s.jobs.length} defaultOpen={s.jobs.length <= COLLAPSE_THRESHOLD} labels={sectionLabels}>
                 {s.jobs.length === 0 ? (
                   <div className="p-4 text-xs text-muted-foreground">{t('pbs.jobs.empty')}</div>
                 ) : (
@@ -375,11 +388,10 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
                     </TableBody>
                   </Table>
                 )}
-              </div>
+              </CollapsibleSection>
 
               {/* Tâches récentes */}
-              <div className="rounded-xl border bg-card">
-                <div className="border-b px-4 py-2 text-sm font-medium">{t('pbs.tasks.title')}</div>
+              <CollapsibleSection title={t('pbs.tasks.title')} count={s.tasks.length} defaultOpen={s.tasks.length <= COLLAPSE_THRESHOLD} labels={sectionLabels}>
                 {s.tasks.length === 0 ? (
                   <div className="p-4 text-xs text-muted-foreground">{t('pbs.tasks.empty')}</div>
                 ) : (
@@ -415,7 +427,7 @@ export function PbsSection({ servers, search, vmNames }: { servers: Array<PbsSer
                     </TableBody>
                   </Table>
                 )}
-              </div>
+              </CollapsibleSection>
             </div>
           </div>
         );
