@@ -627,6 +627,7 @@ export const fr: Record<string, string> = {
   'storage.export': 'Export CSV',
   'storage.empty': 'Aucun datastore ne correspond à la recherche',
   'storage.na': 'capacité inconnue',
+  'storage.capacityAria': 'Capacité : {{pct}} %',
   'storage.volumes.title': 'Volumes physiques',
   'storage.volumes.hint': 'Cartographie du stockage : les vues datastore redondantes (LUN iSCSI + VG LVM) sont regroupées en un seul volume, capacité comptée une fois. Thin = sur-allocation, thick = usage.',
   'storage.volumes.thin': 'Thin',

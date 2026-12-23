@@ -5097,6 +5097,22 @@ dédiée) ; (3) colonne **w-60 → w-68** (272 px) + chevron `shrink-0`, icône
 déplié sans clic, migration ancien état, clic-ligne bascule, navigation +
 déploiement depuis /storage, chevron seul — tous ✓.
 
+## ✅ Fait — Plan 32 : Phase 4 — restructurations / pages v2 (en cours depuis 2026-12-23)
+
+> Orchestration : `32-phase4-orchestration.md` (vagues 1→4,GO utilisateur ; orientation
+> Kubernetes K1–K10 + code simple). Les sections Chantier 31 / 30 / Plan 29 ci-dessous
+> = historique des phases précédentes.
+
+- **Vague 1 — STO-C accessibilité stockage (2026-12-23)** : lignes dépliables de
+  l'inventaire (`RowCells`) activables au **clavier** (`role="button"`, `tabIndex=0`,
+  `aria-expanded`, Entrée/Espace, focus ring — même pattern que l'inventaire réseau
+  TOP-C) ; barres de capacité (`CapacityBar` inventaire + carte volumes
+  `storage-volumes`) → `role="progressbar"` + `aria-valuenow/min/max` + libellé
+  « Capacité : N % » (clé i18n `storage.capacityAria` FR==EN ; capacité inconnue →
+  libellé seul, pas de `valuenow`) ; **aucun changement visuel**, zéro changement
+  serveur/logique (i18n +1 clé). Recette : shared build + 1121/1121, web typecheck 0,
+  web 27/27, build web OK.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

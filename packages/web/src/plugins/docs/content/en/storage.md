@@ -37,7 +37,7 @@ Expand or collapse a LUN (**Expand the LUN** / **Collapse the LUN**) to show or 
 
 ### 3. Datastore drill-down (customizable grid)
 
-1. Expand a table row (chevron) : a **customizable grid** opens with **3 widgets** — the **Occupation** history and **Capacity planning** are **loaded at that moment** (on demand, for the **single opened datastore** only — no preloading of all datastores when the page opens, hence a lighter drill-down) :
+1. Expand a table row (chevron — or via **keyboard**: **Tab** to the row, then **Enter** or **Space**): a **customizable grid** opens with **3 widgets** — the **Occupation** history and **Capacity planning** are **loaded at that moment** (on demand, for the **single opened datastore** only — no preloading of all datastores when the page opens, hence a lighter drill-down) :
    - **Occupancy** — history chart, **1 year** or **31 d** period ;
    - **Capacity planning** — days until 90 % + slope ;
    - **Hosted VMs** — name, vmid, disk size, node, state (50 per page, **Show more**).

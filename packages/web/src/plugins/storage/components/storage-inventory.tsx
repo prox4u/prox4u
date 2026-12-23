@@ -93,12 +93,21 @@ const SEVERITY_TONE: Record<SeverityOrNa, 'ok' | 'warn' | 'crit' | 'default'> = 
   na: 'default',
 };
 
-/** Barre de capacité vCenter : fond = total, remplissage = utilisé, teinte = sévérité. */
+/** Barre de capacité vCenter : fond = total, remplissage = utilisé, teinte = sévérité.
+ *  STO-C : `role="progressbar"` + valeur annoncée (capacité inconnue → libellé seul, pas de valuenow). */
 function CapacityBar({ pct, sev }: { pct: number; sev: SeverityOrNa }) {
+  const { t } = useTranslation();
   const fill = sev === 'crit' ? 'bg-crit' : sev === 'warn' ? 'bg-warn' : sev === 'ok' ? 'bg-ok' : 'bg-muted-foreground/40';
   return (
     <div className="flex items-center gap-2">
-      <div className="h-2 min-w-[90px] flex-1 overflow-hidden rounded-full bg-muted">
+      <div
+        role="progressbar"
+        aria-label={sev === 'na' ? t('storage.na') : t('storage.capacityAria', { pct: Math.round(pct) })}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={sev === 'na' ? undefined : Math.round(pct)}
+        className="h-2 min-w-[90px] flex-1 overflow-hidden rounded-full bg-muted"
+      >
         <div className={cn('h-full rounded-full transition-all', fill)} style={{ width: `${sev === 'na' ? 0 : pct}%` }} />
       </div>
       <span className="w-9 shrink-0 text-right text-[11px] font-medium tabular-nums">{sev === 'na' ? '—' : `${pct}%`}</span>
@@ -561,11 +570,29 @@ function RowCells({
   const { t } = useTranslation();
   const Icon = TYPE_ICON[row.type];
   const selected = selKey !== undefined && selKey !== '' && row.key === selKey;
+  // STO-C : ligne dépliable activable au clavier (même pattern que l'inventaire réseau).
   return (
     <TableRow
       id={selected ? `storage-sel-${row.key}` : undefined}
-      className={cn(expandable && 'cursor-pointer', indent && 'bg-muted/10', selected && 'bg-primary/10 ring-1 ring-inset ring-primary/40')}
+      className={cn(
+        expandable && 'cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring',
+        indent && 'bg-muted/10',
+        selected && 'bg-primary/10 ring-1 ring-inset ring-primary/40',
+      )}
+      role={expandable ? 'button' : undefined}
+      tabIndex={expandable ? 0 : undefined}
+      aria-expanded={expandable ? open : undefined}
       onClick={expandable ? onToggle : undefined}
+      onKeyDown={
+        expandable
+          ? (e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                onToggle();
+              }
+            }
+          : undefined
+      }
     >
       <TableCell className="w-6 px-1">
         {expandable ? (

@@ -195,7 +195,15 @@ function VolumeCard({
           </span>
         </div>
         {total > 0 && (
-          <div className="h-1.5 w-full overflow-hidden rounded-full bg-secondary">
+          /* STO-C : capacité annoncée aux technologies d'assistance (même pattern que l'inventaire). */
+          <div
+            role="progressbar"
+            aria-label={t('storage.capacityAria', { pct: Math.round(usedPct) })}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(usedPct)}
+            className="h-1.5 w-full overflow-hidden rounded-full bg-secondary"
+          >
             <div className={cn('h-full rounded-full transition-all', barColor[barSev])} style={{ width: `${Math.min(100, usedPct)}%` }} />
           </div>
         )}
