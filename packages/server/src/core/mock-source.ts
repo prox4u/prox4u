@@ -243,6 +243,9 @@ export class MockSource implements DataSource {
         diskwrite: running ? Math.random() * 2e7 : 0,
         uptime: running ? 3 * DAY + Math.random() * 20 * DAY : null,
         pool: v.pool,
+        // Nom d'hôte invité simulé (= nom de la VM, déterministe) — démo de la
+        // recherche par nom d'hôte (VMS-B). En prod : joint depuis la config PVE.
+        hostname: v.name,
         storage: v.storage,
         // Disques (datastore + taille allouée) — synthétisés du datastore de la VM (démo),
         // cohérent avec maxdisk. Permet à la cartographie / ratio thin de fonctionner en mock.

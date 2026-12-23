@@ -14,14 +14,18 @@ Inventaire des **VMs et conteneurs LXC** de tout le parc multi-clusters Proxmox,
 1. Ouvrez **Vue VM** (route `/vms`).
 2. À gauche, l'arborescence **Datacenter → cluster → nœud** : les VMs sont listées en feuilles sous chaque nœud, avec compteurs (en marche / total).
 3. Au centre, le tableau multi-endpoints (VMs + LXC), **actualisé toutes les 5 secondes** :
-   - recherche par **nom** (insensible à la casse) ou **VMID** exact ;
-   - filtres par **statut** (running / paused / stopped) et par **type** (VM / LXC) ;
+   - recherche **étendue** (insensible à la casse) : nom, VMID exact, nœud, **IP**, **tags**, **nom d'hôte invité**, **pool**, statut — avec la syntaxe `tag:prod`, `node:pve2`, `ip:10.0.`, `status:running` (préfixes combinables, le reste est du texte libre) ;
+   - filtres par **statut** (running / paused / stopped), par **type** (VM / LXC), par **cluster** et par **nœud** (le filtre nœud porte l'identité complète `cluster/nœud` — deux clusters peuvent partager un nom de nœud) ;
+   - **regroupement optionnel** par cluster ou par nœud : lignes d'en-tête repliables avec sous-totaux (« X en marche · Y au total ») ;
+   - **pagination** 50 / 100 / 250 / tout avec compteur « 1–100 sur N » (grands parcs) ;
    - tri par n'importe quelle colonne : nom, VMID, nœud, type, statut, CPU, RAM, disque, **Agent PVE** ;
+   - la colonne **Cluster** apparaît dès que le périmètre couvre plusieurs clusters ;
    - la colonne **Agent PVE** signale l'agent invité : badge vert **actif**, badge rouge **inactif** (VM en cours sans agent — à traiter), ou « — » si non applicable.
 4. Cliquez sur une **VM** → son détail plein écran. Cliquez sur un **nœud** → son détail plein écran.
-5. La sélection est dans l'URL (`?vm=`, `?node=`, `?tree=`, `?q=`, `?status=`, `?type=`) : le lien est partageable et se recharge tel quel.
+5. La sélection est dans l'URL (`?vm=`, `?node=`, `?tree=`, `?q=`, `?status=`, `?type=`, `?cluster=`, `?nodef=`, `?group=`) : le lien est partageable et se recharge tel quel.
 6. **Tri et onglets aussi** : le tri du tableau (`?sort=`/`?dir=`) est partagé entre le tableau principal et le tableau « VMs » du détail d'un nœud ; l'onglet ouvert du détail d'une VM (`?tab=`) et du détail d'un nœud (`?ntab=`) est conservé au rechargement et au partage. Au retour du détail, la dernière VM consultée est **surlignée et défilée jusqu'à elle**.
 7. Un même numéro de VM (ex. 100) peut exister dans **deux clusters** : l'URL identifie la machine par `cluster/vmid` (ex. `?vm=proxmox/100`) — plus aucun risque d'ouvrir la mauvaise. Un **ancien lien** limité au vmid seul, s'il est ambigu, affiche un choix explicite du cluster au lieu d'ouvrir une VM au hasard.
+8. **L'arbre aussi se personnalise** (v5) : champ de **recherche d'arbre** en tête (filtre les branches et déplie les correspondances), **regroupement** `Cluster → nœud` / `Cluster → pool` / `Tags` (`?tgroup=`), **branches ouvertes mémorisées** par compte, indicateurs de nœud (● rouge hors ligne, clé ambre maintenance, ● ambre risque élevé), navigation **clavier complète** (↑ ↓ ← → Début/Fin, Entrée) et feuilles VM **limitées à 100 par nœud** avec « Afficher les N VMs suivantes » (grands parcs).
 
 ![Inventaire VM — arborescence + tableau](/screenshots/vm-inventory.png)
 
@@ -67,9 +71,9 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 
 | Événement | Quand | Détail |
 |---|---|---|
-| Actualisation du tableau | toutes les **5 s** | push WebSocket (`snapshot.vms` par endpoint) — état, CPU, RAM, disque, agent |
+| Actualisation du tableau | toutes les **5 s** | push WebSocket (`snapshot.vms` par endpoint) — état, CPU, RAM, disque, agent. L'arbre n'est **reconstruit que si sa structure change** (empreinte) : les push 5 s ne redessinent que les valeurs |
 | Détail VM | à l'ouverture | `GET /api/vm-config` : VM live, configuration (cache 1 h), snapshots (appel PVE à la demande, cache 5 min) |
-| Historiques Monitor | à l'ouverture puis toutes les **60 s** | InfluxDB, timeframe affiché (1 h / 24 h / 7 j / 30 j) |
+| Historiques Monitor | à l'ouverture puis toutes les **60 s** | InfluxDB, timeframe affiché (1 h / 24 h / 7 j / 30 j) — les minuteurs sont **suspendus quand l'onglet est caché** (rechargement immédiat au retour) |
 | Occupation disque par filesystem | au plus toutes les **5 min** par VM | le poller interroge l'agent invité (`get-fsinfo`), un seul appel par VM à la fois |
 | Métriques agent hôte | toutes les **10 s** | Telegraf sur chaque nœud PVE (système, CPU par cœur, I/O disques, réseau, températures, SMART, ZFS ARC) |
 | Capacity planning | à la demande, cache **5 min** | `GET /api/capacity` (cluster) et `GET /api/node-capacity` (nœud) — projection sur la tendance ≥ 7 j |
@@ -82,9 +86,10 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 
 | Paramètre | Où | Défaut |
 |---|---|---|
-| Version du module exposée | Administration → Versions | v4 (`vm-view_v4`) |
+| Version du module exposée | Administration → Versions | v5 (`vm-view_v5`) |
 | Module activé / masqué | Administration (catalogue des modules) | activé |
 | Layouts Résumé / Monitor | par utilisateur, par VM et par nœud (sauvegarde automatique) | layout par défaut |
+| Branches ouvertes de l'arbre | par utilisateur (sauvegarde automatique, clé `vmTree`) | racine + clusters ouverts |
 | Token PVE | `.env` du serveur | lecture seule (rôle « admin readonly » `Prox4uReader`) |
 | Agent invité (QGA) | sur chaque VM (obligatoire pour l'occupation par filesystem et la colonne Agent PVE) | — |
 | Agent hôte Telegraf | sur chaque nœud PVE (obligatoire pour les sections agent du Monitor) | — |
@@ -122,4 +127,4 @@ Le nœud est trop récent, hors ligne, InfluxDB est KO, ou le nœud n'a pas l'ag
 Oui — glisser-déposer, redimensionner, retirer (→ **bibliothèque**), réinsérer, **Réinitialiser**. Le layout est sauvegardé par compte, par VM et par nœud.
 
 **Comment revenir à une version antérieure du module ?**
-L'admin active la version exposée dans **Administration → Versions** ; en attendant, les versions précédentes restent accessibles via `?v=vm-view_v3` ou `?v=vm-view_v2` dans l'URL.
+L'admin active la version exposée dans **Administration → Versions** ; en attendant, les versions précédentes restent accessibles via `?v=vm-view_v4` ou `?v=vm-view_v3` dans l'URL.

@@ -14,14 +14,18 @@ Inventory of **VMs and LXC containers** across the entire multi-cluster Proxmox 
 1. Open **VM view** (route `/vms`).
 2. On the left, the **Datacenter → cluster → node** tree: VMs are listed as leaves under each node, with counters (running / total).
 3. In the center, the multi-endpoint table (VMs + LXC), **refreshed every 5 seconds**:
-   - search by **name** (case-insensitive) or exact **VMID**;
-   - filters by **status** (running / paused / stopped) and by **type** (VM / LXC);
+   - **extended** search (case-insensitive): name, exact VMID, node, **IP**, **tags**, **guest hostname**, **pool**, status — with the `tag:prod`, `node:pve2`, `ip:10.0.`, `status:running` syntax (combinable prefixes, the rest is free text);
+   - filters by **status** (running / paused / stopped), by **type** (VM / LXC), by **cluster** and by **node** (the node filter carries the full `cluster/node` identity — two clusters may share a node name);
+   - **optional grouping** by cluster or node: collapsible header rows with subtotals ("X running · Y total");
+   - **pagination** 50 / 100 / 250 / all with a "1–100 of N" counter (large fleets);
    - sort by any column: name, VMID, node, type, status, CPU, RAM, disk, **PVE agent**;
+   - the **Cluster** column appears as soon as the scope spans several clusters;
    - the **PVE agent** column flags the guest agent: green **active** badge, red **inactive** badge (VM running without an agent — to be addressed), or "—" if not applicable.
 4. Click a **VM** → its full-screen detail. Click a **node** → its full-screen detail.
-5. The selection is in the URL (`?vm=`, `?node=`, `?tree=`, `?q=`, `?status=`, `?type=`): the link is shareable and reloads exactly as-is.
+5. The selection is in the URL (`?vm=`, `?node=`, `?tree=`, `?q=`, `?status=`, `?type=`, `?cluster=`, `?nodef=`, `?group=`): the link is shareable and reloads exactly as-is.
 6. **Sort and tabs too**: the table sort (`?sort=`/`?dir=`) is shared between the main table and the "VMs" table of a node detail; the open tab of a VM detail (`?tab=`) and of a node detail (`?ntab=`) survives reload and sharing. When you come back from a detail, the last VM you viewed is **highlighted and scrolled into view**.
 7. The same VM number (e.g. 100) can exist in **two clusters**: the URL identifies the machine by `cluster/vmid` (e.g. `?vm=proxmox/100`) — no more risk of opening the wrong one. An **old link** carrying only the VMID, if ambiguous, shows an explicit cluster choice instead of opening a VM at random.
+8. **The tree is personalizable too** (v5): **tree search** field on top (filters branches and expands matches), **grouping** `Cluster → node` / `Cluster → pool` / `Tags` (`?tgroup=`), **open branches remembered** per account, node indicators (● red offline, amber key maintenance, ● amber elevated risk), full **keyboard** navigation (↑ ↓ ← → Home/End, Enter) and VM leaves **capped at 100 per node** with "Show N more VMs" (large fleets).
 
 ![VM inventory — tree + table](/screenshots/vm-inventory.png)
 
@@ -67,9 +71,9 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 
 | Event | When | Detail |
 |---|---|---|
-| Table refresh | every **5 s** | WebSocket push (`snapshot.vms` per endpoint) — state, CPU, RAM, disk, agent |
+| Table refresh | every **5 s** | WebSocket push (`snapshot.vms` per endpoint) — state, CPU, RAM, disk, agent. The tree is only **rebuilt when its structure changes** (fingerprint): 5 s pushes only re-render values |
 | VM detail | on opening | `GET /api/vm-config`: live VM, configuration (1 h cache), snapshots (PVE call on demand, 5 min cache) |
-| Monitor histories | on opening then every **60 s** | InfluxDB, displayed timeframe (1 h / 24 h / 7 d / 30 d) |
+| Monitor histories | on opening then every **60 s** | InfluxDB, displayed timeframe (1 h / 24 h / 7 d / 30 d) — timers are **suspended when the tab is hidden** (immediate reload on return) |
 | Disk usage per filesystem | at most every **5 min** per VM | the poller queries the guest agent (`get-fsinfo`), one call per VM at a time |
 | Host agent metrics | every **10 s** | Telegraf on each PVE node (system, CPU per core, disk I/O, network, temperatures, SMART, ZFS ARC) |
 | Capacity planning | on demand, **5 min** cache | `GET /api/capacity` (cluster) and `GET /api/node-capacity` (node) — projection on the trend ≥ 7 d |
@@ -82,9 +86,10 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 
 | Parameter | Where | Default |
 |---|---|---|
-| Exposed module version | Administration → Module catalog | v4 (`vm-view_v4`) |
+| Exposed module version | Administration → Module catalog | v5 (`vm-view_v5`) |
 | Module enabled / hidden | Administration (Module catalog) | enabled |
 | Summary / Monitor layouts | per user, per VM and per node (automatic save) | default layout |
+| Open tree branches | per user (automatic save, `vmTree` key) | root + clusters open |
 | PVE token | server `.env` | read-only ("admin readonly" role `Prox4uReader`) |
 | Guest agent (QGA) | on each VM (required for per-filesystem usage and the PVE agent column) | — |
 | Telegraf host agent | on each PVE node (required for the agent sections of the Monitor) | — |
@@ -122,4 +127,4 @@ The node is too new, offline, InfluxDB is down, or the node does not have the Te
 Yes — drag & drop, resize, remove (→ **Chart library**), re-insert, **Reset layout**. The layout is saved per account, per VM and per node.
 
 **How do I go back to an earlier version of the module?**
-The admin enables the exposed version in **Administration → Module catalog**; in the meantime, previous versions remain accessible via `?v=vm-view_v3` or `?v=vm-view_v2` in the URL.
+The admin enables the exposed version in **Administration → Module catalog**; in the meantime, previous versions remain accessible via `?v=vm-view_v4` or `?v=vm-view_v3` in the URL.

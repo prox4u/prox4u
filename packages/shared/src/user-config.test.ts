@@ -18,7 +18,10 @@ import {
   setMenuOrder,
   setScopePage,
   toggleFavorite,
+  setVmTreeExpanded,
   favoriteKey,
+  VM_TREE_MAX_EXPANDED,
+  MAX_VM_TREE_ID_LEN,
   type PageConfig,
   type UserConfig,
   type WidgetDef,
@@ -1020,5 +1023,74 @@ describe('plan 21 — périmètre global (scope) add-only', () => {
     const page: PageConfig = { layout: [item('res-cpu')], library: [], scope: { clusters: ['a'] } };
     expect(removeWidget(page, 'res-cpu').scope).toEqual({ clusters: ['a'] });
     expect(addWidget(removeWidget(page, 'res-cpu'), { id: 'res-ram', title: 'RAM', default: { w: 4, h: 3 } }).scope).toEqual({ clusters: ['a'] });
+  });
+});
+
+// --- VMS-B (B4) : branches ouvertes de l'arbre VMs (clé racine `vmTree`) ----------------------
+
+describe('parseUserConfig — vmTree (VMS-B B4)', () => {
+  const base = { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {} };
+
+  it('vmTree absent → undefined (état par défaut de la page)', () => {
+    expect(parseUserConfig(base)?.vmTree).toBeUndefined();
+  });
+
+  it('vmTree valide conservé + dédoublonné (premier gagne), ids invalides ignorés', () => {
+    const parsed = parseUserConfig({
+      ...base,
+      vmTree: { expanded: ['ep1/n2', 'dc', 'ep1/n2', '', 42, 'x'.repeat(MAX_VM_TREE_ID_LEN + 1), 'ep1/n1/7'] },
+    });
+    expect(parsed?.vmTree).toEqual({ expanded: ['ep1/n2', 'dc', 'ep1/n1/7'] });
+  });
+
+  it('plafond VM_TREE_MAX_EXPANDED : au-delà, les ids en sus sont coupés', () => {
+    const many = Array.from({ length: VM_TREE_MAX_EXPANDED + 100 }, (_, i) => `ep1/n${i}`);
+    const parsed = parseUserConfig({ ...base, vmTree: { expanded: many } });
+    expect(parsed?.vmTree?.expanded).toHaveLength(VM_TREE_MAX_EXPANDED);
+    expect(parsed?.vmTree?.expanded?.[0]).toBe('ep1/n0');
+  });
+
+  it('forme invalide → clé ignorée, JAMAIS de 400 (préférence UI tolérante)', () => {
+    expect(parseUserConfig({ ...base, vmTree: 'x' })?.vmTree).toBeUndefined();
+    expect(parseUserConfig({ ...base, vmTree: [] })?.vmTree).toBeUndefined();
+    expect(parseUserConfig({ ...base, vmTree: { expanded: 'dc' } })?.vmTree).toBeUndefined();
+    expect(parseUserConfig({ ...base, vmTree: { expanded: [1, null, ''] } })?.vmTree).toBeUndefined();
+    // le reste de la config survit.
+    expect(parseUserConfig({ ...base, vmTree: 'x', menu: ['a:b'] })?.menu).toEqual(['a:b']);
+  });
+});
+
+describe('setVmTreeExpanded (VMS-B B4)', () => {
+  it('remplace l ensemble : le repli d une branche ouverte par defaut est persiste', () => {
+    // seed par défaut (racine + clusters) moins la branche repliée par l'user.
+    const cfg = setVmTreeExpanded(null, ['dc', 'ep1']);
+    expect(cfg.vmTree).toEqual({ expanded: ['dc', 'ep1'] });
+    const closed = setVmTreeExpanded(cfg, ['dc']);
+    expect(closed.vmTree).toEqual({ expanded: ['dc'] });
+  });
+
+  it('liste vide → clé supprimée (config propre) ; dédoublonné + ids invalides ignorés', () => {
+    const cfg = setVmTreeExpanded(null, ['dc', 'dc', '', 'x'.repeat(MAX_VM_TREE_ID_LEN + 1), 'ep1/n1']);
+    expect(cfg.vmTree).toEqual({ expanded: ['dc', 'ep1/n1'] });
+    expect(setVmTreeExpanded(cfg, []).vmTree).toBeUndefined();
+  });
+
+  it('plafond VM_TREE_MAX_EXPANDED : au-delà, les ids en sus sont coupés', () => {
+    const many = Array.from({ length: VM_TREE_MAX_EXPANDED + 100 }, (_, i) => `id-${i}`);
+    expect(setVmTreeExpanded(null, many).vmTree?.expanded).toHaveLength(VM_TREE_MAX_EXPANDED);
+  });
+
+  it('fonctionne avec une config existante (pages/favoris préservés en contenu)', () => {
+    const existing: UserConfig = {
+      schemaVersion: USER_CONFIG_SCHEMA_VERSION,
+      pages: { overview: { layout: [item('res-cpu')], library: [] } },
+      favorites: [{ kind: 'vm', endpoint: 'ep1', vmid: 7 }],
+      lastUpdated: '2026-12-23T00:00:00.000Z',
+    };
+    const next = setVmTreeExpanded(existing, ['pool:ep1/prod']);
+    expect(next.vmTree).toEqual({ expanded: ['pool:ep1/prod'] });
+    expect(next.pages).toEqual(existing.pages);
+    expect(next.favorites).toEqual(existing.favorites);
+    expect(existing.vmTree).toBeUndefined(); // entrée non mutée
   });
 });

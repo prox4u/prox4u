@@ -5190,6 +5190,46 @@ déploiement depuis /storage, chevron seul — tous ✓.
   section « Poids par pool » + clés VM au nouveau format. i18n +40 clés FR==EN ;
   docs FR/EN. Recette : shared build + 1143/1143, server typecheck 0 +
   1183/1183, web typecheck 0, web 27/27, build web OK.
+- **Vague 2 — VMS-B vm-view_v5 (2026-12-23)** : copie INTÉGRALE de la v4
+  (~5 300 l — convention famille : v2/v3/v4 sont des copies autonomes) +
+  correctifs B1–B5 de la spé (plan 06), **v4 100 % intacte** (gel strict,
+  rollback `?v=vm-view_v4`). **Shared/serveur** — écart pool/hostname REFUSÉ
+  par l'utilisateur → recherche COMPLÈTE : `VmSummary` += `pool`/`hostname`
+  (les jonctions client existaient déjà — config cache 1 h — 2 lignes dans le
+  map poller + mock hostname = nom de la VM) ; `vm-view.ts` : `parseVmSearch`
+  (syntaxe `tag:`/`node:`/`ip:`/`status:` + texte libre), `matchVm` étendu
+  (nom, vmid EXACT, nœud, IP, tags, hostname, pool, statut), `VmViewFilter.cluster`
+  + `filterVmRowsWithEp`, `groupVmRowsWithEp` (none/cluster/node + sous-totaux),
+  `vmTreeFingerprint` (une passe — l'arbre n'est reconstruit que si la structure
+  change ; les pushs WS 5 s ne redessinent que les valeurs), `buildVmTreeByPool`
+  / `buildVmTreeByTag` (ids de feuilles `<ep>/<nœud>/<vmid>` inchangés ; branches
+  `pool:<ep>/<id>` / `tag:<tag>` ; multi-tags = une fois par tag ; comptages racine
+  = VMs uniques), `poolTagBranchVms` (renvoie `{vm, endpointId}` — tags globaux),
+  `vmTreeMatches` (keep/expand) ; `user-config` : clé racine `vmTree.expanded`
+  (dédoublonné, plafond 500, parse TOLÉRANT — forme invalide ignorée, jamais de
+  400) + `setVmTreeExpanded` (set complet — le seed par défaut se persiste au
+  repli d'une branche ouverte). **Web v5** : B1 — colonne Cluster (si ≥ 2
+  endpoints), filtres `?cluster=` / `?nodef=` (identité COMPLÈTE `ep/nœud` —
+  `?node=` reste réservé au détail nœud plein écran), regroupement `?group=`
+  (en-têtes repliables + sous-totaux) ; B2 — pagination 50/100/250/tout +
+  compteur, feuilles VM plafonnées à 100 par branche + « Afficher les N VMs
+  suivantes », empreinte + arbre en ref, index Map `endpoint/vmid`, `React.memo`
+  sur les lignes + callbacks stabilisés ; B3 — recherche étendue + champ de
+  recherche propre à l'arbre (sticky — filtre les branches, déplie les
+  correspondances) ; B4 — branches ouvertes mémorisées par compte (action store
+  `setTreeExpanded`, sauvegarde débridée), `?tgroup=cluster|pool|tag`, a11y
+  complète (role=tree/treeitem/group, aria-expanded/selected/level, roving
+  tabindex, ↑ ↓ ← → Début/Fin), indicateurs nœuds depuis les snapshots WS
+  (hors ligne = point rouge, maintenance = clé ambre `isNodeInMaintenance`,
+  risque élevé = point ambre) — zéro collecte additionnelle ; B5 — hook
+  `useVisibilityInterval` appliqué aux 8 sites de polling de v5 (monitors,
+  cartes, détail VM) : suspendu onglet caché + rechargement immédiat au retour.
+  i18n +25 clés FR==EN ; docs FR/EN. Recette : shared build + 1178/1178
+  (+35 tests), server typecheck 0 + 1183/1183, web typecheck 0, web 27/27,
+  build web OK. NOTE DE DÉPLOIEMENT : premier essai v5 = branches de l'arbre
+  qui se replient ~1 s après clic — process serveur périmé (antérieur à la clé
+  `vmTree`) qui l'écartait de la réponse PUT /api/user-config ; corrigé par
+  rebuild complet + redémarrage (le web sert `dist` à chaud, PAS le serveur).
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

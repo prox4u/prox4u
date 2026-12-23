@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import type { VmSummary } from './types';
-import { buildVmTree, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, sortVmRows, sortVmRowsWithEp } from './vm-view';
+import {
+  buildVmTree,
+  buildVmTreeByPool,
+  buildVmTreeByTag,
+  DEFAULT_VM_FILTER,
+  filterVmRows,
+  filterVmRowsWithEp,
+  findVmMatches,
+  groupVmRowsWithEp,
+  parseVmSearch,
+  poolTagBranchVms,
+  sortVmRows,
+  sortVmRowsWithEp,
+  vmTreeFingerprint,
+  vmTreeMatches,
+} from './vm-view';
 
 function vm(partial: Partial<VmSummary> & Pick<VmSummary, 'vmid' | 'name'>): VmSummary {
   return {
@@ -217,5 +232,283 @@ describe('buildVmTree', () => {
     });
     expect(tree.children![0].children![0].children).toBeUndefined();
     expect(tree.children![0].children![0].kind).toBe('node');
+  });
+});
+
+// --- VMS-B (plan 32, vague 2) — recherche étendue, filtre cluster, regroupement, ----------------
+// empreinte structurelle, arbres pool/tag, filtre d'arbre.
+
+describe('VMS-B — parseVmSearch', () => {
+  it('préfixes extraits (insensibles à la casse) + texte libre restant', () => {
+    const p = parseVmSearch('WEB tag:prod NODE:pve2 ip:10.0. status:running extra');
+    expect(p.text).toBe('web extra');
+    expect(p.tag).toBe('prod');
+    expect(p.node).toBe('pve2');
+    expect(p.ip).toBe('10.0.');
+    expect(p.status).toBe('running');
+  });
+
+  it('préfixe sans valeur ignoré, requête vide → texte vide', () => {
+    expect(parseVmSearch('tag: web')).toEqual({ text: 'web' });
+    expect(parseVmSearch('')).toEqual({ text: '' });
+    expect(parseVmSearch('   ')).toEqual({ text: '' });
+  });
+
+  it('mot sans préfixe connu → texte libre (y compris contient des deux-points)', () => {
+    const p = parseVmSearch('foo:bar');
+    expect(p.text).toBe('foo:bar');
+    expect(p.tag).toBeUndefined();
+  });
+});
+
+describe('VMS-B — recherche étendue (matchVm)', () => {
+  const vms = [
+    vm({ vmid: 100, name: 'web-frontend', node: 'pve1', status: 'running', ipAddresses: ['10.0.0.5'], tags: ['prod', 'web'], pool: 'clients', hostname: 'www-01' }),
+    vm({ vmid: 101, name: 'db-postgres', node: 'pve2', status: 'stopped', ipAddresses: ['10.0.0.9'], pool: 'infra' }),
+    vm({ vmid: 200, name: 'ct-mail', node: 'pve1', status: 'running', type: 'lxc', tags: ['mail'] }),
+  ];
+
+  it('recherche par IP (texte libre + préfixe ip: en préfixe de subnet)', () => {
+    expect(filterVmRows(vms, '10.0.0.5', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([100]);
+    expect(filterVmRows(vms, 'ip:10.0.0', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([100, 101]);
+  });
+
+  it('recherche par tag (préfixe exact, texte libre en sous-chaîne)', () => {
+    expect(filterVmRows(vms, 'tag:prod', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([100]);
+    expect(filterVmRows(vms, 'tag:PROD', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([100]);
+    expect(filterVmRows(vms, 'mail', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([200]);
+  });
+
+  it('recherche par hostname / pool / nœud / statut', () => {
+    expect(filterVmRows(vms, 'www', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([100]);
+    expect(filterVmRows(vms, 'clients', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([100]);
+    expect(filterVmRows(vms, 'pve2', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([101]);
+    expect(filterVmRows(vms, 'stopped', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([101]);
+  });
+
+  it('préfixes combinés (AND) + texte libre', () => {
+    expect(filterVmRows(vms, 'tag:prod node:pve1', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([100]);
+    expect(filterVmRows(vms, 'node:pve1 status:stopped', DEFAULT_VM_FILTER)).toHaveLength(0);
+    expect(filterVmRows(vms, 'db ip:10.0.0.9', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([101]);
+  });
+
+  it('vmid : correspondance EXACTE conservée (V1 — pas de préfixe partiel)', () => {
+    expect(filterVmRows(vms, '200', DEFAULT_VM_FILTER).map((v) => v.vmid)).toEqual([200]);
+    expect(filterVmRows(vms, '20', DEFAULT_VM_FILTER)).toHaveLength(0);
+  });
+
+  it('filterVmRowsWithEp : filtre cluster (id endpoint) + ignorance hors WithEp', () => {
+    const rows = [
+      { vm: vms[0], endpointId: 'epA' },
+      { vm: vms[1], endpointId: 'epB' },
+      { vm: vms[2], endpointId: 'epA' },
+    ];
+    expect(filterVmRowsWithEp(rows, '', { ...DEFAULT_VM_FILTER, cluster: 'epA' }).map((r) => r.vm.vmid)).toEqual([100, 200]);
+    expect(filterVmRowsWithEp(rows, '', { ...DEFAULT_VM_FILTER, cluster: 'all' }).map((r) => r.vm.vmid)).toEqual([100, 101, 200]);
+    // cluster absent du filtre → tous les endpoints (rétro-compat).
+    expect(filterVmRowsWithEp(rows, '', DEFAULT_VM_FILTER)).toHaveLength(3);
+  });
+});
+
+describe('VMS-B — groupVmRowsWithEp', () => {
+  const rows = [
+    { vm: vm({ vmid: 1, name: 'a', node: 'n1', status: 'running' as const }), endpointId: 'epB' },
+    { vm: vm({ vmid: 2, name: 'b', node: 'n1', status: 'stopped' as const }), endpointId: 'epA' },
+    { vm: vm({ vmid: 3, name: 'c', node: 'n2', status: 'running' as const }), endpointId: 'epA' },
+    { vm: vm({ vmid: 4, name: 'd', node: 'n1', status: 'running' as const }), endpointId: 'epA' },
+  ];
+
+  it('none → un seul groupe (clé vide), comptage running', () => {
+    const groups = groupVmRowsWithEp(rows, 'none');
+    expect(groups).toHaveLength(1);
+    expect(groups[0].key).toBe('');
+    expect(groups[0].rows).toHaveLength(4);
+    expect(groups[0].runningCount).toBe(3);
+  });
+
+  it('cluster → groupes triés par clé, sous-totaux par groupe', () => {
+    const groups = groupVmRowsWithEp(rows, 'cluster');
+    expect(groups.map((g) => g.key)).toEqual(['epA', 'epB']);
+    expect(groups[0].runningCount).toBe(2);
+    expect(groups[1].runningCount).toBe(1);
+  });
+
+  it('node → clé composite endpoint/nœud (noms de nœuds non uniques entre clusters)', () => {
+    const groups = groupVmRowsWithEp(rows, 'node');
+    expect(groups.map((g) => g.key)).toEqual(['epA/n1', 'epA/n2', 'epB/n1']);
+    expect(groups[0].rows.map((r) => r.vm.vmid)).toEqual([2, 4]);
+  });
+});
+
+describe('VMS-B — vmTreeFingerprint', () => {
+  const eps = [{ id: 'ep1', name: 'Cluster A' }];
+
+  it('deux appels identiques → même empreinte', () => {
+    const vms = { ep1: [vm({ vmid: 1, name: 'a', node: 'n1' })] };
+    expect(vmTreeFingerprint(eps, vms)).toBe(vmTreeFingerprint(eps, vms));
+  });
+
+  it('changement NON structurel (cpu/mem/IP) → même empreinte (pushs WS 5 s)', () => {
+    const before = { ep1: [vm({ vmid: 1, name: 'a', node: 'n1', cpuPct: 10, memBytes: 100, ipAddresses: ['10.0.0.1'] })] };
+    const after = { ep1: [vm({ vmid: 1, name: 'a', node: 'n1', cpuPct: 87, memBytes: 999, ipAddresses: ['10.0.0.2'] })] };
+    expect(vmTreeFingerprint(eps, before)).toBe(vmTreeFingerprint(eps, after));
+  });
+
+  it('changement structurel (nom / statut / nœud / vmid / pool / tags) → empreinte différente', () => {
+    const base = vm({ vmid: 1, name: 'a', node: 'n1' });
+    expect(vmTreeFingerprint(eps, { ep1: [base] })).not.toBe(vmTreeFingerprint(eps, { ep1: [{ ...base, name: 'b' }] }));
+    expect(vmTreeFingerprint(eps, { ep1: [base] })).not.toBe(vmTreeFingerprint(eps, { ep1: [{ ...base, status: 'stopped' }] }));
+    expect(vmTreeFingerprint(eps, { ep1: [base] })).not.toBe(vmTreeFingerprint(eps, { ep1: [{ ...base, node: 'n2' }] }));
+    expect(vmTreeFingerprint(eps, { ep1: [base] })).not.toBe(vmTreeFingerprint(eps, { ep1: [{ ...base, vmid: 2 }] }));
+    expect(vmTreeFingerprint(eps, { ep1: [base] })).not.toBe(vmTreeFingerprint(eps, { ep1: [{ ...base, pool: 'p1' }] }));
+    expect(vmTreeFingerprint(eps, { ep1: [base] })).not.toBe(vmTreeFingerprint(eps, { ep1: [{ ...base, tags: ['x'] }] }));
+  });
+
+  it('renommage endpoint → empreinte différente ; ordre des VMs indifférent', () => {
+    const a = vm({ vmid: 1, name: 'a', node: 'n1' });
+    const b = vm({ vmid: 2, name: 'b', node: 'n1' });
+    expect(vmTreeFingerprint(eps, { ep1: [a, b] })).toBe(vmTreeFingerprint(eps, { ep1: [b, a] }));
+    expect(vmTreeFingerprint([{ id: 'ep1', name: 'Cluster B' }], { ep1: [a] })).not.toBe(vmTreeFingerprint(eps, { ep1: [a] }));
+  });
+});
+
+describe('VMS-B — buildVmTreeByPool', () => {
+  const eps = [
+    { id: 'ep1', name: 'Cluster A' },
+    { id: 'ep2', name: 'Cluster B' },
+  ];
+  const vmsByEndpoint = {
+    ep1: [
+      vm({ vmid: 1, name: 'a-web', node: 'n1', pool: 'prod' }),
+      vm({ vmid: 2, name: 'b-db', node: 'n1', pool: 'prod', status: 'stopped' as const }),
+      vm({ vmid: 3, name: 'c-mail', node: 'n2' }),
+    ],
+    ep2: [vm({ vmid: 10, name: 'd-tool', node: 'n9', pool: 'outils' })],
+  };
+
+  it('structure dc → cluster → pool → VM (feuille VM : id existant conservé)', () => {
+    const tree = buildVmTreeByPool('Datacenter', eps, vmsByEndpoint, 'Sans pool');
+    expect(tree.children!.map((c) => c.id)).toEqual(['ep1', 'ep2']);
+    const ep1 = tree.children![0];
+    // pools triés par nom, « Sans pool » en dernier.
+    expect(ep1.children!.map((c) => c.id)).toEqual(['pool:ep1/prod', 'pool:ep1/']);
+    expect(ep1.children![0].label).toBe('prod');
+    expect(ep1.children![1].label).toBe('Sans pool');
+    expect(ep1.children![0].children!.map((c) => c.id)).toEqual(['ep1/n1/1', 'ep1/n1/2']);
+    expect(ep1.children![0].children![0]).toMatchObject({ kind: 'vm', label: 'a-web', vmid: 1, runningCount: 1 });
+    expect(ep1.children![1].children!.map((c) => c.id)).toEqual(['ep1/n2/3']);
+  });
+
+  it('comptages : pool = VMs du pool, endpoint = total, racine = total (pas de double-comptage)', () => {
+    const tree = buildVmTreeByPool('DC', eps, vmsByEndpoint, 'Sans pool');
+    expect(tree.vmCount).toBe(4);
+    expect(tree.runningCount).toBe(3);
+    expect(tree.children![0].vmCount).toBe(3);
+    expect(tree.children![0].children![0].vmCount).toBe(2);
+    expect(tree.children![0].children![0].runningCount).toBe(1);
+    expect(tree.children![0].children![1].vmCount).toBe(1);
+  });
+});
+
+describe('VMS-B — buildVmTreeByTag', () => {
+  const eps = [{ id: 'ep1', name: 'Cluster A' }];
+  const vmsByEndpoint = {
+    ep1: [
+      vm({ vmid: 1, name: 'a-web', node: 'n1', tags: ['prod', 'web'] }),
+      vm({ vmid: 2, name: 'b-db', node: 'n1', tags: ['prod'], status: 'stopped' as const }),
+      vm({ vmid: 3, name: 'c-mail', node: 'n2' }),
+    ],
+  };
+
+  it('dc → tag → VM ; multi-tags sous chaque tag ; « Sans tag » en dernier', () => {
+    const tree = buildVmTreeByTag('Datacenter', eps, vmsByEndpoint, 'Sans tag');
+    expect(tree.children!.map((c) => c.id)).toEqual(['tag:prod', 'tag:web', 'tag:']);
+    expect(tree.children![0].children!.map((c) => c.id)).toEqual(['ep1/n1/1', 'ep1/n1/2']);
+    expect(tree.children![1].children!.map((c) => c.id)).toEqual(['ep1/n1/1']);
+    expect(tree.children![2].label).toBe('Sans tag');
+    // même VM sous deux tags → même id de feuille (c est la même VM).
+    expect(tree.children![0].children![0].id).toBe(tree.children![1].children![0].id);
+  });
+
+  it('racine = VMs UNIQUES (pas la somme des branches — multi-tags), tag insensible à la casse', () => {
+    const tree = buildVmTreeByTag('DC', eps, vmsByEndpoint, 'Sans tag');
+    expect(tree.vmCount).toBe(3);
+    expect(tree.runningCount).toBe(2);
+    const upper = buildVmTreeByTag('DC', eps, { ep1: [vm({ vmid: 5, name: 'x', node: 'n1', tags: ['PROD'] })] }, 'Sans tag');
+    expect(upper.children!.map((c) => c.id)).toEqual(['tag:prod']);
+  });
+});
+
+describe('VMS-B — poolTagBranchVms', () => {
+  const vmsByEndpoint = {
+    ep1: [
+      vm({ vmid: 1, name: 'a', node: 'n1', pool: 'prod', tags: ['Web'] }),
+      vm({ vmid: 2, name: 'b', node: 'n1', tags: ['web', 'mail'] }),
+      vm({ vmid: 3, name: 'c', node: 'n2' }),
+    ],
+    ep2: [vm({ vmid: 4, name: 'd', node: 'n9', pool: 'prod' })],
+  };
+
+  it('pool:<ep>/<id> → VMs du pool (un endpoint) ; pool vide → VMs sans pool', () => {
+    expect(poolTagBranchVms('pool:ep1/prod', vmsByEndpoint)!.map((r) => r.vm.vmid)).toEqual([1]);
+    expect(poolTagBranchVms('pool:ep1/prod', vmsByEndpoint)![0].endpointId).toBe('ep1');
+    expect(poolTagBranchVms('pool:ep1/', vmsByEndpoint)!.map((r) => r.vm.vmid)).toEqual([2, 3]);
+  });
+
+  it('tag:<tag> → VMs de TOUS les endpoints avec leur endpoint (insensible à la casse) ; tag vide → sans tag', () => {
+    expect(poolTagBranchVms('tag:web', vmsByEndpoint)!.map((r) => r.vm.vmid)).toEqual([1, 2]);
+    // vmid 3 (ep1) ET 4 (ep2) sont sans tag → tous deux « sans tag », endpoint porté.
+    expect(poolTagBranchVms('tag:', vmsByEndpoint)!.map((r) => `${r.endpointId}/${r.vm.vmid}`)).toEqual(['ep1/3', 'ep2/4']);
+  });
+
+  it('tout autre id → null (logique existante de la page)', () => {
+    expect(poolTagBranchVms('dc', vmsByEndpoint)).toBeNull();
+    expect(poolTagBranchVms('ep1/n1', vmsByEndpoint)).toBeNull();
+    expect(poolTagBranchVms('ep1/n1/1', vmsByEndpoint)).toBeNull();
+    expect(poolTagBranchVms('pool:inconnu/x', vmsByEndpoint)).toEqual([]);
+  });
+});
+
+describe('VMS-B — vmTreeMatches', () => {
+  const tree = buildVmTree(
+    'Datacenter',
+    [{ id: 'ep1', name: 'Cluster Prod' }],
+    {
+      ep1: [
+        vm({ vmid: 1, name: 'a-web', node: 'n1', status: 'running' }),
+        vm({ vmid: 2, name: 'b-db', node: 'n1', status: 'stopped' }),
+        vm({ vmid: 3, name: 'c-mail', node: 'n2' }),
+      ],
+    },
+    { includeVms: true },
+  );
+
+  it('requête vide → tout conserver, RIEN déplier (état mémorisé de la page)', () => {
+    const { keep, expand } = vmTreeMatches(tree, '  ');
+    expect(keep.has('dc')).toBe(true);
+    expect(keep.has('ep1/n1/2')).toBe(true);
+    expect(expand.size).toBe(0);
+  });
+
+  it('nom de VM → chemin complet conservé et déplié, autres branches élaguées', () => {
+    const { keep, expand } = vmTreeMatches(tree, 'db');
+    expect(keep.has('dc') && keep.has('ep1') && keep.has('ep1/n1') && keep.has('ep1/n1/2')).toBe(true);
+    expect(keep.has('ep1/n1/1')).toBe(false);
+    expect(keep.has('ep1/n2')).toBe(false);
+    expect(expand.has('dc') && expand.has('ep1') && expand.has('ep1/n1')).toBe(true);
+  });
+
+  it('libellé de branche → sous-arborescence entière conservée et dépliée', () => {
+    const { keep, expand } = vmTreeMatches(tree, 'prod');
+    expect(keep.has('ep1/n1/1') && keep.has('ep1/n1/2') && keep.has('ep1/n2/3')).toBe(true);
+    expect(expand.has('ep1/n1') && expand.has('ep1/n2')).toBe(true);
+  });
+
+  it('vmid exact + statut (≥ 3 caractères) sur les feuilles', () => {
+    expect(vmTreeMatches(tree, '2').keep.has('ep1/n1/2')).toBe(true);
+    expect(vmTreeMatches(tree, '2').keep.has('ep1/n1/1')).toBe(false);
+    expect(vmTreeMatches(tree, 'stop').keep.has('ep1/n1/2')).toBe(true);
+    // statut avec moins de 3 caractères → aucune correspondance (bruit évité).
+    expect(vmTreeMatches(tree, 'ru').keep.size).toBe(0);
   });
 });

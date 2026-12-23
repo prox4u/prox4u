@@ -9,9 +9,15 @@ export interface VmViewFilter {
   node: string | 'all';
   status: 'all' | 'running' | 'stopped' | 'paused' | 'unknown';
   type: 'all' | 'qemu' | 'lxc';
+  /**
+   * VMS-B (B1) — filtre cluster : id d'endpoint (`'all'`/undefined = tous les
+   * clusters). Appliqué uniquement par `filterVmRowsWithEp` (les lignes portent
+   * leur endpoint) ; ignoré par `filterVmRows` (pas de contexte endpoint).
+   */
+  cluster?: string | 'all';
 }
 
-export const DEFAULT_VM_FILTER: VmViewFilter = { node: 'all', status: 'all', type: 'all' };
+export const DEFAULT_VM_FILTER: VmViewFilter = { node: 'all', status: 'all', type: 'all', cluster: 'all' };
 
 export type VmSortKey = 'name' | 'vmid' | 'node' | 'type' | 'status' | 'cpuPct' | 'memBytes' | 'diskBytes' | 'agentActive';
 export type VmSortDir = 'asc' | 'desc';
@@ -26,29 +32,98 @@ export interface VmRowEntry {
   endpointId: string;
 }
 
-/** Filtre brut sur une VM (cœur partagé — add-only, 19.1). */
-function matchVm(v: VmSummary, q: string, filter: VmViewFilter): boolean {
+/**
+ * VMS-B (B3) — analyse d'une requête de recherche : jetons à préfixe
+ * `tag:` / `node:` / `ip:` / `status:` (valeur = suite du jeton, minuscules)
+ * + texte libre (jetons restants, minuscules, joints par des espaces).
+ * Un préfixe sans valeur (`tag:` seul) est ignoré.
+ */
+export interface ParsedVmSearch {
+  text: string;
+  tag?: string;
+  node?: string;
+  ip?: string;
+  status?: string;
+}
+
+const SEARCH_PREFIX_RE = /^(tag|node|ip|status):(.*)$/;
+
+/** Découpe `tag:`/`node:`/`ip:`/`status:` du texte libre (insensible à la casse). */
+export function parseVmSearch(query: string): ParsedVmSearch {
+  const out: ParsedVmSearch = { text: '' };
+  const textParts: string[] = [];
+  for (const tok of query.trim().toLowerCase().split(/\s+/)) {
+    if (!tok) continue;
+    const m = SEARCH_PREFIX_RE.exec(tok);
+    if (m) {
+      // Préfixe connu : valeur = suite du jeton ; préfixe sans valeur
+      // (« tag: » seul, état de frappe en cours) → jeton ignoré.
+      if (m[1] === 'tag' && m[2]) out.tag = m[2];
+      else if (m[1] === 'node' && m[2]) out.node = m[2];
+      else if (m[1] === 'ip' && m[2]) out.ip = m[2];
+      else if (m[1] === 'status' && m[2]) out.status = m[2];
+      continue;
+    }
+    textParts.push(tok);
+  }
+  out.text = textParts.join(' ');
+  return out;
+}
+
+/**
+ * Texte libre : sous-chaîne sur nom / nœud / nom d'hôte / pool / IP / tags /
+ * statut ; vmid en correspondance EXACTE (comportement V1 — « 20 » ne matche
+ * pas 200). VMS-B étend la recherche au nœud, hostname, pool, IP, tags, statut.
+ */
+function vmTextMatch(v: VmSummary, text: string): boolean {
+  if (v.name.toLowerCase().includes(text)) return true;
+  if (String(v.vmid) === text) return true;
+  if (v.node.toLowerCase().includes(text)) return true;
+  if (v.hostname && v.hostname.toLowerCase().includes(text)) return true;
+  if (v.pool && v.pool.toLowerCase().includes(text)) return true;
+  if (v.status.includes(text)) return true;
+  if ((v.ipAddresses ?? []).some((ip) => ip.toLowerCase().includes(text))) return true;
+  if ((v.tags ?? []).some((t) => t.toLowerCase().includes(text))) return true;
+  return false;
+}
+
+/**
+ * Filtre brut sur une VM (cœur partagé — add-only, 19.1 + VMS-B) : filtres
+ * structurés nœud/statut/type + recherche `parseVmSearch` (préfixes AND entre
+ * eux, texte libre en plus).
+ */
+function matchVm(v: VmSummary, parsed: ParsedVmSearch, filter: VmViewFilter): boolean {
   if (filter.node !== 'all' && v.node !== filter.node) return false;
   if (filter.status !== 'all' && v.status !== filter.status) return false;
   if (filter.type !== 'all' && v.type !== filter.type) return false;
-  if (q && !v.name.toLowerCase().includes(q) && String(v.vmid) !== q) return false;
+  // Déstructuration : le narrowing des optionnels survit dans les fermetures.
+  const { tag, node: nodePfx, ip, status } = parsed;
+  if (tag && !(v.tags ?? []).some((t) => t.toLowerCase() === tag)) return false;
+  if (nodePfx && !v.node.toLowerCase().startsWith(nodePfx)) return false;
+  if (ip && !(v.ipAddresses ?? []).some((x) => x.toLowerCase().startsWith(ip))) return false;
+  if (status && v.status !== status) return false;
+  if (parsed.text && !vmTextMatch(v, parsed.text)) return false;
   return true;
 }
 
-/** Recherche textuelle (nom ou vmid, insensible à la casse) + filtres nœud/statut/type. */
+/** Recherche (VMS-B étendue — voir `parseVmSearch`) + filtres nœud/statut/type. */
 export function filterVmRows(vms: VmSummary[], query: string, filter: VmViewFilter): VmSummary[] {
-  const q = query.trim().toLowerCase();
-  return vms.filter((v) => matchVm(v, q, filter));
+  const parsed = parseVmSearch(query);
+  return vms.filter((v) => matchVm(v, parsed, filter));
 }
 
 /**
  * Variante **endpoint-aware** du filtre (19.1/V2) : filtre/trie des lignes
  * `{ vm, endpointId }` SANS jointure par vmid — deux clusters avec le vmid 100
  * produisent deux lignes distinctes (l'ancienne jointure `byVmid` les écrasait).
+ * VMS-B (B1) : applique aussi `filter.cluster` (id d'endpoint).
  */
-export function filterVmRowsWithEp<T extends { vm: VmSummary }>(rows: T[], query: string, filter: VmViewFilter): T[] {
-  const q = query.trim().toLowerCase();
-  return rows.filter((r) => matchVm(r.vm, q, filter));
+export function filterVmRowsWithEp<T extends { vm: VmSummary; endpointId: string }>(rows: T[], query: string, filter: VmViewFilter): T[] {
+  const parsed = parseVmSearch(query);
+  return rows.filter((r) => {
+    if (filter.cluster !== undefined && filter.cluster !== 'all' && r.endpointId !== filter.cluster) return false;
+    return matchVm(r.vm, parsed, filter);
+  });
 }
 
 /**
@@ -130,10 +205,53 @@ export function sortVmRowsWithEp<T extends { vm: VmSummary }>(rows: T[], key: Vm
   return [...rows].sort((a, b) => cmpVm(a.vm, b.vm, key, dir));
 }
 
+// --- Regroupement optionnel du tableau (VMS-B B1) -------------------------------------------
+
+export type VmGroupMode = 'none' | 'cluster' | 'node';
+
+/**
+ * Groupe de lignes du tableau : `key` opaque (endpointId pour cluster,
+ * `endpointId/node` pour node — les noms de nœuds ne sont PAS uniques entre
+ * clusters), jamais affiché tel quel (l'appelant le mappe vers un libellé
+ * lisible — nom d'endpoint, dernier segment pour un nœud).
+ */
+export interface VmGroup<T> {
+  key: string;
+  rows: T[];
+  /** nombre de VMs `running` dans le groupe (sous-total des en-têtes). */
+  runningCount: number;
+}
+
+/**
+ * VMS-B (B1) — regroupe des lignes par cluster ou par nœud pour le
+ * regroupement optionnel du tableau (lignes d'en-tête repliables avec
+ * sous-totaux). `'none'` → un seul groupe (clé ''), pas de ligne d'en-tête.
+ * Groupes triés par clé (déterministe, indépendamment de l'ordre des lignes) ;
+ * les lignes dans un groupe conservent leur ordre (déjà triées par l'appelant).
+ */
+export function groupVmRowsWithEp<T extends { vm: VmSummary; endpointId: string }>(rows: T[], mode: VmGroupMode): VmGroup<T>[] {
+  const runningOf = (list: T[]) => list.filter((r) => r.vm.status === 'running').length;
+  if (mode === 'none') return [{ key: '', rows, runningCount: runningOf(rows) }];
+  const byKey = new Map<string, T[]>();
+  for (const r of rows) {
+    const key = mode === 'cluster' ? r.endpointId : `${r.endpointId}/${r.vm.node}`;
+    const list = byKey.get(key);
+    if (list) list.push(r);
+    else byKey.set(key, [r]);
+  }
+  return [...byKey.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, list]) => ({ key, rows: list, runningCount: runningOf(list) }));
+}
+
 // --- Arborescence Datacenter → endpoint → nœud -------------------------------------------
 
 export interface VmTreeNode {
-  /** 'dc' | <endpointId> | `<endpointId>/<node>` | `<endpointId>/<node>/<vmid>` (feuille VM) */
+  /**
+   * 'dc' | <endpointId> | `<endpointId>/<node>` | `<endpointId>/<node>/<vmid>` (feuille VM)
+   * — plus, en regroupement pool/tag (VMS-B B4) : `pool:<endpointId>/<poolId>`
+   * et `tag:<tag>` (valeurs vides = branche « sans pool » / « sans tag »).
+   */
   id: string;
   label: string;
   kind: 'datacenter' | 'endpoint' | 'node' | 'vm';
@@ -220,4 +338,250 @@ export function buildVmTree(
     runningCount: endpointNodes.reduce((s, e) => s + e.runningCount, 0),
     children: endpointNodes,
   };
+}
+
+// --- VMS-B (B2/B4) — empreinte structurelle, groupements pool/tag, filtre d'arbre ------------
+
+/**
+ * VMS-B (B2) — empreinte STRUCTURELLE de l'arbre, en une passe : endpoints
+ * (id + nom), puis par endpoint la structure des VMs (vmid · nœud · nom ·
+ * statut · pool · tags, triées et jointes). Deux pushs WS consécutifs avec la
+ * même empreinte ⇒ même structure : la page réutilise l'arbre déjà construit
+ * tel quel (les pushs 5 s ne changent que cpu/mem/IP — pas la structure).
+ * Le hostname n'y figure PAS (invisible dans l'arbre) ; les tags PVE ne
+ * contiennent pas de virgule (jeu de caractères PVE) ⇒ jointure sans ambiguïté.
+ */
+export function vmTreeFingerprint(
+  endpoints: { id: string; name: string }[],
+  vmsByEndpoint: Record<string, VmSummary[]>,
+): string {
+  const parts: string[] = [];
+  for (const ep of endpoints) {
+    parts.push(`${ep.id}:${ep.name}`);
+    const rows: string[] = [];
+    for (const v of vmsByEndpoint[ep.id] ?? []) {
+      rows.push(`${v.vmid}:${v.node}:${v.name}:${v.status}:${v.pool ?? ''}:${(v.tags ?? []).join(',')}`);
+    }
+    rows.sort();
+    parts.push(rows.join('|'));
+  }
+  return parts.join(';');
+}
+
+/** Feuille VM d'un arbre groupé — même id que `buildVmTree` (`<ep>/<nœud>/<vmid>`). */
+function vmLeaf(epId: string, v: VmSummary): VmTreeNode {
+  return {
+    id: `${epId}/${v.node}/${v.vmid}`,
+    label: v.name,
+    kind: 'vm' as const,
+    vmCount: 1,
+    runningCount: v.status === 'running' ? 1 : 0,
+    vmid: v.vmid,
+    type: v.type,
+    status: v.status,
+  };
+}
+
+/** Racine Datacenter des arbres groupés — comptages = VMs UNIQUES (pas la somme
+ *  des enfants : en groupement tag, une VM multi-tags est comptée une fois par tag). */
+function groupedDcRoot(
+  rootLabel: string,
+  endpoints: { id: string }[],
+  vmsByEndpoint: Record<string, VmSummary[]>,
+  children: VmTreeNode[],
+): VmTreeNode {
+  let total = 0;
+  let running = 0;
+  for (const ep of endpoints) {
+    for (const v of vmsByEndpoint[ep.id] ?? []) {
+      total++;
+      if (v.status === 'running') running++;
+    }
+  }
+  return { id: 'dc', label: rootLabel, kind: 'datacenter', vmCount: total, runningCount: running, children };
+}
+
+/** Tri des branches groupées : clés réelles alphabétiques, branche « sans … » en DERNIER. */
+function sortBranchKeys<T>(a: [string, T], b: [string, T]): number {
+  if (a[0] === '') return 1;
+  if (b[0] === '') return -1;
+  return a[0].localeCompare(b[0]);
+}
+
+/**
+ * VMS-B (B4) — Datacenter → cluster → pool → VM. La feuille VM garde l'id
+ * `<ep>/<nœud>/<vmid>` (sélection + deep-link existants) ; une branche pool porte
+ * l'id `pool:<ep>/<poolId>` (VM hors pool : poolId vide). Les pools sont triés
+ * par nom, « Sans pool » en dernier. Une VM appartient à un seul pool par
+ * snapshot (champ `pool` de /cluster/resources) ⇒ pas de double-comptage.
+ */
+export function buildVmTreeByPool(
+  rootLabel: string,
+  endpoints: { id: string; name: string }[],
+  vmsByEndpoint: Record<string, VmSummary[]>,
+  noPoolLabel = 'Sans pool',
+): VmTreeNode {
+  const endpointNodes: VmTreeNode[] = endpoints.map((ep) => {
+    const vms = vmsByEndpoint[ep.id] ?? [];
+    const byPool = new Map<string, VmSummary[]>();
+    for (const v of vms) {
+      const key = v.pool ?? '';
+      const list = byPool.get(key);
+      if (list) list.push(v);
+      else byPool.set(key, [v]);
+    }
+    const children: VmTreeNode[] = [...byPool.entries()]
+      .sort(sortBranchKeys)
+      .map(([pool, poolVms]) => ({
+        id: `pool:${ep.id}/${pool}`,
+        label: pool === '' ? noPoolLabel : pool,
+        kind: 'node' as const,
+        vmCount: poolVms.length,
+        runningCount: poolVms.filter((v) => v.status === 'running').length,
+        children: [...poolVms]
+          .sort((a, b) => a.name.localeCompare(b.name) || a.vmid - b.vmid)
+          .map((v) => vmLeaf(ep.id, v)),
+      }));
+    return {
+      id: ep.id,
+      label: ep.name,
+      kind: 'endpoint' as const,
+      vmCount: vms.length,
+      runningCount: vms.filter((v) => v.status === 'running').length,
+      children,
+    };
+  });
+  return groupedDcRoot(rootLabel, endpoints, vmsByEndpoint, endpointNodes);
+}
+
+/**
+ * VMS-B (B4) — Datacenter → tag → VM (les tags sont GLOBAUX entre clusters ;
+ * une VM multi-tags apparaît une fois sous chaque tag). La feuille VM garde
+ * l'id `<ep>/<nœud>/<vmid>` (la même VM sous deux tags porte donc le même id —
+ * sans ambiguïté : c'est la même VM) ; une branche tag porte l'id `tag:<tag>`
+ * (VM sans tag : tag vide). Groupement et comparaison insensibles à la casse ;
+ * branches triées par libellé, « Sans tag » en dernier.
+ */
+export function buildVmTreeByTag(
+  rootLabel: string,
+  endpoints: { id: string; name: string }[],
+  vmsByEndpoint: Record<string, VmSummary[]>,
+  noTagLabel = 'Sans tag',
+): VmTreeNode {
+  const all: { epId: string; vm: VmSummary }[] = [];
+  for (const ep of endpoints) {
+    for (const v of vmsByEndpoint[ep.id] ?? []) all.push({ epId: ep.id, vm: v });
+  }
+  const byTag = new Map<string, { label: string; vms: { epId: string; vm: VmSummary }[] }>();
+  for (const entry of all) {
+    const tags = [...new Set((entry.vm.tags ?? []).map((t) => t.toLowerCase()))];
+    if (tags.length === 0) {
+      const e = byTag.get('') ?? { label: noTagLabel, vms: [] };
+      e.vms.push(entry);
+      byTag.set('', e);
+      continue;
+    }
+    for (const t of tags) {
+      const e = byTag.get(t) ?? { label: t, vms: [] };
+      e.vms.push(entry);
+      byTag.set(t, e);
+    }
+  }
+  const children: VmTreeNode[] = [...byTag.entries()]
+    .sort(sortBranchKeys)
+    .map(([key, e]) => ({
+      id: `tag:${key}`,
+      label: key === '' ? noTagLabel : e.label,
+      kind: 'node' as const,
+      vmCount: e.vms.length,
+      runningCount: e.vms.filter((x) => x.vm.status === 'running').length,
+      children: [...e.vms]
+        .sort((a, b) => a.vm.name.localeCompare(b.vm.name) || a.vm.vmid - b.vm.vmid)
+        .map((x) => vmLeaf(x.epId, x.vm)),
+    }));
+  return groupedDcRoot(rootLabel, endpoints, vmsByEndpoint, children);
+}
+
+/**
+ * VMS-B (B4) — résout l'ensemble des VMs d'une branche pool/tag sélectionnée
+ * (`pool:<ep>/<poolId>` / `tag:<tag>`, valeur vide = « sans pool » / « sans tag » ;
+ * tags comparés sans casse). Renvoie des `{ vm, endpointId }` — l'endpoint est
+ * INDISPENSABLE pour les tags globaux (le même vmid existe dans deux clusters).
+ * Tout autre id → null : la page applique sa logique existante (dc / endpoint /
+ * nœud / feuille VM).
+ */
+export function poolTagBranchVms(id: string, vmsByEndpoint: Record<string, VmSummary[]>): VmRowEntry[] | null {
+  if (id.startsWith('pool:')) {
+    const rest = id.slice('pool:'.length);
+    const sep = rest.indexOf('/');
+    if (sep < 0) return null;
+    const epId = rest.slice(0, sep);
+    const pool = rest.slice(sep + 1);
+    return (vmsByEndpoint[epId] ?? [])
+      .filter((v) => (pool === '' ? v.pool == null || v.pool === '' : (v.pool ?? '') === pool))
+      .map((vm) => ({ vm, endpointId: epId }));
+  }
+  if (id.startsWith('tag:')) {
+    const tag = id.slice('tag:'.length).toLowerCase();
+    const out: VmRowEntry[] = [];
+    for (const epId of Object.keys(vmsByEndpoint)) {
+      for (const v of vmsByEndpoint[epId] ?? []) {
+        const tags = v.tags ?? [];
+        if (tag === '' ? tags.length === 0 : tags.some((t) => t.toLowerCase() === tag)) out.push({ vm: v, endpointId: epId });
+      }
+    }
+    return out;
+  }
+  return null;
+}
+
+/** Correspondance d'un nœud d'arbre avec le texte de recherche (feuille VM : nom,
+ *  vmid exact, statut ≥ 3 caractères ; branche : libellé). */
+function treeSelfMatch(n: VmTreeNode, q: string): boolean {
+  if (n.kind === 'vm') {
+    if (n.label.toLowerCase().includes(q)) return true;
+    if (n.vmid !== undefined && String(n.vmid) === q) return true;
+    return q.length >= 3 && n.status !== undefined && n.status.includes(q);
+  }
+  return n.label.toLowerCase().includes(q);
+}
+
+/**
+ * VMS-B (B3) — filtre d'arbre : ids à CONSERVER et à DÉPLIERS pour une requête.
+ * Sémantique (pure, testée) :
+ *  - une branche dont le libellé correspond conserve ET déplie toute sa
+ *    sous-arborescence (taper le nom d'un cluster affiche le cluster entier) ;
+ *  - une branche est conservée si elle correspond ou si un descendant est
+ *    conservé ; `expand` = les branches conservées ayant des enfants (chemin
+ *    jusqu'aux correspondances) — la page les fusionne avec son état mémorisé ;
+ *  - requête vide → tout conserver, RIEN déplier (la page restaure son état
+ *    mémorisé `vmTree.expanded`).
+ */
+export function vmTreeMatches(tree: VmTreeNode, query: string): { keep: Set<string>; expand: Set<string> } {
+  const keep = new Set<string>();
+  const expand = new Set<string>();
+  const q = query.trim().toLowerCase();
+  if (!q) {
+    const walkAll = (n: VmTreeNode): void => {
+      keep.add(n.id);
+      for (const c of n.children ?? []) walkAll(c);
+    };
+    walkAll(tree);
+    return { keep, expand };
+  }
+  const walk = (n: VmTreeNode, ancestorMatched: boolean): boolean => {
+    const self = ancestorMatched || treeSelfMatch(n, q);
+    let childKeep = false;
+    for (const c of n.children ?? []) {
+      if (walk(c, self)) childKeep = true;
+    }
+    if (self || childKeep) {
+      keep.add(n.id);
+      if (n.children && n.children.length > 0) expand.add(n.id);
+      return true;
+    }
+    return false;
+  };
+  walk(tree, false);
+  return { keep, expand };
 }

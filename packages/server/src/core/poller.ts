@@ -1700,6 +1700,10 @@ export class Poller implements CollectedData {
           ipAddresses: v.ipAddresses ?? [],
           // Tags (config `tags`) — fenêtres de maintenance scope=tag (R7b, ALM-C).
           tags: v.tags,
+          // Pool + nom d'hôte invité (config, cache 1 h) — recherche et regroupement
+          // d'arbre de la vue VMs (VMS-B). Absents si config inconnue.
+          pool: v.pool ?? null,
+          hostname: v.hostname ?? null,
           // PSI (piste E6) — null si arrêtée ou pas encore collectée (1ers ticks,
           // TTL 60 s) ou PVE sans PSI.
           pressure: v.status === 'running' ? st.psi.get(v.vmid)?.value ?? null : null,

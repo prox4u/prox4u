@@ -3,6 +3,7 @@ import {
   clearScopePage,
   setMenuOrder,
   setScopePage,
+  setVmTreeExpanded,
   toggleFavorite,
   type FavoriteRef,
   type PageConfig,
@@ -52,6 +53,12 @@ interface UserConfigState {
    * débridée (mêmes garanties que updatePage).
    */
   toggleFavorite: (ref: FavoriteRef) => void;
+  /**
+   * VMS-B (B4) — remplace l'état d'expansion de l'arbre VMs (clé `vmTree`) :
+   * ensemble COMPLET des branches ouvertes (seed par défaut inclus) + sauvegarde
+   * débridée (mêmes garanties que updatePage).
+   */
+  setTreeExpanded: (ids: string[]) => void;
   /** Réinitialisation complète (DELETE → retour aux défauts de toutes les pages). */
   resetAll: () => Promise<void>;
   /** Réinitialisation de l'état local (déconnexion — la config n'appartient plus à cet user). */
@@ -140,6 +147,11 @@ export const useUserConfig = create<UserConfigState>((set, get) => {
 
     toggleFavorite: (ref) => {
       set({ config: toggleFavorite(get().config, ref), dirty: true, saveState: 'saving' });
+      scheduleSave();
+    },
+
+    setTreeExpanded: (ids) => {
+      set({ config: setVmTreeExpanded(get().config, ids), dirty: true, saveState: 'saving' });
       scheduleSave();
     },
 

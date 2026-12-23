@@ -183,6 +183,13 @@ export interface UserConfig {
    * /vms). Absent/vide = aucun favori. Ordre = insertion (pas de réordonnancement).
    */
   favorites?: FavoriteRef[];
+  /**
+   * VMS-B (B4) — branches OUVERTES de l'arbre des VMs (/vms) : ids de nœuds
+   * (`dc`, endpoint, `ep/nœud`, ou `pool:…` / `tag:…` en regroupement pool/tag).
+   * Absent/vide = état par défaut de la page (racine + clusters ouverts).
+   * Ordre = insertion ; plafonné à VM_TREE_MAX_EXPANDED, dédoublonné au parse.
+   */
+  vmTree?: { expanded: string[] };
   pages: {
     /** Vue d'ensemble (`/`) — layout unique. */
     overview?: PageConfig;
@@ -250,6 +257,10 @@ export const MAX_MENU_ITEMS = 100;
 export const MAX_MENU_ID_LEN = 128;
 /** #61 — borne du nombre de favoris (par user). */
 export const MAX_FAVORITES_ITEMS = 200;
+/** VMS-B — borne du nombre de branches ouvertes de l'arbre VMs (clé `vmTree`). */
+export const VM_TREE_MAX_EXPANDED = 500;
+/** VMS-B — borne (caractères) d'un id de nœud d'arbre VMs (`ep/nœud/vmid`, `pool:…`, `tag:…`). */
+export const MAX_VM_TREE_ID_LEN = 256;
 /** S6.2 — borne du nombre de réglages par widget (au-delà : clés en sus ignorées). */
 export const MAX_SETTINGS_KEYS_PER_WIDGET = 32;
 /** S6.2 — borne (en caractères) d'une valeur de réglage de type string. */
@@ -573,6 +584,30 @@ export function toggleFavorite(config: UserConfig | null | undefined, ref: Favor
 }
 
 /**
+ * VMS-B (B4) — remplace TOUT l'état d'expansion de l'arbre VMs (clé `vmTree`) :
+ * la page envoie l'ensemble complet des branches ouvertes (seed par défaut
+ * inclus — le repli d'une branche « ouverte par défaut » persiste l'exclusion).
+ * Dédoublonné, borné à VM_TREE_MAX_EXPANDED ; liste vide → clé supprimée.
+ */
+export function setVmTreeExpanded(config: UserConfig | null | undefined, ids: string[]): UserConfig {
+  const base: UserConfig = config
+    ? { ...config, pages: { ...config.pages } }
+    : { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
+  const seen = new Set<string>();
+  const expanded: string[] = [];
+  for (const id of ids) {
+    if (expanded.length >= VM_TREE_MAX_EXPANDED) break;
+    if (id.length === 0 || id.length > MAX_VM_TREE_ID_LEN) continue;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    expanded.push(id);
+  }
+  if (expanded.length > 0) base.vmTree = { expanded };
+  else delete base.vmTree;
+  return base;
+}
+
+/**
  * #61 (G9) — Résout les favoris contre l'arbre VM courant.
  *
  * VM : recherche par (endpoint, vmid) SUR TOUT L'ARBRE (le nœud de la référence
@@ -771,6 +806,26 @@ export function parseUserConfig(raw: unknown): UserConfig | null {
       favorites.push(ref);
     }
     out.favorites = favorites;
+  }
+
+  // VMS-B — vmTree.expanded : branches ouvertes de l'arbre VMs. TOLÉRANT (à
+  // l'inverse de menu/favorites) : forme invalide → clé ignorée, JAMAIS de 400 —
+  // c'est une préférence d'UI, pas une donnée structurée. Dédoublonné (le
+  // premier gagne), borné à VM_TREE_MAX_EXPANDED ids valides.
+  if (r.vmTree !== undefined && typeof r.vmTree === 'object' && r.vmTree !== null && !Array.isArray(r.vmTree)) {
+    const exp = (r.vmTree as Record<string, unknown>).expanded;
+    if (Array.isArray(exp)) {
+      const seenTree = new Set<string>();
+      const expanded: string[] = [];
+      for (const id of exp) {
+        if (expanded.length >= VM_TREE_MAX_EXPANDED) break;
+        if (typeof id !== 'string' || id.length === 0 || id.length > MAX_VM_TREE_ID_LEN) continue;
+        if (seenTree.has(id)) continue; // doublon → le premier gagne
+        seenTree.add(id);
+        expanded.push(id);
+      }
+      if (expanded.length > 0) out.vmTree = { expanded };
+    }
   }
 
   if (p.overview !== undefined) {

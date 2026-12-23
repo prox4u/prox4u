@@ -825,6 +825,14 @@ export interface VmSummary {
    * scope=tag (R7b, ALM-C).
    */
   tags?: string[];
+  /**
+   * Pool PVE de la VM (config `pool`) — joint depuis la config (cache 1 h).
+   * Absent/null si config inconnue ou VM hors pool. Consommé par la recherche
+   * et le regroupement d'arbre (VMS-B).
+   */
+  pool?: string | null;
+  /** Nom d'hôte invité (config `hostname`) — joint depuis la config, sans agent invité. */
+  hostname?: string | null;
   // --- Agent invité QEMU (QGA) ---
   /**
    * État de l'agent invité : true = QGA répond (get-fsinfo ok, y compris sans fs sur

@@ -115,8 +115,8 @@ export { buildStorageInventory, buildStorageInventoryAll, filterStorageRows, sto
 export { buildStorageVolumes } from './storage-volumes.js';
 export type { StorageVolumesResult, LunSizes } from './storage-volumes.js';
 export type { StorageRow, StorageRowAll, StorageVmRef, StorageKind, StorageInventoryFilter, StorageInventoryEndpoint, StorageInventoryResponse, StorageSortKey, StorageSortDir, StorageSort, DatastorePoint, DatastoreHistoryEntry, DatastoreHistoryResponse, DatastoreRange } from './storage-inventory.js';
-export { buildVmTree, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, sortVmRows, sortVmRowsWithEp } from './vm-view.js';
-export type { VmTreeNode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry } from './vm-view.js';
+export { buildVmTree, buildVmTreeByPool, buildVmTreeByTag, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, groupVmRowsWithEp, parseVmSearch, poolTagBranchVms, sortVmRows, sortVmRowsWithEp, vmTreeFingerprint, vmTreeMatches } from './vm-view.js';
+export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
 export { DEFAULT_INV_FILTER, filterInvRows, invSearchHay, sortInvRows, invSummary, invTotalDiskMb, fmtSize, fmtUptime, invFilterSummary, INV_COLUMNS, invToTxt, invToCsv, invToJson, invToFormat, invCompliance, invWorstSeverity, groupInvRows, osFamilyFromId, ostypeFamily, osPrettyFromOstype, osDisplay, archLabel } from './proxmox-inventory.js';
@@ -459,6 +459,8 @@ export {
   MAX_MENU_ITEMS,
   MAX_MENU_ID_LEN,
   MAX_FAVORITES_ITEMS,
+  VM_TREE_MAX_EXPANDED,
+  MAX_VM_TREE_ID_LEN,
   MAX_SETTINGS_KEYS_PER_WIDGET,
   MAX_SETTING_VALUE_LEN,
   clampWidgetItem,
@@ -472,6 +474,7 @@ export {
   setMenuOrder,
   applyMenuOrder,
   toggleFavorite,
+  setVmTreeExpanded,
   resolveFavorites,
   favoriteKey,
   parseUserConfig,
