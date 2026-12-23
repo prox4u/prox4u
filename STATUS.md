@@ -5122,6 +5122,20 @@ déploiement depuis /storage, chevron seul — tous ✓.
   03 §E.6) ; i18n `backups.collapse.expand/collapse` + `pbs.snaps.showAll` (remplace
   `pbs.snaps.truncated`, FR==EN) ; zéro changement serveur. Recette : shared build +
   1121/1121, web typecheck 0, web 27/27, build web OK.
+- **Vague 1 — TOP-E perf réseau + listes repliables (2026-12-23)** : la recherche
+  reconstruisait **l'inventaire complet à chaque frappe** (`buildNetworkInventory`
+  dans `searchGraphFilter`) → inventaire désormais **mémoïsé par topologie** +
+  requête **différée** (`useDeferredValue`) — saisie fluide sur gros parc (~200
+  VLAN) ; panneau Détails : table des interfaces VM **repliée par défaut au-delà
+  de 10 interfaces** (bouton compteur `aria-expanded`, state réinitialisé par VM
+  via `key`) — en dessous, affichage inchangé ; NEUF composant `IfaceTable`
+  (extraction, logique IP identique : agent → config → mode déclaré) ; zéro clé
+  i18n (réutilisation `topo.detail.ifaces`), zéro changement serveur/shared.
+  Écarts plan 09 §E assumés : « segments d'un pont très chargé » et « inventaire :
+  section repliable » sans objet dans l'UI actuelle (segments = nœuds React Flow,
+  pas des listes ; inventaire = 1 ligne par segment avec drill-down propre, piloté
+  par la recherche) ; item optionnel 3 (rendu paresseux du graphe) écarté.
+  Recette : web typecheck 0, web 27/27, build web OK (contrôle docs inclus).
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

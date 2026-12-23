@@ -61,7 +61,7 @@ Le clic sur un élément du schéma ouvre le panneau **Détails** :
 - **Nœud** : état, IP, NICs physiques, ponts ;
 - **Pont** : IP, sous-réseau, passerelle, ports, VMs branchées, impact ;
 - **Segment** : pont, VLAN (ou natif), VMs ;
-- **VM** : état, nœud, table des interfaces — le clic sur une interface donne ses détails (pont, VLAN, `MAC`, `IP`, trafic) et son impact : **VM coupée** si c'est sa seule interface, **VM dégradée** sinon.
+- **VM** : état, nœud, table des interfaces — le clic sur une interface donne ses détails (pont, VLAN, `MAC`, `IP`, trafic) et son impact : **VM coupée** si c'est sa seule interface, **VM dégradée** sinon. Au-delà de 10 interfaces, la table démarre **repliée** (bouton compteur pour la déplier).
 
 ---
 

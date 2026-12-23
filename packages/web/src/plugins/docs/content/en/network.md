@@ -61,7 +61,7 @@ Clicking an element in the diagram opens the **Details** panel:
 - **Node**: state, IP, physical NICs, bridges;
 - **Bridge**: IP, subnet, gateway, ports, attached VMs, impact;
 - **Segment**: bridge, VLAN (or native), VMs;
-- **VM**: state, node, interfaces table — clicking an interface gives its details (bridge, VLAN, `MAC`, `IP`, traffic) and its impact: **VM down** if it's the only interface, **VM degraded** otherwise.
+- **VM**: state, node, interfaces table — clicking an interface gives its details (bridge, VLAN, `MAC`, `IP`, traffic) and its impact: **VM down** if it's the only interface, **VM degraded** otherwise. Beyond 10 interfaces, the table starts **collapsed** (a counter button expands it).
 
 ---
 

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ExternalLink, RefreshCw, RotateCcw, Shield, Zap } from 'lucide-react';
+import { AlertTriangle, ChevronRight, ExternalLink, RefreshCw, RotateCcw, Shield, Zap } from 'lucide-react';
 import type { ImpactResult, NetworkFailure, NetworkTopology, SitePra, TopologyVm } from '@prox4u/shared';
 import { buildNetworkInventory, decodeNetSel, filterNetworkRows, impactAnalysis, segmentKey, vmLink } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
@@ -148,16 +148,20 @@ export function TopologyPage() {
   // --- Recherche unifiée → filtre du graphe ---------------------------------------
   // La recherche libre (inventaire) restreint aussi le graphe : on en déduit les
   // ponts + VLANs des réseaux correspondants. Elle prime sur le filtre multi-sélection.
+  // TOP-E (plan 09 §E.1) : l'inventaire de la vue est MÉMORISÉ par topologie —
+  // `buildNetworkInventory` n'est plus reconstruit à chaque frappe dans la recherche ;
+  // la requête est différée (`useDeferredValue`) pour garder la saisie fluide sur un
+  // gros parc (~200 VLAN → inventaire complet recalculé par caractère auparavant).
+  const viewInventory = useMemo(() => (topo ? buildNetworkInventory(topo) : null), [topo]);
+  const deferredQuery = useDeferredValue(query);
   const searchGraphFilter = useMemo<TopologyFilter | undefined>(() => {
-    if (view === 'all' || !query.trim()) return undefined;
-    const t = topologies.find((x) => x.endpointId === view);
-    if (!t) return undefined;
-    const rows = filterNetworkRows(buildNetworkInventory(t), query);
+    if (view === 'all' || !deferredQuery.trim() || !viewInventory) return undefined;
+    const rows = filterNetworkRows(viewInventory, deferredQuery);
     const bridges = new Set(rows.map((r) => r.bridge));
     const vlans = new Set(rows.filter((r) => r.vlan !== null).map((r) => r.vlan as number));
     if (bridges.size === 0 && vlans.size === 0) return undefined;
     return { bridges, vlans, nics: new Set<string>(), networks: new Set<string>() };
-  }, [view, query, topologies]);
+  }, [view, deferredQuery, viewInventory]);
 
   // --- Sélection de réseau (déroulé) → filtre du graphe ---------------------------
   // Le réseau sélectionné restreint le graphe à ce pont + VLAN. Il prime sur la
@@ -553,48 +557,7 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
         <Row label={t('common.state')} value={t(`topo.status.${v.status}`)} />
         <Row label={t('common.node')} value={v.node} />
         {v.nets.length > 0 ? (
-          <div className="mt-1 overflow-hidden rounded-md border">
-            <table className="w-full text-[11px]">
-              <thead>
-                <tr className="bg-secondary/50 text-left text-muted-foreground">
-                  <th className="px-2 py-1 font-medium">{t('topo.iface.col.iface')}</th>
-                  <th className="px-2 py-1 font-medium">{t('topo.iface.col.bridge')}</th>
-                  <th className="px-2 py-1 font-medium">{t('topo.iface.col.vlan')}</th>
-                  <th className="px-2 py-1 font-medium">{t('topo.iface.col.mac')}</th>
-                  <th className="px-2 py-1 font-medium">{t('topo.iface.col.ip')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {v.nets.map((x) => {
-                  // IP : guest agent (liste complète v4+v6) → config → mode déclaré (LXC manual/dhcp).
-                  const live = v.agentIps?.[x.iface];
-                  const ip = live && live.length > 0 ? live.join(', ') : x.ip ?? (x.ipMode ? t(`common.ip.${x.ipMode}`) : null);
-                  return (
-                    <tr
-                      key={x.iface}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => onSelect({ kind: 'iface', id: `${v.vmid}:${x.iface}` })}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          onSelect({ kind: 'iface', id: `${v.vmid}:${x.iface}` });
-                        }
-                      }}
-                      title={t('topo.iface.title')}
-                      className="cursor-pointer border-t hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <td className="px-2 py-1 font-medium">{x.iface}</td>
-                      <td className="px-2 py-1">{x.bridge}</td>
-                      <td className="px-2 py-1">{x.tag === null ? t('topo.vlan.native') : x.tag}</td>
-                      <td className="px-2 py-1 font-mono text-[10px]">{x.mac ?? '—'}</td>
-                      <td className="px-2 py-1">{ip ?? '—'}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <IfaceTable key={v.vmid} v={v} onSelect={onSelect} />
         ) : (
           <Row label={t('topo.detail.ifaces')} value="—" />
         )}
@@ -640,6 +603,77 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
         {sel.kind === 'iface' ? t('topo.iface.title') : t('topo.detail.title')}
       </div>
       <div className="space-y-1.5">{body}</div>
+    </div>
+  );
+}
+
+/** TOP-E : au-delà de ce nombre d'interfaces, la liste du DetailPanel démarre REPLIÉE. */
+const IFACE_COLLAPSE_THRESHOLD = 10;
+
+/**
+ * Table des interfaces d'une VM (DetailPanel) — TOP-E (plan 09 §E.2) : les longues
+ * listes (> IFACE_COLLAPSE_THRESHOLD) démarrent repliées derrière un bouton compteur
+ * (aria-expanded) ; en dessous, la table est affichée directement (sans changement).
+ * Le state est réinitialisé par VM (`key={vmid}` posé par l'appelant).
+ */
+function IfaceTable({ v, onSelect }: { v: TopologyVm; onSelect: (s: TopologySelection) => void }) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(v.nets.length <= IFACE_COLLAPSE_THRESHOLD);
+  return (
+    <div className="mt-1 overflow-hidden rounded-md border">
+      {v.nets.length > IFACE_COLLAPSE_THRESHOLD && (
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          className="flex w-full items-center gap-1.5 border-b bg-secondary/50 px-2 py-1 text-left text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ChevronRight className={cn('h-3 w-3 shrink-0 transition-transform', open && 'rotate-90')} aria-hidden />
+          {t('topo.detail.ifaces')} ({v.nets.length})
+        </button>
+      )}
+      {open && (
+        <table className="w-full text-[11px]">
+          <thead>
+            <tr className="bg-secondary/50 text-left text-muted-foreground">
+              <th className="px-2 py-1 font-medium">{t('topo.iface.col.iface')}</th>
+              <th className="px-2 py-1 font-medium">{t('topo.iface.col.bridge')}</th>
+              <th className="px-2 py-1 font-medium">{t('topo.iface.col.vlan')}</th>
+              <th className="px-2 py-1 font-medium">{t('topo.iface.col.mac')}</th>
+              <th className="px-2 py-1 font-medium">{t('topo.iface.col.ip')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {v.nets.map((x) => {
+              // IP : guest agent (liste complète v4+v6) → config → mode déclaré (LXC manual/dhcp).
+              const live = v.agentIps?.[x.iface];
+              const ip = live && live.length > 0 ? live.join(', ') : x.ip ?? (x.ipMode ? t(`common.ip.${x.ipMode}`) : null);
+              return (
+                <tr
+                  key={x.iface}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onSelect({ kind: 'iface', id: `${v.vmid}:${x.iface}` })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onSelect({ kind: 'iface', id: `${v.vmid}:${x.iface}` });
+                    }
+                  }}
+                  title={t('topo.iface.title')}
+                  className="cursor-pointer border-t hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <td className="px-2 py-1 font-medium">{x.iface}</td>
+                  <td className="px-2 py-1">{x.bridge}</td>
+                  <td className="px-2 py-1">{x.tag === null ? t('topo.vlan.native') : x.tag}</td>
+                  <td className="px-2 py-1 font-mono text-[10px]">{x.mac ?? '—'}</td>
+                  <td className="px-2 py-1">{ip ?? '—'}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
     </div>
   );
 }
