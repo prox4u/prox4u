@@ -5148,6 +5148,24 @@ déploiement depuis /storage, chevron seul — tous ✓.
   table PVE garde la recherche immédiate, filtrage léger) ; « tout afficher »
   des snapshots simplifié en booléen par bloc (BKP-E). Zéro changement visuel,
   zéro i18n/serveur/shared. Recette : web typecheck 0, web 27/27, build web OK.
+- **Vague 2 — DRF-B page drift_v2 (2026-12-23)** : nouvelle page **`drift_v2`**
+  (plugin `drift_v2` — v1 intacte en rollback `?v=drift`, loader : v2 canonique)
+  au-dessus du moteur DRF-A inchangé — **zéro changement serveur** (`firstSeenAt`
+  et `diffTotal` déjà fournis par la fusion D6-lite du poller). Apports : état
+  dans **l'URL** (`?ep/cat/q/sev/view`, valeurs validées — vue partageable),
+  **recherche** chemin/valeurs, **gravité** `driftSeverity` (règles par défaut :
+  sécurité = crit, descriptifs = low, reste = medium — badge + tri + filtre
+  `?sev=`, surcharge `drift.json` + métrique d'alarme au DRF-C), tri accessible
+  (`SortableHead`), **pagination** 50/100/250, **vue par objet** `driftObjectOf`
+  (sections repliables + liens VM/datastore à côté du titre — un `<a>` ne peut
+  pas vivre dans le `<button>` du titre), **détail avant/après côte à côte**
+  (JSON mis en forme), exports **CSV/JSON de la vue filtrée** (`buildCsv` +
+  `lib/download`), confirmation de baseline **en ligne** (nom + décompte — plus
+  de `window.confirm`), âge relatif baseline/snapshot/première apparition,
+  lignes cliquables clavier (pattern STO-C). Fonctions pures shared
+  `driftSeverity`/`driftObjectOf` + 11 tests ; i18n +30 clés FR==EN ; docs
+  FR/EN. Recette : shared build + 1132/1132, web typecheck 0, web 27/27,
+  build web OK.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

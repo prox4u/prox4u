@@ -14,6 +14,7 @@ import { centreonNscaPlugin } from '../../plugins/centreon-nsca';
 import { backupsPlugin } from '../../plugins/backups';
 import { timelinePlugin } from '../../plugins/timeline';
 import { driftPlugin } from '../../plugins/drift';
+import { driftPluginV2 } from '../../plugins/drift_v2';
 import { costsPlugin } from '../../plugins/costs';
 import { whatifPlugin } from '../../plugins/whatif';
 import { taskCenterPlugin } from '../../plugins/task-center';
@@ -56,8 +57,9 @@ export const PLUGINS: Plugin[] = [
   ...(FEATURES.USE_PLUGIN_BACKUPS ? [backupsPlugin] : []),
   // Famille timeline : flight recorder unifié (tâches PVE + alarmes + nœuds + audit admin).
   ...(FEATURES.USE_PLUGIN_TIMELINE ? [timelinePlugin] : []),
-  // Famille drift : dérive de configuration (snapshots 6 h vs baseline admin).
-  ...(FEATURES.USE_PLUGIN_DRIFT ? [driftPlugin] : []),
+  // Famille drift : dérive de configuration (snapshots 6 h vs baseline admin)
+  // + v2 (DRF-B plan 32 : URL, vue objet, avant/après, exports — v1 en rollback).
+  ...(FEATURES.USE_PLUGIN_DRIFT ? [driftPlugin, driftPluginV2] : []),
   // Famille costs : analytics coûts/énergie/right-sizing (lot 3, GitHub #51).
   ...(FEATURES.USE_PLUGIN_COSTS ? [costsPlugin] : []),
   // Famille whatif : simulateur de panne / classement SPOF (E5, GitHub #52).

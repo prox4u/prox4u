@@ -1,0 +1,711 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
+import type { EChartsOption } from 'echarts';
+import {
+  DRIFT_CATEGORIES,
+  DRIFT_SEVERITY_ORDER,
+  buildCsv,
+  driftCategoryChartData,
+  driftObjectOf,
+  driftSeverity,
+  vmLink,
+  type DriftCategory,
+  type DriftDiff,
+  type DriftSeverity,
+} from '@prox4u/shared';
+import { fetchConfigDriftDetail, fetchConfigDriftSummary, postConfigDriftBaseline, type ConfigDriftDetail } from '../../../core/api/apiClient';
+import { useMulti } from '../../../core/data/use-endpoint';
+import { useAuth } from '../../../store/auth';
+import { Badge } from '../../../components/ui/badge';
+import { Button } from '../../../components/ui/button';
+import { Card, CardContent } from '../../../components/ui/card';
+import { CollapsibleSection, COLLAPSE_THRESHOLD } from '../../../components/ui/collapsible-section';
+import { Input, Select } from '../../../components/ui/input';
+import { SortableHead, toggleSort, type SortState } from '../../../components/ui/sortable-head';
+import { VersionBadge } from '../../../components/ui/version-badge';
+import { ReportChart } from '../../../components/report/report-chart';
+import { PrintHeader } from '../../../components/report/print-header';
+import { downloadText, datedFilename } from '../../../lib/download';
+import { AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileDiff, Printer, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
+
+const OP_CLASS: Record<DriftDiff['op'], string> = {
+  added: 'text-ok border-ok/40 bg-ok/10',
+  removed: 'text-crit border-crit/40 bg-crit/10',
+  changed: 'text-warn border-warn/40 bg-warn/10',
+  // D4 (plan 29) : règle firewall réordonnée — changement de sécurité réel.
+  moved: 'text-primary border-primary/40 bg-primary/10',
+};
+const OP_GLYPH: Record<DriftDiff['op'], string> = { added: '+', removed: '−', changed: '~', moved: '⇄' };
+
+const SEV_TONE: Record<DriftSeverity, 'crit' | 'warn' | 'default'> = { crit: 'crit', medium: 'warn', low: 'default' };
+const SEV_CHIP: Record<DriftSeverity, string> = {
+  crit: 'border-crit/40 bg-crit/10 text-crit',
+  medium: 'border-warn/40 bg-warn/10 text-warn',
+  low: 'border-border bg-secondary/50 text-muted-foreground',
+};
+
+type DriftSortKey = 'path' | 'category' | 'sev' | 'firstSeen';
+
+/** Écart enrichi (gravité + objet pré-calculés une fois — tri/filtrage/regroupement). */
+interface DriftRow {
+  d: DriftDiff;
+  sev: DriftSeverity;
+  obj: ReturnType<typeof driftObjectOf>;
+}
+
+function fmtDateTime(t: number | null): string {
+  if (t == null) return '—';
+  return new Date(t).toLocaleString(undefined, { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
+}
+
+function trunc(s: string, max = 60): string {
+  return s.length > max ? `${s.slice(0, max)}…` : s;
+}
+
+/** JSON mis en forme pour le panneau avant/après (chaîne non-JSON rendue telle quelle). */
+function pretty(v: string): string {
+  try {
+    return JSON.stringify(JSON.parse(v), null, 2);
+  } catch {
+    return v;
+  }
+}
+
+type T = (k: string, o?: Record<string, unknown>) => string;
+
+/** Âge relatif (« il y a N min / h / j ») — DRF-B. */
+function fmtAgoOf(tms: number | null, t: T): string {
+  if (tms == null) return '—';
+  const min = Math.max(0, Math.round((Date.now() - tms) / 60_000));
+  if (min < 60) return t('drift.ago.min', { n: min });
+  const h = Math.round(min / 60);
+  if (h < 48) return t('drift.ago.hours', { n: h });
+  return t('drift.ago.days', { n: Math.round(h / 24) });
+}
+
+/**
+ * Ligne d'écart (les deux vues) — cliquable à la souris ET au clavier
+ * (pattern STO-C : role=button, tabIndex, Entrée/Espace). Composant de module
+ * (pas imbriqué dans la page) : pas de remontage à chaque rendu → le focus
+ * clavier survit à la sélection.
+ */
+function DiffRow({ r, showCategory, isSel, onSelect, t }: { r: DriftRow; showCategory: boolean; isSel: boolean; onSelect: (d: DriftDiff) => void; t: T }) {
+  return (
+    <tr
+      role="button"
+      tabIndex={0}
+      aria-expanded={isSel}
+      onClick={() => onSelect(r.d)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelect(r.d);
+        }
+      }}
+      className={`cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${isSel ? 'bg-primary/10' : 'hover:bg-primary/5'}`}
+      title={t('drift.detail.title')}
+    >
+      <td className="px-3 py-1.5">
+        <span className={`inline-flex h-5 w-5 items-center justify-center rounded border font-mono ${OP_CLASS[r.d.op]}`} title={t(`drift.op.${r.d.op}`)}>
+          {OP_GLYPH[r.d.op]}
+        </span>
+      </td>
+      {showCategory && <td className="px-3 py-1.5 text-muted-foreground">{t(`drift.cat.${r.d.category}`)}</td>}
+      <td className="px-3 py-1.5">
+        <Badge tone={SEV_TONE[r.sev]} className="h-5 px-1.5 text-[10px]">
+          {t(`drift.sev.${r.sev}`)}
+        </Badge>
+      </td>
+      <td className="max-w-[260px] truncate px-3 py-1.5 font-mono" title={r.d.path}>
+        {r.d.path}
+      </td>
+      <td className="max-w-[180px] truncate px-3 py-1.5 font-mono text-muted-foreground" title={r.d.before}>
+        {trunc(r.d.before)}
+      </td>
+      <td className="max-w-[180px] truncate px-3 py-1.5 font-mono" title={r.d.after}>
+        {trunc(r.d.after)}
+        </td>
+      <td className="whitespace-nowrap px-3 py-1.5 text-muted-foreground" title={fmtDateTime(r.d.firstSeenAt ?? null)}>
+        {r.d.firstSeenAt != null ? fmtAgoOf(r.d.firstSeenAt, t) : '—'}
+      </td>
+      <td className="px-3 py-1.5 text-muted-foreground">{r.d.node ?? '—'}</td>
+    </tr>
+  );
+}
+
+/**
+ * Dérive de configuration v2 — DRF-B (plan 32, phase 4), au-dessus du moteur
+ * DRF-A inchangé (poller, store, routes) : zéro changement serveur.
+ *
+ * Apports vs v1 : état dans l'URL (`?ep/cat/q/sev/view` — vue partageable),
+ * recherche sur chemin/valeurs, gravité `driftSeverity` (badge + tri + filtre
+ * `?sev=`), tri accessible (`SortableHead`), pagination, **vue par objet**
+ * (regroupements repliables + liens VM/Stockage), **avant/après côte à côte**
+ * (JSON mis en forme), export CSV/JSON de la vue filtrée, confirmation de
+ * référence EN LIGNE (nom + décompte — plus de `window.confirm`), âge relatif
+ * de la référence et du dernier instantané, colonnes « gravité » et « apparu le »
+ * (`firstSeenAt` déjà fusionné par le poller — D6-lite).
+ *
+ * La surcharge `drift.json` des seuils de gravité et la métrique d'alarme
+ * `config_drift_critical` arrivent au DRF-C (plan 11 §C).
+ */
+export function DriftPage() {
+  const { t } = useTranslation();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  // useMulti() + useMemo : la dérivation `?? []` DOIT vivre hors du sélecteur
+  // zustand (nouvelle référence à chaque appel = boucle de rendu infinie —
+  // React #185), cf. pattern topbar.tsx.
+  const multi = useMulti();
+  const endpoints = useMemo(() => multi?.endpoints ?? [], [multi]);
+
+  // --- État dans l'URL (vue partageable) ---------------------------------------
+  const [sp, setSp] = useSearchParams();
+  const epParam = sp.get('ep') ?? '';
+  const catParam = sp.get('cat') ?? '';
+  const q = sp.get('q') ?? '';
+  const sevParam = sp.get('sev') ?? '';
+  const viewParam = sp.get('view') ?? '';
+  // Valeurs validées (une URL modifiée à la main ne doit pas casser la page).
+  const cat: DriftCategory | '' = (DRIFT_CATEGORIES as string[]).includes(catParam) ? (catParam as DriftCategory) : '';
+  const sev: DriftSeverity | '' = sevParam === 'crit' || sevParam === 'medium' || sevParam === 'low' ? sevParam : '';
+  const view: 'list' | 'object' = viewParam === 'object' ? 'object' : 'list';
+
+  const [sort, setSort] = useState<SortState<DriftSortKey>>({ key: 'firstSeen', dir: 'desc' });
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [selected, setSelected] = useState<DriftDiff | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [detail, setDetail] = useState<ConfigDriftDetail | null>(null);
+  const [summaryCounts, setSummaryCounts] = useState<Record<string, number>>({});
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [baselineMsg, setBaselineMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const target = endpoints.some((e) => e.id === epParam) ? epParam : endpoints[0]?.id ?? '';
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [sum, det] = await Promise.all([
+        fetchConfigDriftSummary(),
+        target ? fetchConfigDriftDetail(target) : Promise.resolve(null),
+      ]);
+      setSummaryCounts(Object.fromEntries(sum.endpoints.map((e) => [e.endpointId, e.diffCount])));
+      setDetail(det);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [target]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  /** Patche l'URL (replace — pas de spam d'historique) et réinitialise la vue. */
+  const patch = useCallback(
+    (p: Record<string, string>) => {
+      const next = new URLSearchParams(sp);
+      for (const [k, v] of Object.entries(p)) {
+        if (v === '') next.delete(k);
+        else next.set(k, v);
+      }
+      setSp(next, { replace: true });
+      setPage(1);
+      setSelected(null);
+      setConfirmOpen(false);
+    },
+    [sp, setSp],
+  );
+
+  const diffs = detail?.diffs ?? [];
+  // Gravité + objet pré-calculés UNE fois par données (tri/filtrage/regroupement
+  // les réutilisent — driftSeverity/driftObjectOf sont purs mais pas mémoïsés).
+  const rows = useMemo<DriftRow[]>(() => diffs.map((d) => ({ d, sev: driftSeverity(d.path, d.category), obj: driftObjectOf(d.path) })), [diffs]);
+
+  const filtered = useMemo(() => {
+    const ql = q.trim().toLowerCase();
+    return rows.filter(
+      (r) =>
+        (cat === '' || r.d.category === cat) &&
+        (sev === '' || r.sev === sev) &&
+        (ql === '' || r.d.path.toLowerCase().includes(ql) || r.d.before.toLowerCase().includes(ql) || r.d.after.toLowerCase().includes(ql)),
+    );
+  }, [rows, cat, sev, q]);
+
+  const sorted = useMemo(() => {
+    const cmp = (a: DriftRow, b: DriftRow): number => {
+      let r = 0;
+      if (sort.key === 'path') r = a.d.path.localeCompare(b.d.path);
+      else if (sort.key === 'category') r = a.d.category.localeCompare(b.d.category) || a.d.path.localeCompare(b.d.path);
+      else if (sort.key === 'sev') r = DRIFT_SEVERITY_ORDER[a.sev] - DRIFT_SEVERITY_ORDER[b.sev] || a.d.path.localeCompare(b.d.path);
+      else r = (a.d.firstSeenAt ?? 0) - (b.d.firstSeenAt ?? 0);
+      return sort.dir === 'asc' ? r : -r;
+    };
+    return [...filtered].sort(cmp);
+  }, [filtered, sort]);
+
+  // Pagination (vue liste uniquement — la vue objet groupe tout).
+  const totalPages = Math.max(1, Math.ceil(sorted.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paged = view === 'list' ? sorted.slice((safePage - 1) * pageSize, safePage * pageSize) : sorted;
+
+  // Vue objet : regroupements par `driftObjectOf().key`, triés par libellé.
+  const groups = useMemo(() => {
+    const m = new Map<string, { label: string; vmid?: number; datastore?: string; rows: DriftRow[] }>();
+    for (const r of sorted) {
+      const g = m.get(r.obj.key) ?? { label: r.obj.label, vmid: r.obj.vmid, datastore: r.obj.datastore, rows: [] };
+      g.rows.push(r);
+      m.set(r.obj.key, g);
+    }
+    return [...m.values()].sort((a, b) => a.label.localeCompare(b.label));
+  }, [sorted]);
+
+  // Compteurs de gravité sur TOUS les écarts (les chips filtrent, pas comptent).
+  const sevCounts = useMemo(() => {
+    const c: Record<DriftSeverity, number> = { crit: 0, medium: 0, low: 0 };
+    for (const r of rows) c[r.sev] += 1;
+    return c;
+  }, [rows]);
+
+  const catsWithCounts: DriftCategory[] = useMemo(() => {
+    const counts = detail?.counts ?? {};
+    return (detail?.categories ?? []).filter((c) => (counts[c] ?? 0) > 0);
+  }, [detail]);
+
+  const endpointName = endpoints.find((e) => e.id === target)?.name ?? target;
+  const totalDiffs = detail?.diffTotal ?? diffs.length;
+  const filtersActive = cat !== '' || sev !== '' || q.trim() !== '';
+
+  const fmtAgo = (tms: number | null): string => fmtAgoOf(tms, t);
+  const isSelected = (d: DriftDiff): boolean => selected !== null && selected.path === d.path && selected.after === d.after;
+  const toggleSelect = (d: DriftDiff) => setSelected(isSelected(d) ? null : d);
+
+  // --- Graphique du rapport (G6 #59) — diffs par catégorie ---------------------
+  const driftChartOption = useMemo<EChartsOption | null>(() => {
+    if (!detail || !detail.hasBaseline || detail.diffs.length === 0) return null;
+    const d = driftCategoryChartData(detail.diffs);
+    return {
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      grid: { left: 8, right: 16, top: 24, bottom: 8, containLabel: true },
+      xAxis: { type: 'category', data: d.labels.map((l) => t(`drift.cat.${l}`)), axisLabel: { fontSize: 10 } },
+      yAxis: { type: 'value', minInterval: 1, axisLabel: { fontSize: 10 } },
+      series: [{ type: 'bar', data: d.counts, itemStyle: { color: '#3b82f6' }, barMaxWidth: 40 }],
+    };
+  }, [detail, t]);
+
+  // --- Exports de la vue FILTRÉE -------------------------------------------------
+  const exportCsv = () => {
+    const csv =
+      '\ufeff' +
+      buildCsv([
+        [t('drift.col.op'), t('drift.col.category'), t('drift.col.sev'), t('drift.col.path'), t('drift.col.before'), t('drift.col.after'), t('drift.col.firstSeen'), t('drift.col.node')],
+        ...sorted.map(({ d, sev: s }) => [
+          d.op,
+          t(`drift.cat.${d.category}`),
+          t(`drift.sev.${s}`),
+          d.path,
+          d.before,
+          d.after,
+          d.firstSeenAt != null ? fmtDateTime(d.firstSeenAt) : '',
+          d.node ?? '',
+        ]),
+      ]);
+    downloadText(csv, datedFilename('config-drift', 'csv'), 'text/csv;charset=utf-8');
+  };
+
+  const exportJson = () => {
+    const payload = {
+      exportedAt: new Date().toISOString(),
+      endpoint: target,
+      endpointName,
+      baselineAt: detail?.baselineAt ?? null,
+      lastSnapshotAt: detail?.lastSnapshotAt ?? null,
+      diffTotal: totalDiffs,
+      filters: { cat: cat || null, sev: sev || null, q: q || null, view },
+      diffs: sorted.map(({ d }) => d),
+    };
+    downloadText(JSON.stringify(payload, null, 2), datedFilename('config-drift', 'json'), 'application/json');
+  };
+
+  const confirmBaseline = async () => {
+    if (!target) return;
+    setBaselineMsg(null);
+    try {
+      const res = await postConfigDriftBaseline(target);
+      setBaselineMsg({ ok: res.ok, text: res.message });
+      setConfirmOpen(false);
+      void load();
+    } catch (e) {
+      setBaselineMsg({ ok: false, text: (e as Error).message });
+    }
+  };
+
+  const onSort = (key: DriftSortKey) => setSort((s) => toggleSort(s, key, key === 'firstSeen' ? 'desc' : 'asc'));
+  const sectionLabels = { expand: t('backups.collapse.expand'), collapse: t('backups.collapse.collapse') };
+
+  /** Lien objet (VM / datastore) — rendu À CÔTÉ de la section (un <a> ne peut pas
+   *  vivre dans le <button> du titre — HTML interactif dans interactif). */
+  const objectLink = (g: { vmid?: number; datastore?: string }): { href: string; label: string } | null => {
+    if (g.vmid != null) return { href: vmLink({ endpointId: target, vmid: g.vmid }), label: t('drift.link.vm') };
+    if (g.datastore != null) {
+      return { href: `/storage?view=${encodeURIComponent(target)}&sel=${encodeURIComponent(`${target}/${g.datastore}`)}`, label: t('drift.link.storage') };
+    }
+    return null;
+  };
+
+  const tableHead = (showCategory: boolean) => (
+    <tr>
+      <th className="h-9 px-3 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('drift.col.op')}</th>
+      {showCategory && <SortableHead label={t('drift.col.category')} sortKey="category" sort={sort} onSort={onSort} />}
+      <SortableHead label={t('drift.col.sev')} sortKey="sev" sort={sort} onSort={onSort} initialDir="asc" />
+      <SortableHead label={t('drift.col.path')} sortKey="path" sort={sort} onSort={onSort} />
+      <th className="h-9 px-3 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('drift.col.before')}</th>
+      <th className="h-9 px-3 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('drift.col.after')}</th>
+      <SortableHead label={t('drift.col.firstSeen')} sortKey="firstSeen" sort={sort} onSort={onSort} initialDir="desc" />
+      <th className="h-9 px-3 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('drift.col.node')}</th>
+    </tr>
+  );
+
+  return (
+    <div className="space-y-4">
+      {/* En-tête de rapport IMPRIMABLE (PDF navigateur — G6 #59) */}
+      <PrintHeader
+        title={t('drift.title')}
+        meta={`${endpointName} — ${t('drift.baselineAt')} : ${fmtDateTime(detail?.baselineAt ?? null)} · ${t('drift.lastSnapshot')} : ${fmtDateTime(detail?.lastSnapshotAt ?? null)}`}
+      />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
+            <FileDiff className="h-5 w-5" />
+            {t('drift.title')}
+            <VersionBadge pluginId="drift_v2" />
+          </h1>
+          <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('drift.hint')}</p>
+        </div>
+        <div className="no-print flex items-center gap-2">
+          <Button variant="outline" size="md" onClick={() => window.print()} disabled={loading || !target}>
+            <Printer className="h-3.5 w-3.5" />
+            {t('report.pdf')}
+          </Button>
+          {isAdmin && (
+            <Button variant="outline" size="md" onClick={() => setConfirmOpen((v) => !v)} disabled={loading || !target}>
+              <ShieldCheck className="h-3.5 w-3.5" />
+              {t('drift.setBaseline')}
+            </Button>
+          )}
+          <Button variant="outline" size="md" onClick={() => void load()} disabled={loading}>
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+            {t('drift.refresh')}
+          </Button>
+        </div>
+      </div>
+
+      {baselineMsg && (
+        <div className={`rounded-xl border p-3 text-xs ${baselineMsg.ok ? 'border-ok/40 bg-ok/10 text-ok' : 'border-crit/40 bg-crit/10 text-crit'}`}>
+          {baselineMsg.text}
+        </div>
+      )}
+
+      {/* DRF-B : confirmation EN LIGNE (nom de l'endpoint + décompte des écarts
+          purgés) — remplace le window.confirm de la v1. */}
+      {confirmOpen && isAdmin && (
+        <div className="no-print rounded-xl border border-warn/40 bg-warn/10 p-3 text-xs text-warn">
+          <div className="font-semibold">{t('drift.baseline.confirmTitle')}</div>
+          <p className="mt-1 leading-relaxed">{t('drift.baseline.confirmBody', { name: endpointName, n: totalDiffs })}</p>
+          <div className="mt-2 flex gap-2">
+            <Button variant="default" size="sm" onClick={() => void confirmBaseline()} disabled={loading}>
+              {t('drift.baseline.confirmYes')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setConfirmOpen(false)}>
+              {t('drift.baseline.confirmNo')}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      <Card className="no-print">
+        <CardContent className="grid grid-cols-1 gap-3 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div>
+            <span className="text-xs text-muted-foreground">{t('drift.endpoint')}</span>
+            <Select value={target} onChange={(e) => patch({ ep: e.target.value })} className="mt-1" aria-label={t('drift.endpoint')}>
+              {endpoints.map((ep) => (
+                <option key={ep.id} value={ep.id}>
+                  {ep.name} ({summaryCounts[ep.id] ?? 0} {t('drift.diffs')})
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <span className="text-xs text-muted-foreground">{t('drift.baselineAt')}</span>
+            <div className="mt-1 text-sm font-medium tabular-nums" title={fmtDateTime(detail?.baselineAt ?? null)}>
+              {fmtDateTime(detail?.baselineAt ?? null)}
+              <span className="ml-1 text-xs font-normal text-muted-foreground">({fmtAgo(detail?.baselineAt ?? null)})</span>
+            </div>
+          </div>
+          <div>
+            <span className="text-xs text-muted-foreground">{t('drift.lastSnapshot')}</span>
+            <div className="mt-1 text-sm font-medium tabular-nums" title={fmtDateTime(detail?.lastSnapshotAt ?? null)}>
+              {fmtDateTime(detail?.lastSnapshotAt ?? null)}
+              <span className="ml-1 text-xs font-normal text-muted-foreground">({fmtAgo(detail?.lastSnapshotAt ?? null)})</span>
+            </div>
+          </div>
+          <div>
+            <span className="text-xs text-muted-foreground">{t('drift.diffs')}</span>
+            <div className="mt-1 text-sm font-medium tabular-nums" title={t('drift.count', { n: totalDiffs })}>
+              {totalDiffs}
+              <span className="ml-2 text-xs font-normal text-muted-foreground">
+                {sevCounts.crit > 0 && <span className="text-crit">{sevCounts.crit} ✗</span>}
+                {sevCounts.medium > 0 && <span className="ml-1 text-warn">{sevCounts.medium} ⚠</span>}
+                {sevCounts.low > 0 && <span className="ml-1">{sevCounts.low} ·</span>}
+              </span>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {error && <div className="rounded-xl border border-crit/40 bg-crit/10 p-3 text-sm text-crit">{t('drift.error', { msg: error })}</div>}
+
+      {/* D1 (plan 29) — instantané partiel : éléments non lus repris du snapshot
+          précédent, EXCUS de la comparaison (aucun faux « tout supprimé »). */}
+      {detail?.partial && (detail.partial.categories.length > 0 || detail.partial.vmids.length > 0) && (
+        <div className="no-print flex items-start gap-2 rounded-xl border border-warn/40 bg-warn/10 p-3 text-xs text-warn">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            {t('drift.partial', {
+              cats: detail.partial.categories.map((c) => t(`drift.cat.${c}`)).join(', ') || '—',
+              n: detail.partial.vmids.length,
+            })}
+          </span>
+        </div>
+      )}
+
+      {detail && !detail.hasBaseline && (
+        <div className="rounded-xl border p-4 text-xs text-muted-foreground">{t('drift.emptyNoBaseline')}</div>
+      )}
+
+      {detail && detail.hasBaseline && (
+        <>
+          {/* --- Barre d'outils : recherche, gravité, catégorie, vue, exports --- */}
+          <div className="no-print flex flex-wrap items-center gap-2">
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+              <Input
+                value={q}
+                onChange={(e) => patch({ q: e.target.value })}
+                placeholder={t('drift.search')}
+                aria-label={t('drift.search')}
+                className="w-56 pl-8"
+              />
+            </div>
+
+            {/* Gravité (DRF-B/C3 — règles par défaut ; surcharge drift.json au DRF-C). */}
+            {(['crit', 'medium', 'low'] as DriftSeverity[]).map(
+              (s) =>
+                sevCounts[s] > 0 && (
+                  <button
+                    key={s}
+                    type="button"
+                    aria-pressed={sev === s}
+                    onClick={() => patch({ sev: sev === s ? '' : s })}
+                    className={`h-7 rounded-full border px-2 text-xs ${SEV_CHIP[s]} ${sev === s || sev === '' ? '' : 'opacity-50'}`}
+                  >
+                    {t(`drift.sev.${s}`)} ({sevCounts[s]})
+                  </button>
+                ),
+            )}
+
+            <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+
+            {catsWithCounts.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-pressed={cat === c}
+                onClick={() => patch({ cat: cat === c ? '' : c })}
+                className={`h-7 rounded-full border px-2 text-xs ${cat === c || cat === '' ? 'border-primary/40 bg-primary/10' : 'bg-background opacity-50'}`}
+              >
+                {t(`drift.cat.${c}`)} ({detail.counts[c] ?? 0})
+              </button>
+            ))}
+
+            <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+
+            {/* Bascule de vue (liste / objet) — persistée dans l'URL. */}
+            <div className="flex overflow-hidden rounded-lg border" role="group" aria-label={t('drift.view.list')}>
+              {(['list', 'object'] as const).map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  aria-pressed={view === v}
+                  onClick={() => patch({ view: v === 'list' ? '' : v })}
+                  className={`h-7 px-2.5 text-xs ${view === v ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+                >
+                  {t(`drift.view.${v}`)}
+                </button>
+              ))}
+            </div>
+
+            <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+
+            <Button variant="outline" size="sm" onClick={exportCsv} disabled={sorted.length === 0}>
+              <Download className="h-3.5 w-3.5" />
+              {t('drift.export.csv')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={exportJson} disabled={sorted.length === 0}>
+              <Download className="h-3.5 w-3.5" />
+              {t('drift.export.json')}
+            </Button>
+          </div>
+
+          {/* Compteur annoncé aux technologies d'assistance (changements de filtre). */}
+          <div aria-live="polite" className="text-xs text-muted-foreground">
+            {filtered.length === 0
+              ? filtersActive
+                ? t('drift.filterNone')
+                : t('drift.empty')
+              : totalDiffs > diffs.length && !filtersActive
+                ? t('drift.countOf', { n: diffs.length, m: totalDiffs })
+                : t('drift.count', { n: filtered.length })}
+          </div>
+
+          {/* Graphique du rapport (G6 #59) — diffs par catégorie, imprimé dans le PDF */}
+          {driftChartOption && <ReportChart title={t('drift.chart.categories')} option={driftChartOption} height={220} />}
+
+          {/* --- Panneau détail avant/après (côte à côte, JSON mis en forme) --- */}
+          {selected && (
+            <div role="region" aria-label={t('drift.detail.title')} className="no-print rounded-xl border bg-card p-3 shadow-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className={`inline-flex h-5 w-5 items-center justify-center rounded border font-mono ${OP_CLASS[selected.op]}`} title={t(`drift.op.${selected.op}`)}>
+                  {OP_GLYPH[selected.op]}
+                </span>
+                <Badge tone={SEV_TONE[driftSeverity(selected.path, selected.category)]} className="h-5 px-1.5 text-[10px]">
+                  {t(`drift.sev.${driftSeverity(selected.path, selected.category)}`)}
+                </Badge>
+                <span className="text-xs text-muted-foreground">{t(`drift.cat.${selected.category}`)}</span>
+                <span className="min-w-0 flex-1 truncate font-mono text-xs" title={selected.path}>
+                  {selected.path}
+                </span>
+                {selected.node != null && <span className="text-xs text-muted-foreground">{selected.node}</span>}
+                <button
+                  type="button"
+                  onClick={() => setSelected(null)}
+                  aria-label={t('drift.detail.close')}
+                  className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="mt-2 grid grid-cols-1 gap-3 md:grid-cols-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-muted-foreground">{t('drift.detail.before')}</div>
+                  <pre className="mt-1 max-h-64 overflow-auto rounded-lg border bg-secondary/30 p-2 text-[11px] leading-relaxed">{pretty(selected.before)}</pre>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-muted-foreground">{t('drift.detail.after')}</div>
+                  <pre className="mt-1 max-h-64 overflow-auto rounded-lg border bg-secondary/30 p-2 text-[11px] leading-relaxed">{pretty(selected.after)}</pre>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {sorted.length === 0 ? (
+            <div className="rounded-xl border p-4 text-xs text-muted-foreground">{filtersActive ? t('drift.filterNone') : t('drift.empty')}</div>
+          ) : view === 'list' ? (
+            <>
+              <div className="overflow-x-auto rounded-xl border bg-card">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b text-muted-foreground">{tableHead(true)}</thead>
+                  <tbody className="divide-y">
+                    {paged.map((r, i) => (
+                      <DiffRow key={`${r.d.path}-${i}`} r={r} showCategory isSel={isSelected(r.d)} onSelect={toggleSelect} t={t} />
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Pagination (50/100/250 par page). */}
+              <div className="no-print flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1.5">
+                    {t('drift.pageSize')}
+                    <Select
+                      value={String(pageSize)}
+                      onChange={(e) => {
+                        setPageSize(Number(e.target.value));
+                        setPage(1);
+                      }}
+                      className="h-7 w-20"
+                      aria-label={t('drift.pageSize')}
+                    >
+                      {[50, 100, 250].map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </Select>
+                  </label>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span>
+                    {t('drift.pageOf', { page: safePage, pages: totalPages })}
+                  </span>
+                  <Button variant="outline" size="sm" disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                    {t('drift.prev')}
+                  </Button>
+                  <Button variant="outline" size="sm" disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>
+                    {t('drift.next')}
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              </div>
+            </>
+          ) : (
+            /* --- Vue OBJET : un groupe repliable par objet (VM, datastore, zone…) --- */
+            <div className="space-y-3">
+              {groups.map((g) => {
+                const link = objectLink(g);
+                return (
+                  <div key={g.label} className="relative">
+                    {link && (
+                      <a
+                        href={link.href}
+                        title={link.label}
+                        className="absolute right-2 top-1.5 z-10 inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                      >
+                        <ExternalLink className="h-3 w-3" aria-hidden />
+                        {link.label}
+                      </a>
+                    )}
+                    <CollapsibleSection
+                      title={g.label}
+                      count={g.rows.length}
+                      defaultOpen={g.rows.length <= COLLAPSE_THRESHOLD}
+                      labels={sectionLabels}
+                    >
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead className="border-b text-muted-foreground">{tableHead(false)}</thead>
+                          <tbody className="divide-y">
+                            {g.rows.map((r, i) => (
+                              <DiffRow key={`${r.d.path}-${i}`} r={r} showCategory={false} isSel={isSelected(r.d)} onSelect={toggleSelect} t={t} />
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </CollapsibleSection>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

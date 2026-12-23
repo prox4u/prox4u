@@ -305,6 +305,7 @@ export {
   DRIFT_MAX_AGE_MS,
   DRIFT_SNAPSHOT_INTERVAL_MS,
   DRIFT_MIN_INTERVAL_MS,
+  DRIFT_SEVERITY_ORDER,
   driftNormalize,
   driftNormalizeSnapshot,
   driftDiffSnapshots,
@@ -312,8 +313,10 @@ export {
   driftResolveIntervalMs,
   driftCountByCategory,
   driftEmptyState,
+  driftSeverity,
+  driftObjectOf,
 } from './config-drift.js';
-export type { DriftCategory, DriftDiff, DriftSnapshot, DriftState } from './config-drift.js';
+export type { DriftCategory, DriftDiff, DriftSnapshot, DriftState, DriftSeverity, DriftObject } from './config-drift.js';
 export {
   DEFAULT_CHARGEBACK_RATES,
   COST_RANGES_MS,

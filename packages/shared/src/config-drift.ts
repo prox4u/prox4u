@@ -549,3 +549,61 @@ export function driftMergeDiffs(previous: DriftDiff[], current: DriftDiff[], now
     return { ...d, firstSeenAt: p?.firstSeenAt ?? now, lastSeenAt: now };
   });
 }
+/**
+ * DRF-B/C3 (plan 11) — gravité d'un écart, RÈGLES PAR DÉFAUT (la surcharge
+ * `drift.json` arrive au DRF-C). Critique : catégories sécurité (firewall, acl,
+ * ha, storage) + options datacenter (hors `keyboard`) ; Faible : champs
+ * descriptifs (`vm.<id>.description|tags|name`, `dc.keyboard`) ; Moyenne : le
+ * reste (ressources VM, réseau, backup). Pure — affichée en badge, triable,
+ * filtrable (`?sev=`) et (DRF-C) métrique d'alarme `config_drift_critical`.
+ */
+export type DriftSeverity = 'crit' | 'medium' | 'low';
+
+/** Ordre de tri des gravités (critique d'abord). */
+export const DRIFT_SEVERITY_ORDER: Record<DriftSeverity, number> = { crit: 0, medium: 1, low: 2 };
+
+export function driftSeverity(path: string, category: DriftCategory): DriftSeverity {
+  if (path === 'dc.keyboard') return 'low';
+  if (/^vm\.\d+\.(description|tags|name)$/.test(path)) return 'low';
+  // Catégories sécurité (le `category` encode le préfixe du chemin — y compris
+  // les formes à identifiant `ha[vm:101]…`, `storage[nfs1]…`).
+  if (category === 'dc' || category === 'firewall' || category === 'acl' || category === 'ha' || category === 'storage') return 'crit';
+  return 'medium';
+}
+
+/** Un « objet » auquel un écart s'applique (regroupement de la vue par objet, DRF-B). */
+export interface DriftObject {
+  /** Clé stable de regroupement : `vm:101`, `storage:nfs1`, `ha:vm:101`, `firewall.rules`… */
+  key: string;
+  /** Libellé lisible (l'identifiant brut, ou « VM <vmid> »). */
+  label: string;
+  /** vmid si l'objet est une VM (lien Vue VM). */
+  vmid?: number;
+  /** nom du datastore si la catégorie est storage (lien page Stockage). */
+  datastore?: string;
+}
+
+/**
+ * DRF-B (plan 11 §B.3) — objet d'un écart déduit du chemin :
+ * - `vm.<id>.*` → VM `<id>` (lien Vue VM) ;
+ * - `<cat>[<ident>]…` (stockages, règles HA, zones SDN, jobs backup…) →
+ *   l'identifiant entre crochets ; `ha[vm:<id>]` expose aussi le vmid ;
+ *   `storage[<name>]` expose le datastore (lien page Stockage) ;
+ * - sans identifiant → préfixe à 2 segments (`firewall.rules`, `network.vnets`…).
+ * Pure — le regroupement de la vue objet s'appuie sur `key`.
+ */
+export function driftObjectOf(path: string): DriftObject {
+  const vm = /^vm\.(\d+)(?:\.|$)/.exec(path);
+  if (vm) return { key: `vm:${vm[1]}`, label: `VM ${vm[1]}`, vmid: Number(vm[1]) };
+  const br = /^([^\[\]]+?)\[([^\]]+)\]/.exec(path);
+  if (br) {
+    const head = br[1];
+    const ident = br[2];
+    const haVm = /^vm:(\d+)$/.exec(ident);
+    if (haVm) return { key: `${head}:${ident}`, label: ident, vmid: Number(haVm[1]) };
+    if (head === 'storage') return { key: `storage:${ident}`, label: ident, datastore: ident };
+    return { key: `${head}:${ident}`, label: ident };
+  }
+  const prefix = path.split('.').slice(0, 2).join('.');
+  return { key: prefix, label: prefix };
+}

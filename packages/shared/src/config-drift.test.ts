@@ -9,7 +9,9 @@ import {
   driftMergeDiffs,
   driftNormalize,
   driftNormalizeSnapshot,
+  driftObjectOf,
   driftResolveIntervalMs,
+  driftSeverity,
   type DriftCategory,
   type DriftDiff,
   type DriftSnapshot,
@@ -406,5 +408,75 @@ describe('D8-lite (plan 29) — driftResolveIntervalMs', () => {
     expect(DRIFT_MIN_INTERVAL_MS).toBe(15 * 60_000);
     expect(driftResolveIntervalMs(0.1)).toBe(DRIFT_MIN_INTERVAL_MS);
     expect(driftResolveIntervalMs(0.25)).toBe(DRIFT_MIN_INTERVAL_MS); // 15 min pile
+  });
+});
+describe('DRF-B/C3 (plan 11) — driftSeverity (règles par défaut)', () => {
+  it('catégories sécurité + options datacenter → critique', () => {
+    expect(driftSeverity('firewall.rules[0].action', 'firewall')).toBe('crit');
+    expect(driftSeverity('firewall.enabled', 'firewall')).toBe('crit');
+    expect(driftSeverity('acl./etc/pve/user.cfg', 'acl')).toBe('crit');
+    expect(driftSeverity('ha[vm:101].state', 'ha')).toBe('crit');
+    expect(driftSeverity('storage[nfs1].content', 'storage')).toBe('crit');
+    expect(driftSeverity('dc.migration', 'dc')).toBe('crit');
+    expect(driftSeverity('dc.fencing', 'dc')).toBe('crit');
+  });
+
+  it('dc.keyboard → faible (explicitement non sensible)', () => {
+    expect(driftSeverity('dc.keyboard', 'dc')).toBe('low');
+  });
+
+  it('champs descriptifs de VM → faible', () => {
+    expect(driftSeverity('vm.101.description', 'vm')).toBe('low');
+    expect(driftSeverity('vm.101.tags', 'vm')).toBe('low');
+    expect(driftSeverity('vm.101.name', 'vm')).toBe('low');
+  });
+
+  it('ressources VM / réseau / backup → moyenne', () => {
+    expect(driftSeverity('vm.101.cores', 'vm')).toBe('medium');
+    expect(driftSeverity('vm.101.memory', 'vm')).toBe('medium');
+    expect(driftSeverity('vm.101.net0.model', 'vm')).toBe('medium');
+    expect(driftSeverity('vm.101.scaling.maxcpu', 'vm')).toBe('medium');
+    expect(driftSeverity('network.zones[vmbr0].type', 'network')).toBe('medium');
+    expect(driftSeverity('backup[local].calendar', 'backup')).toBe('medium');
+  });
+
+  it("le préfixe « vm.101.description » d'une autre clé ne déclenche pas le faible par erreur", () => {
+    expect(driftSeverity('vm.101.descriptionx', 'vm')).toBe('medium');
+    expect(driftSeverity('vm.10x.description', 'vm')).toBe('medium'); // « 10x » ne matche pas \d+ → pas un vmid
+  });
+});
+
+describe('DRF-B (plan 11) — driftObjectOf', () => {
+  it('vm.<id>.… → VM <id> avec vmid', () => {
+    expect(driftObjectOf('vm.101.cores')).toEqual({ key: 'vm:101', label: 'VM 101', vmid: 101 });
+    expect(driftObjectOf('vm.7')).toEqual({ key: 'vm:7', label: 'VM 7', vmid: 7 });
+  });
+
+  it('storage[<name>]… → datastore (lien Stockage)', () => {
+    expect(driftObjectOf('storage[nfs1].content')).toEqual({ key: 'storage:nfs1', label: 'nfs1', datastore: 'nfs1' });
+  });
+
+  it('ha[vm:<id>]… → identifiant + vmid (lien VM)', () => {
+    expect(driftObjectOf('ha[vm:101].state')).toEqual({ key: 'ha:vm:101', label: 'vm:101', vmid: 101 });
+  });
+
+  it('autres identifiants entre crochets → clé catégorie:identifiant', () => {
+    expect(driftObjectOf('network.zones[vmbr0].type')).toEqual({ key: 'network.zones:vmbr0', label: 'vmbr0' });
+    expect(driftObjectOf('backup[local].calendar')).toEqual({ key: 'backup:local', label: 'local' });
+    expect(driftObjectOf('acl./etc/pve/user.cfg[roleid=500]')).toEqual({
+      key: 'acl./etc/pve/user.cfg:roleid=500',
+      label: 'roleid=500',
+    });
+  });
+
+  it('sans identifiant → préfixe à 2 segments', () => {
+    expect(driftObjectOf('firewall.enabled')).toEqual({ key: 'firewall.enabled', label: 'firewall.enabled' });
+    expect(driftObjectOf('dc.migration')).toEqual({ key: 'dc.migration', label: 'dc.migration' });
+  });
+
+  it('regroupement : deux champs de la même VM → même clé', () => {
+    const a = driftObjectOf('vm.101.cores');
+    const b = driftObjectOf('vm.101.memory');
+    expect(a.key).toBe(b.key);
   });
 });

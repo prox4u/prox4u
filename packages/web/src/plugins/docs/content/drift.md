@@ -13,14 +13,18 @@ La **détection de dérive** de Proxmox : une photographie de la configuration d
 
 Ouvrez **Dérive de configuration** dans le menu. Sélectionnez l'endpoint ; la page affiche :
 
-- la date de la **baseline** et du **dernier snapshot** ;
-- le **nombre d'écarts** — si la liste est plafonnée, « **N affichés sur M** » (M = total réel avant troncature) — et des filtres par catégorie (chips) ;
+- la date de la **baseline** et du **dernier snapshot**, avec leur **âge relatif** (« il y a N h ») ;
+- le **nombre d'écarts** (répartition critique / moyenne / faible) — si la liste est plafonnée, « **N affichés sur M** » (M = total réel avant troncature) — et des filtres par catégorie (chips) ;
 - un éventuel bandeau **« Instantané partiel »** : certaines catégories n'ont pas pu être lues (endpoint dégradé) — leur état précédent est **repris** plutôt que comparé (voir [en fond](#ce-qui-se-passe-en-fond)) ;
-- la table des écarts : opération (**+** ajouté, **−** supprimé, **~** modifié, **⇄** réordonné — ex. règles firewall dont l'ordre a changé sans que le contenu change), catégorie, **chemin** (ex. `vm.101.cores`, `storage.nfs1`, `ha[vm:101]` — les listes sont identifiées par une clé stable, pas par leur position), valeur **avant → après** (tronquée, survol = complète) et nœud pour les configs VM.
+- la table des écarts : opération (**+** ajouté, **−** supprimé, **~** modifié, **⇄** réordonné — ex. règles firewall dont l'ordre a changé sans que le contenu change), catégorie, **gravité** (critique / moyenne / faible — règles par défaut : sécurité = critique, champs descriptifs = faible), **chemin** (ex. `vm.101.cores`, `storage[nfs1].content`, `ha[vm:101]` — les listes sont identifiées par une clé stable, pas par leur position), valeur **avant → après** (tronquée, survol = complète), **première apparition** (âge relatif) et nœud pour les configs VM.
+
+La table est **triable** (chemin, catégorie, gravité, première apparition — en-têtes accessibles au clavier) et **paginée** (50 / 100 / 250 par page). La **recherche** filtre le chemin et les valeurs ; les filtres **gravité** et **catégorie** se cumulent avec elle. Tout l'état (endpoint, filtres, recherche, vue) vit dans **l'URL** (`?ep/cat/q/sev/view`) — une vue partageable ou mise en favori.
+
+**Cliquer sur un écart** (souris ou clavier) ouvre le **détail avant/après côte à côte** — le JSON est mis en forme quand la valeur est du JSON. La bascule **Liste / Objet** regroupe les écarts **par objet** (VM, datastore, zone SDN, options datacenter…) dans des sections repliables, avec un lien direct vers la **VM** (Vue VM) ou le **datastore** (page Stockage). Les boutons **CSV** / **JSON** exportent la **vue filtrée** (CSV `;` + BOM, compatible Excel FR ; JSON = métadonnées + filtres + écarts).
 
 ### 2. Poser une nouvelle baseline
 
-Après un changement de configuration **volontaire et approuvé**, un admin clique **« Définir comme baseline »** : la configuration actuelle est collectée à la fraîche et devient la référence (les écarts existants sont purgés). L'action est journalisée dans l'audit admin.
+Après un changement de configuration **volontaire et approuvé**, un admin clique **« Définir comme baseline »** : une **confirmation en ligne** rappelle le nom de l'endpoint et le nombre d'écarts qui seront purgés. **Confirmer** collecte la configuration à la fraîche et en fait la référence (l'action est journalisée dans l'audit admin) ; **Annuler** ferme sans rien faire.
 
 ### 3. Être alerté
 
@@ -60,6 +64,7 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
 - **Réseau limité au SDN** : les bridges/bonds classiques vivent dans `/etc/network/interfaces`, hors API PVE — non snapshottés (la config réseau des VM reste couverte via `net0…`).
 - **Snapshots séparés par catégorie** : deux lectures d'une même catégorie à des instants différents ne sont pas atomiques (risque théorique de faux écart en cas de changement pendant la collecte). Une catégorie en échec de lecture est marquée `partial` et son état précédent est **repris** (jamais de faux « tout supprimé ») ; un re-snapshot à la demande est possible via `POST /api/admin/config-drift/snapshot` (admin) ou en attendant le tick suivant.
 - **Baseline manuelle après gros changement** : oublier de la poser génère du bruit jusqu'au prochain reset.
+- **Gravité par défaut** : la gravité des écarts (critique / moyenne / faible) suit des **règles par défaut** calculées côté page ; la surcharge par catégorie (`drift.json`) et la métrique d'alarme dédiée sont prévues (DRF-C).
 
 ---
 

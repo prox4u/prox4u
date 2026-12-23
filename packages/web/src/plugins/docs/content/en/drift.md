@@ -13,14 +13,18 @@ Proxmox **drift detection**: a snapshot of your infrastructure configuration, ta
 
 Open **Config drift** from the menu. Select the endpoint; the page shows:
 
-- the **baseline** and **last snapshot** dates;
-- the **difference count** — if the list is capped, « **N shown of M** » (M = real total before truncation) — and per-category filters (chips);
+- the **baseline** and **last snapshot** dates, with their **relative age** (« N h ago »);
+- the **difference count** (critical / medium / low breakdown) — if the list is capped, « **N shown of M** » (M = real total before truncation) — and per-category filters (chips);
 - a possible **« Partial snapshot »** banner: some categories could not be read (degraded endpoint) — their previous state is **resumed** rather than compared (see [behind the scenes](#what-happens-behind-the-scenes));
-- the differences table: operation (**+** added, **−** removed, **~** changed, **⇄** reordered — e.g. firewall rules whose order changed without their content changing), category, **path** (e.g. `vm.101.cores`, `storage.nfs1`, `ha[vm:101]` — lists are keyed by a stable identifier, not by position), **before → after** value (truncated, hover = full) and node for VM configs.
+- the differences table: operation (**+** added, **−** removed, **~** changed, **⇄** reordered — e.g. firewall rules whose order changed without their content changing), category, **severity** (critical / medium / low — default rules: security = critical, descriptive fields = low), **path** (e.g. `vm.101.cores`, `storage[nfs1].content`, `ha[vm:101]` — lists are keyed by a stable identifier, not by position), **before → after** value (truncated, hover = full), **first seen** (relative age) and node for VM configs.
+
+The table is **sortable** (path, category, severity, first seen — keyboard-accessible headers) and **paginated** (50 / 100 / 250 per page). **Search** filters paths and values; **severity** and **category** filters stack with it. All state (endpoint, filters, search, view) lives in the **URL** (`?ep/cat/q/sev/view`) — a shareable or bookmarkable view.
+
+**Click a difference** (mouse or keyboard) to open the **before/after detail side by side** — JSON is pretty-printed when the value is JSON. The **List / Object** toggle groups differences **by object** (VM, datastore, SDN zone, datacenter options…) into collapsible sections, with a direct link to the **VM** (VM view) or the **datastore** (Storage page). The **CSV** / **JSON** buttons export the **filtered view** (CSV `;` + BOM, Excel FR friendly; JSON = metadata + filters + differences).
 
 ### 2. Set a new baseline
 
-After a **deliberate and approved** configuration change, an admin clicks **« Set as baseline »**: the current configuration is collected fresh and becomes the reference (existing differences are purged). The action is journaled in the admin audit.
+After a **deliberate and approved** configuration change, an admin clicks **« Set as baseline »**: an **inline confirmation** recalls the endpoint name and the number of differences that will be purged. **Confirm** collects the current configuration fresh and makes it the reference (the action is journaled in the admin audit); **Cancel** closes without doing anything.
 
 ### 3. Get alerted
 
@@ -60,6 +64,7 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 - **Network limited to SDN**: classic bridges/bonds live in `/etc/network/interfaces`, outside the PVE API — not snapshotted (VM network config remains covered via `net0…`).
 - **Non-atomic snapshots**: two reads of the same category at different instants are not atomic (theoretical false-difference risk if a change happens mid-collection). A category whose read fails is marked `partial` and its previous state is **resumed** (never a false « everything removed »); an on-demand re-snapshot is possible via `POST /api/admin/config-drift/snapshot` (admin) or by waiting for the next tick.
 - **Manual baseline after big changes**: forgetting to set it generates noise until the next reset.
+- **Default severity**: difference severity (critical / medium / low) follows **default rules** computed page-side; per-category override (`drift.json`) and a dedicated alarm metric are planned (DRF-C).
 
 ---
 
