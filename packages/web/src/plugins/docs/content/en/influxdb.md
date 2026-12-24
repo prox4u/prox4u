@@ -3,7 +3,7 @@
 Monitors the **health** of the **InfluxDB 3 Core** metrics database that powers all of Prox4u's charts, lets you **act** on it (flush, archiving, export, **backup / restore** of databases, recreating / dropping databases and tables) and — since **v2** — **diagnose, restart and repair** the container (corrupt WAL files).
 
 - **Who uses it**: the **IT department / admin** who monitors the database and intervenes on it, and the **NOC** who tracks health continuously.
-- **What it does**: Prox4u reads the state of the InfluxDB database (status, version, write queue, dropped lines, latency, file headroom), displays its health history (24 h / 7 d / 30 d), lists the databases and their retention, tracks CSV archiving, offers administrative actions restricted to the authorized groups, and (the **Repair & restart** card, admin strict) diagnoses the Docker container, restarts it and puts corrupt WAL files in a **reversible quarantine**.
+- **What it does**: Prox4u reads the state of the InfluxDB database (status, version, write queue, dropped lines, latency, file headroom), displays its health history (24 h / 7 d / 30 d), **tracks the data flow** (consolidator state + freshness per node and per source), lists the databases and their retention, tracks CSV archiving, offers administrative actions restricted to the authorized groups, and (the **Repair & restart** card, admin strict) diagnoses the Docker container, restarts it and puts corrupt WAL files in a **reversible quarantine**.
 
 ---
 
@@ -32,7 +32,31 @@ Monitors the **health** of the **InfluxDB 3 Core** metrics database that powers 
    - **Query latency** (ms);
    - **Write rate** (lines/s).
 
-### 3. Check the databases and the archive
+### 3. Track the data flow (consolidation + freshness)
+
+Two cards complete the global health:
+
+**Consolidation** — the state of the `raw` → `consolidated` consolidator (5-minute window):
+
+- **status badge**: active / inactive / **N consecutive failure(s)** (in red);
+- the **last consolidated data** and the **consolidation lag** (healthy ≈ the window, 5-10 min; flagged amber beyond 30 min);
+- the **last cycle** (duration + rows written) and the **last error** when any;
+- the **per-instance state** (global instance + each configured shard): rows of the last cycle + age of the last successful rewrite.
+
+**Data freshness** — is data still being produced, **per node and per source**? (an essential complement in multi-cluster: global health does not say *which* node went silent):
+
+- **cluster × node × source** table (10 sources: node/VM metrics, network, API latency from the PVE API — poller; sensors/SMART/ZFS/systemd units/host system/disk I/O — Telegraf agent), with the age of the last point and a **state** — the **« Info » button** (next to the filters) explains each state and each source:
+  - 🟢 **OK** — fresh data (age ≤ 3 × the expected interval);
+  - 🟠 **Late** — data present but older than the threshold;
+  - 🟠 **Silent** — expected node, this source **unexpectedly** silent (the node writes elsewhere) → check the writer (PVE poller or the node's Telegraf);
+  - 🔴 **Never seen** — the node has **never** written on any source (most severe);
+  - ⚪ **N/A** — *expected* silence: nothing to produce for this node — `vm_metrics` with **no running VM** (a stopped VM produces no runtime metrics), or `sensors` on a **VM without temperature sensors** (Telegraf running elsewhere on the node);
+- **state filters** (chips) + header counters; nodes are **linked to their node page**;
+- an **« InfluxDB freshness » widget** (overview widget store — add-only) summarizes the same data: state KPIs + **nodes with problems** (node-ref links) — expected silences (« N/A ») are **not counted** as problems.
+
+> **Cluster-level** tables without a node dimension (datastore usage) are deliberately **excluded** from per-node freshness — they are read on the Storage page. A table genuinely absent from a deployment (e.g. `zfs` without ZFS) simply shows « Silent » or « N/A », never an error. The `GET /api/influxdb/freshness` route (server cache 1 min, fan-out across shards) feeds both displays.
+
+### 4. Check the databases and the archive
 
 1. The **Databases** card lists each InfluxDB database and its **retention** ("—" if unknown — the InfluxDB 3 Core API doesn't expose it).
 2. The **Archive (consolidated → CSV)** card displays:
@@ -41,7 +65,7 @@ Monitors the **health** of the **InfluxDB 3 Core** metrics database that powers 
    - the archive **Directory**.
 3. The **Sizing** card (P3 calculator) recommends the InfluxDB 3 Core configuration adapted to the **real fleet** (VMs / nodes / datastores from the last poll + tick): **write queue**, **flush**, **query-file-limit**, **retention** — with the **justification** (collapsible) and **warnings** if the current configuration is undersized. Useful before a production deployment (size without guessing).
 
-### 4. Act on the database (authorized groups)
+### 5. Act on the database (authorized groups)
 
 The **Actions** panel is only visible if your account is an **admin** or a member of one of the authorized groups (default: **Administrateurs**, **Exploitations**).
 
@@ -49,11 +73,11 @@ The **Actions** panel is only visible if your account is an **admin** or a membe
 2. **Safe actions** (🟢):
    - **Force flush**: empties the write queue immediately;
    - **Archive now**: triggers an archiving cycle;
-   - **Export**: exports **one or more tables** from the `consolidated` database over a period (**From**, **To**), in **CSV or Parquet format** — a **table list** (multi-select + **All**) replaces the text field; the **ZIP** (CSV: one file per table; Parquet: one file per 30-day chunk) is **downloaded automatically** to the browser's downloads folder. The export runs as a **task** (see [§5 — System tasks](#5-system-task-tracking)): the server-side temporary file is removed after the transfer, but a **copy (artifact) is kept for 7 days** — re-downloadable from the “System tasks” card. The action **result** shows the number of exported tables (and rows for CSV).
-   - **Backup a database**: creates a **full backup** of a database (all tables, full history) — a **persistent ZIP** (one CSV per table) + its **companion manifest** (`.json` next to the ZIP) are kept **on the server** (backup directory). The operation runs as a **task**: per-table progression, **cancellable** (see [§5 — System tasks](#5-system-task-tracking)). The **result** shows the file name + a **Download** link (optional) to fetch it in the browser.
+   - **Export**: exports **one or more tables** from the `consolidated` database over a period (**From**, **To**), in **CSV or Parquet format** — a **table list** (multi-select + **All**) replaces the text field; the **ZIP** (CSV: one file per table; Parquet: one file per 30-day chunk) is **downloaded automatically** to the browser's downloads folder. The export runs as a **task** (see [§6 — System tasks](#6-system-task-tracking)): the server-side temporary file is removed after the transfer, but a **copy (artifact) is kept for 7 days** — re-downloadable from the “System tasks” card. The action **result** shows the number of exported tables (and rows for CSV).
+   - **Backup a database**: creates a **full backup** of a database (all tables, full history) — a **persistent ZIP** (one CSV per table) + its **companion manifest** (`.json` next to the ZIP) are kept **on the server** (backup directory). The operation runs as a **task**: per-table progression, **cancellable** (see [§6 — System tasks](#6-system-task-tracking)). The **result** shows the file name + a **Download** link (optional) to fetch it in the browser.
 3. **Caution actions** (🟠):
    - **Reset archive**: restarts the archiving from the beginning (next cycle will take longer);
-   - **Restore a database**: re-injects the data of a **backup** (chosen from the server's backup list) into its **original database**. The database is recreated if missing; if the tables already exist, the rows are **appended** (duplicates possible). The restore runs as a **task** — **cancellable** while it runs (see [§5 — System tasks](#5-system-task-tracking)); a server restart during the operation marks it “interrupted by a server restart”.
+   - **Restore a database**: re-injects the data of a **backup** (chosen from the server's backup list) into its **original database**. The database is recreated if missing; if the tables already exist, the rows are **appended** (duplicates possible). The restore runs as a **task** — **cancellable** while it runs (see [§6 — System tasks](#6-system-task-tracking)); a server restart during the operation marks it “interrupted by a server restart”.
 4. **Critical actions** (🔴, irreversible) — **recreate database, drop database, drop table**: each one requires **retyping the name** (database or table) to unlock **Continue** (explicit gesture) and shows the **“N tables”** impact in the validation. A **prior backup** (safety copy) is offered:
    - **Recreate database**: drops then recreates the database (data lost), with an optional **retention** (e.g. `2y`, `365d` — empty = infinite) — the **“Save a safety copy”** checkbox is **ticked by default**;
    - **Drop database**: permanently drops the database and all its tables — the **“Save a safety copy before dropping”** checkbox is **unticked by default** (explicit gesture required);
@@ -61,7 +85,7 @@ The **Actions** panel is only visible if your account is an **admin** or a membe
    When the prior backup is made, the **result** offers the **Download** of the copy.
 5. The **result** of each action is displayed (success / failure) and the page refreshes.
 
-### 5. System task tracking
+### 6. System task tracking
 
 The **heavy actions** (backup, restore, export, manual archiving) run as **tasks** — the **“System tasks”** card (under the Actions panel) lists the **10 latest**:
 
@@ -74,7 +98,7 @@ The **heavy actions** (backup, restore, export, manual archiving) run as **tasks
 
 The card **refreshes every 5 seconds** while a task is active (otherwise 30 s, like the page). A **failed** task shows its message (e.g. “interrupted by a server restart”). **One heavy task at a time**: a second submission while a task runs is refused (409 “busy”, or “duplicate” for the same target).
 
-### 6. Multi-InfluxDB sharding per endpoint (admin)
+### 7. Multi-InfluxDB sharding per endpoint (admin)
 
 When a single InfluxDB node is no longer enough (write volume, file headroom, query performance), metrics can be **spread across multiple InfluxDB instances** — one per endpoint. The feature is **dormant by default**: with no shard configured, everything goes through the global instance (zero behavior change).
 
@@ -91,9 +115,9 @@ When a single InfluxDB node is no longer enough (write volume, file headroom, qu
 
 > **Note**: activating sharding (deploying per-endpoint instances + reconfiguring Telegraf + deciding on history migration) is a **deployment** step (Phase 1), not a simple click. The Phase 0 code is in place and dormant.
 
-### 7. Repair & restart (corrupt WAL files) — admin
+### 8. Repair & restart (corrupt WAL files) — admin
 
-> New in **InfluxDB v2** (route `/influxdb`). The **“Repair & restart”** card automates diagnostics, restart, and reversible quarantine of corrupt WAL files (crash-loop at startup, host shutdown) — regardless of the deployment mode (§8).
+> New in **InfluxDB v2** (route `/influxdb`). The **“Repair & restart”** card automates diagnostics, restart, and reversible quarantine of corrupt WAL files (crash-loop at startup, host shutdown) — regardless of the deployment mode (§9).
 
 1. **Diagnose** (authorized groups): the card shows the **Docker container** state (status, health, restart count), the number of **corrupt WAL** files (detected in the container logs) and **zero-byte** ones (disk scan), plus recent **quarantine** entries. The **Diagnose** button (or the refresh icon) recomputes this state.
 2. **Restart** (admin): `docker restart -t 60` of the container + waits for the database to become reachable again. Brief metric write/read outage (~30-60 s), **no data lost**.
@@ -106,7 +130,7 @@ When a single InfluxDB node is no longer enough (write volume, file headroom, qu
 
 > **Configuration**: container name (`.env` `INFLUX_CONTAINER_NAME`, default `prox4u-influxdb`) and data directory (`.env` `INFLUX_DATA_DIR`, default `data/influxdb`). The compose service carries `stop_grace_period: 60s` — the time for InfluxDB to flush its WAL files cleanly on stop, preventing their corruption on a host shutdown.
 
-### 8. Procedure per deployment scenario (docker · systemd · SSH · Kubernetes)
+### 9. Procedure per deployment scenario (docker · systemd · SSH · Kubernetes)
 
 The “Repair & restart” card no longer depends on Docker: it follows the configured **deployment mode** (`INFLUX_DEPLOY_MODE`, default `docker` = historical behaviour). **Reads** (health, queries, archiving) are **mode-independent** — `INFLUX_URL` always designates the InfluxDB HTTP entrypoint, local or remote. Pick the column matching your scenario:
 
@@ -218,6 +242,11 @@ The write queue got saturated: some metric lines were lost. Use **Force flush** 
 
 **The "File headroom" KPI is "Watch" / "Critical"?**
 Long-term queries are approaching the InfluxDB 3 Core file limit. Reduce the charts' time window, or increase `INFLUX_QUERY_FILE_LIMIT` / decrease `INFLUX_QUERY_CHUNK_DAYS`. The "file limit" alert is raised automatically.
+
+**A source shows « Silent », « Never seen » or « N/A » on the freshness card?**
+- **N/A** (gray): **expected** silence, nothing to report — the node has no running VMs (no `vm_metrics`) or is a VM without temperature sensors (`sensors`).
+- **Silent** (amber): the node is expected but did not write **this** source in the 24 h window **while it writes other sources**. Check the concerned writer: **poller** (Prox4u itself — PVE API metrics) or **Telegraf** (the node's agent — sensors/SMART/etc.).
+- **Never seen** (red): the node wrote on **no** source at all — most severe (node down, Telegraf missing). Investigate.
 
 **The "Actions" panel does not appear?**
 Your account is neither an **admin** nor a member of one of the groups in `INFLUX_ACTION_GROUPS`. Ask an admin to add you to a group (default: **Administrateurs**, **Exploitations**).

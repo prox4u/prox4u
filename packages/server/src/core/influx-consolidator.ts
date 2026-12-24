@@ -1,8 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { InfluxConsolidationInstance, InfluxConsolidationState } from '@prox4u/shared';
 import { buildLine, influxTsToUnix, type InfluxClient, type SqlRow } from './influx.js';
-import { shardClients } from './influx-shards.js';
+import { shardClientsWithIds } from './influx-shards.js';
 import type { AppContext } from './poller.js';
 
 const WINDOW_SEC = 300;
@@ -36,6 +37,22 @@ export class InfluxConsolidator {
   private lastTs: number;
   private stateFile: string;
 
+  // --- INF-B/B1 : état exposé par getState() (add-only) -------------------------
+  /** début du dernier cycle (ms) — null si jamais lancé. */
+  private lastCycleAt: number | null = null;
+  /** durée du dernier cycle (ms). */
+  private lastCycleMs: number | null = null;
+  /** lignes totales écrites au dernier cycle (toutes instances). */
+  private lastCycleRows = 0;
+  /** cycles consécutifs en échec. */
+  private consecutiveFailures = 0;
+  /** dernière erreur de cycle (null si aucune). */
+  private lastError: string | null = null;
+  /** dernière réécriture réussie + lignes PAR INSTANCE (clé = endpointId ?? null). */
+  private readonly instanceState = new Map<string | null, { rowsWritten: number; lastSuccessAt: number }>();
+  /** true dès qu'une donnée est consolidée (état restauré au boot OU cycle réussi) — sinon `lastTs`/`lagSec` = null (pas de faux « à jour »). */
+  private consolidated = false;
+
   constructor(private ctx: AppContext) {
     const here = path.dirname(fileURLToPath(import.meta.url));
     // src/core → racine du repo (4 niveaux)
@@ -44,7 +61,9 @@ export class InfluxConsolidator {
     this.stateFile = path.join(repoRoot, 'data/consolidation-state.json');
     // sans état : on repart de la fenêtre précédente (rattrape les écritures
     // d'une instance antérieure si la base raw en contient)
-    this.lastTs = this.readState() ?? Math.floor(Date.now() / 1000) - WINDOW_SEC;
+    const restored = this.readState();
+    this.lastTs = restored ?? Math.floor(Date.now() / 1000) - WINDOW_SEC;
+    this.consolidated = restored != null;
   }
 
   start(): void {
@@ -84,22 +103,64 @@ export class InfluxConsolidator {
   private async run(): Promise<void> {
     if (this.running) return;
     this.running = true;
+    const startedAt = Date.now();
+    // lignes écrites PAR INSTANCE pendant ce cycle (clé = endpointId ?? null).
+    const cycleRows = new Map<string | null, number>();
     try {
       const end = Math.floor(Date.now() / 1000) - WINDOW_SEC;
       if (end <= this.lastTs) return;
       let from = this.lastTs;
       while (from < end) {
         const to = Math.min(from + CHUNK_SEC, end);
-        await this.consolidateRange(from, to);
+        await this.consolidateRange(from, to, cycleRows);
         from = to;
       }
       this.lastTs = end;
       this.writeState();
+      // succès du cycle : horodatage + lignes par instance, échecs remis à zéro.
+      this.consolidated = true;
+      const doneAt = Date.now();
+      this.lastCycleAt = startedAt;
+      this.lastCycleMs = doneAt - startedAt;
+      this.lastCycleRows = [...cycleRows.values()].reduce((a, b) => a + b, 0);
+      for (const [key, rows] of cycleRows) this.instanceState.set(key, { rowsWritten: rows, lastSuccessAt: doneAt });
+      this.consecutiveFailures = 0;
+      this.lastError = null;
     } catch (err) {
+      this.consecutiveFailures++;
+      this.lastError = (err as Error).message;
       this.ctx.logger.warn(`consolidateur : cycle en échec (${(err as Error).message}) — reprise au prochain cycle`);
     } finally {
       this.running = false;
     }
+  }
+
+  /**
+   * INF-B/B1 — état du consolidateur (GET /api/influxdb `consolidation`) :
+   * borne consolidée + retard, dernier cycle (début/durée/lignes), échecs
+   * consécutifs, dernière erreur, et état PAR INSTANCE (globale + shards).
+   * Pur (aucun accès InfluxDB) — appelable à tout moment.
+   */
+  getState(): InfluxConsolidationState {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const instances: InfluxConsolidationInstance[] = [...this.instanceState.entries()].map(([endpointId, s]) => ({
+      endpointId,
+      rowsWritten: s.rowsWritten,
+      lastSuccessAt: s.lastSuccessAt,
+    }));
+    // Instance globale toujours présente (même sans cycle réussi) pour une UI stable.
+    if (!instances.some((i) => i.endpointId === null)) instances.unshift({ endpointId: null, rowsWritten: 0, lastSuccessAt: null });
+    instances.sort((a, b) => (a.endpointId ?? '').localeCompare(b.endpointId ?? ''));
+    return {
+      active: this.ctx.influx.enabled && !this.ctx.config.mock,
+      windowSec: WINDOW_SEC,
+      lastTs: this.consolidated ? this.lastTs : null,
+      lagSec: this.consolidated ? Math.max(0, nowSec - this.lastTs) : null,
+      lastCycle: this.lastCycleAt != null ? { startedAt: this.lastCycleAt, durationMs: this.lastCycleMs, rowsWritten: this.lastCycleRows } : null,
+      consecutiveFailures: this.consecutiveFailures,
+      lastError: this.lastError,
+      instances,
+    };
   }
 
   /**
@@ -108,18 +169,26 @@ export class InfluxConsolidator {
    * données (son endpoint). Idempotent : re-consolider une fenêtre réécrit les
    * mêmes lignes (même timestamp) → sur-écriture, pas de doublon.
    */
-  private async consolidateRange(from: number, to: number): Promise<void> {
-    for (const influx of shardClients(this.ctx)) {
-      await this.consolidateClient(influx, from, to);
+  private async consolidateRange(from: number, to: number, cycleRows: Map<string | null, number>): Promise<void> {
+    for (const { client, endpointId } of shardClientsWithIds(this.ctx)) {
+      const key = endpointId ?? null;
+      const rows = await this.consolidateClient(client, from, to);
+      cycleRows.set(key, (cycleRows.get(key) ?? 0) + rows);
     }
   }
 
-  private async consolidateClient(influx: InfluxClient, from: number, to: number): Promise<void> {
+  private async consolidateClient(influx: InfluxClient, from: number, to: number): Promise<number> {
     // bornes ISO UTC : DataFusion ne coerce pas timestamp >= entier
     const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
     // lignes legacy (avant le tag cluster) → endpoint par défaut
     const def = this.ctx.config.defaultEndpointId;
     const clusterCol = `COALESCE(cluster, '${def}')`;
+    // INF-B/B1 : comptage des lignes écrites (retourné pour l'état par instance).
+    let written = 0;
+    const wl = (lines: string[]): Promise<unknown> => {
+      written += lines.length;
+      return influx.writeLp(influx.aggDb, lines);
+    };
 
     const nodeRows = await influx.querySql<SqlRow>(
       influx.rawDb,
@@ -140,7 +209,7 @@ export class InfluxConsolidator {
         influxTsToUnix(r.t),
       ),
     );
-    if (nodeLines.length > 0) await influx.writeLp(influx.aggDb, nodeLines);
+    if (nodeLines.length > 0) await wl(nodeLines);
 
     // Trafic réseau du nœud (mesure dédiée — voir poller.writeInflux).
     const netRows = await influx.querySql<SqlRow>(
@@ -161,7 +230,7 @@ export class InfluxConsolidator {
         influxTsToUnix(r.t),
       ),
     );
-    if (netLines.length > 0) await influx.writeLp(influx.aggDb, netLines);
+    if (netLines.length > 0) await wl(netLines);
 
     // Stockage VM (endpoint) : mêmes buckets 5 min que node_metrics.
     const storageRows = await influx.querySql<SqlRow>(
@@ -182,7 +251,7 @@ export class InfluxConsolidator {
         influxTsToUnix(r.t),
       ),
     );
-    if (storageLines.length > 0) await influx.writeLp(influx.aggDb, storageLines);
+    if (storageLines.length > 0) await wl(storageLines);
 
     // Occupation disque : champ absent de la base si aucune VM QEMU running avec agent
     // n'a écrit dans cette fenêtre (ex. fenêtre ne contenant que le cluster de test).
@@ -226,7 +295,7 @@ export class InfluxConsolidator {
           influxTsToUnix(r.t),
         );
       });
-    if (vmLines.length > 0) await influx.writeLp(influx.aggDb, vmLines);
+    if (vmLines.length > 0) await wl(vmLines);
 
     // Occupation disque PAR FILESYSTEM (mesure vm_fs du poller) — état (gauge), pas un flux →
     // MAX sur la fenêtre (valeur représentative), une série par point de montage. Mesure
@@ -266,7 +335,7 @@ export class InfluxConsolidator {
           influxTsToUnix(r.t),
         ),
       );
-    if (fsLines.length > 0) await influx.writeLp(influx.aggDb, fsLines);
+    if (fsLines.length > 0) await wl(fsLines);
 
     // Occupation réelle par datastore (mesure datastore_metrics du poller) —
     // agrégée dans le bucket infini pour que l'historique d'occupation survive
@@ -290,7 +359,7 @@ export class InfluxConsolidator {
         influxTsToUnix(r.t),
       ),
     );
-    if (dsLines.length > 0) await influx.writeLp(influx.aggDb, dsLines);
+    if (dsLines.length > 0) await wl(dsLines);
 
     // --- Tables Telegraf (buckets 15 min) ---
     // Ces mesures arrivent toutes les 10 s ; on agrège en 15 min pour conserver
@@ -342,7 +411,7 @@ export class InfluxConsolidator {
         if (r.serial_no) tags.serial_no = String(r.serial_no);
         return buildLine('smart_device', tags, fields, influxTsToUnix(r.t));
       });
-      if (smartLines.length > 0) await influx.writeLp(influx.aggDb, smartLines);
+      if (smartLines.length > 0) await wl(smartLines);
     } catch (err) {
       if (!/cannot find table|table smart_device|does not exist|No field named/i.test((err as Error).message ?? '')) {
         throw err;
@@ -374,7 +443,7 @@ export class InfluxConsolidator {
             influxTsToUnix(r.t),
           );
         });
-      if (sensorLines.length > 0) await influx.writeLp(influx.aggDb, sensorLines);
+      if (sensorLines.length > 0) await wl(sensorLines);
     } catch (err) {
       if (!/cannot find table|table sensors|does not exist|No field named/i.test((err as Error).message ?? '')) {
         throw err;
@@ -403,7 +472,7 @@ export class InfluxConsolidator {
           influxTsToUnix(r.t),
         ),
       );
-      if (zfsLines.length > 0) await influx.writeLp(influx.aggDb, zfsLines);
+      if (zfsLines.length > 0) await wl(zfsLines);
     } catch (err) {
       if (!/cannot find table|table zfs|does not exist|No field named/i.test((err as Error).message ?? '')) {
         throw err;
@@ -428,12 +497,13 @@ export class InfluxConsolidator {
           influxTsToUnix(r.t),
         ),
       );
-      if (unitLines.length > 0) await influx.writeLp(influx.aggDb, unitLines);
+      if (unitLines.length > 0) await wl(unitLines);
     } catch (err) {
       if (!/cannot find table|table systemd_units|does not exist|No field named/i.test((err as Error).message ?? '')) {
         throw err;
       }
     }
+    return written;
   }
 }
 

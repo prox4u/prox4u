@@ -84,6 +84,7 @@ import { buildLine, querySchemaTolerant, type InfluxClient } from './influx.js';
 import { shardFor, type InfluxShardRouter, type InfluxShardStore } from './influx-shards.js';
 import type { InfluxArchiver } from './influx-archiver.js';
 import type { InfluxAutoBackup, InfluxBackupConfigStore } from './influx-auto-backup.js';
+import type { InfluxConsolidator } from './influx-consolidator.js';
 import type { WsHub } from './ws-hub.js';
 import type { AuthContext } from '../modules/auth/runtime.js';
 import type { UserConfigStore } from '../modules/userconfig/store.js';
@@ -143,6 +144,12 @@ export interface AppContext {
    * (GET /api/influxdb.autoBackup) + reschedule après PUT admin. Optionnel.
    */
   autoBackup?: InfluxAutoBackup;
+  /**
+   * Consolidateur InfluxDB (INF-B/B1, plan 33) — état de consolidation
+   * (GET /api/influxdb `consolidation`). Optionnel : absent des mocks de tests ;
+   * posé en production (index.ts) après construction de ctx.
+   */
+  consolidator?: InfluxConsolidator;
   /** runtime d'authentification (store data/auth.json, sessions, provider, journal d'audit) */
   auth: AuthContext;
   /** personnalisation d'interface par user (data/user-configs/<userId>.json) */

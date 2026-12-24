@@ -97,6 +97,12 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   { id: 'backup-clusters', titleKey: 'overview.backup.clusters', subtitleKey: 'overview.backup.clusters.hint', family: 'backup', default: { w: 12, h: 4 }, minW: 6, minH: 3 },
   { id: 'pbs-datastores', titleKey: 'overview.backup.pbs', subtitleKey: 'overview.backup.pbs.hint', family: 'backup', defaultInLibrary: true, default: { w: 12, h: 4 }, minW: 6, minH: 3 },
   { id: 'backup-night', titleKey: 'overview.backup.night', subtitleKey: 'overview.backup.night.hint', family: 'backup', defaultInLibrary: true, default: { w: 6, h: 3 }, minW: 4, minH: 2 },
+  // INF-B/B4 (plan 33) — fraîcheur des sources par nœud (poller + Telegraf).
+  // Widget NOUVEAU add-only ; MAGASIN par défaut (n'altère pas la grille par
+  // défaut — l'utilisateur l'ajoute), comme topology-tree. En FIN de tableau
+  // pour ne pas interférer avec l'insertion `ep-<id>` (entre influxdb et
+  // recent-tasks — invariant du catalogue historique).
+  { id: 'influx-freshness', titleKey: 'influxdb.freshness.widgetTitle', subtitleKey: 'influxdb.freshness.widgetHint', family: 'modules', defaultInLibrary: true, default: { w: 6, h: 4 }, minW: 4, minH: 3 },
 ];
 
 /** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */

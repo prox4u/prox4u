@@ -1,5 +1,6 @@
 import type {
   CapacityForecast,
+  InfluxConsolidationState,
   MetricSource,
   MetricsResponse,
   NetworkTopology,
@@ -73,7 +74,14 @@ export interface InfluxDbResponse {
    * pas monté (mocks de tests). Détail complet : GET /api/admin/influx-backup.
    */
   autoBackup?: InfluxAutoBackupState | null;
+  /**
+   * INF-B/B1 (plan 33) — état du consolidateur (add-only) : borne consolidée,
+   * retard, dernier cycle, échecs, état par instance. null si non monté.
+   */
+  consolidation?: InfluxConsolidationState | null;
 }
+
+export type { InfluxFreshnessResponse, FreshnessRow, FreshnessState, FreshnessSource } from '@prox4u/shared';
 
 /** État du planificateur de sauvegardes automatiques (GET /api/influxdb.autoBackup). */
 export interface InfluxAutoBackupState {

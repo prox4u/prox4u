@@ -12,6 +12,8 @@ import { InfluxSizingCard } from '../components/sizing-card';
 import { InfluxActionsPanel } from '../components/actions-panel';
 import { InfluxRepairCard } from '../components/repair-card';
 import { InfluxTasksCard } from '../components/tasks-card';
+import { InfluxConsolidationCard } from '../components/consolidation-card';
+import { InfluxFreshnessCard } from '../components/freshness-card';
 import { Skeleton } from '../../../components/ui/skeleton';
 
 /**
@@ -71,6 +73,10 @@ export function InfluxDbPage() {
             <InfluxDatabasesCard databases={data.databases} enabled={data.enabled} />
             <InfluxArchiveCard archive={data.archive} />
           </div>
+          {/* INF-B (plan 33) — supervision du flux : consolidation (B1) + fraîcheur
+              par nœud × source (B4). */}
+          <InfluxConsolidationCard consolidation={data.consolidation ?? null} />
+          <InfluxFreshnessCard />
           <InfluxSizingCard />
           <InfluxActionsPanel
             canAct={data.canAct}

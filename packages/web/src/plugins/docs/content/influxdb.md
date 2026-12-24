@@ -3,7 +3,7 @@
 Surveille la **santé** de la base de métriques **InfluxDB 3 Core** qui alimente tous les graphiques de Prox4u, permet d'**agir** dessus (flush, archivage, export, **sauvegarde / restauration** de bases, recréation / suppression de bases et tables) et — depuis la **v2** — de **diagnostiquer, redémarrer et réparer** le conteneur (WAL corrompus).
 
 - **Qui s'en sert** : la **DSI / admin** qui surveille la base et intervient dessus, et le **NOC** qui suit la santé en continu.
-- **Ce que ça fait** : Prox4u lit l'état de la base InfluxDB (état, version, file d'écriture, lignes abandonnées, latence, headroom fichiers), affiche son historique de santé (24 h / 7 j / 30 j), liste les bases et leur rétention, suit l'archivage CSV, propose des actions d'administration restreintes aux groupes autorisés, et (carte **Réparation & redémarrage**, admin strict) diagnostique le conteneur Docker, le redémarre et met en **quarantaine réversible** les WAL corrompus.
+- **Ce que ça fait** : Prox4u lit l'état de la base InfluxDB (état, version, file d'écriture, lignes abandonnées, latence, headroom fichiers), affiche son historique de santé (24 h / 7 j / 30 j), **suit le flux de données** (état du consolidateur + fraîcheur par nœud et par source), liste les bases et leur rétention, suit l'archivage CSV, propose des actions d'administration restreintes aux groupes autorisés, et (carte **Réparation & redémarrage**, admin strict) diagnostique le conteneur Docker, le redémarre et met en **quarantaine réversible** les WAL corrompus.
 
 ---
 
@@ -32,7 +32,31 @@ Surveille la **santé** de la base de métriques **InfluxDB 3 Core** qui aliment
    - **Latence requête** (ms) ;
    - **Débit d'écriture** (lignes/s).
 
-### 3. Consulter les bases et l'archivage
+### 3. Suivre le flux de données (consolidation + fraîcheur)
+
+Deux cartes complètent la santé globale :
+
+**Consolidation** — l'état du consolidateur `raw` → `consolidated` (fenêtre de 5 min) :
+
+- **badge d'état** : actif / inactif / **N échec(s) consécutif(s)** (en rouge) ;
+- la **dernière donnée consolidée** et le **retard de consolidation** (sain ≈ la fenêtre, 5-10 min ; signalé en ambre au-delà de 30 min) ;
+- le **dernier cycle** (durée + lignes écrites) et la **dernière erreur** le cas échéant ;
+- l'**état par instance** (instance globale + chaque shard configuré) : lignes du dernier cycle + âge de la dernière réécriture réussie.
+
+**Fraîcheur des données** — la donnée est-elle encore produite, **par nœud et par source** ? (complément essentiel en multi-clusters : la santé globale ne dit pas *quel* nœud s'est tu) :
+
+- tableau **cluster × nœud × source** (10 sources : métriques nœuds/VM/réseau/latence API PVE — poller, capteurs/SMART/ZFS/unités systemd/système/I/O disques — agent Telegraf), avec l'âge du dernier point et un **état** — le bouton **« Infos »** (à côté des filtres) explique chaque état et chaque source :
+  - 🟢 **OK** — donnée fraîche (âge ≤ 3 × l'intervalle attendu) ;
+  - 🟠 **En retard** — donnée présente mais plus âgée que le seuil ;
+  - 🟠 **Muet** — nœud attendu, cette source **inattendument** muette (le nœud écrit ailleurs) → vérifier l'écrivain (poller PVE ou Telegraf du nœud) ;
+  - 🔴 **Jamais vu** — le nœud n'a **jamais** rien écrit sur aucune source (le plus grave) ;
+  - ⚪ **Sans objet** — silence **attendu** : rien à produire pour ce nœud — `vm_metrics` sans **VM en marche** (une VM arrêtée ne produit pas de métrique runtime), ou `sensors` sur une **VM sans capteur de température** (Télégraf tournant ailleurs sur le nœud) ;
+- **filtres par état** (chips) + compteurs d'en-tête ; les nœuds sont **liés vers leur page nœud** ;
+- un widget **« Fraîcheur InfluxDB »** (magasin de widgets de la vue d'ensemble — add-only) résume la même donnée : KPIs d'état + **nœuds en problème** (liens node-ref) — les silences attendus (« Sans objet ») **ne comptent pas** comme problème.
+
+> Les tables de **niveau cluster** sans dimension nœud (occupation des datastores) sont volontairement **exclues** de la fraîcheur par nœud — elles se lisent sur la page Stockage. Une table réellement absente d'un déploiement (ex. `zfs` sans ZFS) apparaît simplement « Muet » ou « Sans objet », jamais une erreur. La route `GET /api/influxdb/freshness` (cache serveur 1 min, fan-out sur les shards) alimente les deux affichages.
+
+### 4. Consulter les bases et l'archivage
 
 1. La carte **Bases** liste chaque base InfluxDB et sa **rétention** (« — » si inconnue — l'API InfluxDB 3 Core ne l'expose pas).
 2. La carte **Archivage (consolidated → CSV)** affiche :
@@ -41,7 +65,7 @@ Surveille la **santé** de la base de métriques **InfluxDB 3 Core** qui aliment
    - le **Dossier** d'archivage.
 3. La carte **Dimensionnement** (calculateur P3) recommande la config InfluxDB 3 Core adaptée au **parc réel** (VMs / nœuds / datastores du dernier poll + tick) : **file d'écriture**, **flush**, **query-file-limit**, **rétention** — avec la **justification** (repliable) et des **avertissements** si la config actuelle est sous-dimensionnée. Utile avant un déploiement prod (dimensionner sans deviner).
 
-### 4. Agir sur la base (groupes autorisés)
+### 5. Agir sur la base (groupes autorisés)
 
 Le panneau **Actions** n'est visible que si votre compte est **admin** ou membre d'un des groupes autorisés (défaut : **Administrateurs**, **Exploitations**).
 
@@ -49,11 +73,11 @@ Le panneau **Actions** n'est visible que si votre compte est **admin** ou membre
 2. **Actions sûres** (🟢) :
    - **Forcer un flush** : vide immédiatement la file d'écriture ;
    - **Archiver maintenant** : déclenche un cycle d'archivage ;
-   - **Exporter** : exporte **une ou plusieurs tables** de la base `consolidated` sur une période (**Du**, **Au**), au **format CSV ou Parquet** — une **liste de tables** (choix multiple + **Toutes**) ; le **ZIP** (CSV : 1 fichier par table ; Parquet : 1 fichier par tranche de 30 j) est **téléchargé automatiquement** dans le dossier de téléchargements du navigateur. L'export s'exécute en **tâche** (cf. [§5 — Suivi des tâches](#5-suivi-des-tâches-système)) : le fichier temporaire côté serveur est supprimé après l'envoi, mais une **copie (artefact) est conservée 7 jours** — re-téléchargeable depuis la carte « Tâches système ». Le **résultat** de l'action affiche le nombre de tables (et de lignes en CSV) exportées.
-   - **Sauvegarder une base** : crée une **sauvegarde complète** d'une base (toutes les tables, historique complet) — un **ZIP persistant** (`1 CSV par table`) + son **manifeste compagnon** (`.json` à côté du ZIP) sont conservés **sur le serveur** (dossier de sauvegardes). L'opération s'exécute en **tâche** : progression table par table, **annulable** (cf. [§5 — Suivi des tâches](#5-suivi-des-tâches-système)). Le **résultat** affiche le nom du fichier + un lien **Télécharger** (optionnel) pour le récupérer dans le navigateur.
+   - **Exporter** : exporte **une ou plusieurs tables** de la base `consolidated` sur une période (**Du**, **Au**), au **format CSV ou Parquet** — une **liste de tables** (choix multiple + **Toutes**) ; le **ZIP** (CSV : 1 fichier par table ; Parquet : 1 fichier par tranche de 30 j) est **téléchargé automatiquement** dans le dossier de téléchargements du navigateur. L'export s'exécute en **tâche** (cf. [§6 — Suivi des tâches](#6-suivi-des-tâches-système)) : le fichier temporaire côté serveur est supprimé après l'envoi, mais une **copie (artefact) est conservée 7 jours** — re-téléchargeable depuis la carte « Tâches système ». Le **résultat** de l'action affiche le nombre de tables (et de lignes en CSV) exportées.
+   - **Sauvegarder une base** : crée une **sauvegarde complète** d'une base (toutes les tables, historique complet) — un **ZIP persistant** (`1 CSV par table`) + son **manifeste compagnon** (`.json` à côté du ZIP) sont conservés **sur le serveur** (dossier de sauvegardes). L'opération s'exécute en **tâche** : progression table par table, **annulable** (cf. [§6 — Suivi des tâches](#6-suivi-des-tâches-système)). Le **résultat** affiche le nom du fichier + un lien **Télécharger** (optionnel) pour le récupérer dans le navigateur.
 3. **Actions d'attention** (🟠) :
    - **Réinitialiser l'archivage** : relance l'archivage depuis le début (prochain cycle plus long) ;
-   - **Restaurer une base** : réinjecte les données d'une **sauvegarde** (choisie dans la liste des sauvegardes du serveur) dans sa **base d'origine**. La base est recréée si absente ; si les tables existent déjà, les lignes sont **ajoutées** (doublons possibles). La restauration s'exécute en **tâche** — **annulable** tant qu'elle tourne (cf. [§5 — Suivi des tâches](#5-suivi-des-tâches-système)) ; un redémarrage du serveur pendant l'opération la marque « interrompue par un redémarrage ».
+   - **Restaurer une base** : réinjecte les données d'une **sauvegarde** (choisie dans la liste des sauvegardes du serveur) dans sa **base d'origine**. La base est recréée si absente ; si les tables existent déjà, les lignes sont **ajoutées** (doublons possibles). La restauration s'exécute en **tâche** — **annulable** tant qu'elle tourne (cf. [§6 — Suivi des tâches](#6-suivi-des-tâches-système)) ; un redémarrage du serveur pendant l'opération la marque « interrompue par un redémarrage ».
 4. **Actions critiques** (🔴, irréversibles) — **recréer une base, supprimer une base, supprimer une table** : chacune exige de **retaper le nom** (base ou table) pour débloquer **Continuer** (geste explicite) et affiche dans la validation l'**impact « N tables »** concernées. Une **sauvegarde préalable** (copie de sécurité) est proposée :
    - **Recréer une base** : supprime puis recrée la base (données perdues), avec une **rétention** optionnelle (ex. `2y`, `365d` — vide = infinie) — case **« Sauvegarder une copie de sécurité »** **cochée par défaut** ;
    - **Supprimer une base** : supprime définitivement la base et toutes ses tables — case **« Sauvegarder une copie de sécurité avant suppression »** **décochée par défaut** (geste explicite requis) ;
@@ -61,7 +85,7 @@ Le panneau **Actions** n'est visible que si votre compte est **admin** ou membre
    Lorsque la sauvegarde préalable est effectuée, le **résultat** propose le **Télécharger** de la copie.
 5. Le **résultat** de chaque action s'affiche (succès / échec) et la page se rafraîchit.
 
-### 5. Suivi des tâches système
+### 6. Suivi des tâches système
 
 Les **actions lourdes** (sauvegarde, restauration, export, archivage) s'exécutent en **tâches** — la carte **« Tâches système »** (sous le panneau Actions) liste les **10 dernières** :
 
@@ -74,7 +98,7 @@ Les **actions lourdes** (sauvegarde, restauration, export, archivage) s'exécute
 
 La carte se **rafraîchit toutes les 5 secondes** quand une tâche est active (sinon 30 s comme la page). Une tâche **en échec** affiche son message (ex. « interrompue par un redémarrage du serveur »). **Une seule tâche lourde à la fois** : une seconde soumission pendant qu'une tâche tourne est refusée (409 « occupé », ou « doublon » si c'est la même cible).
 
-### 6. Sharding multi-InfluxDB par endpoint (admin)
+### 7. Sharding multi-InfluxDB par endpoint (admin)
 
 Quand un seul nœud InfluxDB ne suffit plus (volume d'écriture, headroom fichiers, performance des requêtes), les métriques peuvent être **réparties sur plusieurs instances InfluxDB** — une par endpoint. La fonctionnalité est **dormante par défaut** : sans shard configuré, tout transite par l'instance globale (zéro changement de comportement).
 
@@ -91,9 +115,9 @@ Quand un seul nœud InfluxDB ne suffit plus (volume d'écriture, headroom fichie
 
 > **À noter** : activer le sharding (déployer les instances par endpoint + reconfigurer Telegraf + décider de la migration de l'historique) est une étape de **déploiement** (Phase 1), pas un simple clic. Le code de la Phase 0 est en place et dormant.
 
-### 7. Réparation & redémarrage (WAL corrompus) — admin
+### 8. Réparation & redémarrage (WAL corrompus) — admin
 
-> Nouveauté de la **v2 InfluxDB** (route `/influxdb`). La carte **« Réparation & redémarrage »** automatise le diagnostic, le redémarrage et la mise en quarantaine réversible des WAL corrompus (crash-loop au démarrage, arrêt d'hôte) — quel que soit le mode de déploiement (§8).
+> Nouveauté de la **v2 InfluxDB** (route `/influxdb`). La carte **« Réparation & redémarrage »** automatise le diagnostic, le redémarrage et la mise en quarantaine réversible des WAL corrompus (crash-loop au démarrage, arrêt d'hôte) — quel que soit le mode de déploiement (§9).
 
 1. **Diagnostiquer** (groupes autorisés) : la carte affiche l'état du **conteneur Docker** (statut, santé, nombre de redémarrages), le compteur de **WAL corrompus** (détectés dans les logs du conteneur) et de **WAL à 0 octet** (scan disque), ainsi que les entrées de **quarantaine** récentes. Le bouton **Diagnostiquer** (ou l'icône rafraîchir) recalcule cet état.
 2. **Redémarrer** (admin) : `docker restart -t 60` du conteneur + attente que la base redevienne joignable. Court arrêt des écritures/lectures de métriques (~30-60 s), **aucune donnée perdue**.
@@ -106,7 +130,7 @@ Quand un seul nœud InfluxDB ne suffit plus (volume d'écriture, headroom fichie
 
 > **Configuration** : nom du conteneur (`.env` `INFLUX_CONTAINER_NAME`, défaut `prox4u-influxdb`) et dossier de données (`.env` `INFLUX_DATA_DIR`, défaut `data/influxdb`). Le service du compose porte `stop_grace_period: 60s` — le temps pour InfluxDB de vider (flush) ses WAL proprement à l'arrêt, évitant leur corruption lors d'un arrêt d'hôte.
 
-### 8. Procédure par scénario de déploiement (docker · systemd · SSH · Kubernetes)
+### 9. Procédure par scénario de déploiement (docker · systemd · SSH · Kubernetes)
 
 La carte « Réparation & redémarrage » ne dépend plus de docker : elle suit le **mode de
 déploiement** configuré (`INFLUX_DEPLOY_MODE`, défaut `docker` = comportement historique).
@@ -226,6 +250,11 @@ La file d'écriture s'est saturée : des lignes de métriques ont été perdues.
 
 **Le KPI « Headroom fichiers » est « À surveiller » / « Critique » ?**
 Les requêtes long terme s'approchent de la limite de fichiers InfluxDB 3 Core. Réduisez la fenêtre des graphiques, ou augmentez `INFLUX_QUERY_FILE_LIMIT` / diminuez `INFLUX_QUERY_CHUNK_DAYS`. L'alerte « limite de fichiers » est levée automatiquement.
+
+**Une source affiche « Muet », « Jamais vu » ou « Sans objet » dans la carte Fraîcheur ?**
+- **Sans objet** (gris) : silence **attendu**, rien à signaler — le nœud n'a pas de VM en marche (pas de `vm_metrics`) ou est une VM sans capteur de température (`sensors`).
+- **Muet** (ambre) : le nœud est attendu mais n'a écrit **cette** source dans la fenêtre 24 h **alors qu'il écrit d'autres sources**. Vérifiez l'écrivain concerné : **poller** (Prox4u — métriques API PVE) ou **Telegraf** (agent du nœud — capteurs/SMART/etc.).
+- **Jamais vu** (rouge) : le nœud n'a écrit sur **aucune** source — le plus grave (nœud hors service, Telegraf absent). Investiguez.
 
 **Le panneau « Actions » n'apparaît pas ?**
 Votre compte n'est ni **admin** ni membre d'un des groupes de `INFLUX_ACTION_GROUPS`. Demandez à un admin de vous ajouter au groupe (défaut : **Administrateurs**, **Exploitations**).

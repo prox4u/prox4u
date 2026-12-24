@@ -5392,6 +5392,41 @@ déploiement depuis /storage, chevron seul — tous ✓.
   `vm.104.description` added — applied×2, journal 27 → 25, référence évolutive : cpuAlloc=20 TYPÉ,
   re-snapshot sans re-diff, événement tracé auteur+commentaire), UI : 25 cases + « Accepter la
   sélection (2) » + panneau confirmation avec commentaire.
+- **Vague 3 — INF-B-1 InfluxDB auto-monitoring : carte consolidation + fraîcheur des données (2026-12-24)** :
+  premier sous-chantier d'INF-B (scindé en 3 à demande utilisateur : INF-B-1 = B1+B4, INF-B-2 = B3+B2,
+  INF-B-3 = B5+B6 ; ordre imposé B1→B4→B3→B2→B5→B6). **B1 — consolidation** : `InfluxConsolidator.
+  getState()` expose l'état (cycle courant, dernière erreur, échecs consécutifs, âge par instance),
+  champ `consolidation` add-only dans GET /api/influxdb ; carte `consolidation-card.tsx` (badge actif/
+  inactif/N échecs consécutifs, retard de consolidation — sain ≈ fenêtre 5-10 min, ambre > 30 min,
+  dernier cycle durée+lignes, état par instance globale + shards configurés). **B4 — fraîcheur** : cœur
+  pur shared `influx-freshness.ts` (`buildFreshnessModel` — 10 sources de niveau NŒUD uniquement
+  (tables avec tag `node` ; `storage_metrics`/`datastore_metrics` exclues — niveau cluster), fenêtre
+  24 h, seuil « en retard » = 3 × l'intervalle attendu (15 s poller / 30 s Telegraf), états
+  ok/late/silent/never + `na`) ; route `GET /api/influxdb/freshness` (cache serveur 1 min, fan-out sur
+  les shards, nœuds attendus + `runningVmCountByNode` depuis le snapshot WS) ; carte
+  `freshness-card.tsx` (tableau cluster × nœud × source avec âge + seuil, filtres par état + compteurs,
+  nœuds liés vers leur page nœud) ; widget overview `influx-freshness` ADD-ONLY en fin de catalogue
+  (`influx-freshness-body.tsx` — KPIs d'état + nœuds en problème, liens node-ref). **Raffinement UX
+  demandé par l'utilisateur** : 5ᵉ état `na` « Sans objet » (gris) neutralisant les silences ATTENDUS —
+  B1 : `vm_metrics` muet + 0 VM EN MARCHE sur le nœud → `na` (une VM arrêtée ne produit aucune métrique
+  runtime ; comptage `status === 'running'`, tout nœud du snapshot initialisé à 0) ; B2 : `sensors`
+  muet + le nœud écrit ≥1 autre source Telegraf → `na` (heuristique labelisée — VM sans capteurs de
+  température) ; C : tons `silent` rouge→ambre et `never` gris→rouge ; `na` jamais dérivé de `never`.
+  L'infobulle native (icône `help` + title) est REPLACÉE par un bouton « Infos » visible ouvrant la
+  modale du design system : explication des 5 états et des 10 sources (clés i18n `info*`/`stateDesc.*`/
+  `sourceDesc.*`). i18n +76 clés FR==EN (2532=2532 vérifié). Docs FR/EN influxdb (§3 + FAQ : 5 états,
+  tons, bouton Infos, B1/B2) bundlées au build web. Tests : shared +18 (influx-freshness 18 dont 6
+  B1/B2), serveur +10 (consolidateur 3 + routes 7 : B1×2, B4×5). Recette : shared build + 1292/1292,
+  server typecheck 0 + 1226/1226, web typecheck 0 + 34/34, build web OK, rebuild dist + vérif live
+  labo : fraîcheur `{ok:26, late:0, silent:0, never:0, na:4}` — ProxSite1/ProxSite2 sensors+vm_metrics
+  → « Sans objet » (VMs stoppées, pas de capteurs sur VM), 0 « Muet » rouge ; consolidation active
+  (lagSec ~387, 0 échec) ; Playwright : bouton « Infos » + modale (5 états + 10 sources + note),
+  fermeture Échap, tableau 30 lignes dont 4 « Sans objet ». **Note déploiement labo (actée)** : le vrai
+  serveur = service systemd SYSTEM `prox4u` (dist, `Restart=always`, `RestartSec=5`) — `./server.sh`
+  (tsx DEV) entre en EADDRINUSE contre lui et son « démarré (pid X) » est menteur (wait_healthy voit
+  le service répondre) ; déployer = rebuild dist + tuer le process dist (systemd relance avec le
+  nouveau dist), vérifier via `ss -tlnp | grep :8080` + `systemctl is-active prox4u` (PAS server.sh
+  status) ; logs = journalctl, pas logs/server.log.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

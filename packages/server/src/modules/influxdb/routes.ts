@@ -1,12 +1,12 @@
 import { createReadStream, existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
-import { computeInfluxSizing } from '@prox4u/shared';
+import type { ExpectedNode, FreshnessDatum, InfluxConsolidationState, InfluxFreshnessResponse, InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
+import { buildFreshnessModel, computeInfluxSizing, FRESHNESS_THRESHOLD_FACTOR, INFLUX_FRESHNESS_SOURCES } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
-import { shardClients } from '../../core/influx-shards.js';
+import { fanOutQuery, shardClients } from '../../core/influx-shards.js';
 import type { InfluxAutoBackupState } from '../../core/influx-auto-backup.js';
 import { TERMINAL_STATUSES, TaskBusyError, type SystemTask, type TaskStatus } from '../../core/task-store.js';
 import { INFLUX_TASK_KINDS } from './tasks.js';
@@ -323,6 +323,11 @@ export interface InfluxDbResponse {
    * effective + dernier/prochain cycle. null si le planificateur n'est pas monté.
    */
   autoBackup?: InfluxAutoBackupState | null;
+  /**
+   * INF-B/B1 (plan 33) — état du consolidateur (add-only) : borne consolidée,
+   * retard, dernier cycle, échecs, état par instance. null si non monté (mocks).
+   */
+  consolidation?: InfluxConsolidationState | null;
 }
 
 /** Santé d'un shard (même forme que le corps global, sans archive/canAct). */
@@ -355,6 +360,11 @@ const HISTORY_TF: Record<InfluxHistoryRange, { bucket: string; window: string; b
 };
 const HISTORY_CACHE_TTL_MS = 5 * 60_000;
 
+// INF-B/B4 — fraîcheur : fenêtre 24 h (limite de fichiers InfluxDB 3 Core) + cache 1 min.
+const FRESHNESS_WINDOW_SEC = 86_400;
+const FRESHNESS_WINDOW = '24 hours';
+const FRESHNESS_CACHE_TTL_MS = 60_000;
+
 /** Convertit une valeur SQL en nombre (0 si null/NaN). */
 function num(v: string | number | null | undefined): number {
   const n = typeof v === 'number' ? v : Number(v);
@@ -384,6 +394,9 @@ function fillHistoryGaps(points: InfluxHistoryPoint[], bucketSec: number): Influ
 export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, collected?: CollectedData): void {
   const historyCache = new Map<string, { at: number; value: InfluxHistoryResponse }>();
   const tablesCache = new Map<string, { at: number; value: string[] }>();
+  // INF-B/B4 — fraîcheur des sources : cache 1 min (les requêtes max(time) 24 h
+  // coûtent cher sur gros parc — spec 07 §B4 ; le fan-out shards est inside fanOutQuery).
+  const freshnessCache = { at: 0, value: null as InfluxFreshnessResponse | null };
 
   // ---------- LECTURE ----------
 
@@ -391,6 +404,8 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     const influx = ctx.influx;
     const can = canAct(ctx, req);
     const archive = ctx.archiver ? ctx.archiver.getState() : null;
+    // INF-B/B1 — état du consolidateur (null si non monté — mocks de tests).
+    const consolidation = ctx.consolidator?.getState() ?? null;
     // Shards (GitHub #18) : santé de chaque instance sharded, en parallèle du global.
     const shardConfigs = configuredShards(ctx);
     const shards = await Promise.all(shardConfigs.map((s) => buildShardHealth(ctx, s.endpointId, s.url)));
@@ -407,6 +422,7 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
         canAct: can,
         shards,
         autoBackup: ctx.autoBackup?.getState() ?? null,
+        consolidation,
       };
     }
     // Sous-lectures indépendantes et bornées : une qui échoue ne casse pas la route.
@@ -423,6 +439,7 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
       canAct: can,
       shards,
       autoBackup: ctx.autoBackup?.getState() ?? null,
+      consolidation,
     };
   });
 
@@ -470,6 +487,84 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
       value = { range, points: [], source: 'disabled' };
     }
     historyCache.set(range, { at: Date.now(), value });
+    return value;
+  });
+
+  // ---------- INF-B/B4 : fraîcheur des sources (spec 07 §B4) ----------
+
+  app.get('/api/influxdb/freshness', async (_req, _reply): Promise<InfluxFreshnessResponse> => {
+    const now = Date.now();
+    const sources = INFLUX_FRESHNESS_SOURCES.map((s) => ({
+      id: s.id,
+      labelKey: s.labelKey,
+      writer: s.writer,
+      expectedSec: s.expectedSec,
+      thresholdSec: FRESHNESS_THRESHOLD_FACTOR * s.expectedSec,
+    }));
+    const emptyCounts = { ok: 0, late: 0, silent: 0, never: 0, na: 0 };
+    if (freshnessCache.value && now - freshnessCache.at < FRESHNESS_CACHE_TTL_MS) return freshnessCache.value;
+    if (!influxReady(ctx)) {
+      // InfluxDB désactivé → réponse honnête (enabled:false), PAS mise en cache
+      // (l'état peut changer à tout moment).
+      return { enabled: false, fetchedAt: now, windowSec: FRESHNESS_WINDOW_SEC, sources, rows: [], counts: emptyCounts };
+    }
+    // Nœuds attendus = nœuds du snapshot WS (un nœud sans aucune donnée Telegraf
+    // apparaîtra « jamais vu »). Cluster = id de l'endpoint.
+    const expected: ExpectedNode[] = [];
+    // B1 : nb de VM EN MARCHE par nœud — `vm_metrics` muet + 0 VM running =
+    // silence attendu (`na`) : une VM arrêtée ne produit aucune métrique runtime.
+    const runningVmCountByNode: Record<string, number> = {};
+    const multi = collected?.getMulti();
+    for (const ep of multi?.endpoints ?? []) {
+      for (const n of ep.snapshot?.nodes ?? []) {
+        expected.push({ cluster: ep.id, node: n.node });
+        // tout nœud attendu vaut 0 VM running par défaut, incrémenté ci-dessous —
+        // sinon un nœud sans VM running serait ABSENT de la map (undefined ≠ 0)
+        // et B1 ne se déclencherait pas.
+        if (runningVmCountByNode[n.node] === undefined) runningVmCountByNode[n.node] = 0;
+      }
+      for (const vm of ep.snapshot?.vms ?? []) {
+        if (vm.node && vm.status === 'running') runningVmCountByNode[vm.node] = (runningVmCountByNode[vm.node] ?? 0) + 1;
+      }
+    }
+    // Une requête PAR SOURCE : dernier point par nœud (fenêtre 24 h — limite de
+    // fichiers), fan-out shards (fanOutQuery). Table absente / échec → pas de
+    // donnée pour cette source (muet/jamais vu, jamais une erreur 500).
+    const data: Record<string, FreshnessDatum[]> = {};
+    await Promise.all(
+      INFLUX_FRESHNESS_SOURCES.map(async (s) => {
+        try {
+          const clusterSel = s.writer === 'poller' ? 'cluster, ' : '';
+          const clusterGrp = s.writer === 'poller' ? ', cluster' : '';
+          const rows = await fanOutQuery(
+            ctx,
+            'raw',
+            `SELECT ${clusterSel}node, max(time) AS t FROM ${s.table} ` +
+              `WHERE time >= now() - INTERVAL '${FRESHNESS_WINDOW}' GROUP BY node${clusterGrp}`,
+          );
+          data[s.id] = rows
+            .filter((r) => r.node != null && r.t != null)
+            .map((r) => ({
+              node: String(r.node),
+              lastTs: influxTsToUnix(r.t),
+              ...(s.writer === 'poller' && r.cluster != null ? { cluster: String(r.cluster) } : {}),
+            }));
+        } catch {
+          data[s.id] = [];
+        }
+      }),
+    );
+    const model = buildFreshnessModel({ now: Math.floor(now / 1000), windowSec: FRESHNESS_WINDOW_SEC, data, expected, runningVmCountByNode });
+    const value: InfluxFreshnessResponse = {
+      enabled: true,
+      fetchedAt: now,
+      windowSec: FRESHNESS_WINDOW_SEC,
+      sources,
+      rows: model.rows,
+      counts: model.counts,
+    };
+    freshnessCache.at = now;
+    freshnessCache.value = value;
     return value;
   });
 

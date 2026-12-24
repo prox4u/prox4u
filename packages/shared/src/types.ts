@@ -395,6 +395,47 @@ export interface InfluxHistoryResponse {
   source: 'influx' | 'empty' | 'disabled';
 }
 
+/**
+ * État d'une instance consolidée (INF-B/B1, plan 33 vague 3 — spec 07 §B1) :
+ * lignes écrites + dernière réécriture réussie pour UNE instance InfluxDB
+ * (globale ou shard). Add-only. Les échecs consécutifs / dernière erreur sont
+ * GLOBAUX (niveau cycle : un échec interrompt tout le cycle — `lastTs` n'avance
+ * pas, reprise au suivant — donc pas d'attribution par instance honnête).
+ */
+export interface InfluxConsolidationInstance {
+  /** identifiant stable : endpointId du shard, ou null pour l'instance globale. */
+  endpointId: string | null;
+  /** lignes écrites dans la consolidated au dernier cycle réussi. */
+  rowsWritten: number;
+  /** instant (ms) de la dernière réécriture réussie — null si jamais. */
+  lastSuccessAt: number | null;
+}
+
+/**
+ * État du consolidateur (INF-B/B1) exposé par GET /api/influxdb (`consolidation`).
+ * `lastTs` = borne consolidée (unix s) ; `lagSec` = retard de consolidation
+ * (now − lastTs) — la métrique d'alarme `influx_consolidation_lag_min` (seuil
+ * défaut 30 min) se dérive de `lagSec` (la règle elle-même vient en Phase 6).
+ */
+export interface InfluxConsolidationState {
+  /** consolidateur actif (InfluxDB_enabled ET non-mock). */
+  active: boolean;
+  /** fenêtre consolidée (s) — 300 (5 min). */
+  windowSec: number;
+  /** borne haute consolidée (exclusive, unix s) — null si jamais consolidé. */
+  lastTs: number | null;
+  /** retard de consolidation (s) = now − lastTs — null si jamais consolidé. */
+  lagSec: number | null;
+  /** dernier cycle : début (ms), durée (ms), lignes totales écrites. */
+  lastCycle: { startedAt: number | null; durationMs: number | null; rowsWritten: number } | null;
+  /** cycles consécutifs en échec (toutes instances confondues). */
+  consecutiveFailures: number;
+  /** dernière erreur de cycle (null si aucune). */
+  lastError: string | null;
+  /** état PAR INSTANCE (globale + shards) — add-only, parallèle de `instances`. */
+  instances: InfluxConsolidationInstance[];
+}
+
 /** Snapshot multi-endpoints poussé en WS + GET /api/dashboard. */
 export interface MultiDashboardSnapshot {
   generatedAt: number;

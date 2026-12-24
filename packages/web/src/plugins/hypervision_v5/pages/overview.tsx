@@ -57,6 +57,7 @@ import { PhysicalMapBody } from '../components/physical-map-card';
 import { TopologyTreeBody } from '../components/topology-tree';
 import { VmsByTagBody } from '../components/vms-by-tag-card';
 import { InfluxDbBody } from '../components/influxdb-card';
+import { InfluxFreshnessBody } from '../components/influx-freshness-body';
 // Plan 27 — OVW-B : volet Backup (4 widgets add-only + réglages G1).
 import { BackupKpiBody } from '../components/backup-kpi-card';
 import { BackupClustersBody } from '../components/backup-clusters-card';
@@ -953,6 +954,10 @@ export function OverviewPage() {
       },
       render: () => <InfluxDbBody status={multi?.influx ?? null} />,
     });
+    // INF-B/B4 (plan 33) — fraîcheur des sources par nœud (poller + Telegraf).
+    // Widget add-only (magasin par défaut) : KPIs d'état + nœuds en problème,
+    // liens node-ref. Refresh 60 s (cache serveur /api/influxdb/freshness).
+    parts.set('influx-freshness', { render: () => <InfluxFreshnessBody /> });
     // Cartes endpoint dynamiques (ep-<id>) — rendu + badge santé par endpoint.
     // Plan 21 — seules les cartes du PÉRIMÈTRE sont rendues (hors périmètre →
     // bibliothèque via mergePageConfig ; elles reviennent au changement de scope).

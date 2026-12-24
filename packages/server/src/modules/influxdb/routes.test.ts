@@ -1714,3 +1714,130 @@ describe('Chantier 30 — repair-status / restart / repair (admin strict, D1)', 
     await app.close();
   });
 });
+
+// ---------- INF-B (plan 33 vague 3) : consolidation (B1) + fraîcheur (B4) ----------
+
+describe('INF-B/B1 — GET /api/influxdb `consolidation` (add-only)', () => {
+  it('sans consolidateur monté → consolidation null (mocks de tests)', async () => {
+    const app = await boot(makeCtx(), admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb' });
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { consolidation: unknown }).consolidation).toBeNull();
+    await app.close();
+  });
+
+  it('avec consolidateur → état exposé (forme InfluxConsolidationState)', async () => {
+    const ctx = makeCtx();
+    ctx.consolidator = {
+      getState: () => ({
+        active: true,
+        windowSec: 300,
+        lastTs: 1_000_000,
+        lagSec: 42,
+        lastCycle: { startedAt: 999, durationMs: 120, rowsWritten: 30 },
+        consecutiveFailures: 0,
+        lastError: null,
+        instances: [{ endpointId: null, rowsWritten: 30, lastSuccessAt: 999 }],
+      }),
+    } as unknown as AppContext['consolidator'];
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb' });
+    const c = (res.json() as { consolidation: { active: boolean; lagSec: number | null; instances: unknown[] } }).consolidation;
+    expect(c).toMatchObject({ active: true, lagSec: 42, windowSec: 300 });
+    expect(c.instances).toHaveLength(1);
+    await app.close();
+  });
+});
+
+describe('INF-B/B4 — GET /api/influxdb/freshness (spec 07 §B4)', () => {
+  /** poller mock : getSizingInput (sizing) + getMulti (nœuds attendus fraîcheur). */
+  function freshPoller(nodes: Array<{ cluster: string; node: string }>) {
+    return {
+      getSizingInput: () => ({ vms: 0, nodes: 0, datastores: 0, endpoints: 0, tickSeconds: 5 }),
+      getMulti: () => {
+        const byEp = new Map<string, string[]>();
+        for (const e of nodes) byEp.set(e.cluster, [...(byEp.get(e.cluster) ?? []), e.node]);
+        return {
+          endpoints: [...byEp.entries()].map(([id, ns]) => ({ id, snapshot: { nodes: ns.map((node) => ({ node })) } })),
+        };
+      },
+    };
+  }
+
+  it('InfluxDB activé → réponse bien formée (10 sources, lignes = nœuds × sources, counts cohérents)', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    // Une donnée fraîche (~5 s) par nœud — toutes sources partagent le mock querySql.
+    const ctx = makeCtx({ historyRows: [{ node: 'n1', t: nowSec - 5, cluster: 'ep1' }, { node: 'n2', t: nowSec - 5, cluster: 'ep1' }] });
+    const app = await boot(ctx, admin, freshPoller([
+      { cluster: 'ep1', node: 'n1' },
+      { cluster: 'ep1', node: 'n2' },
+    ]));
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/freshness' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      enabled: boolean;
+      windowSec: number;
+      sources: Array<{ id: string; thresholdSec: number; expectedSec: number }>;
+      rows: Array<{ cluster: string; node: string; source: string; state: string; ageSec: number | null }>;
+      counts: Record<string, number>;
+    };
+    expect(body.enabled).toBe(true);
+    expect(body.windowSec).toBe(86_400);
+    expect(body.sources).toHaveLength(10);
+    for (const s of body.sources) expect(s.thresholdSec).toBe(3 * s.expectedSec);
+    // 2 nœuds attendus × 10 sources = 20 lignes.
+    expect(body.rows).toHaveLength(20);
+    // Somme des counts = nb de lignes.
+    const countSum = Object.values(body.counts).reduce((a, b) => a + b, 0);
+    expect(countSum).toBe(body.rows.length);
+    // Données fraîches (~5 s) → poller (seuil 15 s) et telegraf (seuil 30 s) = ok.
+    expect(body.counts.ok).toBe(20);
+    await app.close();
+  });
+
+  it('nœud attendu sans donnée → jamais vu (never) sur toutes ses sources', async () => {
+    const ctx = makeCtx({ historyRows: [] }); // aucune donnée dans aucune table.
+    const app = await boot(ctx, admin, freshPoller([{ cluster: 'ep1', node: 'ghost' }]));
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/freshness' });
+    const body = res.json() as { rows: Array<{ state: string }>; counts: Record<string, number> };
+    expect(body.rows).toHaveLength(10);
+    expect(body.rows.every((r) => r.state === 'never')).toBe(true);
+    expect(body.counts.never).toBe(10);
+    await app.close();
+  });
+
+  it('InfluxDB désactivé → enabled:false, rows vides (réponse honnête, pas de 500)', async () => {
+    const app = await boot(makeCtx({ enabled: false }), admin, freshPoller([]));
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/freshness' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { enabled: boolean; rows: unknown[]; counts: Record<string, number> };
+    expect(body.enabled).toBe(false);
+    expect(body.rows).toEqual([]);
+    expect(body.counts).toEqual({ ok: 0, late: 0, silent: 0, never: 0, na: 0 });
+    await app.close();
+  });
+
+  it('table absente (querySql lève) → source muette, JAMAIS d\'erreur 500', async () => {
+    const ctx = makeCtx({ historyError: new Error('cannot find table zfs') });
+    const app = await boot(ctx, admin, freshPoller([{ cluster: 'ep1', node: 'n1' }]));
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/freshness' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { enabled: boolean; rows: Array<{ state: string }> };
+    expect(body.enabled).toBe(true);
+    // toutes les sources échouent → le nœud attendu est « jamais vu ».
+    expect(body.rows.every((r) => r.state === 'never')).toBe(true);
+    await app.close();
+  });
+
+  it('cache 1 min : un second appel dans la TTL ne re-requête pas', async () => {
+    const ctx = makeCtx({ historyRows: [{ node: 'n1', t: Math.floor(Date.now() / 1000) - 5, cluster: 'ep1' }] });
+    const app = await boot(ctx, admin, freshPoller([{ cluster: 'ep1', node: 'n1' }]));
+    await app.inject({ method: 'GET', url: '/api/influxdb/freshness' });
+    const callsAfterFirst = (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql.mock.calls.length;
+    await app.inject({ method: 'GET', url: '/api/influxdb/freshness' });
+    const callsAfterSecond = (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql.mock.calls.length;
+    expect(callsAfterSecond).toBe(callsAfterFirst); // pas de nouvelle requête (cache)
+    expect(callsAfterFirst).toBeGreaterThan(0);
+    await app.close();
+  });
+});

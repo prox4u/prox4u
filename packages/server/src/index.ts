@@ -326,6 +326,9 @@ async function main(): Promise<void> {
   };
   const poller = new Poller(ctx, hub);
   const consolidator = new InfluxConsolidator(ctx);
+  // INF-B/B1 : le consolidateur est exposé aux routes (GET /api/influxdb
+  // `consolidation`) — même pattern que ctx.archiver (créé après ctx, posé dessus).
+  ctx.consolidator = consolidator;
   // L'archiver a besoin de ctx (config/logger/influx) et ctx doit le contenir
   // (routes d'actions) → on le crée après ctx puis on le pose dessus.
   const archiver = new InfluxArchiver(ctx);
