@@ -15,6 +15,7 @@ import {
   type NetworkTopology,
 } from '@prox4u/shared';
 import { Badge } from '../../../components/ui/badge';
+import { SortableHead, toggleSort, type SortState } from '../../../components/ui/sortable-head';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { cn, formatBytes } from '../../../lib/utils';
 
@@ -39,14 +40,57 @@ const SEVERITY_TONE: Record<NetworkSeverity, 'ok' | 'warn' | 'crit' | 'default'>
 };
 
 /**
+ * TOP-D (plan 33 vague 3 — spec 09 §D) : tri LOCAL mémoïsé de l'inventaire
+ * (state du composant, pas d'URL — éphémère comme la recherche libre).
+ * Clés : réseau (pont+VLAN) · type · nb VMs · trafic · état · impact — plus
+ * « Serveur » en vue agrégée. La colonne « Nœuds » reste non triable (liste
+ * de noms, pas de valeur unique).
+ */
+type InvSortKey = 'server' | 'network' | 'kind' | 'vms' | 'traffic' | 'state' | 'impact';
+
+/** Rang de sévérité pour le tri (crit le « pire » — desc = pires d'abord). */
+const SEVERITY_RANK: Record<NetworkSeverity, number> = { na: 0, ok: 1, warn: 2, crit: 3 };
+
+function compareInvRows(a: NetworkRowAll, b: NetworkRowAll, key: InvSortKey): number {
+  let c = 0;
+  switch (key) {
+    case 'server':
+      c = a.endpointName.localeCompare(b.endpointName);
+      break;
+    case 'network':
+      c = a.bridge.localeCompare(b.bridge) || (a.vlan ?? -1) - (b.vlan ?? -1);
+      break;
+    case 'kind':
+      c = a.kind.localeCompare(b.kind);
+      break;
+    case 'vms':
+      c = a.running + a.stopped - (b.running + b.stopped);
+      break;
+    case 'traffic':
+      c = a.trafficIn + a.trafficOut - (b.trafficIn + b.trafficOut);
+      break;
+    case 'state':
+      c = SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity];
+      break;
+    case 'impact':
+      c = a.impactedCount + a.degradedCount - (b.impactedCount + b.degradedCount);
+      break;
+  }
+  // Déterminisme : à égalité, ordre du tri par défaut (pont, puis VLAN).
+  return c || a.bridge.localeCompare(b.bridge) || (a.vlan ?? -1) - (b.vlan ?? -1);
+}
+
+/**
  * Inventaire réseaux → VMs (hypervision). Table au-dessus du graphe : une ligne par
  * réseau (segment pont+VLAN) avec agrégats (état, trafic, impact, stats) et, dépliée,
  * les VMs qui l'utilisent. Recherche unifiée (filtre aussi le graphe, piloté par la page).
  * Export CSV de l'inventaire complet. Vue « Tous les serveurs » (A) ou par endpoint.
+ * TOP-D : tri local mémoïsé par colonne (`SortableHead`, `aria-sort`, tri clavier).
  */
 export function NetworkInventory({ topologies, endpointNames, view, onViewChange, query, onQueryChange, netSel, onNetChange }: Props) {
   const { t } = useTranslation();
   const [expandedKey, setExpandedKey] = useState<string | null>(null);
+  const [sort, setSort] = useState<SortState<InvSortKey> | null>(null);
   const isAll = view === 'all';
 
   const allRows = useMemo(() => buildNetworkInventoryAll(topologies, endpointNames), [topologies, endpointNames]);
@@ -78,6 +122,13 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
 
   const rows = useMemo(() => filterNetworkRows(scoped, query, netFilter), [scoped, query, netFilter]);
 
+  // TOP-D — tri local mémoïsé (null = ordre de construction : pont, puis VLAN).
+  const sorted = useMemo(() => {
+    if (!sort) return rows;
+    const dir = sort.dir === 'asc' ? 1 : -1;
+    return [...rows].sort((a, b) => dir * compareInvRows(a, b, sort.key));
+  }, [rows, sort]);
+
   // Le réseau sélectionné est toujours déplié (voir ses VMs immédiatement).
   const netSelKeys = useMemo(
     () => (netFilter ? new Set(rows.filter((r) => r.bridge === netFilter.network!.bridge && r.vlan === netFilter.network!.vlan).map((r) => r.key)) : new Set<string>()),
@@ -86,9 +137,10 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
 
   const exportCsv = () => {
     // Inventaire plat : une ligne par interface VM sur un réseau (le vrai « qui est branché où »).
+    // TOP-D : l'export suit la VUE affichée (filtre + tri).
     const header = ['serveur', 'reseau', 'vlan', 'type', 'sous_reseau', 'noeud', 'vmid', 'vm', 'iface', 'ip', 'mac', 'etat'];
     const lines: string[][] = [];
-    for (const r of rows) {
+    for (const r of sorted) {
       for (const v of r.vms) {
         lines.push([
           r.endpointName,
@@ -185,19 +237,35 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
           <TableHeader>
             <tr>
               <th className="w-6" />
-              {isAll && <TableHead>{t('topo.inv.col.server')}</TableHead>}
-              <TableHead>{t('topo.inv.col.network')}</TableHead>
-              <TableHead>{t('topo.inv.col.kind')}</TableHead>
+              {/* TOP-D — en-têtes triables (`SortableHead`, socle S5 : aria-sort + clavier).
+                  Colonnes alignées à droite : `[&_button]:justify-end` conserve l'alignement. */}
+              {isAll && (
+                <SortableHead label={t('topo.inv.col.server')} sortKey="server" sort={sort} onSort={(k) => setSort(toggleSort(sort, k))} />
+              )}
+              <SortableHead label={t('topo.inv.col.network')} sortKey="network" sort={sort} onSort={(k) => setSort(toggleSort(sort, k))} />
+              <SortableHead label={t('topo.inv.col.kind')} sortKey="kind" sort={sort} onSort={(k) => setSort(toggleSort(sort, k))} />
               <TableHead>{t('topo.inv.col.subnet')}</TableHead>
               <TableHead>{t('topo.inv.col.nodes')}</TableHead>
-              <TableHead className="text-right">{t('topo.inv.col.vms')}</TableHead>
-              <TableHead className="text-right">{t('topo.inv.col.traffic')}</TableHead>
-              <TableHead>{t('topo.inv.col.state')}</TableHead>
-              <TableHead>{t('topo.inv.col.impact')}</TableHead>
+              <SortableHead
+                label={t('topo.inv.col.vms')}
+                sortKey="vms"
+                sort={sort}
+                onSort={(k) => setSort(toggleSort(sort, k))}
+                className="text-right [&_button]:justify-end"
+              />
+              <SortableHead
+                label={t('topo.inv.col.traffic')}
+                sortKey="traffic"
+                sort={sort}
+                onSort={(k) => setSort(toggleSort(sort, k))}
+                className="text-right [&_button]:justify-end"
+              />
+              <SortableHead label={t('topo.inv.col.state')} sortKey="state" sort={sort} onSort={(k) => setSort(toggleSort(sort, k))} />
+              <SortableHead label={t('topo.inv.col.impact')} sortKey="impact" sort={sort} onSort={(k) => setSort(toggleSort(sort, k))} />
             </tr>
           </TableHeader>
           <TableBody>
-            {rows.map((r) => {
+            {sorted.map((r) => {
               const open = expandedKey === r.key || netSelKeys.has(r.key);
               const impacted = r.impactedCount + r.degradedCount;
               return (

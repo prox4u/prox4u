@@ -38,13 +38,18 @@ Le tableau au-dessus du schéma liste **une ligne par réseau** (segment pont + 
 
 Cliquez sur une ligne pour la **déplier** et voir les VMs qui utilisent le réseau (interface, `MAC`, `IP`) — les lignes dépliables sont aussi **accessibles au clavier** (navigation + Entrée/Espace, état annoncé via `aria-expanded`). Le clic sur un **nom de VM** l'ouvre directement dans la **Vue VM**. Le bouton **Export CSV** exporte la vue courante : une ligne par interface VM sur un réseau (serveur, réseau, VLAN, type, sous-réseau, nœud, `vmid`, VM, interface, IP, `MAC`, état) — fichier `inventaire-reseaux-<date>.csv`.
 
+Les colonnes **Réseau**, **Type**, **VMs**, **Trafic**, **État** et **Impact si ça tombe** (plus **Cluster/Serveur** en vue « Tous les serveurs ») sont **triabelles** : cliquez sur l'en-tête (ou Tab + Entrée — état annoncé via `aria-sort`) ; un second clic inverse l'ordre. Le tri s'applique aussi à l'export CSV (la vue affichée est exportée).
+
 ### 4. Simuler un incident réseau
 
 1. Dans le déroulé **Incident réseau**, choisissez l'élément qui « tombe » : **Switch**, **VLAN**, **Pont**, **NIC physique** ou **Nœud**.
 2. Le schéma surbrille l'élément et son voisinage, et un panneau récapitule :
    - **VMs impactées (hors service)** — elles perdent toutes leurs interfaces ;
    - **VMs dégradées** — elles en perdent une mais en conservent d'autres.
-3. Le clic sur n'importe quel élément du schéma affiche aussi ses détails, dont « VMs impactées si ça tombe ».
+3. Le bouton **Exporter l'impact** (panneau d'analyse) télécharge la preuve « si X tombe → ces VMs » en CSV : effet (impactée / dégradée), `vmid`, VM, nœud, état et **interfaces perdues** par VM — fichier `impact-reseau-<date>.csv`.
+4. Le clic sur n'importe quel élément du schéma affiche aussi ses détails, dont « VMs impactées si ça tombe ».
+
+En dessous du schéma, l'encart **Points de défaillance uniques** classe les éléments par **rayon de souffle** — VMs **en marche** perdues si l'élément tombe (top 5) — et un clic sélectionne l'incident correspondant. Un lien mène vers le module **What-if / SPOF** pour l'analyse complète (criticité par VM, tous les éléments).
 
 ### 5. Simuler un PRA N-1 (chute d'un site)
 

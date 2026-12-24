@@ -5,6 +5,7 @@ import {
   ipInSubnet,
   internalNetworkSegments,
   matchAgentNetsByMac,
+  networkSpofRanking,
   parseVmNets,
   primaryAgentIp,
   segmentKey,
@@ -375,5 +376,139 @@ describe('matchAgentNetsByMac', () => {
   it('entrées vides → Map vide', () => {
     expect(matchAgentNetsByMac([], []).size).toBe(0);
     expect(matchAgentNetsByMac([net('net0', 'BC:24:11:00:00:02')], []).size).toBe(0);
+  });
+});
+
+// --- TOP-D (plan 33 vague 3) : détails d'impact + classement SPOF ----------------------
+
+describe('impactAnalysis — détails d’interfaces (TOP-D)', () => {
+  it('VM à interface unique perdue → impactedDetails[0].lostIfaces = [net0]', () => {
+    const t = topo({ vms: [vm()] });
+    const r = impactAnalysis(t, { kind: 'node', node: 'n1' });
+    expect(r.impactedDetails).toHaveLength(1);
+    expect(r.impactedDetails[0]).toMatchObject({ vm: { vmid: 100 }, lostIfaces: ['net0'] });
+    expect(r.degradedDetails).toEqual([]);
+  });
+
+  it('VM multi-interfaces partiellement coupée → dégradée, lostIfaces = les down seulement', () => {
+    const nfs = { name: 'nfs', ip: null, subnet: null, gateway: null, ports: [], comment: null };
+    const t = topo({
+      nodes: [node({ bridges: [{ name: 'vmbr0', ip: '192.168.1.10/24', subnet: '192.168.1.0/24', gateway: null, ports: ['nic0'], comment: null }, nfs] })],
+      vms: [vm({ nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }, { iface: 'net1', bridge: 'nfs', ip: null, mac: null, tag: null }] })],
+    });
+    const r = impactAnalysis(t, { kind: 'bridge', node: 'n1', bridge: 'vmbr0' });
+    expect(r.impactedVms).toHaveLength(0);
+    expect(r.degradedDetails).toHaveLength(1);
+    expect(r.degradedDetails[0]).toMatchObject({ vm: { vmid: 100 }, lostIfaces: ['net0'] });
+  });
+
+  it('dégradation de bond (NIC d’un pont 2 ports) → dégradée SANS interface perdue (lostIfaces [])', () => {
+    const bond = node({
+      node: 'n2',
+      bridges: [{ name: 'vmbr0', ip: '192.168.1.11/24', subnet: '192.168.1.0/24', gateway: null, ports: ['nic0', 'nic1'], comment: null }],
+    });
+    const t = topo({ nodes: [node(), bond], vms: [vm(), vm({ vmid: 101, node: 'n2' })] });
+    const r = impactAnalysis(t, { kind: 'nic', node: 'n2', nic: 'nic0' });
+    expect(r.impactedVms).toHaveLength(0);
+    expect(r.degradedDetails).toHaveLength(1);
+    expect(r.degradedDetails[0]).toMatchObject({ vm: { vmid: 101 }, lostIfaces: [] });
+  });
+
+  it('détails parallèles aux listes (même ordre, mêmes VMs)', () => {
+    const t = topo({ vms: [vm(), vm({ vmid: 101, status: 'stopped' })] });
+    const r = impactAnalysis(t, { kind: 'node', node: 'n1' });
+    expect(r.impactedDetails.map((d) => d.vm.vmid)).toEqual(r.impactedVms.map((v) => v.vmid));
+  });
+
+  it('switch inconnu → emptyImpact avec les nouveaux champs vides', () => {
+    const r = impactAnalysis(topo(), { kind: 'switch', id: 'sw-inconnu' });
+    expect(r).toMatchObject({ impactedVms: [], degradedVms: [], impactedDetails: [], degradedDetails: [], severity: 'ok' });
+  });
+});
+
+describe('networkSpofRanking (TOP-D)', () => {
+  // Topo de référence : n1 (vmbr0 ← nic0, VM 100 en marche + VM 102 arrêtée),
+  // n2 (vmbr0 bond ← nic0+nic1, VM 101 en marche), VLAN 10 sur la VM 100.
+  const refTopo = (): ReturnType<typeof buildTopology> =>
+    buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({ nics: [{ name: 'nic0', ip: null, subnet: null, comment: null }] }),
+        node({
+          node: 'n2',
+          nics: [
+            { name: 'nic0', ip: null, subnet: null, comment: null },
+            { name: 'nic1', ip: null, subnet: null, comment: null },
+          ],
+          bridges: [{ name: 'vmbr0', ip: '192.168.1.11/24', subnet: '192.168.1.0/24', gateway: null, ports: ['nic0', 'nic1'], comment: null }],
+        }),
+      ],
+      vms: [
+        vm({ nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: 10 }] }),
+        vm({ vmid: 101, node: 'n2' }),
+        vm({ vmid: 102, status: 'stopped' }),
+      ],
+    });
+
+  it('classe le rayon de souffle décroissant (VMs en marche perdues)', () => {
+    const ranking = networkSpofRanking(refTopo());
+    const byKind = (k: string) => ranking.filter((e) => e.kind === k);
+    // Le switch vmbr0 porte les DEUX ponts → 2 VMs en marche perdues : tout en haut.
+    expect(ranking[0]).toMatchObject({ kind: 'switch', runningImpacted: 2 });
+    // Nœud n1 → VM 100 (marche) perdue + VM 102 (arrêtée) impactée.
+    const n1 = byKind('node').find((e) => e.failure.kind === 'node' && e.failure.node === 'n1')!;
+    expect(n1).toMatchObject({ runningImpacted: 1, impacted: 2 });
+    // NIC unique de n1 → pont coupé → même rayon que le nœud pour les VMs de n1.
+    const nic = byKind('nic').find((e) => e.failure.kind === 'nic' && e.failure.node === 'n1' && e.failure.nic === 'nic0')!;
+    expect(nic.runningImpacted).toBe(1);
+    // NIC d’un bond (n2) → dégradée, JAMAIS impactée.
+    const bondNic = byKind('nic').find((e) => e.failure.kind === 'nic' && e.failure.node === 'n2' && e.failure.nic === 'nic0')!;
+    expect(bondNic).toMatchObject({ runningImpacted: 0, runningDegraded: 1 });
+    // VLAN 10 → VM 100 (marche) perdue.
+    const vlan = byKind('vlan')[0]!;
+    expect(vlan).toMatchObject({ runningImpacted: 1 });
+    expect(vlan.label).toBe('VLAN 10');
+  });
+
+  it('trie déterministe : Running d’abord, puis dégradées, puis libellé', () => {
+    const a = networkSpofRanking(refTopo());
+    const b = networkSpofRanking(refTopo());
+    expect(a).toEqual(b);
+    for (let i = 1; i < a.length; i++) {
+      const prev = a[i - 1]!;
+      const cur = a[i]!;
+      const better =
+        prev.runningImpacted > cur.runningImpacted ||
+        (prev.runningImpacted === cur.runningImpacted && prev.runningDegraded > cur.runningDegraded) ||
+        (prev.runningImpacted === cur.runningImpacted && prev.runningDegraded === cur.runningDegraded && prev.impacted > cur.impacted) ||
+        (prev.runningImpacted === cur.runningImpacted && prev.runningDegraded === cur.runningDegraded && prev.impacted === cur.impacted && prev.degraded > cur.degraded) ||
+        (prev.runningImpacted === cur.runningImpacted && prev.runningDegraded === cur.runningDegraded && prev.impacted === cur.impacted && prev.degraded === cur.degraded && prev.label.localeCompare(cur.label) <= 0);
+      expect(better, `ordre ${i - 1}/${i} : ${prev.label} avant ${cur.label}`).toBe(true);
+    }
+  });
+
+  it('itére TOUS les éléments (switch/nœud/pont/NIC/VLAN)', () => {
+    const ranking = networkSpofRanking(refTopo());
+    const kinds = new Set(ranking.map((e) => e.kind));
+    expect([...kinds].sort()).toEqual(['bridge', 'nic', 'node', 'switch', 'vlan']);
+    // 1 switch (vmbr0+subnet commun aux 2 nœuds) + 2 nœuds + 2 ponts + 3 NICs + 1 VLAN = 9.
+    expect(ranking).toHaveLength(9);
+    // Les NICs d'un bond ont un rayon « dégradé » mais JAMAIS impacté (couverts
+    // par l'itération NIC — sémantique impactAnalysis sur pont multi-ports).
+    const bondNics = ranking.filter((e) => e.kind === 'nic' && e.failure.kind === 'nic' && e.failure.node === 'n2');
+    expect(bondNics).toHaveLength(2);
+    for (const e of bondNics) expect(e.runningImpacted).toBe(0);
+  });
+
+  it('topologie vide → []', () => {
+    expect(networkSpofRanking(buildTopology({ endpointId: 'ep1', nodes: [], vms: [] }))).toEqual([]);
+  });
+
+  it('les entrées portent la défaillance rejouable (deep-link incident)', () => {
+    const ranking = networkSpofRanking(refTopo());
+    const entry = ranking.find((e) => e.kind === 'bridge' && e.failure.kind === 'bridge' && e.failure.node === 'n1')!;
+    const replay = impactAnalysis(refTopo(), entry.failure);
+    expect(replay.impactedVms.map((v) => v.vmid)).toContain(100);
+    expect(entry.label).toBe('n1 · vmbr0');
   });
 });

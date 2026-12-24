@@ -5332,6 +5332,31 @@ déploiement depuis /storage, chevron seul — tous ✓.
   pbs régime+summary 10), serveur +5 (retentionInputsFor) + 1 fixture pbs mise à jour.
   Recette : shared build + 1244/1244, server typecheck 0 + 1204/1204, web typecheck 0 +
   34/34, build web OK, rebuild complet + redémarrage serveur, vérif live labo.
+- **Vague 3 — TOP-D topologie : tri inventaire + export d'impact + classement SPOF (2026-12-24)** :
+  troisième chantier de la vague 3 (spec plan 09 §D). Tri de l'inventaire réseaux : les colonnes
+  Réseau / Type / VMs / Trafic / État / Impact (+ Cluster/Serveur en vue « Tous ») passent par
+  `SortableHead` (socle S5 — `aria-sort`, tri clavier, colonne alignée à droite via
+  `[&_button]:justify-end`) ; tri LOCAL mémoïsé (`compareInvRows` — déterminisme par clé réseau en
+  second critère, rang de sévérité pour État) ; l'export CSV suit la vue triée. Export de l'analyse
+  d'impact : `ImpactResult` += `impactedDetails` / `degradedDetails` (ADD-ONLY D6 — `ImpactVmDetail`
+  = VM + `lostIfaces`, interfaces au statut « down » ; vides pour une dégradation de bond sans
+  interface perdue) alimentés par `impactAnalysis` + `segmentImpact` ; bouton « Exporter l'impact »
+  du panneau incident → CSV (`csvCell` shared + BOM, effet/vmid/vm/nœud/état/interfaces perdues).
+  Classement SPOF : NEUF `networkSpofRanking(topo)` pur shared — itère `impactAnalysis` sur TOUS les
+  éléments (switches, nœuds, ponts, NICs — les membres de bond passent par l'itération NIC, un pont
+  multi-ports dégrade au lieu de couper — et VLANs), rayon de souffle = VMs EN MARCHE perdues, tri
+  décroissant (runningImpacted → runningDegraded → impacted → degraded → libellé) ; encart « Points
+  de défaillance uniques » top 5 (filtré runningImpacted > 0) sous le schéma — clic = deep-link
+  incident (même encodage `sw:`/`vlan:`/`br:`/`nic:`/`nd:` que le sélecteur, TOP-B) + cross-link
+  What-if / SPOF (élément PONT pré-sélectionné, lien affiché seulement si le module est visible —
+  `visibleModuleIds`/`parsePluginVersion`). i18n +6 clés FR==EN. Docs FR/EN network. Tests :
+  shared +11 (impactAnalysis détails 5, networkSpofRanking 5, segmentImpact lostIfaces 1).
+  Recette : shared build + 1255/1255, server typecheck 0 + 1204/1204, web typecheck 0 + 34/34,
+  build web OK, rebuild complet + redémarrage, vérif live labo : 7 en-têtes triables `aria-sort`
+  (vue endpoint) + inversion OK, encart SPOF réel (« Nœud proxmox — 7 VM en marche perdue(s) »,
+  NIC bond 2 perdue · 5 dégradées), clic SPOF → incident `nic:proxmox:nic2` + panneau, CSV exporté
+  capturé (4 impactées + 5 dégradées, interfaces perdues), lien whatif `?ep=proxmox&
+  scenario=network_failure&element=vmbr0`.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

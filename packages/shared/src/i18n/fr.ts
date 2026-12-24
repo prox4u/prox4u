@@ -584,6 +584,12 @@ export const fr: Record<string, string> = {
   'topo.iface.degraded': 'VM dégradée — conserve {{n}} autre(s) interface(s)',
   'topo.iface.col.vm': 'VM',
   'topo.resetLayout': 'Réinitialiser le layout',
+  'topo.export.impact': 'Exporter l’impact',
+  'topo.spof.title': 'Points de défaillance uniques',
+  'topo.spof.hint': 'Rayon de souffle — VMs en marche perdues si l’élément tombe. Cliquez pour simuler l’incident.',
+  'topo.spof.count': '{{running}} VM en marche perdue(s) · {{degraded}} dégradée(s)',
+  'topo.spof.simulate': 'Simuler cet incident',
+  'topo.spof.whatif': 'Analyse complète dans What-if / SPOF',
 
   // Inventaire réseaux → VMs (hypervision)
   'topo.inv.view.all': 'Tous les serveurs',

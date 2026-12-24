@@ -12,6 +12,7 @@ import {
   internalNetworkSegments,
   segmentKey,
   type ImpactResult,
+  type ImpactVmDetail,
   type NetworkKind,
   type NetworkTopology,
   type TopologyVm,
@@ -81,15 +82,24 @@ export interface NetworkRowAll extends NetworkRow {
 export function segmentImpact(topo: NetworkTopology, bridge: string, vlan: number | null): ImpactResult {
   const impactedVms: TopologyVm[] = [];
   const degradedVms: TopologyVm[] = [];
+  const impactedDetails: ImpactVmDetail[] = [];
+  const degradedDetails: ImpactVmDetail[] = [];
   for (const v of topo.vms) {
     const onSegment = v.nets.filter((n) => n.bridge === bridge && n.tag === vlan);
     if (onSegment.length === 0) continue;
-    if (onSegment.length >= v.nets.length) impactedVms.push(v);
-    else degradedVms.push(v);
+    // TOP-D — le segment entier part : toutes les interfaces du segment sont perdues.
+    const lostIfaces = onSegment.map((n) => n.iface);
+    if (onSegment.length >= v.nets.length) {
+      impactedVms.push(v);
+      impactedDetails.push({ vm: v, lostIfaces });
+    } else {
+      degradedVms.push(v);
+      degradedDetails.push({ vm: v, lostIfaces });
+    }
   }
   const severity: ImpactResult['severity'] =
     impactedVms.some((v) => v.status === 'running') ? 'crit' : impactedVms.length > 0 || degradedVms.length > 0 ? 'warn' : 'ok';
-  return { impactedVms, degradedVms, affectedBridges: [], affectedSwitchIds: [], severity };
+  return { impactedVms, degradedVms, impactedDetails, degradedDetails, affectedBridges: [], affectedSwitchIds: [], severity };
 }
 
 /**

@@ -38,13 +38,18 @@ The table above the diagram lists **one row per network** (bridge + VLAN segment
 
 Click a row to **expand** it and see the VMs that use the network (interface, `MAC`, `IP`) — expandable rows are also **keyboard accessible** (navigation + Enter/Space, state announced via `aria-expanded`). Clicking a **VM name** opens it directly in **VM view**. The **CSV export** button exports the current view: one row per VM interface on a network (server, network, VLAN, type, subnet, node, `vmid`, VM, interface, IP, `MAC`, state) — file `inventaire-reseaux-<date>.csv`.
 
+The **Network**, **Type**, **VMs**, **Traffic**, **State** and **Impact if it fails** columns (plus **Cluster/Server** in the "All servers" view) are **sortable**: click the header (or Tab + Enter — state announced via `aria-sort`); click again to reverse. Sorting also applies to the CSV export (the displayed view is exported).
+
 ### 4. Simulate a network incident
 
 1. In the **Network incident** dropdown, choose the element that "goes down": **Switch**, **VLAN**, **Bridge**, **Physical NIC** or **Node**.
 2. The diagram highlights the element and its neighborhood, and a panel summarizes:
    - **Impacted VMs (down)** — they lose all their interfaces;
    - **Degraded VMs** — they lose one but keep others.
-3. Clicking any element in the diagram also shows its details, including "VMs impacted if this fails".
+3. The **Export impact** button (analysis panel) downloads the "if X fails → these VMs" evidence as CSV: effect (impacted / degraded), `vmid`, VM, node, state and **lost interfaces** per VM — file `impact-reseau-<date>.csv`.
+4. Clicking any element in the diagram also shows its details, including "VMs impacted if this fails".
+
+Below the diagram, the **Single points of failure** panel ranks elements by **blast radius** — **running** VMs lost if the element fails (top 5) — and clicking one selects the matching incident. A link leads to the **What-if / SPOF** module for the full analysis (per-VM criticality, all elements).
 
 ### 5. Simulate a PRA N-1 (site failure)
 

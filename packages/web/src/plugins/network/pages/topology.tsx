@@ -1,15 +1,17 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ChevronRight, ExternalLink, RefreshCw, RotateCcw, Shield, Zap } from 'lucide-react';
-import type { ImpactResult, NetworkFailure, NetworkTopology, SitePra, TopologyVm } from '@prox4u/shared';
-import { buildNetworkInventory, decodeNetSel, filterNetworkRows, impactAnalysis, segmentKey, vmLink } from '@prox4u/shared';
+import { AlertTriangle, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
+import type { ImpactResult, NetworkFailure, NetworkTopology, SitePra, SpofEntry, TopologyVm } from '@prox4u/shared';
+import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
 import type { NetworkTopologyResponse } from '../../../core/api/types';
+import { Badge } from '../../../components/ui/badge';
 import { TopologyFlow, type TopologyFilter, type TopologySelection } from '../components/topology-flow';
 import { NetworkInventory } from '../components/network-inventory';
 import { MultiSelect, type MultiGroup } from '../components/multi-select';
 import { useMulti } from '../../../core/data/use-endpoint';
+import { useAuth } from '../../../store/auth';
 import { cn, formatBytes } from '../../../lib/utils';
 
 export function TopologyPage() {
@@ -235,6 +237,23 @@ export function TopologyPage() {
   const incident = incidentKey ? incidentMap.get(incidentKey) ?? null : null;
   const impact = useMemo(() => (topo && incident ? impactAnalysis(topo, incident) : null), [topo, incident]);
 
+  // --- TOP-D : classement SPOF réseau (rayon de souffle, top N) ----------------------
+  // Uniquement les éléments emportant des VMs EN MARCHE (un SPOF sans victime
+  // démarrée n'est pas un risque à afficher) ; le classement complet vit dans
+  // le module What-if / SPOF (cross-link en pied d'encart — éviter la redondance).
+  const spof = useMemo<SpofEntry[]>(() => {
+    if (!topo) return [];
+    return networkSpofRanking(topo).filter((e) => e.runningImpacted > 0).slice(0, SPOF_TOP_N);
+  }, [topo]);
+
+  // Cross-link What-if : seulement si le module est visible pour l'utilisateur
+  // (familles de versions = même source que la sidebar — visibleModuleIds).
+  const visibleModuleIds = useAuth((s) => s.visibleModuleIds);
+  const whatifVisible = useMemo(
+    () => visibleModuleIds.some((id) => parsePluginVersion(id).family === 'whatif'),
+    [visibleModuleIds],
+  );
+
   return (
     <div className="space-y-4">
       <div>
@@ -394,6 +413,12 @@ export function TopologyPage() {
                 </span>
               </div>
 
+              {/* TOP-D — encart « Points de défaillance uniques » (top N par rayon
+                  de souffle) : clic → simule l'incident dans la sélection ci-dessus. */}
+              {spof.length > 0 && (
+                <SpofPanel topo={topo} entries={spof} whatifVisible={whatifVisible} onSimulate={(key) => setIncidentKey(key)} />
+              )}
+
               {sel && <DetailPanel topo={topo} sel={sel} onSelect={setSel} />}
             </>
           )}
@@ -408,6 +433,27 @@ export function TopologyPage() {
 function ImpactPanel({ impact, endpointId }: { impact: ImpactResult; endpointId: string }) {
   const { t } = useTranslation();
   const tone = impact.severity === 'crit' ? 'crit' : 'warn';
+
+  // TOP-D — export CSV de l'analyse d'impact (preuve « si X tombe → ces VMs ») :
+  // mêmes utilitaires que l'export inventaire (`csvCell` shared + BOM UTF-8).
+  const exportImpactCsv = () => {
+    const header = ['effet', 'vmid', 'vm', 'noeud', 'etat', 'interfaces_perdues'];
+    const lines: string[][] = [];
+    for (const d of impact.impactedDetails) {
+      lines.push(['impactee', String(d.vm.vmid), d.vm.name, d.vm.node, d.vm.status, d.lostIfaces.join(' ')]);
+    }
+    for (const d of impact.degradedDetails) {
+      lines.push(['degradee', String(d.vm.vmid), d.vm.name, d.vm.node, d.vm.status, d.lostIfaces.join(' ')]);
+    }
+    const csv = [header, ...lines].map((l) => l.map(csvCell).join(',')).join('\n');
+    const url = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `impact-reseau-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className={cn('rounded-xl border p-3', tone === 'crit' ? 'border-crit/40 bg-crit/5' : 'border-warn/40 bg-warn/5')}>
       <div className="mb-2 flex items-center gap-2 text-xs font-semibold">
@@ -415,6 +461,13 @@ function ImpactPanel({ impact, endpointId }: { impact: ImpactResult; endpointId:
         <span className={tone === 'crit' ? 'text-crit' : 'text-warn'}>
           {t('topo.incident.summary', { impacted: impact.impactedVms.length, degraded: impact.degradedVms.length })}
         </span>
+        <button
+          onClick={exportImpactCsv}
+          className="ml-auto flex items-center gap-1.5 rounded-md border bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <Download className="h-3 w-3" />
+          {t('topo.export.impact')}
+        </button>
       </div>
       <div className="grid gap-3 sm:grid-cols-2">
         {impact.impactedVms.length > 0 && (
@@ -469,6 +522,83 @@ function VmLink({ endpointId, vmid }: { endpointId: string; vmid: number }) {
       <ExternalLink className="h-3 w-3" />
       {t('topo.inv.vmLink')}
     </Link>
+  );
+}
+
+// --- TOP-D : encart « Points de défaillance uniques » (SPOF) ---------------------------
+
+/** Nombre d'entrées SPOF affichées (top N par rayon de souffle). */
+const SPOF_TOP_N = 5;
+
+/**
+ * Clé deep-link incident d'une défaillance — MÊME encodage que la map du
+ * sélecteur d'incident (`sw:` / `vlan:` / `br:` / `nic:` / `nd:`) : un clic
+ * sur une entrée SPOF sélectionne l'incident correspondant.
+ */
+function failureKey(f: NetworkFailure): string {
+  switch (f.kind) {
+    case 'switch':
+      return `sw:${f.id}`;
+    case 'vlan':
+      return `vlan:${f.vlan}`;
+    case 'bridge':
+      return `br:${f.node}:${f.bridge}`;
+    case 'nic':
+      return `nic:${f.node}:${f.nic}`;
+    case 'node':
+      return `nd:${f.node}`;
+  }
+}
+
+/**
+ * Encart SPOF (TOP-D) : top N des éléments emportant des VMs EN MARCHE, triés
+ * par rayon de souffle décroissant (`networkSpofRanking`, filtré/amorcé par la
+ * page). Clic → simule l'incident. Cross-link vers le module What-if / SPOF
+ * (analyse complète + criticité par VM — éviter la redondance) uniquement si
+ * le module est visible pour l'utilisateur ; un élément PONT y est pré-sélectionné.
+ */
+function SpofPanel({ topo, entries, whatifVisible, onSimulate }: { topo: NetworkTopology; entries: SpofEntry[]; whatifVisible: boolean; onSimulate: (key: string) => void }) {
+  const { t } = useTranslation();
+  const ep = encodeURIComponent(topo.endpointId);
+  const firstBridge = entries.find((e) => e.failure.kind === 'bridge');
+  const whatifHref =
+    firstBridge && firstBridge.failure.kind === 'bridge'
+      ? `/whatif?ep=${ep}&scenario=network_failure&element=${encodeURIComponent(firstBridge.failure.bridge)}`
+      : `/whatif?ep=${ep}&scenario=network_failure`;
+  return (
+    <div className="rounded-xl border bg-card p-3">
+      <div className="mb-1 flex items-center gap-2 text-xs font-semibold">
+        <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-warn" />
+        <span>{t('topo.spof.title')}</span>
+      </div>
+      <p className="mb-2 text-[11px] text-muted-foreground">{t('topo.spof.hint')}</p>
+      <ul className="space-y-1">
+        {entries.map((e) => (
+          <li key={failureKey(e.failure)}>
+            <button
+              type="button"
+              onClick={() => onSimulate(failureKey(e.failure))}
+              title={t('topo.spof.simulate')}
+              className="flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+            >
+              <Badge tone="default">{t(`topo.incident.${e.kind}`)}</Badge>
+              <span className="min-w-0 flex-1 truncate font-medium">{e.label}</span>
+              <span className="shrink-0 text-[11px] font-medium text-crit">
+                {t('topo.spof.count', { running: e.runningImpacted, degraded: e.runningDegraded })}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {whatifVisible && (
+        <div className="mt-2">
+          <Link to={whatifHref} className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline">
+            <ExternalLink className="h-3 w-3" />
+            {t('topo.spof.whatif')}
+          </Link>
+        </div>
+      )}
+    </div>
   );
 }
 

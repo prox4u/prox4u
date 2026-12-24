@@ -17,9 +17,9 @@ Page `/topology` : schéma de câblage **auto-découvert** via l'API PVE + **inv
 ## 2. Arborescence (5 fichiers)
 | Fichier | Rôle |
 |---|---|
-| `pages/topology.tsx` | La page (~566 lignes) : état, sync URL, filtres, analyse d'incident, simulation PRA, + `ImpactPanel`, `VmList`, `Row`, `impactLabel`, `DetailPanel` |
+| `pages/topology.tsx` | La page (~810 lignes) : état, sync URL, filtres, analyse d'incident, simulation PRA, + `ImpactPanel` (+ export CSV impact TOP-D), `VmList`, `SpofPanel` + `failureKey` + `SPOF_TOP_N` (TOP-D), `Row`, `impactLabel`, `DetailPanel` |
 | `components/topology-flow.tsx` | Graphe React Flow (~815 lignes) : layout hiérarchique déterministe, nœuds/arêtes custom, filtres, surbrillances |
-| `components/network-inventory.tsx` | Table inventaire réseaux→VMs (vue, recherche, déroulé réseau, export CSV) |
+| `components/network-inventory.tsx` | Table inventaire réseaux→VMs (vue, recherche, déroulé réseau, export CSV, **tri par colonne TOP-D** via `SortableHead` + `compareInvRows` local mémoïsé) |
 | `components/multi-select.tsx` | Multi-sélection groupée générique (`MultiGroup {title, options}`) |
 
 ## 3. TopologyPage — état et sync URL
@@ -36,6 +36,8 @@ Page `/topology` : schéma de câblage **auto-découvert** via l'API PVE + **inv
 ## 5. Analyse d'impact incident (côté client, instantanée)
 - Déroulé groupé par : switch (`sw:`), VLAN (`vlan:`), pont (`br:<node>:<bridge>`), NIC (`nic:<node>:<nic>`), nœud (`nd:`).
 - `impactAnalysis(topo, failure)` de `@proxmox/shared` → `ImpactPanel` : VMs impactées (crit) + dégradées (warn).
+- **TOP-D — export CSV de l'impact** (« Exporter l'impact », `ImpactPanel`) : `ImpactResult.impactedDetails` / `degradedDetails` (ADD-ONLY — `ImpactVmDetail { vm, lostIfaces }`, interfaces au statut « down », vides pour une dégradation de bond sans interface perdue ; alimentés par `impactAnalysis` + `segmentImpact`) → CSV `csvCell` shared + BOM : effet/vmid/vm/nœud/état/interfaces perdues — fichier `impact-reseau-<date>.csv`.
+- **TOP-D — encart « Points de défaillance uniques »** (`SpofPanel`, sous le schéma, vue endpoint) : `networkSpofRanking(topo)` (NEUF shared pur — itère `impactAnalysis` sur TOUS les éléments : switches, nœuds, ponts, NICs, VLANs ; les membres de bond passent par l'itération NIC — un pont multi-ports dégrade au lieu de couper) filtré `runningImpacted > 0`, **top 5** (`SPOF_TOP_N`), tri décroissant rayon de souffle (VMs EN MARCHE perdues → dégradées → totaux → libellé). Clic = **deep-link incident** (`failureKey` — MÊME encodage `sw:`/`vlan:`/`br:`/`nic:`/`nd:` que le sélecteur) ; cross-link **What-if / SPOF** (élément PONT pré-sélectionné `?ep=…&scenario=network_failure&element=<bridge>`) affiché seulement si le module est visible (`useAuth` → `visibleModuleIds` + `parsePluginVersion(id).family === 'whatif'`).
 - Réutilisée dans `DetailPanel` (`impactLabel`) pour afficher « ce qui tombe si cet élément tombe ».
 
 ## 6. Simulation PRA N-1
@@ -55,11 +57,11 @@ Kinds : switch (sous-réseau, inféré, nœuds connectés, impact), node (état,
 ## 9. Données consommées
 - REST : `fetchNetworkTopology()` → `/api/network-topology` (cache serveur 5 min ; builder `buildTopology` dans `@proxmox/shared`, testé). Chaque `TopologyVm` porte `nets[].ip` **enrichi** (IP primaire guest agent, IPv4 d'abord) + `agentIps?` (liste complète par interface, QEMU en marche seulement).
 - **IPs live guest agent** : le serveur (`computeTopology`) joint les interfaces du guest agent (`GET /nodes/{n}/qemu/{vmid}/agent/network-get-interfaces`, cache 60 s dans `ProxmoxClient.getVmAgentNets`) à la config PVE **par MAC** via `matchAgentNetsByMac` + `enrichVmAgentIps` (helpers shared/serveur, testés). LXC = IP statique de config ; VM arrêtée = aucun appel agent.
-- Fonctions pures shared : `buildNetworkInventory`, `filterNetworkRows`, `impactAnalysis`, `segmentKey`, `matchAgentNetsByMac`, `primaryAgentIp`, `encodeNetSel`/`decodeNetSel`.
+- Fonctions pures shared : `buildNetworkInventory`, `filterNetworkRows`, `impactAnalysis`, **`networkSpofRanking`** (TOP-D), `segmentKey`, `matchAgentNetsByMac`, `primaryAgentIp`, `encodeNetSel`/`decodeNetSel`.
 - WS : `useMulti()` pour les noms d'endpoints + PRA/sites (simulation).
 
 ## 10. i18n
-Préfixes : `nav.topology`, `topo.*` (title, hint, loading, error, refresh, resetLayout, filter.*, incident.*, sim.*, legend.*, status.*, detail.*, iface.*, vlan.*), `nodes.*`, `common.*`.
+Préfixes : `nav.topology`, `topo.*` (title, hint, loading, error, refresh, resetLayout, filter.*, incident.*, sim.*, legend.*, status.*, detail.*, iface.*, vlan.*, **spof.*** + **export.impact** TOP-D), `nodes.*`, `common.*`.
 
 ## 11. Décisions & pièges
 - **Switches inférés**, pas découverts : même nom de pont + même sous-réseau = même switch (builder pur dans shared). Affichés « inféré » dans le détail.
@@ -70,6 +72,8 @@ Préfixes : `nav.topology`, `topo.*` (title, hint, loading, error, refresh, rese
 - IPs par interface : jointure **par MAC** guest agent ↔ config PVE — les ifaces internes au guest (docker0, veth*, br-*) sont ignorées ; loopback (127./::1) et link-local (fe80::) filtrés au parsing. `agent/network-get-interfaces` est QEMU-only : LXC/VM arrêtée → `[]` (erreur PVE gérée).
 - **Colonne « Nœuds » de l'inventaire = `vmNodes`** (`NetworkRow`) : nœuds hébergeant **réellement des VMs** du segment — pas les nœuds du pont (`nodes`), qui divergent en cas OVS (pont déclaré ailleurs que les nœuds de calcul). `onAllNodes` (vmNodes couvre **tous** les nœuds à VMs, > 1) → la colonne affiche le **nom du cluster** (`endpointName`) au lieu de la liste ; recherche unifiée étendue à `vmNodes`.
 - **Liens VM → Vue VM** : `/vms?tree=<endpointId>/<node>&vm=<vmid>` (même deep-link que le panneau d'audit) — sous-tableau du déroulé d'inventaire (nom de VM cliquable), détails VM/iface du `DetailPanel` (lien « Ouvrir dans Vue VM », i18n `topo.inv.vmLink`) et panneau d'incident (`ImpactPanel`→`VmList`, `endpointId` passé par la page). Colonne serveur de la vue agrégée : `topo.inv.col.server` = « Cluster/Serveur ».
+- **TOP-D — tri inventaire LOCAL** (pas d'URL, éphémère comme la recherche libre) : `compareInvRows` (composant) + tie-break déterministe par clé réseau ; colonnes alignées à droite via `[&_button]:justify-end` (le bouton `SortableHead` est `flex w-full`) ; la colonne « Nœuds » reste non triable (liste de noms). L'export CSV suit la VUE triée.
+- **TOP-D — SPOF sans redondance avec What-if** : l'encart n'affiche que les éléments emportant des VMs EN MARCHE (top 5) ; le classement complet + la criticité par VM vivent dans le module What-if / SPOF (cross-link, pré-sélection si élément PONT). `networkSpofRanking` retourne TOUS les éléments (rayon nul inclus — donnée honnête), c'est la page qui filtre/amorce. Le coût (un `impactAnalysis` par élément) est mémoïsé sur la topologie.
 
 ## 12. Référence — les couches réseau de l'API PVE 9 (à connaître avant d'étendre)
 

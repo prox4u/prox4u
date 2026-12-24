@@ -329,12 +329,27 @@ export interface ImpactResult {
   impactedVms: TopologyVm[];
   /** VMs qui perdent une interface mais en conservent au moins une (dégradées). */
   degradedVms: TopologyVm[];
+  /**
+   * TOP-D (plan 33 vague 3) — détail PAR VM des interfaces coupées (add-only,
+   * parallèle de `impactedVms` / `degradedVms` dans le même ordre) : sert à
+   * l'export CSV de l'analyse d'impact. `lostIfaces` = interfaces au statut
+   * « down » (vides pour une dégradation de bond sans interface perdue).
+   */
+  impactedDetails: ImpactVmDetail[];
+  degradedDetails: ImpactVmDetail[];
   /** Ponts effectivement touchés (au moins une de leurs VMs impactée/dégradée). */
   affectedBridges: { node: string; bridge: string }[];
   /** Switches inférés touchés. */
   affectedSwitchIds: string[];
   /** ok = rien, warn = dégradé seulement (ou VMs arrêtées), crit = au moins une VM en marche impactée. */
   severity: 'ok' | 'warn' | 'crit';
+}
+
+/** Détail d'impact d'une VM (TOP-D) : quelles interfaces elle perd. */
+export interface ImpactVmDetail {
+  vm: TopologyVm;
+  /** Noms des interfaces coupées par la défaillance (ex. `net0`) — vides si dégradation de bond seule. */
+  lostIfaces: string[];
 }
 
 /**
@@ -372,11 +387,14 @@ export function impactAnalysis(topo: NetworkTopology, failure: NetworkFailure): 
   // 2. Évaluer l'impact sur chaque interface de chaque VM.
   const impactedVms: TopologyVm[] = [];
   const degradedVms: TopologyVm[] = [];
+  const impactedDetails: ImpactVmDetail[] = [];
+  const degradedDetails: ImpactVmDetail[] = [];
   const touchedBridges = new Set<string>();
   for (const v of topo.vms) {
     if (v.nets.length === 0) continue; // pas d'iface branchée → pas d'impact réseau
     let downNets = 0;
     let degradedNets = 0;
+    const lostIfaces: string[] = []; // TOP-D — interfaces « down » (export CSV)
     for (const net of v.nets) {
       let status: 'down' | 'degraded' | null = null;
       if (failure.kind === 'node') {
@@ -392,14 +410,20 @@ export function impactAnalysis(topo: NetworkTopology, failure: NetworkFailure): 
       }
       if (status === 'down') {
         downNets++;
+        lostIfaces.push(net.iface);
         touchedBridges.add(bk(v.node, net.bridge));
       } else if (status === 'degraded') {
         degradedNets++;
         touchedBridges.add(bk(v.node, net.bridge));
       }
     }
-    if (downNets > 0 && downNets >= v.nets.length) impactedVms.push(v);
-    else if (downNets > 0 || degradedNets > 0) degradedVms.push(v);
+    if (downNets > 0 && downNets >= v.nets.length) {
+      impactedVms.push(v);
+      impactedDetails.push({ vm: v, lostIfaces });
+    } else if (downNets > 0 || degradedNets > 0) {
+      degradedVms.push(v);
+      degradedDetails.push({ vm: v, lostIfaces });
+    }
   }
 
   // 3. Ponts et switches touchés (dérivés des ponts réellement porteurs de VMs impactées).
@@ -421,7 +445,7 @@ export function impactAnalysis(topo: NetworkTopology, failure: NetworkFailure): 
   const severity: ImpactResult['severity'] =
     impactedVms.some((v) => v.status === 'running') ? 'crit' : impactedVms.length > 0 || degradedVms.length > 0 ? 'warn' : 'ok';
 
-  return { impactedVms, degradedVms, affectedBridges, affectedSwitchIds: [...switchIds], severity };
+  return { impactedVms, degradedVms, impactedDetails, degradedDetails, affectedBridges, affectedSwitchIds: [...switchIds], severity };
 }
 
 function bk(node: string, bridge: string): string {
@@ -429,5 +453,73 @@ function bk(node: string, bridge: string): string {
 }
 
 function emptyImpact(): ImpactResult {
-  return { impactedVms: [], degradedVms: [], affectedBridges: [], affectedSwitchIds: [], severity: 'ok' };
+  return { impactedVms: [], degradedVms: [], impactedDetails: [], degradedDetails: [], affectedBridges: [], affectedSwitchIds: [], severity: 'ok' };
+}
+
+// --- Classement SPOF réseau (TOP-D, plan 33 vague 3 — spec 09 §D) ----------------------
+
+/**
+ * Éntrée du classement SPOF : le « rayon de souffle » d'un élément — combien
+ * de VMs EN MARCHE il emporte s'il tombe. `failure` est repris tel quel pour
+ * rejouer `impactAnalysis` (deep-link incident de la page topologie).
+ */
+export interface SpofEntry {
+  /** Défaillance simulée (switch / nœud / pont / NIC / VLAN). */
+  failure: NetworkFailure;
+  kind: NetworkFailure['kind'];
+  /** Libellé lisible (noms bruts — pas d'i18n côté shared). */
+  label: string;
+  /** VMs EN MARCHE perdues (toutes leurs interfaces coupées) — rayon de souffle. */
+  runningImpacted: number;
+  /** VMs EN MARCHE dégradées (perdent ≥ 1 interface mais en conservent). */
+  runningDegraded: number;
+  /** VMs impactées (tous états confondus). */
+  impacted: number;
+  /** VMs dégradées (tous états confondus). */
+  degraded: number;
+}
+
+/**
+ * Classement des points de défaillance uniques (SPOF) d'une topologie — TOP-D.
+ * Itère `impactAnalysis` sur TOUS les éléments (switches, nœuds, ponts, NICs,
+ * VLANs ; les membres de bond passent par l'itération NIC — un pont multi-ports
+ * dégrade au lieu de couper, sémantique `impactAnalysis`) et retourne le rayon
+ * de souffle TRIÉ DÉCROISSANT : VMs en marche perdues d'abord, puis dégradées
+ * en marche, puis totaux, puis libellé (déterminisme).
+ *
+ * Tous les éléments sont retournés (y compris à rayon nul — donnée honnête) ;
+ * l'UI filtre `runningImpacted > 0` et affiche un top N. Coût : un
+ * `impactAnalysis` par élément — mémoïser côté appelant (la topologie est
+ * stable entre deux Rafraîchir).
+ */
+export function networkSpofRanking(topo: NetworkTopology): SpofEntry[] {
+  const entries: SpofEntry[] = [];
+  const push = (failure: NetworkFailure, label: string): void => {
+    const r = impactAnalysis(topo, failure);
+    entries.push({
+      failure,
+      kind: failure.kind,
+      label,
+      runningImpacted: r.impactedVms.filter((v) => v.status === 'running').length,
+      runningDegraded: r.degradedVms.filter((v) => v.status === 'running').length,
+      impacted: r.impactedVms.length,
+      degraded: r.degradedVms.length,
+    });
+  };
+  for (const s of topo.switches) push({ kind: 'switch', id: s.id }, s.name);
+  for (const n of topo.nodes) {
+    push({ kind: 'node', node: n.node }, n.node);
+    for (const b of n.bridges) push({ kind: 'bridge', node: n.node, bridge: b.name }, `${n.node} · ${b.name}`);
+    for (const x of n.nics) push({ kind: 'nic', node: n.node, nic: x.name }, `${n.node} · ${x.name}`);
+  }
+  for (const v of topo.vlans) push({ kind: 'vlan', vlan: v }, `VLAN ${v}`);
+  entries.sort(
+    (a, b) =>
+      b.runningImpacted - a.runningImpacted ||
+      b.runningDegraded - a.runningDegraded ||
+      b.impacted - a.impacted ||
+      b.degraded - a.degraded ||
+      a.label.localeCompare(b.label),
+  );
+  return entries;
 }

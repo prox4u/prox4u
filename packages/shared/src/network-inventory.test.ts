@@ -67,6 +67,18 @@ describe('segmentImpact', () => {
     expect(segmentImpact(topo(), 'vmbr0', null).severity).toBe('crit'); // 105 running impactée
     expect(segmentImpact(topo(), 'vmbr1', null).severity).toBe('ok'); // aucune VM sur vmbr1
   });
+
+  it('TOP-D — details : lostIfaces = interfaces du segment perdues (par VM)', () => {
+    const r = segmentImpact(topo(), 'vmbr0', null);
+    // VM 100 : net0 sur le segment natif, net1 sur le VLAN 10 → dégradée, net0 perdue.
+    expect(r.degradedDetails.find((d) => d.vm.vmid === 100)).toMatchObject({ lostIfaces: ['net0'] });
+    // VMs 102/105 : seule interface sur le segment → impactées.
+    expect(r.impactedDetails.map((d) => d.vm.vmid).sort()).toEqual([102, 105]);
+    expect(r.impactedDetails.every((d) => d.lostIfaces.length === 1)).toBe(true);
+    // VLAN 10 : VM 103 a SES DEUX interfaces sur le segment → impactée, les deux perdues.
+    const r10 = segmentImpact(topo(), 'vmbr0', 10);
+    expect(r10.impactedDetails.find((d) => d.vm.vmid === 103)).toMatchObject({ lostIfaces: ['net0', 'net1'] });
+  });
 });
 
 describe('sélection de réseau (déroulé) — filtre + encode/decode', () => {

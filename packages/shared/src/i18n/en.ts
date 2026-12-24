@@ -583,6 +583,12 @@ export const en: Record<string, string> = {
   'topo.iface.degraded': 'VM degraded — keeps {{n}} other interface(s)',
   'topo.iface.col.vm': 'VM',
   'topo.resetLayout': 'Reset layout',
+  'topo.export.impact': 'Export impact',
+  'topo.spof.title': 'Single points of failure',
+  'topo.spof.hint': 'Blast radius — running VMs lost if the element fails. Click to simulate the incident.',
+  'topo.spof.count': '{{running}} running VM(s) lost · {{degraded}} degraded',
+  'topo.spof.simulate': 'Simulate this incident',
+  'topo.spof.whatif': 'Full analysis in What-if / SPOF',
 
   // Network → VM inventory (hypervision)
   'topo.inv.view.all': 'All servers',
