@@ -5281,6 +5281,26 @@ déploiement depuis /storage, chevron seul — tous ✓.
   `alarms` reçu), colonnes/filtres/pagination, barre groupée + dialogue
   maintenance (submit désactivé sans motif), R8, panneau détail, rollback
   `?v=centreon-nsca` = v1, filtre `?alarm=crit` = 1/3.
+- **Vague 3 — STO-B refactor hiérarchie stockage (2026-12-24)** : premier chantier de la
+  vague 3 (spec plan 08 §B). La relation LUN parent → VG enfants était calculée DEUX fois :
+  `buildStorageVolumes` côté poller (inversion `duplicateOf`) et inline dans
+  `storage-inventory.tsx` côté client (`groups` + `groupMatches`). Extraction dans `shared` :
+  NEUF `groupStorageHierarchy(rows)` (générique `T extends StorageRow` — groupes LUN→VG depuis
+  les lignes plates, enfants triés par nom, rattachement intra-endpoint si `endpointId` présent
+  — endpoints homonymes —, VG orphelin abandonné d'aucun groupe = comportement historique) +
+  NEUF `groupMatches(groupe, query, typeSel)` (visibilité si le LUN OU un VG correspond —
+  recherche sur tous les membres du groupe) ; règle d'appariement UNIQUE documentée dans
+  l'en-tête de `storage-inventory.ts` (inversion `duplicateOf` → `parentStorage`, même règle que
+  `buildStorageVolumes` — renvoi croisé ajouté dans `storage-volumes.ts`) ;
+  `storage-inventory.tsx` CONSOMME les helpers (interface locale `StorageGroup` + fonction
+  locale `groupMatches` supprimées, props typées `StorageHierarchyGroup<StorageRowAll>`).
+  Refactor SANS changement fonctionnel — aucun i18n, aucune notice touchée. Tests : shared
+  +12 (`groupStorageHierarchy` : LUN avec N VG triés, datastore autonome, VG orphelin,
+  endpoints homonymes, pureté ; `groupMatches` : match LUN/VG/VM, query blanche, filtre de
+  type LUN ou VG, combinés). Recette : shared build + 1198/1198, server typecheck 0 +
+  1199/1199, web typecheck 0 + 34/34, build web OK, vérif live labo : parité table ↔ panneau
+  volumes sur l'endpoint iSCSI réel (`baie-iscsi` → `Lun-iscsi` « · sous baie-iscsi » dans
+  les DEUX scopes « Tous » et endpoint seul).
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

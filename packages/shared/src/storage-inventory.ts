@@ -7,6 +7,15 @@
  * contenus, et les VMs dont le disque repose sur ce datastore. Fonctions pures
  * testées — aucun I/O, aucune dépendance backend (les données viennent déjà de
  * GET /api/storage-inventory : storages + VMs avec leur champ `storage`).
+ *
+ * HIÉRARCHIE iSCSI → LVM (STO-B) — RÈGLE D'APPARIEMENT UNIQUE : un PveStorage
+ * iSCSI liste ses VG enfants dans `duplicateOf`. `buildStorageInventory`
+ * inverse cette liste en `StorageRow.parentStorage` (nom du LUN parent) ;
+ * `groupStorageHierarchy` consomme `parentStorage` pour produire les groupes
+ * LUN→VG affichés par la table. C'est la MÊME règle que `buildStorageVolumes`
+ * (`storage-volumes.ts`, panneau « Volumes physiques ») qui applique
+ * l'inversion `duplicateOf` → `childrenOf`/`parentOf` : mêmes VG sous les
+ * mêmes LUN dans les deux panneaux — une seule source de vérité pour l'arbre.
  */
 
 import { buildForecast } from './capacity.js';
@@ -237,6 +246,69 @@ export function filterStorageRows<T extends StorageRow>(rows: T[], query: string
       .toLowerCase();
     return haystack.includes(q);
   });
+}
+
+// --- Hiérarchie iSCSI → LVM (STO-B — règle d'appariement unique, cf. en-tête) ---------
+
+/** Un groupe de la table stockage : un LUN iSCSI (top-level) + ses VG enfants, triés par nom. */
+export interface StorageHierarchyGroup<T extends StorageRow = StorageRow> {
+  row: T;
+  children: T[];
+}
+
+/**
+ * Construit les groupes LUN → VG depuis des lignes plates DÉJÀ construites
+ * (`buildStorageInventory` / `buildStorageInventoryAll`, champ `parentStorage`
+ * posé — règle d'appariement unique documentée dans l'en-tête du module) :
+ *
+ * - un LUN (top-level) = une ligne SANS `parentStorage` ;
+ * - ses enfants = lignes dont `parentStorage` = nom du LUN, triées par nom ;
+ * - un datastore sans parent ni enfant = groupe seul (cas le plus courant) ;
+ * - endpoints homonymes : si les lignes portent `endpointId` (vue agrégée),
+ *   un VG ne se rattache qu'au LUN du MÊME endpoint ;
+ * - VG orphelin (`parentStorage` pointe un LUN absent de la liste) : abandonné
+ *   d'aucun groupe — comportement historique de la table (le VG reste visible
+ *   dans le panneau « Volumes physiques » qui lit `buildStorageVolumes`).
+ *
+ * Fonction PURE (aucun tri des entrées, aucun mutation) — le tri des groupes
+ * eux-mêmes reste à la charge de l'appelant (`sortStorageRows`).
+ */
+export function groupStorageHierarchy<T extends StorageRow>(rows: T[]): StorageHierarchyGroup<T>[] {
+  const sameEndpoint = (a: T, b: T): boolean => {
+    const ea = (a as { endpointId?: string }).endpointId;
+    const eb = (b as { endpointId?: string }).endpointId;
+    return ea === undefined || eb === undefined || ea === eb;
+  };
+  return rows
+    .filter((r) => !r.parentStorage)
+    .map((top) => ({
+      row: top,
+      children: rows
+        .filter((r) => r.parentStorage === top.storage && sameEndpoint(top, r))
+        .sort((a, b) => a.storage.localeCompare(b.storage)),
+    }));
+}
+
+/**
+ * Visibilité d'un groupe après recherche + filtre de type. Un groupe est
+ * visible si le LUN OU l'un de ses VG correspond :
+ * - `typeSel` non vide : au moins un membre du groupe (LUN ou VG) porte ce type ;
+ * - `query` non vide : la recherche (insensible à la casse) porte sur le LUN et
+ *   TOUS ses VG (nom, type, nœuds, contenus, VMs) — chercher un VG montre donc
+ *   aussi son LUN parent (même convention que `filterStorageRows` par ligne).
+ */
+export function groupMatches<T extends StorageRow>(group: StorageHierarchyGroup<T>, query: string, typeSel: string): boolean {
+  if (typeSel) {
+    const types = new Set<PveStorageType>([group.row.type, ...group.children.map((c) => c.type)]);
+    if (!types.has(typeSel as PveStorageType)) return false;
+  }
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  const haystack = [group.row, ...group.children]
+    .flatMap((r) => [r.storage, r.type, ...r.nodes, ...r.content, ...r.vms.flatMap((v) => [v.name, String(v.vmid), v.node])])
+    .join('\u0000')
+    .toLowerCase();
+  return haystack.includes(q);
 }
 
 // --- Capacity planning par datastore -------------------------------------------------

@@ -111,10 +111,10 @@ export { subnetOf, parseVmNets, buildTopology, segmentKey, impactAnalysis, ipInS
 export type { NetworkKind } from './network.js';
 export { segmentImpact, buildNetworkInventory, buildNetworkInventoryAll, filterNetworkRows, encodeNetSel, decodeNetSel } from './network-inventory.js';
 export type { NetworkRow, NetworkRowAll, NetworkVmRef, NetworkSeverity, InventoryFilter } from './network-inventory.js';
-export { buildStorageInventory, buildStorageInventoryAll, filterStorageRows, storageSeverity, sortStorageRows, buildDatastoreForecast } from './storage-inventory.js';
+export { buildStorageInventory, buildStorageInventoryAll, filterStorageRows, groupMatches, groupStorageHierarchy, storageSeverity, sortStorageRows, buildDatastoreForecast } from './storage-inventory.js';
 export { buildStorageVolumes } from './storage-volumes.js';
 export type { StorageVolumesResult, LunSizes } from './storage-volumes.js';
-export type { StorageRow, StorageRowAll, StorageVmRef, StorageKind, StorageInventoryFilter, StorageInventoryEndpoint, StorageInventoryResponse, StorageSortKey, StorageSortDir, StorageSort, DatastorePoint, DatastoreHistoryEntry, DatastoreHistoryResponse, DatastoreRange } from './storage-inventory.js';
+export type { StorageRow, StorageRowAll, StorageVmRef, StorageKind, StorageInventoryFilter, StorageInventoryEndpoint, StorageInventoryResponse, StorageHierarchyGroup, StorageSortKey, StorageSortDir, StorageSort, DatastorePoint, DatastoreHistoryEntry, DatastoreHistoryResponse, DatastoreRange } from './storage-inventory.js';
 export { buildVmTree, buildVmTreeByPool, buildVmTreeByTag, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, groupVmRowsWithEp, parseVmSearch, poolTagBranchVms, sortVmRows, sortVmRowsWithEp, vmTreeFingerprint, vmTreeMatches } from './vm-view.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';

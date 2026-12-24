@@ -6,8 +6,12 @@ import {
   buildStorageInventory,
   buildStorageInventoryAll,
   filterStorageRows,
+  groupMatches,
+  groupStorageHierarchy,
   storageSeverity,
   sortStorageRows,
+  type StorageHierarchyGroup,
+  type StorageRow,
   type StorageVmRef,
 } from './storage-inventory.js';
 
@@ -297,5 +301,131 @@ describe('buildDatastoreForecast', () => {
     ];
     const f = buildDatastoreForecast(pts);
     expect(f.insufficientData).toBe(true); // 1 seul jour valide
+  });
+});
+
+// --- Hiérarchie iSCSI → LVM (STO-B) : groupStorageHierarchy + groupMatches -----------
+
+/** Ligne minimale pour les tests de hiérarchie (parent optionnel). */
+function row(storage: string, type: PveStorageType = 'lvm', parent?: string): StorageRow {
+  return {
+    key: storage,
+    storage,
+    type,
+    kind: 'local',
+    nodes: [],
+    content: [],
+    used: 0,
+    total: 0,
+    pct: 0,
+    hasCapacity: false,
+    vms: [],
+    running: 0,
+    stopped: 0,
+    diskAllocated: 0,
+    ...(parent !== undefined ? { parentStorage: parent } : {}),
+  };
+}
+
+describe('groupStorageHierarchy', () => {
+  it('LUN avec N VG enfants → un groupe, enfants triés par nom (pas l\'ordre duplicateOf)', () => {
+    const rows: StorageRow[] = [
+      row('lun-data', 'iscsi'),
+      row('vg-b', 'lvm', 'lun-data'),
+      row('vg-a', 'lvm', 'lun-data'),
+    ];
+    const groups = groupStorageHierarchy(rows);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.row.storage).toBe('lun-data');
+    expect(groups[0]!.children.map((c) => c.storage)).toEqual(['vg-a', 'vg-b']);
+  });
+
+  it('datastore autonome (ni parent ni enfant) → groupe seul', () => {
+    const rows: StorageRow[] = [row('zfspool', 'zfs'), row('local-pve1', 'dir')];
+    const groups = groupStorageHierarchy(rows);
+    expect(groups).toHaveLength(2);
+    expect(groups.map((g) => g.row.storage)).toEqual(['zfspool', 'local-pve1']); // ordre d'entrée conservé
+    expect(groups.every((g) => g.children.length === 0)).toBe(true);
+  });
+
+  it('VG orphelin (parentStorage pointe un LUN absent) → abandonné d\'aucun groupe', () => {
+    const rows: StorageRow[] = [row('vg-orphan', 'lvm', 'lun-inconnu'), row('lun-data', 'iscsi')];
+    const groups = groupStorageHierarchy(rows);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.row.storage).toBe('lun-data');
+    expect(groups[0]!.children).toEqual([]); // l'orphelin ne disparaît pas du panneau volumes
+  });
+
+  it('endpoints homonymes → un VG ne se rattache qu\'au LUN du MÊME endpoint', () => {
+    const rows = buildStorageInventoryAll(
+      [
+        { endpointId: 'ep1', storages: [
+          { storage: 'lun-data', type: 'iscsi', content: [], shared: false, duplicateOf: ['vg-data'] },
+          { storage: 'vg-data', type: 'lvm', content: [], shared: false },
+        ], vms: [] },
+        { endpointId: 'ep2', storages: [
+          { storage: 'lun-data', type: 'iscsi', content: [], shared: false, duplicateOf: ['vg-data'] },
+          { storage: 'vg-data', type: 'lvm', content: [], shared: false },
+        ], vms: [] },
+      ],
+      { ep1: 'Cluster-A', ep2: 'Cluster-B' },
+    );
+    const groups = groupStorageHierarchy(rows);
+    expect(groups).toHaveLength(2); // un LUN homonyme par endpoint (clés composées distinctes)
+    for (const g of groups) {
+      expect(g.row.storage).toBe('lun-data');
+      expect(g.children.map((c) => c.storage)).toEqual(['vg-data']);
+      // pas de contamination croisée : l'enfant porte le endpointId de son LUN
+      const epOf = (r: StorageRow): string => (r as { endpointId: string }).endpointId;
+      expect(epOf(g.children[0]!)).toBe(epOf(g.row));
+    }
+  });
+
+  it('parentStorage absent partout → chaque ligne est un groupe seul', () => {
+    const rows: StorageRow[] = [row('a', 'dir'), row('b', 'dir')];
+    expect(groupStorageHierarchy(rows).map((g) => g.row.storage)).toEqual(['a', 'b']);
+  });
+
+  it('fonction PURE — les lignes d\'entrée ne sont ni triées ni mutées', () => {
+    const rows: StorageRow[] = [row('vg-b', 'lvm', 'lun'), row('lun', 'iscsi'), row('vg-a', 'lvm', 'lun')];
+    const before = rows.map((r) => r.storage);
+    groupStorageHierarchy(rows);
+    expect(rows.map((r) => r.storage)).toEqual(before);
+  });
+});
+
+describe('groupMatches', () => {
+  const lun = row('lun-data', 'iscsi');
+  const vg: StorageRow = { ...row('vg-data', 'lvm', 'lun-data'), vms: [vm(101, 'db-1', 'running', 'pve1', 'vg-data', 10)] };
+  const group: StorageHierarchyGroup = { row: lun, children: [vg] };
+
+  it('recherche sur le LUN → groupe visible', () => {
+    expect(groupMatches(group, 'lun-data', '')).toBe(true);
+  });
+
+  it('recherche sur un VG (nom ou VM) → LUN parent visible (recherche sur TOUS les membres)', () => {
+    expect(groupMatches(group, 'vg-data', '')).toBe(true);
+    expect(groupMatches(group, 'db-1', '')).toBe(true); // VM du VG
+    expect(groupMatches(group, '101', '')).toBe(true); // vmid
+  });
+
+  it('recherche sans correspondance → masqué', () => {
+    expect(groupMatches(group, 'inexistant', '')).toBe(false);
+  });
+
+  it('query blanche → pas de filtre texte (visible)', () => {
+    expect(groupMatches(group, '   ', '')).toBe(true);
+  });
+
+  it('filtre de type : présent sur le LUN OU un VG → visible ; sinon masqué', () => {
+    expect(groupMatches(group, '', 'lvm')).toBe(true); // type du VG enfant
+    expect(groupMatches(group, '', 'iscsi')).toBe(true); // type du LUN
+    expect(groupMatches(group, '', 'zfs')).toBe(false); // absent du groupe
+  });
+
+  it('type + query combinés : les DEUX doivent passer', () => {
+    expect(groupMatches(group, 'db-1', 'lvm')).toBe(true);
+    expect(groupMatches(group, 'db-1', 'zfs')).toBe(false); // type absent
+    expect(groupMatches(group, 'zzz', 'lvm')).toBe(false); // query sans match
   });
 });

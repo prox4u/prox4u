@@ -20,6 +20,8 @@ import {
   addWidget,
   buildStorageInventory,
   buildStorageInventoryAll,
+  groupMatches,
+  groupStorageHierarchy,
   mergePageConfig,
   removeWidget,
   sortStorageRows,
@@ -29,6 +31,7 @@ import {
   type PveStorageType,
   type Severity,
   type SeverityOrNa,
+  type StorageHierarchyGroup,
   type StorageInventoryEndpoint,
   type StorageRowAll,
   type StorageSort,
@@ -124,32 +127,6 @@ function CapacityBar({ pct, sev }: { pct: number; sev: SeverityOrNa }) {
 /** VMs visibles dans le drill-down avant « Afficher plus » (garde-fou prod). */
 const VM_PAGE = 50;
 
-/** Un groupe de la hiérarchie iSCSI → LVM : le LUN (parent) + ses VG enfants. */
-interface StorageGroup {
-  row: StorageRowAll;
-  children: StorageRowAll[];
-}
-
-/**
- * Un groupe est visible si le LUN OU l'un de ses VG correspond au filtre de type et/ou à la
- * recherche. La recherche porte sur le LUN et tous ses VG (nom, type, nœud, contenus, VMs) —
- * chercher un VG montre donc aussi son LUN parent.
- */
-function groupMatches(g: StorageGroup, query: string, typeSel: string): boolean {
-  if (typeSel) {
-    const types = new Set<PveStorageType>([g.row.type, ...g.children.map((c) => c.type)]);
-    if (!types.has(typeSel as PveStorageType)) return false;
-  }
-  const q = query.trim().toLowerCase();
-  if (!q) return true;
-  const all = [g.row, ...g.children];
-  const haystack = all
-    .flatMap((r) => [r.storage, r.type, ...r.nodes, ...r.content, ...r.vms.flatMap((v) => [v.name, String(v.vmid), v.node])])
-    .join('\u0000')
-    .toLowerCase();
-  return haystack.includes(q);
-}
-
 export function StorageInventory({ endpoints, endpointNames, view, onViewChange, query, onQueryChange, typeSel, onTypeChange, sel = '', range, onRangeChange }: Props) {
   const { t } = useTranslation();
   const config = useOvercommitConfig();
@@ -215,18 +192,14 @@ export function StorageInventory({ endpoints, endpointNames, view, onViewChange,
     return buildStorageInventory(ep.storages, ep.vms).map((r) => ({ ...r, endpointId: ep.endpointId, endpointName: name }));
   }, [isAll, view, endpoints, endpointNames, allRows]);
 
-  // Hiérarchie iSCSI → LVM : un LUN iSCSI (parent, sans parentStorage) regroupe ses VG enfants
-  // (parentStorage = nom du LUN). Les groupes sont filtrés/triés par leur LUN ; les VG restent
-  // rattachés (indentés) sous leur LUN. Un datastore sans parent ni enfant est un groupe seul.
-  const groups = useMemo<StorageGroup[]>(() => {
-    const tops = scoped.filter((r) => !r.parentStorage);
-    return tops.map((top) => ({
-      row: top,
-      children: scoped
-        .filter((r) => r.parentStorage === top.storage && r.endpointId === top.endpointId)
-        .sort((a, b) => a.storage.localeCompare(b.storage)),
-    }));
-  }, [scoped]);
+  // Hiérarchie iSCSI → LVM : HELPER PARTAGÉ (STO-B — groupStorageHierarchy, règle
+  // d'appariement unique documentée dans shared/storage-inventory.ts, même règle que
+  // buildStorageVolumes du panneau « Volumes physiques »). Un LUN iSCSI (top-level, sans
+  // parentStorage) regroupe ses VG enfants (parentStorage = nom du LUN, triés par nom) ;
+  // endpoints homonymes : rattachement intra-endpoint ; VG orphelin : abandonné d'aucun
+  // groupe (comportement historique). Les groupes sont ensuite filtrés (groupMatches)
+  // et triés (sortStorageRows) par leur LUN.
+  const groups = useMemo<StorageHierarchyGroup<StorageRowAll>[]>(() => groupStorageHierarchy(scoped), [scoped]);
 
   // Déroulé : types présents dans la vue courante (LUN + VG enfants, dédoublonnés).
   const typeOptions = useMemo(() => {
@@ -498,7 +471,7 @@ function TopRow({
   onShowMore,
   onToggle,
 }: {
-  group: StorageGroup;
+  group: StorageHierarchyGroup<StorageRowAll>;
   /** clé de la ligne surlignée (deep-link ?sel=) — LUN ou VG enfant. */
   selKey?: string;
   expandedKeys: Set<string>;

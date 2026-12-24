@@ -40,6 +40,9 @@ export interface StorageVolumesResult {
  * - **Hiérarchie** : un datastore iSCSI qui liste des VG dans `duplicateOf` est un **parent**
  *   (le LUN) ; ces VG sont ses **enfants** (plusieurs possibles). Un datastore qui est enfant
  *   d'un LUN n'apparaît pas en top-level. Un datastore sans parent ni enfant est autonome.
+ *   Règle d'appariement UNIQUE, partagée avec la table d'inventaire (`storage-inventory.ts` :
+ *   inversion `duplicateOf` → `parentStorage` + `groupStorageHierarchy`) — mêmes VG sous les
+ *   mêmes LUN dans les deux panneaux (STO-B).
  * - **Capacité du LUN** : `lunSizes[nom]` si connue (valeur d'autorité, `totalSource='lun'`),
  *   sinon la somme des tailles des VG enfants (`totalSource='vg-sum'`, **borne basse** — le LUN
  *   peut être plus grand). Jamais la somme LUN + VG.
