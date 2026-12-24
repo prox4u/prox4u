@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALARM_RUNTIME_KEYS,
   buildNscaFrame,
   buildNscaHostFrame,
   clapiDeleteCommand,
@@ -15,6 +16,7 @@ import {
   evaluateAlarmHysteresis,
   isSensorMetric,
   METRIC_IDS,
+  metricUnit,
   nscaCfgContent,
   nscaReturnCode,
   renderOutput,
@@ -121,6 +123,55 @@ describe('METRIC_IDS', () => {
   });
   it('inclut les 5 métriques capteurs (GitHub #4)', () => {
     for (const m of SENSOR_METRICS) expect(METRIC_IDS).toContain(m);
+  });
+});
+
+describe('metricUnit (ALM-D — unité d\'affichage par métrique)', () => {
+  it('pourcentages → %', () => {
+    for (const m of ['cpu_pct', 'ram_pct', 'disk_pct', 'node_cpu_pct', 'node_ram_pct', 'node_disk_pct'] as const) {
+      expect(metricUnit(m)).toBe('%');
+    }
+  });
+  it('températures → °C', () => {
+    expect(metricUnit('smart_temp_c')).toBe('°C');
+    expect(metricUnit('sensor_temp_c')).toBe('°C');
+  });
+  it('secondes → s ; millisecondes → ms ; heures → h', () => {
+    expect(metricUnit('uptime_sec')).toBe('s');
+    expect(metricUnit('clock_drift')).toBe('s');
+    expect(metricUnit('snapshot_age')).toBe('s');
+    expect(metricUnit('api_latency_ms')).toBe('ms');
+    expect(metricUnit('backup_age')).toBe('h');
+    expect(metricUnit('replication_stale')).toBe('h');
+  });
+  it('réseau → B/s (octets/seconde, convention PVE netin/netout)', () => {
+    expect(metricUnit('net_in_bps')).toBe('B/s');
+    expect(metricUnit('net_out_bps')).toBe('B/s');
+  });
+  it('statuts numérisés et comptages → "" (pas d\'unité)', () => {
+    for (const m of [
+      'vm_status', 'ip_reachable', 'node_online', 'cluster_quorum', 'cluster_qdevice',
+      'smart_health', 'systemd_unit_failed', 'zfs_pool_state',
+      'task_failed', 'task_failed_window', 'backup_coverage', 'config_drift', 'restart_loop',
+    ] as const) {
+      expect(metricUnit(m)).toBe('');
+    }
+  });
+  it('toutes les METRIC_IDS ont une unité définie (exhaustivité)', () => {
+    for (const m of METRIC_IDS) expect(typeof metricUnit(m)).toBe('string');
+  });
+});
+
+describe('ALARM_RUNTIME_KEYS (ALM-D — état vivant add-only)', () => {
+  it('inclut les 3 clés ALM-D (lastValue / stateChangedAt / lastSendAt)', () => {
+    expect(ALARM_RUNTIME_KEYS).toContain('lastValue');
+    expect(ALARM_RUNTIME_KEYS).toContain('stateChangedAt');
+    expect(ALARM_RUNTIME_KEYS).toContain('lastSendAt');
+  });
+  it('conserve les clés historiques (currentState … lastUnknownReason)', () => {
+    for (const k of ['currentState', 'lastAlarmAt', 'lastOkSendAt', 'lastOutput', 'lastSendState', 'lastSendMessage', 'pendingResend', 'lastSampleAt', 'lastUnknownReason']) {
+      expect(ALARM_RUNTIME_KEYS).toContain(k);
+    }
   });
 });
 

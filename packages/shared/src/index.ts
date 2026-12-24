@@ -155,6 +155,7 @@ export { mergeBackupBundle, parseBackupBundle } from './admin-backup.js';
 export type { BackupBundle, BackupMergeOptions, BackupMergeResult, BackupMergeStats } from './admin-backup.js';
 export {
   METRIC_IDS,
+  metricUnit,
   NSCA_OK,
   NSCA_WARNING,
   NSCA_CRITICAL,
@@ -385,6 +386,8 @@ export type {
   AlarmHysteresisResult,
   NoDataReason,
   NoDataState,
+  AlarmLiveRule,
+  AlarmsLivePayload,
 } from './centreon-nsca.js';
 // Contrat des cibles d'alarme (socle S10 — conception + types, engine inchangé).
 export { TARGET_KIND_SPECS, isKnownTargetKind, assertTargetKindHandled } from './alarm-target.js';

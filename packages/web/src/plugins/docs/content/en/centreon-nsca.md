@@ -59,7 +59,23 @@ At the top of the **Alarms & Centreon** page, a **KPI row** gives the current st
 
 - **Acknowledge (ack — "I've seen it")**: for a rule in alarm, an admin (or an authorized group) can **acknowledge** it — a **marker** that does **not** cut the Centreon frame (the alarm keeps being sent to the NOC). The ack is **auto-resolved**: when the condition recovers, the ack is removed. Every ack / unack is traced in the **admin audit** (who, when) — the tooltip shows "Ack by {{by}} on {{at}}".
 - **Minimum alarm duration (suppression)**: a rule-form field — once in alarm, the rule **stays in alarm for at least this duration** (anti-flapping; 0 = off).
-- **Maintenance window**: a rule can be placed **in maintenance** (managed via the alarms API — the management UI is planned); during the window, the engine emits no alert (the "In maintenance" KPI counts them).
+- **Maintenance window**: a rule can be placed **in maintenance** (from the v2 table — see below); during the window, the engine emits no alert (the "In maintenance" KPI counts them).
+
+---
+
+## Rules table — version 2 (ALM-D)
+
+Since **ALM-D** (plan 32), the **Alarms & Centreon** page serves the **v2 table** (the old version stays available for comparison: `?v=centreon-nsca`):
+
+- **Rich hideable columns** (**Columns** button — choice remembered per browser): **current value + unit**, thresholds (trigger / recovery), state + **since when**, **last send** (OK / error + message), last alarm, poller by **name**, cluster by **name**, Centreon host / service, provisioning, active. The "Name" column can never be hidden.
+- **Clickable target**: a VM opens its **detail page** (VM view), a node opens its **node page**.
+- **Filters in the URL** (shareable view): cluster, alarm state (OK / WARNING / CRITICAL / unknown / **acked** / **in maintenance** / **send error**), target kind, metric, provisioning, active/inactive + search + per-column sorting + **pagination** (50 / 100 / 250 rows).
+- **Live updates**: state and value follow the engine **without reloading** ("Live" badge in the header). Without WebSocket, fallback: refresh every 30 s, **suspended when the tab is hidden** ("30 s fallback" badge).
+- **Grouped actions** (checkboxes): enable / disable, acknowledge, reprovision, test, **maintenance**, delete — with a **per-rule result summary**.
+- **Grouped maintenance** (admin only): duration (1 h / 4 h / 24 h / custom) + **mandatory reason** (audit trail) → one **maintenance window per selected rule** (mute: no NSCA frame while the window is active, "maintenance" badge in the table).
+- **Deletion**: **built-in confirmation dialog** in the page (no more browser window) — announces the **Centreon service** and **orphan host** deletion when applicable.
+- **Detail panel** (row click or Eye icon): full definition, live current state, last sent frame, pending resend if any, and **recent transitions** (last 7 days, timeline store). The **value chart** will arrive with the per-rule history (work item G1).
+- **CSV / JSON exports** of the filtered view.
 
 ---
 

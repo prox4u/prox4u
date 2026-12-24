@@ -31,6 +31,15 @@ export const BUS_CHANNEL_MODULES_CHANGED = 'modules-changed';
 export const BUS_CHANNEL_TASK_UPDATE = 'task-update';
 
 /**
+ * Canal « alarms » (ALM-D, plan 32 vague 2, K5) : overlay VIVANT des règles
+ * d'alarme publié par l'engine à la fin de chaque tick. Payload :
+ * `AlarmsLivePayload` (shared) — `{ generatedAt, rules: AlarmLiveRule[] }`.
+ * Le hub WS relaie (`{ type: 'alarms', data }`) ; la page v2 fusionne par id
+ * sur le GET /api/alarms. Jamais de lecture des tampons moteur depuis une route.
+ */
+export const BUS_CHANNEL_ALARMS = 'alarms';
+
+/**
  * Bus en mémoire — implémentation mono-instance. Erreurs d'un abonné ISOLÉES
  * (un handler défaillant ne bloque ni les autres abonnés ni le producteur).
  */

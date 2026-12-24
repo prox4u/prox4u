@@ -3,6 +3,10 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
+import type { MaintenanceWindow, TimelineStoredEvent } from '@prox4u/shared';
+import type { CollectedData } from '../../core/collected-data.js';
+import type { TimelineEventStore } from '../../core/timeline-store.js';
+import type { MaintenanceWindowStore } from '../maintenance/store.js';
 import type { Poller } from '../../core/poller.js';
 import type { AuthContext } from '../auth/runtime.js';
 import { NscaStore } from './store.js';
@@ -654,3 +658,117 @@ function ruleBase(over: Record<string, unknown> = {}) {
     ...over,
   };
 }
+
+// ---------------------------------------------------------------------------
+// ALM-D (plan 32 vague 2) — GET /api/alarms enrichi (endpoints + sourdine S7)
+// + GET /api/alarms/rules/:id/history (panneau détail — store timeline).
+// ---------------------------------------------------------------------------
+
+describe('ALM-D — endpoints/maintenanceRuleIds + historique des transitions', () => {
+  let dir: string;
+  let store: NscaStore;
+  let app: FastifyInstance;
+  let timelineEvents: TimelineStoredEvent[];
+  let maintenanceWindows: MaintenanceWindow[];
+
+  /** Snapshot mock : e1 avec cluster + VM taguée + nœud ; e2 SANS snapshot (repli id). */
+  const multi = {
+    endpoints: [
+      { id: 'e1', snapshot: { cluster: { name: 'CLUSTER-A' }, vms: [{ vmid: 100, tags: ['prod'] }], nodes: [{ node: 'pve1', online: true }] } },
+      { id: 'e2' },
+    ],
+  };
+  const collected = { getMulti: () => multi } as unknown as CollectedData;
+  const timeline = { list: () => timelineEvents } as unknown as TimelineEventStore;
+  const maintenance = { list: () => maintenanceWindows } as unknown as MaintenanceWindowStore;
+
+  beforeEach(async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-24T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-almd-routes-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    timelineEvents = [];
+    maintenanceWindows = [];
+    app = Fastify();
+    app.addHook('onRequest', async (req) => {
+      (req as { authUser?: unknown }).authUser = { id: 'u1', role: 'admin', groupIds: [] };
+    });
+    registerAlarmRoutes(app, store, dir, collected, auth, undefined, [], { timeline, maintenance });
+    await app.ready();
+  });
+
+  afterEach(async () => {
+    await app.close();
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  it('endpoints : nom de cluster depuis le snapshot (K6), repli id sinon', async () => {
+    const body = (await app.inject({ method: 'GET', url: '/api/alarms' })).json();
+    expect(body.endpoints).toEqual([
+      { id: 'e1', name: 'CLUSTER-A' },
+      { id: 'e2', name: 'e2' },
+    ]);
+    expect(body.maintenanceRuleIds).toEqual([]);
+  });
+
+  it('maintenanceRuleIds : scope=rule + scope=tag (tags résolus depuis le snapshot)', async () => {
+    const r1 = store.createRule(ruleBase({ name: 'r1' }));
+    const r2 = store.createRule(ruleBase({ name: 'r2', centreonService: 'Prox4u-Alarm-CPU-R2' }));
+    const r3 = store.createRule(ruleBase({
+      name: 'r3',
+      target: { kind: 'node', endpointId: 'e1', node: 'pve1', label: 'pve1' },
+      metric: 'node_online',
+      centreonService: 'Prox4u-Alarm-NODE',
+    }));
+    const now = Date.now();
+    maintenanceWindows.push(
+      { id: 'w1', scope: 'rule', endpointId: 'e1', ruleId: r1.id, start: now - 3_600_000, end: now + 3_600_000, motif: 'test', author: 'alice', effects: { alarms: 'muted', drift: 'planned', statusPage: 'banner' } },
+      { id: 'w2', scope: 'tag', endpointId: 'e1', tag: 'prod', start: now - 3_600_000, end: now + 3_600_000, motif: 'test', author: 'alice', effects: { alarms: 'muted', drift: 'planned', statusPage: 'banner' } },
+    );
+    const body = (await app.inject({ method: 'GET', url: '/api/alarms' })).json();
+    // r1 (scope=rule) + r2 (VM 100 porte « prod ») en sourdine ; r3 (nœud) non.
+    expect([...body.maintenanceRuleIds].sort()).toEqual([r1.id, r2.id].sort());
+    expect(body.maintenanceRuleIds).not.toContain(r3.id);
+  });
+
+  it('history : 404 si la règle n\'existe pas', async () => {
+    const res = await app.inject({ method: 'GET', url: '/api/alarms/rules/inconnue/history' });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('history : transitions de la règle uniquement — tri asc, champs mappés, 100 max', async () => {
+    const r = store.createRule(ruleBase({ name: 'r-hist' }));
+    const other = store.createRule(ruleBase({ name: 'r-autre', centreonService: 'Prox4u-Alarm-AUTRE' }));
+    const now = Date.now();
+    // 120 transitions pour r (les 100 PLUS RÉCENTES conservées) + 1 autre règle + 1 nœud.
+    for (let i = 0; i < 120; i++) {
+      timelineEvents.push({ t: now - (120 - i) * 60_000, kind: 'alarm', ruleId: r.id, ruleName: r.name, from: 'ok', to: 'crit', value: 90 + i, threshold: 90 });
+    }
+    timelineEvents.push({ t: now - 30_000, kind: 'alarm', ruleId: other.id, ruleName: other.name, from: 'ok', to: 'warn', value: 5, threshold: 90 });
+    timelineEvents.push({ t: now - 20_000, kind: 'node', node: 'pve1', online: false });
+    const body = (await app.inject({ method: 'GET', url: `/api/alarms/rules/${r.id}/history` })).json();
+    expect(body.ruleId).toBe(r.id);
+    expect(body.events).toHaveLength(100);
+    // Les 100 dernières (i = 20..119) — ordre ASC conservé, autres règles/kinds exclus.
+    expect(body.events[0]).toEqual({ t: now - 100 * 60_000, from: 'ok', to: 'crit', value: 110, threshold: 90 });
+    expect(body.events[99]).toEqual({ t: now - 60_000, from: 'ok', to: 'crit', value: 209, threshold: 90 });
+    expect(body.events.every((e: { to: string }) => e.to === 'crit')).toBe(true);
+  });
+
+  it('history : liste vide sans store timeline (mocks) — règle existante', async () => {
+    const app2 = Fastify();
+    app2.addHook('onRequest', async (req) => {
+      (req as { authUser?: unknown }).authUser = { id: 'u1', role: 'admin', groupIds: [] };
+    });
+    registerAlarmRoutes(app2, store, dir, { getMulti: () => null } as unknown as CollectedData, auth);
+    await app2.ready();
+    const r = store.createRule(ruleBase({ name: 'r-sans-tl' }));
+    const res = await app2.inject({ method: 'GET', url: `/api/alarms/rules/${r.id}/history` });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ruleId: r.id, events: [] });
+    await app2.close();
+  });
+});

@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
   buildNscaFrame,
   clampNoDataSeconds,
+  isAlarmMuted,
   isSensorMetric,
   NSCA_OK,
   sensorTargetFields,
@@ -57,6 +58,8 @@ const NO_DATA_STATES: NoDataState[] = ['unknown', 'keep', 'crit'];
  *                                      ne coupe PAS les trames)
  * - POST /api/alarms/rules/:id/unack → retrait de l'ack
  * - GET  /api/alarms/targets         → VMs + nœuds (dropdowns du formulaire)
+ * - GET  /api/alarms/rules/:id/history → dernières transitions d'une règle
+ *                                      (panneau détail ALM-D — store timeline)
  * - GET/PUT /api/alarms/config       → config Centreon + pollers + mappings
  */
 
@@ -163,6 +166,41 @@ export function registerAlarmRoutes(
   statsDeps?: { timeline?: TimelineEventStore; maintenance?: MaintenanceWindowStore },
 ): void {
   app.get('/api/alarms', async (req) => {
+    // ALM-D (plan 32 vague 2) — noms de clusters (K6 : CollectedData, repli id)
+    // + ids des règles en SOURDINE par une fenêtre de maintenance ACTIVE (S7 —
+    // même prédicat `isAlarmMuted` que l'engine, tags VM résolus depuis le
+    // snapshot pour la cohérence scope=tag). Le filtre « en maintenance » du
+    // tableau v2 s'appuie sur `maintenanceRuleIds`.
+    const multi = collected.getMulti();
+    const endpoints = (multi?.endpoints ?? []).map((ep) => ({
+      id: ep.id,
+      name: ep.snapshot?.cluster?.name ?? ep.id,
+    }));
+    const windows = statsDeps?.maintenance?.list() ?? [];
+    const maintenanceRuleIds: string[] = [];
+    if (windows.length > 0) {
+      const now = Date.now();
+      for (const r of store.listRules()) {
+        const snap = multi?.endpoints.find((e) => e.id === r.target.endpointId)?.snapshot;
+        const vmTags = r.target.kind === 'vm' && snap ? snap.vms.find((v) => v.vmid === r.target.vmid)?.tags : undefined;
+        if (
+          isAlarmMuted(
+            windows,
+            {
+              kind: r.target.kind,
+              endpointId: r.target.endpointId,
+              ...(r.target.vmid !== undefined ? { vmid: r.target.vmid } : {}),
+              ...(r.target.node ? { node: r.target.node } : {}),
+              ...(vmTags ? { tags: vmTags } : {}),
+              ruleId: r.id,
+            },
+            now,
+          )
+        ) {
+          maintenanceRuleIds.push(r.id);
+        }
+      }
+    }
     return {
       rules: store.listRules(),
       pollers: store.listPollers(),
@@ -170,6 +208,9 @@ export function registerAlarmRoutes(
       config: maskConfig(store.getConfig()),
       envSecrets: store.envSecretFlags(),
       metrics: { vm: VM_METRICS, node: NODE_METRICS, cluster: CLUSTER_METRICS },
+      // ALM-D — noms de clusters + règles en maintenance (filtre du tableau v2).
+      endpoints,
+      maintenanceRuleIds,
       // Le front masque les actions d'écriture (création/édition/suppression/
       // test/provision) quand false — le guard serveur fait foi (403 sinon).
       canManage: canManageRules(req.authUser, auth, alarmActionGroups),
@@ -209,6 +250,34 @@ export function registerAlarmRoutes(
       }
     }
     return { vms, nodes, clusters, mappings: [...mappings.entries()].map(([k, host]) => ({ key: k, host })), sensors };
+  });
+
+  /**
+   * ALM-D (plan 32 vague 2) — HISTORIQUE DES TRANSITIONS d'une règle (panneau
+   * détail du tableau v2) : les 100 derniers événements `kind=alarm` de la
+   * règle dans le store timeline (fenêtre 7 j — le store est borné et purgé
+   * par âge). 404 si la règle n'existe pas ; sans store timeline (mocks) →
+   * liste vide. Le graphique de la VALEUR est reporté au chantier G1
+   * (historique par rule) — ici : transitions + valeurs + seuils archivés.
+   */
+  app.get('/api/alarms/rules/:id/history', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!store.ruleById(id)) return reply.code(404).send({ error: 'rule-not-found' });
+    const timeline = statsDeps?.timeline;
+    if (!timeline) return { ruleId: id, events: [] };
+    const now = Date.now();
+    const events = timeline
+      .list(now - 7 * 86_400_000)
+      .filter((e) => e.kind === 'alarm' && e.ruleId === id)
+      .slice(-100)
+      .map((e) => ({
+        t: e.t,
+        from: e.from ?? null,
+        to: e.to ?? null,
+        value: e.value ?? null,
+        threshold: e.threshold ?? null,
+      }));
+    return { ruleId: id, events };
   });
 
   /**

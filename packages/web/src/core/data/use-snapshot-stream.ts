@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import type { MultiDashboardSnapshot } from '@prox4u/shared';
+import type { AlarmsLivePayload, MultiDashboardSnapshot } from '@prox4u/shared';
+import { useAlarmsLive } from './alarms-live';
 import { useDashboard } from './dashboard';
 import { useAuth } from '../../store/auth';
 
@@ -35,8 +36,20 @@ export function useSnapshotStream(): void {
       };
       ws.onmessage = (ev) => {
         try {
-          const msg = JSON.parse(ev.data as string) as { type: string; data: MultiDashboardSnapshot };
-          if (msg.type === 'snapshot') setMulti(msg.data);
+          const msg = JSON.parse(ev.data as string) as { type: string; data: unknown };
+          if (msg.type === 'snapshot') setMulti(msg.data as MultiDashboardSnapshot);
+          // ALM-D (plan 32 vague 2, K5) — overlay vivant des alarmes (canal bus
+          // « alarms » publié par l'engine en fin de tick, relayé par le hub).
+          // Validation minimaliste (tableau) — données same-origin de confiance.
+          if (msg.type === 'alarms') {
+            const d = msg.data as { generatedAt?: unknown; rules?: unknown } | null;
+            if (d && Array.isArray(d.rules)) {
+              useAlarmsLive.getState().setLive({
+                generatedAt: typeof d.generatedAt === 'number' ? d.generatedAt : Date.now(),
+                rules: d.rules as AlarmsLivePayload['rules'],
+              });
+            }
+          }
         } catch {
           // message invalide : ignoré
         }

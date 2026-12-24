@@ -184,6 +184,28 @@ describe('NscaStore', () => {
     expect(merged.lastUnknownReason).toBeNull();
   });
 
+  it('backfill ALM-D : champs lastValue/stateChangedAt/lastSendAt absents → null ; règle DÉJÀ en alarme → stateChangedAt ≈ lastAlarmAt', async () => {
+    const s1 = fresh();
+    const r = s1.createRule(rule());
+    s1.updateRule(r.id, { currentState: 'crit', lastAlarmAt: 1_700_000_000_000 });
+    await s1.flushRuntime(); // l'écriture du runtime est async (R3)
+    // Simule un runtime écrit avant ALM-D (champs absents).
+    const rtPath = path.join(dir, 'alarm-runtime.json');
+    const rt = JSON.parse(readFileSync(rtPath, 'utf8'));
+    delete rt.states[r.id].lastValue;
+    delete rt.states[r.id].stateChangedAt;
+    delete rt.states[r.id].lastSendAt;
+    writeFileSync(rtPath, JSON.stringify(rt, null, 2));
+    const s2 = new NscaStore(file, logger);
+    s2.init();
+    const merged = s2.ruleById(r.id)!;
+    expect(merged.lastValue).toBeNull();
+    expect(merged.lastSendAt).toBeNull();
+    // « depuis quand » : approximation honnête par lastAlarmAt (instant où la
+    // règle est entrée en alarme) — la colonne v2 n'est pas vide après upgrade.
+    expect(merged.stateChangedAt).toBe(1_700_000_000_000);
+  });
+
   it('markPendingDeletion pose l’état (error + timestamp) et listPendingDeletions le renvoie', () => {
     const s = fresh();
     const r = s.createRule(rule());

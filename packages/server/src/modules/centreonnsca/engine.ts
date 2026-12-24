@@ -22,6 +22,8 @@ import {
   RestartTracker,
   RESTART_LOOP_MIN_RESETS,
   NO_DATA_SECONDS_DEFAULT,
+  type AlarmLiveRule,
+  type AlarmsLivePayload,
   type AlarmRule,
   type AlarmSeverity,
   type AlarmTarget,
@@ -33,6 +35,7 @@ import {
   type SensorAlarmData,
   type SensorThresholds,
 } from '@prox4u/shared';
+import { BUS_CHANNEL_ALARMS, type EventBus } from '../../core/bus.js';
 import type { Poller } from '../../core/poller.js';
 import type { TimelineEventStore } from '../../core/timeline-store.js';
 import type { NotifyEvent } from '@prox4u/shared';
@@ -235,6 +238,15 @@ export class AlarmEngine {
      * état gelé). Optionnel (mocks) : absent → aucune sourdine.
      */
     private maintenance?: MaintenanceWindowStore,
+    /**
+     * ALM-D (plan 32 vague 2, règle K5) — bus d'événements : à la FIN de chaque
+     * tick (après l'envoi), l'overlay VIVANT des règles (état, valeur, dernier
+     * envoi, ack, sourdine) est PUBLIÉ sur le canal « alarms » — le hub WS le
+     * relaie aux clients, la page v2 le fusionne par id sur le GET. Les
+     * tampons internes ne sont JAMAIS lus depuis une route (K5/K6).
+     * Optional (mocks) : absent → aucune publication.
+     */
+    private bus?: EventBus,
   ) {}
 
   start(): void {
@@ -290,6 +302,9 @@ export class AlarmEngine {
       // NSCA ici : au plus des lectures de données). Les heartbeats et les
       // renvois différés (R1) sont des trames comme les autres.
       const outbox: OutboxFrame[] = [];
+      // ALM-D — sourdine R7b par règle (collectée pendant l'évaluation pour
+      // l'overlay vivant publié en fin de tick — K5).
+      const mutedByRule = new Map<string, boolean>();
       for (const rule of rules) {
         if (!rule.active) {
           // R4 (ALM-B.1) : une règle désactivée n'arme jamais de bascule —
@@ -297,7 +312,7 @@ export class AlarmEngine {
           this.noDataSince.delete(rule.id);
           continue;
         }
-        await this.collectFrames(rule, cfg, multi, now, sensorData, outbox);
+        await this.collectFrames(rule, cfg, multi, now, sensorData, outbox, mutedByRule);
       }
       // Check hôte (PROCESS_HOST_CHECK_RESULT) — indépendant des règles.
       if (multi) this.collectHostCheckFrames(cfg, multi, now, outbox);
@@ -307,6 +322,10 @@ export class AlarmEngine {
       // entre trames et destinations + disjoncteur par destination — plus
       // N processus sériés avec 20 s de timeout chacun (le tick s'auto-dénielait).
       await this.flushOutbox(cfg, outbox, now);
+      // ── ALM-D (plan 32 vague 2, K5) — OVERLAY VIVANT ─────────────────────
+      // Publié APRÈS l'envoi (les onResult viennent de tomber) : état, valeur,
+      // dernier envoi, ack, sourdine — fusionné par id côté page v2.
+      this.publishLive(mutedByRule, Date.now());
     } catch (err) {
       this.logger.error(`alarm-engine : tick en échec : ${(err as Error).message}`);
     } finally {
@@ -324,6 +343,29 @@ export class AlarmEngine {
         this.logger.error(`alarm-engine : flush alarm-runtime.json impossible : ${(err as Error).message}`);
       }
     }
+  }
+
+  /**
+   * ALM-D (plan 32 vague 2, règle K5) — publie l'overlay VIVANT de TOUTES les
+   * règles sur le canal bus « alarms » (relais WS par le hub, fusion par id
+   * côté page v2). Les champs viennent du store FUSIONNÉ (définition + état
+   * runtime écrit par le moteur) — aucune lecture de tampons internes ; sans
+   * bus (mocks / module non câblé) → no-op.
+   */
+  private publishLive(mutedByRule: Map<string, boolean>, generatedAt: number): void {
+    if (!this.bus) return;
+    const rules: AlarmLiveRule[] = this.store.listRules().map((r) => ({
+      id: r.id,
+      currentState: r.currentState,
+      lastValue: r.lastValue ?? null,
+      stateChangedAt: r.stateChangedAt ?? null,
+      lastSendAt: r.lastSendAt ?? null,
+      lastSendState: r.lastSendState ?? null,
+      acknowledged: r.acknowledgedAt != null,
+      muted: mutedByRule.get(r.id) ?? false,
+    }));
+    const payload: AlarmsLivePayload = { generatedAt, rules };
+    this.bus.publish(BUS_CHANNEL_ALARMS, payload);
   }
 
   /**
@@ -406,7 +448,7 @@ export class AlarmEngine {
    * par destination). Les résultats d'envoi (statut, renvoi différé R1,
    * timeline, fan-out) sont portés par les callbacks `onResult` des trames.
    */
-  private async collectFrames(rule: AlarmRule, cfg: CentreonConfig, multi: MultiDashboardSnapshot | null, now: number, sensorData: SensorAlarmData | null, outbox: OutboxFrame[]): Promise<void> {
+  private async collectFrames(rule: AlarmRule, cfg: CentreonConfig, multi: MultiDashboardSnapshot | null, now: number, sensorData: SensorAlarmData | null, outbox: OutboxFrame[], mutedByRule: Map<string, boolean>): Promise<void> {
     // Garde S10.1 (D2) : sorte `planned` (pbs/influx/group) ou inconnue →
     // AUCUNE évaluation (jamais la branche cluster/quorum par défaut) — le
     // contrat target.kind ne sera implémenté qu'à la Phase 6. Log unique.
@@ -450,6 +492,8 @@ export class AlarmEngine {
         },
         now,
       );
+    // ALM-D — la sourdine du tick est mémorisée pour l'overlay vivant (K5).
+    mutedByRule.set(rule.id, muted);
 
     // R1 (ALM-A.1) — RENVOI DIFFÉRÉ : une trame dont l'envoi a échoué est
     // renvoyée TELLE QUELLE au tick échu (backoff 15 s → 5 min max) jusqu'au
@@ -465,7 +509,7 @@ export class AlarmEngine {
         kind: 'resend',
         onResult: (send) => {
           if (send.ok) {
-            this.store.updateRule(rule.id, { pendingResend: null, lastSendState: 'ok', lastSendMessage: send.message });
+            this.store.updateRule(rule.id, { pendingResend: null, lastSendState: 'ok', lastSendMessage: send.message, lastSendAt: Date.now() });
             this.logger.info(`alarm : RENVOI « ${rule.name} » réussi après ${pr.attempts} tentative(s) — trame retransmise au central`);
           } else {
             const attempts = pr.attempts + 1;
@@ -474,6 +518,7 @@ export class AlarmEngine {
               pendingResend: { frame: pr.frame, attempts, nextAt: now + delay },
               lastSendState: 'error',
               lastSendMessage: send.message,
+              lastSendAt: Date.now(),
             });
             this.logger.warn(`alarm : RENVOI « ${rule.name} » en échec (${send.message}) — nouvel essai dans ${Math.round(delay / 1000)} s`);
           }
@@ -544,6 +589,11 @@ export class AlarmEngine {
       const horizon = Math.max(SAMPLE_HORIZON_MS, rule.confirmSeconds * 1000 + 300_000);
       while (buf.length > 0 && buf[0].t < now - horizon) buf.shift();
       this.buffers.set(rule.id, buf);
+      // ALM-D — colonne « valeur actuelle » : dernière valeur échantillonnée,
+      // écrite UNIQUEMENT si elle change (≤ 1 écriture runtime par règle et
+      // par tick). Échantillonné même en sourdine (R7b) — la colonne reflète
+      // le réel ; seule la trame NSCA est suspendue.
+      if (value !== rule.lastValue) this.store.updateRule(rule.id, { lastValue: value });
     }
 
     // R7b (ALM-C) — règle en sourdine (fenêtre de maintenance) : on s'arrête
@@ -583,6 +633,8 @@ export class AlarmEngine {
           lastOutput: output,
           lastUnknownReason: reason,
           lastSampleAt: this.lastSampleSeen.get(rule.id) ?? null,
+          // ALM-D — « depuis quand » : horodatage de la bascule.
+          stateChangedAt: now,
         });
         this.stateLastSend.set(rule.id, now); // le heartbeat d'état re-annoncera ce code
         outbox.push({
@@ -594,6 +646,7 @@ export class AlarmEngine {
             this.store.updateRule(rule.id, {
               lastSendState: send.ok ? 'ok' : 'error',
               lastSendMessage: send.message,
+              lastSendAt: Date.now(),
               pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
             });
             this.logger.warn(`alarm : PAS DE DONNÉE « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} code ${nscaReturnCode(effSeverity)} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message}) — ${reason}`);
@@ -664,6 +717,8 @@ export class AlarmEngine {
         lastOutput: output,
         // R4 : la règle a de la donnée — l'état « pas de donnée » est levé.
         lastUnknownReason: null,
+        // ALM-D — « depuis quand » : horodatage de la bascule.
+        stateChangedAt: now,
       });
       state = nextState;
       // R1 : la transition porte la trame d'alarme → le heartbeat d'état ne la
@@ -678,6 +733,7 @@ export class AlarmEngine {
           this.store.updateRule(rule.id, {
             lastSendState: send.ok ? 'ok' : 'error',
             lastSendMessage: send.message,
+            lastSendAt: Date.now(),
             // R1 (ALM-A.1) : échec → la MÊME trame est renvoyée au tick échu.
             pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
           });
@@ -729,6 +785,8 @@ export class AlarmEngine {
         acknowledgedBy: null,
         // R4 : l'état « pas de donnée » est levé.
         lastUnknownReason: null,
+        // ALM-D — « depuis quand » : horodatage de la bascule.
+        stateChangedAt: now,
       });
       state = 'ok';
       lastOkSendAt = now;
@@ -742,6 +800,7 @@ export class AlarmEngine {
           this.store.updateRule(rule.id, {
             lastSendState: send.ok ? 'ok' : 'error',
             lastSendMessage: send.message,
+            lastSendAt: Date.now(),
             pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
           });
           this.logger.info(`alarm : RÉCUP « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
@@ -785,6 +844,7 @@ export class AlarmEngine {
             lastOutput: output,
             lastSendState: send.ok ? 'ok' : 'error',
             lastSendMessage: send.message,
+            lastSendAt: Date.now(),
             // R1 (ALM-A.1) : un heartbeat OK en échec est renvoyé tel quel.
             pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
           });
@@ -835,6 +895,7 @@ export class AlarmEngine {
           lastOutput: output,
           lastSendState: send.ok ? 'ok' : 'error',
           lastSendMessage: send.message,
+          lastSendAt: Date.now(),
           pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
         });
         this.logger.info(`alarm : heartbeat d'état « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} code ${nscaReturnCode(state)} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);

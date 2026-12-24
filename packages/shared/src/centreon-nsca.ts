@@ -183,6 +183,54 @@ export const METRIC_IDS: MetricId[] = [
   'restart_loop',
 ];
 
+/**
+ * ALM-D (plan 32 vague 2) — UNITÉ d'affichage d'une métrique (colonne « valeur
+ * actuelle » du tableau v2). Symboles neutres (FR==EN). Statuts numérisés
+ * (vm_status, node_online, cluster_quorum, cluster_qdevice, smart_health,
+ * systemd_unit_failed, zfs_pool_state) et comptages (task_failed,
+ * task_failed_window, backup_coverage, config_drift, restart_loop,
+ * ip_reachable) → '' (pas d'unité ; le statut est porté par la colonne état).
+ * `net_*` = octets/seconde (PVE `netin`/`netout` — même convention que
+ * `formatBytes(netInBps)/s` côté plugin réseau). `replication_stale` et
+ * `backup_age` sont en HEURES (sentinelles 1e6 h).
+ */
+const METRIC_UNITS: Record<MetricId, string> = {
+  cpu_pct: '%',
+  ram_pct: '%',
+  disk_pct: '%',
+  vm_status: '',
+  ip_reachable: '',
+  uptime_sec: 's',
+  net_in_bps: 'B/s',
+  net_out_bps: 'B/s',
+  node_cpu_pct: '%',
+  node_ram_pct: '%',
+  node_disk_pct: '%',
+  node_online: '',
+  cluster_quorum: '',
+  cluster_qdevice: '',
+  smart_temp_c: '°C',
+  smart_health: '',
+  sensor_temp_c: '°C',
+  systemd_unit_failed: '',
+  zfs_pool_state: '',
+  api_latency_ms: 'ms',
+  task_failed: '',
+  task_failed_window: '',
+  replication_stale: 'h',
+  clock_drift: 's',
+  backup_age: 'h',
+  backup_coverage: '',
+  config_drift: '',
+  snapshot_age: 's',
+  restart_loop: '',
+};
+
+/** Unité d'affichage d'une métrique ('' = statut/comptage, pas d'unité). */
+export function metricUnit(metric: MetricId): string {
+  return METRIC_UNITS[metric] ?? '';
+}
+
 /** Poller Centreon cible (liste configurable — page de config du module). */
 export interface CentreonPoller {
   /** id stable (slug) — identifié dans Centreon. */
@@ -418,6 +466,16 @@ export interface AlarmRule {
    */
   lastSampleAt?: number | null;
   lastUnknownReason?: NoDataReason | null;
+  /**
+   * ALM-D (plan 32 vague 2) — champs d'ÉTAT VIVANTS lus sur la règle fusionnée
+   * (R3 — stockés dans alarm-runtime.json, écrits par le moteur seul) :
+   * dernière valeur échantillonnée (colonne « valeur actuelle » du tableau v2),
+   * epoch ms du dernier changement d'état (« depuis quand ») et epoch ms du
+   * dernier envoi NSCA tenté (« dernier envoi »). Optional (D6 — add-only).
+   */
+  lastValue?: number | null;
+  stateChangedAt?: number | null;
+  lastSendAt?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -451,6 +509,25 @@ export interface AlarmRuntimeState {
    * Optional (D6 — add-only).
    */
   lastUnknownReason?: NoDataReason | null;
+  /**
+   * ALM-D (plan 32 vague 2) — DERNIÈRE valeur échantillonnée (non-null) de la
+   * règle, écrite par le moteur à chaque échantillon (colonne « valeur
+   * actuelle » du tableau v2). Optional (D6 — add-only) : absent sur les
+   * fichiers runtime antérieurs → défaut `null` au chargement.
+   */
+  lastValue?: number | null;
+  /**
+   * ALM-D — epoch ms du DERNIER changement d'état (toute transition : alarme /
+   * récupération / bascule « pas de donnée » / retour de donnée) — colonne
+   * « depuis quand ». Optional (D6 — add-only).
+   */
+  stateChangedAt?: number | null;
+  /**
+   * ALM-D — epoch ms du DERNIER envoi NSCA tenté (succès OU échec — le détail
+   * porte `lastSendState`/`lastSendMessage`) — colonne « dernier envoi ».
+   * Optional (D6 — add-only).
+   */
+  lastSendAt?: number | null;
 }
 
 /** Fichier data/alarm-runtime.json (chmod 600, gitignoré) — état par règle. */
@@ -470,6 +547,11 @@ export const ALARM_RUNTIME_KEYS = [
   'pendingResend',
   'lastSampleAt',
   'lastUnknownReason',
+  // ALM-D (plan 32 vague 2) — état vivant du tableau v2 (colonnes valeur
+  // actuelle / depuis quand / dernier envoi). Add-only (D6).
+  'lastValue',
+  'stateChangedAt',
+  'lastSendAt',
 ] as const;
 
 /** Fichier data/centreon-nsca.json (gitignoré, chmod 600). */
@@ -510,6 +592,37 @@ export interface AlarmStats {
   provisionOk: number;
   provisionError: number;
   provisionPending: number;
+}
+
+/**
+ * ALM-D (plan 32 vague 2, règle K5) — OVERLAY VIVANT d'une règle, publié par
+ * l'engine sur le canal bus « alarms » à la fin de chaque tick puis relayé aux
+ * clients WS. La page v2 le fusionne par `id` sur le GET /api/alarms — les
+ * tampons internes du moteur ne sont JAMAIS lus par une route (K5/K6).
+ */
+export interface AlarmLiveRule {
+  id: string;
+  /** État courant de la machine à états (ok/warn/crit/unknown). */
+  currentState: AlarmRule['currentState'];
+  /** Dernière valeur échantillonnée (null = jamais / pas de donnée). */
+  lastValue: number | null;
+  /** Epoch ms du dernier changement d'état (null = inconnu — fichier antérieur). */
+  stateChangedAt: number | null;
+  /** Epoch ms du dernier envoi NSCA tenté (null = jamais). */
+  lastSendAt: number | null;
+  /** Résultat du dernier envoi ('ok'/'error' ; null = jamais envoyé). */
+  lastSendState: NscaSendState | null;
+  /** Règle acquittée (acknowledgedAt non null). */
+  acknowledged: boolean;
+  /** Règle en SOURDINE — une fenêtre de maintenance ACTIVE la couvre (S7). */
+  muted: boolean;
+}
+
+/** Payload du canal bus « alarms » — overlay vivant de TOUTES les règles. */
+export interface AlarmsLivePayload {
+  /** Epoch ms de la publication (fin de tick engine). */
+  generatedAt: number;
+  rules: AlarmLiveRule[];
 }
 
 // ---------------------------------------------------------------------------

@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AlarmTarget, MaintenanceWindow, MetricId, MultiDashboardSnapshot, VmSummary } from '@prox4u/shared';
+import type { AlarmsLivePayload, AlarmTarget, MaintenanceWindow, MetricId, MultiDashboardSnapshot, VmSummary } from '@prox4u/shared';
 import type { Poller } from '../../core/poller.js';
 import type { MaintenanceWindowStore } from '../maintenance/store.js';
 import { AlarmEngine } from './engine.js';
@@ -2232,5 +2232,206 @@ describe('ALM-B.3 — R5 identité des cibles (empreinte VM)', () => {
     for (let i = 0; i < 5; i++) await tickCpu(10);
     expect(framesSent()).toHaveLength(0);
     expect(store.listRules()[0]!.lastUnknownReason).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// ALM-D (plan 32 vague 2) — état vivant runtime (lastValue / stateChangedAt /
+// lastSendAt, add-only D6) + overlay « alarms » publié sur le bus (K5).
+// ---------------------------------------------------------------------------
+
+describe('ALM-D — état vivant runtime + canal bus « alarms » (K5)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let poller: Poller;
+  let vm: VmSummary;
+  let vms: VmSummary[];
+  /** Bus mock — capture les publications (canal + payload). */
+  let busPublishes: { channel: string; payload: unknown }[];
+  const bus = {
+    publish: (channel: string, payload: unknown) => { busPublishes.push({ channel, payload }); },
+    subscribe: () => () => undefined,
+  };
+  const koSend = { ok: false, code: null, message: 'central injoignable (mock)' };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-almd-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    vm = { vmid: 100, name: 'vm-100', status: 'running', cpuPct: 10 } as unknown as VmSummary;
+    vms = [vm];
+    const multi = {
+      endpoints: [{ id: 'e1', snapshot: { vms, nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }],
+    } as unknown as MultiDashboardSnapshot;
+    poller = { getMulti: () => multi } as unknown as Poller;
+    busPublishes = [];
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000, undefined, undefined, undefined, undefined, undefined, bus as never);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createRule(over: Record<string, unknown> = {}) {
+    return store.createRule({
+      name: 'CPU test',
+      target: { kind: 'vm', endpointId: 'e1', vmid: 100, label: 'vm-100' },
+      metric: 'cpu_pct',
+      operator: '>',
+      threshold: 90,
+      confirmSeconds: 0,
+      severity: 'crit',
+      pollerId: 'linux',
+      centreonHost: 'vm-100',
+      centreonService: 'Prox4u-Alarm-CPU',
+      messageTemplate: '{{vm}} CPU {{value}}%',
+      active: true,
+      recoveryThreshold: 80,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+      ...over,
+    });
+  }
+
+  async function tickWithCpu(v: number, advanceMs = 15_000) {
+    vm.cpuPct = v;
+    vi.advanceTimersByTime(advanceMs);
+    await engine.tick();
+  }
+
+  function lastLivePayload(): AlarmsLivePayload {
+    const alarms = busPublishes.filter((p) => p.channel === 'alarms');
+    expect(alarms.length).toBeGreaterThan(0);
+    return alarms[alarms.length - 1].payload as AlarmsLivePayload;
+  }
+
+  it('lastValue : écrite à l\'échantillonnage, uniquement si la valeur change', async () => {
+    const rule = createRule();
+    const spy = vi.spyOn(store, 'updateRule');
+    await tickWithCpu(10);
+    expect(spy.mock.calls.some((c) => (c[1] as Record<string, unknown>).lastValue === 10)).toBe(true);
+    spy.mockClear();
+    await tickWithCpu(10); // même valeur → AUCUNE écriture lastValue
+    expect(spy.mock.calls.some((c) => 'lastValue' in (c[1] as Record<string, unknown>))).toBe(false);
+    await tickWithCpu(42);
+    expect(store.ruleById(rule.id)!.lastValue).toBe(42);
+  });
+
+  it('stateChangedAt : posé à la transition ALARME', async () => {
+    const rule = createRule();
+    await tickWithCpu(95);
+    const r = store.ruleById(rule.id)!;
+    expect(r.currentState).toBe('crit');
+    expect(r.stateChangedAt).toBe(Date.now());
+  });
+
+  it('stateChangedAt : re-posté à la RÉCUPÉRATION', async () => {
+    const rule = createRule();
+    await tickWithCpu(95);
+    const first = store.ruleById(rule.id)!.stateChangedAt;
+    await tickWithCpu(75, 60_000); // ≤ 80 → récupération
+    const r = store.ruleById(rule.id)!;
+    expect(r.currentState).toBe('ok');
+    expect(r.stateChangedAt).not.toBe(first);
+    expect(r.stateChangedAt).toBe(Date.now());
+  });
+
+  it('stateChangedAt : posé à la bascule « pas de donnée » (R4)', async () => {
+    const rule = createRule({ noDataSeconds: 60 });
+    await tickWithCpu(10); // échantillon OK
+    vms.length = 0; // VM disparue du snapshot
+    await tickWithCpu(10, 60_000); // T+60 s : le silence court
+    await tickWithCpu(10, 60_000); // T+120 s : ≥ 60 s → bascule
+    const r = store.ruleById(rule.id)!;
+    expect(r.currentState).toBe('unknown');
+    expect(r.lastUnknownReason).not.toBeNull();
+    expect(r.stateChangedAt).toBe(Date.now());
+  });
+
+  it('lastSendAt : posé à l\'envoi RÉUSSI (transition)', async () => {
+    const rule = createRule();
+    await tickWithCpu(95);
+    const r = store.ruleById(rule.id)!;
+    expect(r.lastSendState).toBe('ok');
+    expect(r.lastSendAt).toBe(Date.now());
+  });
+
+  it('lastSendAt : posé aussi à l\'envoi en ÉCHEC (renvoi différé armé)', async () => {
+    vi.mocked(sendNscaFrames).mockResolvedValueOnce(koSend);
+    const rule = createRule();
+    await tickWithCpu(95);
+    const r = store.ruleById(rule.id)!;
+    expect(r.lastSendState).toBe('error');
+    expect(r.lastSendAt).toBe(Date.now());
+    expect(r.pendingResend).not.toBeNull();
+  });
+
+  it('bus « alarms » : overlay vivant publié en fin de tick (état, valeur, envoi)', async () => {
+    const rule = createRule();
+    await tickWithCpu(95);
+    const payload = lastLivePayload();
+    expect(payload.rules).toHaveLength(1);
+    const live = payload.rules[0];
+    expect(live.id).toBe(rule.id);
+    expect(live.currentState).toBe('crit');
+    expect(live.lastValue).toBe(95);
+    expect(live.lastSendState).toBe('ok');
+    expect(typeof live.lastSendAt).toBe('number');
+    expect(typeof live.stateChangedAt).toBe('number');
+    expect(live.acknowledged).toBe(false);
+    expect(live.muted).toBe(false);
+    expect(typeof payload.generatedAt).toBe('number');
+  });
+
+  it('bus « alarms » : acknowledged reflète l\'acquittement', async () => {
+    const rule = createRule();
+    await tickWithCpu(95);
+    store.updateRule(rule.id, { acknowledgedAt: Date.now(), acknowledgedBy: 'alice' });
+    await tickWithCpu(95); // pas de nouvelle transition — seul l'overlay change
+    expect(lastLivePayload().rules[0].acknowledged).toBe(true);
+  });
+
+  it('bus « alarms » : muted reflète la fenêtre de maintenance ACTIVE (R7b)', async () => {
+    const rule = createRule();
+    const now = Date.now();
+    const windows: MaintenanceWindow[] = [
+      { id: 'w1', scope: 'rule', endpointId: 'e1', ruleId: rule.id, start: now - 3_600_000, end: now + 3_600_000, motif: 'test', author: 'alice', effects: { alarms: 'muted', drift: 'planned', statusPage: 'banner' } },
+    ];
+    const eng = new AlarmEngine(
+      store, poller, dir, logger, 3_600_000,
+      undefined, undefined, undefined, undefined,
+      { list: () => windows } as unknown as MaintenanceWindowStore,
+      bus as never,
+    );
+    vm.cpuPct = 95;
+    await eng.tick();
+    const live = lastLivePayload().rules[0];
+    expect(live.muted).toBe(true);
+    expect(live.currentState).toBe('ok'); // état gelé en sourdine
+    expect(framesSent()).toHaveLength(0); // aucune trame (rappel R7b)
+  });
+
+  it('sans bus (mocks) → aucune publication, aucun retour en arrière', async () => {
+    const eng = new AlarmEngine(store, poller, dir, logger, 3_600_000);
+    createRule();
+    vm.cpuPct = 95;
+    await eng.tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(busPublishes).toHaveLength(0);
   });
 });

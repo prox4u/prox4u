@@ -71,6 +71,10 @@ function defaultRuntimeState(): AlarmRuntimeState {
     // R4 (ALM-B.1) — état « pas de donnée » (add-only).
     lastSampleAt: null,
     lastUnknownReason: null,
+    // ALM-D (plan 32 vague 2) — état vivant du tableau v2 (add-only).
+    lastValue: null,
+    stateChangedAt: null,
+    lastSendAt: null,
   };
 }
 
@@ -209,9 +213,20 @@ export class NscaStore {
     }
     // R4 (ALM-B.1) — backfill tolérant : les fichiers runtime antérieurs n'ont
     // pas les champs « pas de donnée » → défauts null (jamais undefined).
+    // ALM-D — idem pour lastValue / stateChangedAt / lastSendAt (add-only).
     for (const st of Object.values(states)) {
       if (st.lastSampleAt === undefined) st.lastSampleAt = null;
       if (st.lastUnknownReason === undefined) st.lastUnknownReason = null;
+      if (st.lastValue === undefined) st.lastValue = null;
+      if (st.stateChangedAt === undefined) st.stateChangedAt = null;
+      if (st.lastSendAt === undefined) st.lastSendAt = null;
+      // ALM-D — « depuis quand » utile pour les règles DÉJÀ en alarme (warn/crit)
+      // avant la migration : approximation honnête par lastAlarmAt (l'instant où
+      // la règle est entrée en alarme). Null sinon (ok/unknown sans transition
+      // archivée — la colonne affichera « — » jusqu'à la prochaine bascule).
+      if (st.stateChangedAt == null && (st.currentState === 'warn' || st.currentState === 'crit') && st.lastAlarmAt != null) {
+        st.stateChangedAt = st.lastAlarmAt;
+      }
     }
     this.runtime = new Map(Object.entries(states));
   }

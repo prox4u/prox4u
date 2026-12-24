@@ -1,7 +1,7 @@
 import type { IncomingMessage, Server } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { MultiDashboardSnapshot } from '@prox4u/shared';
-import { BUS_CHANNEL_MODULES_CHANGED, BUS_CHANNEL_TASK_UPDATE, type EventBus } from './bus.js';
+import { BUS_CHANNEL_ALARMS, BUS_CHANNEL_MODULES_CHANGED, BUS_CHANNEL_TASK_UPDATE, type EventBus } from './bus.js';
 
 /** Requête d'upgrade — le hub y stampe l'userId résolu par verifyClient. */
 interface TrackedRequest extends IncomingMessage {
@@ -124,6 +124,10 @@ export class WsHub {
     // « task-update » (consommateur front prévu : page « Tâches système » —
     // la SPA ignore encore le type, no-op sûr).
     bus.subscribe(BUS_CHANNEL_TASK_UPDATE, (payload) => this.push(BUS_CHANNEL_TASK_UPDATE, payload));
+    // Alarmes (ALM-D, plan 32 vague 2, K5) : overlay vivant publié par
+    // l'engine à la fin de chaque tick → frame WS « alarms » fusionnée par id
+    // sur le GET /api/alarms côté page v2 (repli : polling 30 s).
+    bus.subscribe(BUS_CHANNEL_ALARMS, (payload) => this.push(BUS_CHANNEL_ALARMS, payload));
   }
 
   get clientCount(): number {

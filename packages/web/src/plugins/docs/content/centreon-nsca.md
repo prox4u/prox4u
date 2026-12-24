@@ -59,7 +59,23 @@ En tête de la page **Alarmes & Centreon**, une **rangée de KPIs** donne l'éta
 
 - **Acquitter (ack — « j'ai vu »)** : pour une règle en alarme, un admin (ou un groupe autorisé) peut l'**acquitter** — un **marqueur** qui ne coupe **pas** la trame Centreon (l'alarme continue d'être émise vers le NOC). L'acquittement est **auto-résolu** : quand la condition se rétablit (récupération), l'ack est retiré. Chaque ack / retrait d'ack est tracé dans l'**audit admin** (qui, quand) — l'infobulle affiche « Ack par {{by}} le {{at}} ».
 - **Durée minimale d'alarme (suppression)** : un champ du formulaire de règle — une fois en alarme, la règle **reste en alarme au moins cette durée** (anti-flapping ; 0 = désactivé).
-- **Fenêtre de maintenance** : une règle peut être placée **en maintenance** (gérée via l'API des alarmes — l'UI de gestion est prévue) ; pendant la fenêtre, le moteur n'émet pas d'alerte (le KPI « En maintenance » les compte).
+- **Fenêtre de maintenance** : une règle peut être placée **en maintenance** (depuis le tableau v2 — voir ci-dessous) ; pendant la fenêtre, le moteur n'émet pas d'alerte (le KPI « En maintenance » les compte).
+
+---
+
+## Tableau des règles — version 2 (ALM-D)
+
+Depuis **ALM-D** (plan 32), la page **Alarmes & Centreon** sert le **tableau v2** (l'ancienne version reste accessible en comparaison : `?v=centreon-nsca`) :
+
+- **Colonnes riches masquables** (bouton **Colonnes** — choix mémorisé par navigateur) : **valeur actuelle + unité**, seuils (déclenchement / récupération), état + **depuis quand**, **dernier envoi** (OK / échec + message), dernière alarme, poller par **nom**, cluster par **nom**, hôte / service Centreon, provisioning, actif. La colonne « Nom » n'est jamais masquable.
+- **Cible cliquable** : une VM ouvre sa **fiche** (Vue VM), un nœud ouvre sa **page nœud**.
+- **Filtres dans l'URL** (vue partageable) : cluster, état d'alarme (OK / WARNING / CRITICAL / inconnu / **acquitté** / **en maintenance** / **envoi en échec**), type de cible, métrique, provisioning, actif/désactif + recherche + tri par colonne + **pagination** (50 / 100 / 250 lignes).
+- **Mise à jour en direct** : état et valeur suivent le moteur **sans rechargement** (badge « Direct » en en-tête). Sans WebSocket, repli : rafraîchissement toutes les 30 s, **suspendu si l'onglet est caché** (badge « Repli 30 s »).
+- **Actions groupées** (cases à cocher) : activer / désactiver, acquitter, reprovisionner, tester, **maintenance**, supprimer — avec un **résumé du résultat par règle**.
+- **Maintenance groupée** (admin uniquement) : durée (1 h / 4 h / 24 h / personnalisée) + **motif obligatoire** (trace d'audit) → une **fenêtre de maintenance par règle** sélectionnée (sourdine : aucune trame NSCA tant que la fenêtre est active, badge « maintenance » dans le tableau).
+- **Suppression** : boîte de **confirmation intégrée** à la page (plus de fenêtre navigateur) — annonce la suppression du **service Centreon** et de l'**hôte orphelin** le cas échéant.
+- **Panneau détail** (clic sur une ligne ou icône Œil) : définition complète, état courant vivant, dernière trame envoyée, renvoi différé éventuel et **dernières transitions** (7 derniers jours, store timeline). Le **graphique de la valeur** arrivera avec l'historique par règle (chantier G1).
+- **Exports CSV / JSON** de la vue filtrée.
 
 ---
 

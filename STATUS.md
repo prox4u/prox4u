@@ -5230,6 +5230,57 @@ déploiement depuis /storage, chevron seul — tous ✓.
   qui se replient ~1 s après clic — process serveur périmé (antérieur à la clé
   `vmTree`) qui l'écartait de la réponse PUT /api/user-config ; corrigé par
   rebuild complet + redémarrage (le web sert `dist` à chaud, PAS le serveur).
+- **Vague 2 — ALM-D centreon-nsca_v2 (2026-12-24)** : DERNIER chantier de la
+  vague 2 (spé plan 05 §D) — tableau des règles **v2** (copie INTÉGRALE des
+  3 pages + rule-form + lib — convention famille : v1 intacte en rollback
+  `?v=centreon-nsca`, loader : v2 canonique, version 2.0.0, même flag + id de
+  menu). **Shared** (D6 add-only) : `AlarmRuntimeState` += `lastValue` /
+  `stateChangedAt` / `lastSendAt` (+ `ALARM_RUNTIME_KEYS`, backfill tolérant
+  au chargement — dont approximation honnête `stateChangedAt` ≈ `lastAlarmAt`
+  pour les règles DÉJÀ en alarme avant la migration), types du canal WS `AlarmLiveRule` / `AlarmsLivePayload`,
+  fonction pure `metricUnit` (unité d'affichage par métrique — %, °C, s, ms,
+  h, B/s réseau en octets/s PVE, '' statuts/comptages). **Serveur** (K5) :
+  NEUF canal bus `alarms` — l'engine (11ᵉ argument ctor optionnel `bus`,
+  mocks inchangés) écrit `lastValue` à l'échantillonnage (uniquement si la
+  valeur change), `stateChangedAt` aux 3 transitions (pas de donnée / alarme
+  / récupération), `lastSendAt` aux 7 sites d'envoi (renvoi différé ×2,
+  transitions ×3, heartbeats ×2), collecte la sourdine R7b par règle et PUBIE
+  l'overlay vivant en fin de tick (après flushOutbox) ; hub WS relaie
+  (`{ type: 'alarms' }`). Routes : `GET /api/alarms` += `endpoints` (noms de
+  clusters — K6 CollectedData, repli id) + `maintenanceRuleIds`
+  (`isAlarmMuted` + tags VM résolus depuis le snapshot — cohérent avec
+  l'engine) ; NEUF `GET /api/alarms/rules/:id/history` (100 dernières
+  transitions kind=alarm sur 7 j, 404 si règle absente, [] sans store).
+  **Web** : plugin `centreon-nsca_v2` — colonnes riches MASQUABLES
+  (localStorage `prox4u.alarms.columns`, résolution pure `resolveAlarmColumns`
+  + 7 tests, pattern INV-F1.1 ; « Nom » jamais masquable), valeur actuelle +
+  unité live, depuis quand, dernier envoi (OK/échec + message), dernière
+  alarme, poller NOM, cluster NOM, cible avec LIEN (`vmLink` — seul
+  générateur D5 — / page nœud), filtres TOUT-EN-URL validés (cluster, état
+  d'alarme dont acquitté/maintenance/envoi en échec, type de cible, métrique,
+  provisioning, actif, recherche), `SortableHead` (aria-sort, nulls toujours
+  en dernier), pagination 50/100/250, **direct WS** (NEUF store
+  `core/data/alarms-live` + branche `alarms` dans `use-snapshot-stream`,
+  badge « Direct ») + repli polling 30 s SUSPENDU onglet caché
+  (`useVisibilityInterval` copié depuis vm-view_v5), actions GROUPÉES
+  (activer/désactiver, acquitter, reprovisionner, tester, supprimer,
+  **maintenance** — dialogue durée 1/4/24 h/personnalisée + motif OBLIGatoire
+  → fenêtres S7 `scope=rule` via POST /api/admin/maintenance, admin seul)
+  avec résumé du résultat PAR RÈGLE, R8 (confirmation EN LIGNE — plus de
+  `window.confirm`, annonce service Centreon + hôte orphelin), panneau détail
+  (définition + état vivant + dernière trame + renvoi différé + dernières
+  transitions ; **graphique de la valeur REPORTÉ au chantier G1** — écart
+  assumé et documenté notice+i18n), exports CSV/JSON de la vue filtrée,
+  a11y (role=switch, aria-checked, aria-sort). Décisions utilisateur actées :
+  copie INTÉGRALE des formulaires (ALM-E les modifiera sur cette copie),
+  graphique reporté à G1, maintenance groupée INCLUSE dès ALM-D. i18n +68
+  clés FR==EN (apostrophes typographiques) ; docs FR/EN. Recette : shared
+  build + 1186/1186 (+8), server typecheck 0 + 1199/1199 (+16), web typecheck
+  0 + 34/34 (+7), build web OK, rebuild complet + redémarrage serveur,
+  vérif live labo (2 endpoints réels, 3 règles) : badge « Direct » (canal WS
+  `alarms` reçu), colonnes/filtres/pagination, barre groupée + dialogue
+  maintenance (submit désactivé sans motif), R8, panneau détail, rollback
+  `?v=centreon-nsca` = v1, filtre `?alarm=crit` = 1/3.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
