@@ -291,20 +291,26 @@ export class MockSource implements DataSource {
     return POOLS.map((p) => ({ poolid: p, comment: `Équipe ${p}` }));
   }
 
-  /** Réseau simulé : vmbr0 par nœud (IP du sous-réseau du bâtiment) + pont « nfs » sans IP sur bat-a. */
+  /**
+   * Réseau simulé : vmbr0 par nœud (IP du sous-réseau du bâtiment) + pont « nfs » sans IP sur bat-a.
+   * TOP-A (D3) : le site 0 (bat-a) porte un BOND de démo (`bond0` ← nic0+nic1, UP)
+   * comme seul port de vmbr0 — les autres sites restent en NIC directe : la démo
+   * montre les deux motifs (bond et NIC directe) dans la même topologie mock.
+   */
   async getNetwork(): Promise<NodeNetwork[]> {
     const offline = PROFILES[this.scenario].offline;
     return this.sites.flatMap((s, si) =>
       s.nodes.map((node): NodeNetwork => {
         const online = node !== offline;
         const ip = siteNodeIp(si, node);
+        const hasBond = si === 0;
         return {
           node,
           online,
           ip: online ? ip : null,
           nics: [
-            { name: 'nic0', ip: null, subnet: null, comment: null },
-            { name: 'nic1', ip: null, subnet: null, comment: null },
+            { name: 'nic0', ip: null, subnet: null, comment: null, active: true },
+            { name: 'nic1', ip: null, subnet: null, comment: null, active: true },
           ],
           bridges: [
             {
@@ -312,14 +318,14 @@ export class MockSource implements DataSource {
               ip: `${ip}/24`,
               subnet: siteSubnet(si),
               gateway: `192.168.${10 + si * 10}.254`,
-              ports: ['nic0'],
+              ports: [hasBond ? 'bond0' : 'nic0'],
               comment: null,
             },
             ...(NFS_SITES.has(s.id)
               ? [{ name: 'nfs', ip: null, subnet: null, gateway: null, ports: [], comment: 'Stockage NFS' }]
               : []),
           ],
-          bonds: [],
+          bonds: hasBond ? [{ name: 'bond0', slaves: ['nic0', 'nic1'], active: true }] : [],
         };
       }),
     );

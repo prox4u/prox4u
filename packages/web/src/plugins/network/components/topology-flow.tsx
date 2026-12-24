@@ -20,13 +20,15 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useTranslation } from 'react-i18next';
-import { Network, Server, Waypoints, Cpu, Shield } from 'lucide-react';
+import { Network, Server, Waypoints, Cpu, Shield, Cable } from 'lucide-react';
 import {
   internalNetworkSegments,
   segmentKey,
   type ImpactResult,
   type NetworkTopology,
+  type NodeBond,
   type NodeBridge,
+  type NodeNic,
   type TopologySwitch,
   type TopologyVm,
 } from '@prox4u/shared';
@@ -34,8 +36,8 @@ import { cn } from '../../../lib/utils';
 
 /** Sélection d'un élément de la topologie (panneau détails). */
 export interface TopologySelection {
-  kind: 'switch' | 'node' | 'bridge' | 'segment' | 'vm' | 'iface';
-  /** switch.id / nom du nœud / « nœud:pont » / « nœud:pont:vlan|natif » / vmid / « vmid:iface » */
+  kind: 'switch' | 'node' | 'bridge' | 'bond' | 'segment' | 'vm' | 'iface';
+  /** switch.id / nom du nœud / « nœud:pont » / « nœud:bond » (TOP-A) / « nœud:pont:vlan|natif » / vmid / « vmid:iface » */
   id: string;
 }
 
@@ -61,9 +63,10 @@ interface Props {
   onSelect?: (sel: TopologySelection | null) => void;
 }
 
-// --- Dimensions du layout hiérarchique (switches → nœuds → ponts → [segments] → VMs)
+// --- Dimensions du layout hiérarchique (switches → nœuds → [bonds] → ponts → [segments] → VMs)
 const SW = { w: 210, h: 64 };
 const ND = { w: 230, h: 78 };
+const BOND = { w: 150, h: 54 }; // TOP-A — nœud bond (chips esclaves NIC)
 const BR = { w: 165, h: 54 };
 const SEG = { w: 96, h: 40 };
 const VM = { w: 200, h: 62 };
@@ -74,7 +77,6 @@ const GAP_VM = 16; // entre VMs d'une même rangée
 const Y_SWITCH = 0;
 const Y_NODE = SW.h + 90;
 const Y_BRIDGE = Y_NODE + ND.h + 80;
-const Y_SEGMENT = Y_BRIDGE + BR.h + 70;
 /** Marge du conteneur « localnetwork » (réseau interne Proxmox) autour des ponts. */
 const ZONE_PAD = 16;
 
@@ -125,7 +127,15 @@ interface Lane {
  */
 function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
   const hasVlans = t.vlans.length > 0;
-  const Y_VM = hasVlans ? Y_SEGMENT + SEG.h + 70 : Y_BRIDGE + BR.h + 80;
+  // TOP-A (G-B) — rangée bond insérée entre nœuds et ponts SEULEMENT si au moins un
+  // bond est port d'un pont de son nœud (couche connectée — les bonds inutilisés ne
+  // sont pas rendus). Sans bond → constantes Y strictement identiques à avant TOP-A
+  // (régression labo impossible sans bond).
+  const hasBonds = t.nodes.some((n) => (n.bonds ?? []).some((bd) => n.bridges.some((b) => b.ports.includes(bd.name))));
+  const Y_BOND = Y_NODE + ND.h + 60;
+  const yBridge = hasBonds ? Y_BOND + BOND.h + 60 : Y_BRIDGE;
+  const ySegment = yBridge + BR.h + 70;
+  const Y_VM = hasVlans ? ySegment + SEG.h + 70 : yBridge + BR.h + 80;
 
   // Segments « réseau interne Proxmox » — ponts sans NIC physique (ex. bridge « nfs »).
   const mgmt = internalNetworkSegments(t);
@@ -169,7 +179,10 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
       return { b, x: 0, w, segments, vms };
     });
     const rowW = bridges.reduce((s, x) => s + x.w, 0) + Math.max(0, bridges.length - 1) * GAP_BR;
-    const w = Math.max(ND.w, rowW);
+    // TOP-A — la rangée bond (bonds utilisés comme ports) élargit le couloir si besoin.
+    const usedBonds = (node.bonds ?? []).filter((bd) => bridges.some((br) => br.b.ports.includes(bd.name)));
+    const bondRowW = usedBonds.length * BOND.w + Math.max(0, usedBonds.length - 1) * GAP_BR;
+    const w = Math.max(ND.w, rowW, bondRowW);
     lanes.push({ node, x: cursor, w, bridges });
     cursor += w + GAP_X;
   }
@@ -209,6 +222,19 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
     }
   }
 
+  // TOP-A — position des nœuds bond : rangée centrée sous la boîte nœud du couloir.
+  const bondX = new Map<string, number>(); // `${nœud}\u0000${bond}` → x
+  for (const lane of lanes) {
+    const used = (lane.node.bonds ?? []).filter((bd) => lane.bridges.some((br) => br.b.ports.includes(bd.name)));
+    if (used.length === 0) continue;
+    const rowW = used.length * BOND.w + (used.length - 1) * GAP_BR;
+    let bx = lane.x + (lane.w - rowW) / 2;
+    for (const bd of used) {
+      bondX.set(`${lane.node.node}\u0000${bd.name}`, bx);
+      bx += BOND.w + GAP_BR;
+    }
+  }
+
   // Switches centrés au-dessus de leur portée, rangées empilées en cas de collision.
   const placed: { x1: number; x2: number; y: number }[] = [];
   const switchPos = new Map<string, { x: number; y: number }>();
@@ -235,7 +261,7 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
   if (lanes.length > 0) {
     const zoneLeft = Math.min(...lanes.map((l) => l.x));
     const zoneRight = Math.max(...lanes.map((l) => l.x + l.w));
-    const zoneTop = Y_BRIDGE - ZONE_PAD;
+    const zoneTop = yBridge - ZONE_PAD;
     const zoneBottom = Y_VM + VM.h + ZONE_PAD;
     nodes.push({
       id: 'zone:localnetwork',
@@ -258,11 +284,21 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
       position: { x: lane.x + (lane.w - ND.w) / 2, y: Y_NODE },
       data: { kind: 'node', node: lane.node },
     });
+    // TOP-A — rangée bond (uniquement les bonds port d'un pont de ce nœud).
+    for (const bd of lane.node.bonds ?? []) {
+      if (!lane.bridges.some((br) => br.b.ports.includes(bd.name))) continue;
+      nodes.push({
+        id: `bond:${lane.node.node}:${bd.name}`,
+        type: 'bond',
+        position: { x: bondX.get(`${lane.node.node}\u0000${bd.name}`) ?? lane.x, y: Y_BOND },
+        data: { kind: 'bond', node: lane.node.node, bond: bd, nics: lane.node.nics },
+      });
+    }
     for (const br of lane.bridges) {
       nodes.push({
         id: `br:${lane.node.node}:${br.b.name}`,
         type: 'bridge',
-        position: { x: br.x, y: Y_BRIDGE },
+        position: { x: br.x, y: yBridge },
         // sans VLAN, le pont EST le réseau → pastille colorée ; avec VLAN, ce sont les segments
         data: {
           kind: 'bridge',
@@ -277,7 +313,7 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
           nodes.push({
             id: `seg:${lane.node.node}:${br.b.name}:${seg.vlan ?? 'natif'}`,
             type: 'segment',
-            position: { x: seg.x, y: Y_SEGMENT },
+            position: { x: seg.x, y: ySegment },
             data: {
               kind: 'segment',
               node: lane.node.node,
@@ -314,6 +350,23 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
         labelBgStyle: { fill: 'var(--color-card)' },
         markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: 'var(--color-primary)' },
       });
+      // TOP-A — arête bond → pont (le bond est port du pont) : libellé = esclaves.
+      // Les NICs esclaves ne sont pas des nœuds du graphe (étiquettes d'arête) —
+      // déviation G-B documentée : elles sont rendues dans la boîte du nœud bond.
+      for (const bd of lane.node.bonds ?? []) {
+        if (!br.b.ports.includes(bd.name)) continue;
+        edges.push({
+          id: `e-bond-${lane.node.node}-${bd.name}-${br.b.name}`,
+          source: `bond:${lane.node.node}:${bd.name}`,
+          target: `br:${lane.node.node}:${br.b.name}`,
+          label: bd.slaves.length > 0 ? bd.slaves.join('+') : undefined,
+          animated: traffic > 0,
+          style: { strokeWidth: edgeWidth(traffic), stroke: 'var(--color-primary)' },
+          labelStyle: { fill: 'var(--color-muted-foreground)', fontSize: 10 },
+          labelBgStyle: { fill: 'var(--color-card)' },
+          markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: 'var(--color-primary)' },
+        });
+      }
     }
   }
   for (const lane of lanes) {
@@ -396,7 +449,16 @@ function computeVisibleVms(topology: NetworkTopology, filter?: TopologyFilter): 
   const active = filter.vlans.size > 0 || filter.bridges.size > 0 || filter.nics.size > 0 || filter.networks.size > 0;
   if (!active) return undefined;
   const portsByBridge = new Map<string, string[]>();
-  for (const n of topology.nodes) for (const b of n.bridges) portsByBridge.set(`${n.node}\u0000${b.name}`, b.ports);
+  for (const n of topology.nodes) {
+    // TOP-A — les ports bond sont étendus à leurs NICs esclaves : filtrer par une
+    // NIC esclave doit matcher le pont dont le port est le bond correspondant.
+    const bonds = n.bonds ?? [];
+    for (const b of n.bridges) {
+      const ports = [...b.ports];
+      for (const bd of bonds) if (b.ports.includes(bd.name)) ports.push(...bd.slaves);
+      portsByBridge.set(`${n.node}\u0000${b.name}`, ports);
+    }
+  }
   const set = new Set<number>();
   for (const v of topology.vms) {
     if (
@@ -413,14 +475,18 @@ function computeVisibleVms(topology: NetworkTopology, filter?: TopologyFilter): 
   return set;
 }
 
-/** Éléments supérieurs (switch/nœud/pont/segment) qui ont au moins une VM visible. */
+/** Éléments supérieurs (switch/nœud/pont/segment/bond) qui ont au moins une VM visible. */
 function computeActiveUpper(topology: NetworkTopology, visibleVms: Set<number>): Set<string> {
   const hasVlans = topology.vlans.length > 0;
   const swIdByBridge = new Map<string, string>();
+  // TOP-A — ids des bonds ports de chaque pont (couche bond : sinon estompés « orphelins »).
+  const bondIdsByBridge = new Map<string, string[]>();
   for (const n of topology.nodes)
     for (const b of n.bridges) {
       const sw = topology.switches.find((s) => s.bridgeName === b.name && s.subnet === b.subnet);
       if (sw) swIdByBridge.set(`${n.node}\u0000${b.name}`, sw.id);
+      const ids = (n.bonds ?? []).filter((bd) => b.ports.includes(bd.name)).map((bd) => `bond:${n.node}:${bd.name}`);
+      if (ids.length > 0) bondIdsByBridge.set(`${n.node}\u0000${b.name}`, ids);
     }
   const active = new Set<string>();
   for (const v of topology.vms) {
@@ -428,6 +494,7 @@ function computeActiveUpper(topology: NetworkTopology, visibleVms: Set<number>):
     active.add(`nd:${v.node}`);
     for (const net of v.nets) {
       active.add(`br:${v.node}:${net.bridge}`);
+      for (const id of bondIdsByBridge.get(`${v.node}\u0000${net.bridge}`) ?? []) active.add(id);
       if (hasVlans) active.add(`seg:${v.node}:${net.bridge}:${net.tag ?? 'natif'}`);
       const swId = swIdByBridge.get(`${v.node}\u0000${net.bridge}`);
       if (swId) active.add(`sw:${swId}`);
@@ -527,6 +594,45 @@ function BridgeNode({ data }: NodeProps) {
   );
 }
 
+/**
+ * TOP-A — nœud bond (Linux/OVS) : nom + pastille d'état (UP/DOWN/inconnu) + chips
+ * des NICs esclaves (état issu de `node.nics` — « inconnu ≠ DOWN » : pastille grise).
+ * Déviation G-B documentée : les NICs esclaves ne sont pas des nœuds du graphe
+ * (étiquettes d'arête) — elles sont rendues DANS la boîte du bond.
+ */
+function BondNode({ data }: NodeProps) {
+  const d = data as { node: string; bond: NodeBond; nics: NodeNic[] };
+  const bd = d.bond;
+  const dot = (active: boolean | null | undefined) =>
+    active === true ? 'bg-ok' : active === false ? 'bg-crit' : 'bg-muted-foreground/50';
+  return (
+    <div className="w-[150px] rounded-lg border bg-secondary px-2.5 py-1.5">
+      <FlowHandles />
+      <div className="flex items-center gap-1.5 text-[11px] font-semibold">
+        <Cable className="h-3 w-3 shrink-0 text-primary" />
+        <span className="truncate">{bd.name}</span>
+        <span className={cn('ml-auto h-1.5 w-1.5 shrink-0 rounded-full', dot(bd.active))} />
+      </div>
+      {bd.slaves.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {bd.slaves.map((s) => {
+            const nic = d.nics.find((x) => x.name === s);
+            return (
+              <span
+                key={s}
+                className="flex items-center gap-1 rounded bg-background px-1 py-px text-[9px] text-muted-foreground"
+              >
+                <span className={cn('h-1 w-1 shrink-0 rounded-full', dot(nic?.active))} />
+                {s}
+              </span>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function SegmentNode({ data }: NodeProps) {
   const { t } = useTranslation();
   const d = data as { vlan: number | null; color?: string; management?: boolean };
@@ -580,6 +686,7 @@ const nodeTypes = {
   zone: ZoneNode,
   switch: SwitchNode,
   node: NodeServer,
+  bond: BondNode,
   bridge: BridgeNode,
   segment: SegmentNode,
   vm: VmNode,
@@ -738,9 +845,12 @@ export function TopologyFlow({ topology, failedNodes, filter, impact, selection,
     const nodeFailed = new Set<string>();
     for (const n of topology.nodes) if (failedNodes.has(n.node)) nodeFailed.add(`nd:${n.node}`);
     const bridgeFailed = new Set<string>();
+    const bondFailed = new Set<string>();
     for (const n of topology.nodes) {
       if (!nodeFailed.has(`nd:${n.node}`)) continue;
       for (const b of n.bridges) bridgeFailed.add(`br:${n.node}:${b.name}`);
+      // TOP-A — les bonds du nœud tombé sont estompés avec lui.
+      for (const bd of n.bonds ?? []) bondFailed.add(`bond:${n.node}:${bd.name}`);
     }
     const vmFailed = new Set<string>();
     for (const v of topology.vms) if (failedNodes.has(v.node)) vmFailed.add(`vm:${v.vmid}`);
@@ -750,7 +860,7 @@ export function TopologyFlow({ topology, failedNodes, filter, impact, selection,
       const connected = topology.nodes.filter((n) => n.bridges.some((b) => b.name === s.bridgeName && b.subnet === s.subnet));
       if (connected.length > 0 && connected.every((n) => failedNodes.has(n.node))) swFailed.add(`sw:${s.id}`);
     }
-    return new Set([...nodeFailed, ...bridgeFailed, ...vmFailed, ...swFailed]);
+    return new Set([...nodeFailed, ...bridgeFailed, ...bondFailed, ...vmFailed, ...swFailed]);
   }, [topology, failedNodes]);
 
   // --- Nœuds finaux : visibilité (filtre) + style (impact / PRA / orphelin) --------
@@ -837,7 +947,12 @@ export function TopologyFlow({ topology, failedNodes, filter, impact, selection,
           if (d.kind === 'switch' && d.switch) onSelect?.({ kind: 'switch', id: d.switch.id });
           else if (d.kind === 'node' && d.node) onSelect?.({ kind: 'node', id: d.node.node });
           else if (d.kind === 'bridge' && d.node && d.bridge) onSelect?.({ kind: 'bridge', id: `${d.node.node}:${d.bridge.name}` });
-          else if (d.kind === 'segment') {
+          else if (d.kind === 'bond') {
+            // TOP-A — data : { node: string, bond: NodeBond, nics } (même convention
+            // que les segments : node = nom en chaîne, cast explicite).
+            const bd = d as unknown as { node: string; bond: NodeBond };
+            onSelect?.({ kind: 'bond', id: `${bd.node}:${bd.bond.name}` });
+          } else if (d.kind === 'segment') {
             const seg = d as unknown as { node: string; bridge: string; vlan: number | null };
             onSelect?.({ kind: 'segment', id: `${seg.node}:${seg.bridge}:${seg.vlan ?? 'natif'}` });
           } else if (d.kind === 'vm' && d.vm) onSelect?.({ kind: 'vm', id: String(d.vm.vmid) });

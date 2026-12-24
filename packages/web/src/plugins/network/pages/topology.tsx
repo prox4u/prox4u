@@ -1,7 +1,7 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
+import { AlertTriangle, Cable, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
 import type { ImpactResult, NetworkFailure, NetworkTopology, SitePra, SpofEntry, TopologyVm } from '@prox4u/shared';
 import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
@@ -217,6 +217,13 @@ export function TopologyPage() {
       t('topo.incident.nic'),
       topo.nodes.flatMap((n) => n.nics.map((x) => ({ key: `nic:${n.node}:${x.name}`, label: `${n.node} · ${x.name}` }))),
     );
+    // TOP-A : bonds — même encodage que le graphe / le panneau détail (`bond:nœud:bond`).
+    add(
+      t('topo.incident.bond'),
+      topo.nodes.flatMap((n) =>
+        (n.bonds ?? []).map((x) => ({ key: `bond:${n.node}:${x.name}`, label: `${n.node} · ${x.name}` })),
+      ),
+    );
     add(t('topo.incident.node'), topo.nodes.map((n) => ({ key: `nd:${n.node}`, label: n.node })));
     return groups;
   }, [topo, t]);
@@ -229,6 +236,7 @@ export function TopologyPage() {
     for (const n of topo.nodes) {
       for (const b of n.bridges) m.set(`br:${n.node}:${b.name}`, { kind: 'bridge', node: n.node, bridge: b.name });
       for (const x of n.nics) m.set(`nic:${n.node}:${x.name}`, { kind: 'nic', node: n.node, nic: x.name });
+      for (const x of n.bonds ?? []) m.set(`bond:${n.node}:${x.name}`, { kind: 'bond', node: n.node, bond: x.name });
       m.set(`nd:${n.node}`, { kind: 'node', node: n.node });
     }
     return m;
@@ -394,6 +402,11 @@ export function TopologyPage() {
                 <span className="flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded border bg-card" /> {t('topo.legend.node')}
                 </span>
+                {topo.nodes.some((n) => (n.bonds ?? []).length > 0) && (
+                  <span className="flex items-center gap-1.5">
+                    <Cable className="h-3 w-3 text-primary" /> {t('topo.legend.bond')}
+                  </span>
+                )}
                 <span className="flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded border bg-secondary" /> {t('topo.legend.bridge')}
                 </span>
@@ -545,6 +558,8 @@ function failureKey(f: NetworkFailure): string {
       return `br:${f.node}:${f.bridge}`;
     case 'nic':
       return `nic:${f.node}:${f.nic}`;
+    case 'bond':
+      return `bond:${f.node}:${f.bond}`;
     case 'node':
       return `nd:${f.node}`;
   }
@@ -645,9 +660,46 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
         <Row label={t('topo.detail.ip')} value={n.ip ?? '—'} />
         <Row label={t('topo.detail.nics')} value={n.nics.map((x) => x.name).join(', ') || '—'} />
         <Row
+          label={t('topo.detail.bonds')}
+          value={(n.bonds ?? []).map((x) => x.name).join(', ') || '—'}
+        />
+        <Row
           label={t('topo.detail.bridges')}
           value={n.bridges.map((b) => `${b.name}${b.ip ? ` (${b.ip})` : ''}`).join(', ') || '—'}
         />
+      </>
+    );
+  } else if (sel.kind === 'bond') {
+    // TOP-A : panneau d'un bond (Linux/OVS) — esclaves, ponts utilisateurs, impact.
+    const [nodeName, bondName] = sel.id.split(':');
+    const n = topo.nodes.find((x) => x.node === nodeName);
+    const bond = (n?.bonds ?? []).find((x) => x.name === bondName);
+    if (!n || !bond) return null;
+    const state = bond.active === true ? t('topo.bond.up') : bond.active === false ? t('topo.bond.down') : t('topo.bond.unknown');
+    const users = n.bridges.filter((b) => b.ports.includes(bond.name));
+    const vms = topo.vms.filter((v) => v.node === n.node && v.nets.some((x) => users.some((b) => b.name === x.bridge)));
+    body = (
+      <>
+        <Row label={t('topo.detail.bond')} value={bond.name} />
+        <Row label={t('common.node')} value={n.node} />
+        <Row label={t('common.state')} value={state} />
+        <Row
+          label={t('topo.detail.bond.slaves')}
+          value={
+            bond.slaves.length > 0
+              ? bond.slaves
+                  .map((s) => {
+                    const nic = n.nics.find((x) => x.name === s);
+                    const st = nic?.active === true ? t('topo.bond.up') : nic?.active === false ? t('topo.bond.down') : t('topo.bond.unknown');
+                    return `${s} (${st})`;
+                  })
+                  .join(', ')
+              : '—'
+          }
+        />
+        <Row label={t('topo.detail.bond.bridges')} value={users.map((b) => b.name).join(', ') || '—'} />
+        <Row label={t('topo.legend.vm')} value={vms.map((v) => v.name).join(', ') || '—'} />
+        <Row label={t('topo.detail.impact')} value={impactLabel(topo, { kind: 'bond', node: n.node, bond: bond.name })} />
       </>
     );
   } else if (sel.kind === 'bridge') {

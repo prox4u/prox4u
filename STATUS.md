@@ -5487,6 +5487,43 @@ déploiement depuis /storage, chevron seul — tous ✓.
   explorateur (27 boutons Aperçu), modale « Aperçu — cpu (50 dernières lignes) » 50×15 + note
   troncature, fermeture Échap.
 
+- **Vague 4 — TOP-A topologie : modélisation des bonds (2026-12-24)** :
+  chantier le plus structurant de la vague 4 (spec 09 §A — plan détaillé
+  `34-topa-bonds-detail.md` validé, décisions D1–D4). **Problème** : `parseNodeNetwork`
+  collectait déjà les bonds (Linux `bond` + OVS `OVSBond`, `active` normalisé) et
+  `NodeNetwork` les portait — mais `computeTopology` les jetait (`TopologyNode` sans
+  `bonds`) : l'analyse d'impact jugeait « dégradé vs coupé » sur `ports.length > 1`,
+  confondant NICs directes et bonds → impact NIC potentiellement **faux** sur toute infra
+  à bonds. **Shared** : `TopologyNode` += `bonds: NodeBond[]` (requis D4 — lecture
+  défensive `?? []` côté web), `NetworkFailure` += `{ kind: 'bond'; node; bond }`, helper
+  `slaveCountsActive` (« inconnu ≠ DOWN » : `active` null/absent compte actif), sémantique
+  bonds dans `impactAnalysis` : perte d'une NIC esclave → esclaves actifs restants > 0 →
+  **dégradé** (LACP tient), 0 → bond mort → **coupé** sauf autre port ; panne du **bond** →
+  **coupé** sauf port redondant → dégradé ; NIC directe / bond inconnu → heuristique
+  actuelle inchangée (additif : fixtures sans bonds vertes) ; `networkSpofRanking` +=
+  entrées bond (D2 — rayon nul bond inutilisé, donnée honnête). **Serveur** : propagation
+  1 ligne dans `computeTopology` (`bonds: n.bonds`) + bonds démo mock site 0 (`bond0` ←
+  nic0+nic1, port `vmbr0` = `bond0` ; autres sites en NIC directe — D3, les deux motifs
+  démontrables). **Web (G-B, D1)** : rangée bond du layout entre nœud et ponts (garde
+  `hasBonds` = bond port d'un pont du nœud → sans bond, rendu **strictement identique**),
+  `BondNode` (icône câble, pastille UP/DOWN/inconnu, chips NICs esclaves avec état),
+  arêtes bond→pont (libellé = esclaves), légende « Bond (LACP) » conditionnelle, groupe
+  d'incident **Bond** + deep-link `bond:<nœud>:<bond>`, panneau détail bond (nom, nœud,
+  état, esclaves avec état, ponts utilisés, VMs, impact), ligne « Bonds » au panneau nœud,
+  filtres (NIC esclave matche le pont via le bond) + couche active au filtre + estompage
+  PRA des bonds. i18n +9 clés FR==EN (2586=2586 vérifié). Docs FR/EN (section « Bonds dans
+  la topologie » + sémantique d'impact + 3 limites connues) bundlées. Tests : shared +11
+  (impact bonds 8 + SPOF 3), serveur +1 (propagation). Recette : shared build + 1320/1320,
+  server typecheck 0 + 1247/1247, web typecheck 0 + 34/34, build web OK, rebuild dist +
+  redémarrage service systemd, vérif live labo : `bonds: []` propagé sur les 3 nœuds (champ
+  absent avant), `/topology` rendu identique (0 bond → garde) ; couche graphe vérifiée sur
+  2ᵉ instance `MOCK=1 PORT=8081` (Playwright) : nœud bond + chips `nic0`/`nic1` + étiquettes
+  `bond0` (switch→pont) et `nic0+nic1` (bond→pont), légende, groupe Bond (3 options),
+  deep-link URL, incident bond → « 3 VMs impactées · 2 dégradées » (anneaux crit/warn),
+  incident NIC esclave → « 0 impactées · 5 dégradées » (LACP), panneau bond (UP, esclaves
+  avec état, vmbr0, 5 VMs, impact), SPOF : bond 6ᵉ (hors top 5 à juste titre) ; instance
+  8081 arrêtée. Débloque WIF-E3 + métrique 6.5 (futurs).
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

@@ -42,7 +42,7 @@ The **Network**, **Type**, **VMs**, **Traffic**, **State** and **Impact if it fa
 
 ### 4. Simulate a network incident
 
-1. In the **Network incident** dropdown, choose the element that "goes down": **Switch**, **VLAN**, **Bridge**, **Physical NIC** or **Node**.
+1. In the **Network incident** dropdown, choose the element that "goes down": **Switch**, **VLAN**, **Bridge**, **Physical NIC**, **Bond** or **Node**.
 2. The diagram highlights the element and its neighborhood, and a panel summarizes:
    - **Impacted VMs (down)** — they lose all their interfaces;
    - **Degraded VMs** — they lose one but keep others.
@@ -63,7 +63,8 @@ Below the diagram, the **Single points of failure** panel ranks elements by **bl
 Clicking an element in the diagram opens the **Details** panel:
 
 - **Switch** (inferred): subnet, connected nodes, impact;
-- **Node**: state, IP, physical NICs, bridges;
+- **Node**: state, IP, physical NICs, bonds, bridges;
+- **Bond**: state (UP/DOWN), slave NICs (with their state), bridges using it, concerned VMs, impact;
 - **Bridge**: IP, subnet, gateway, ports, attached VMs, impact;
 - **Segment**: bridge, VLAN (or native), VMs;
 - **VM**: state, node, interfaces table — clicking an interface gives its details (bridge, VLAN, `MAC`, `IP`, traffic) and its impact: **VM down** if it's the only interface, **VM degraded** otherwise. Beyond 10 interfaces, the table starts **collapsed** (a counter button expands it).
@@ -87,6 +88,36 @@ Clicking an element in the diagram opens the **Details** panel:
 
 ---
 
+## Bonds in the topology
+
+A **bond** (LACP/802.3ad aggregation, or OVS bond) groups several physical NICs into a
+single logical port. Prox4u **collects** them from the Proxmox API (Linux `bond` and
+Open vSwitch `OVSBond` types — slaves via `bond_slaves` / `ovs_bonds`, UP/DOWN state via the
+`active` field) and models them in three places:
+
+- **Diagram**: a **Bond** node (cable icon, UP/DOWN state dot, chips for the slave NICs with
+  their state) is drawn **between the node and its bridges**, with an edge to every bridge
+  using the bond (label = slave NICs). Slave NICs are not diagram nodes (they are edge
+  labels) — they are rendered inside the bond box. Bonds **unused** by any bridge are not
+  drawn (visible in the node panel and the incident selector).
+- **Incident analysis**: the **Network incident** dropdown offers a **Bond** group —
+  "what happens if this bond fails?".
+- **SPOF**: bonds enter the single point of failure ranking (an unused bond has a zero
+  radius — honest data).
+
+### Impact semantics
+
+| Simulated failure | Result on the bridge carrying the bond |
+|---|---|
+| **One slave NIC** fails | **Degraded** — the bond holds (LACP), redundancy is broken but connectivity is kept. If it was the **last active slave**, the bond dies → bridge **down** (unless it has another port). |
+| **The bond** fails | Bridge **down** — unless it has **another port** (redundancy) → degraded. |
+| NIC plugged **directly** into the bridge | Unchanged behavior: multi-port bridge → degraded, single port → down. |
+
+Counting rule: a slave NIC counts as **active** as long as its state is not confirmed
+`DOWN` — an unknown state is not a DOWN (Proxmox often omits the `active` field).
+
+---
+
 ## Configuration (summary)
 
 | Parameter | Where | Default |
@@ -107,6 +138,12 @@ Clicking an element in the diagram opens the **Details** panel:
 - **Live IPs**: only for **running** QEMU VMs with the guest agent installed. LXC = static configuration IP; stopped VM = no live IP.
 - **Read-only**: the module never modifies the network (no actions).
 - **PRA simulation**: requires at least **2 sites** on the endpoint, otherwise disabled.
+- **Bond redundancy**: the active-slave count treats a NIC with **unknown** state as active
+  ("unknown is not DOWN") — the real loss may be more severe than the analysis.
+- **Unknown bonds**: a bond name referenced as a bridge port but absent from the node's bond
+  list (stale data) is handled **conservatively** (direct-NIC heuristic: single port → down).
+- **Unused bonds**: a bond that is not a port of any bridge is not drawn in the diagram (it
+  stays visible in the node panel and the incident selector).
 
 ---
 

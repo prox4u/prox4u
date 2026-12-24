@@ -42,7 +42,7 @@ Les colonnes **Réseau**, **Type**, **VMs**, **Trafic**, **État** et **Impact s
 
 ### 4. Simuler un incident réseau
 
-1. Dans le déroulé **Incident réseau**, choisissez l'élément qui « tombe » : **Switch**, **VLAN**, **Pont**, **NIC physique** ou **Nœud**.
+1. Dans le déroulé **Incident réseau**, choisissez l'élément qui « tombe » : **Switch**, **VLAN**, **Pont**, **NIC physique**, **Bond** ou **Nœud**.
 2. Le schéma surbrille l'élément et son voisinage, et un panneau récapitule :
    - **VMs impactées (hors service)** — elles perdent toutes leurs interfaces ;
    - **VMs dégradées** — elles en perdent une mais en conservent d'autres.
@@ -63,7 +63,8 @@ En dessous du schéma, l'encart **Points de défaillance uniques** classe les é
 Le clic sur un élément du schéma ouvre le panneau **Détails** :
 
 - **Switch** (inféré) : sous-réseau, nœuds connectés, impact ;
-- **Nœud** : état, IP, NICs physiques, ponts ;
+- **Nœud** : état, IP, NICs physiques, bonds, ponts ;
+- **Bond** : état (UP/DOWN), NICs esclaves (avec leur état), ponts qui l'utilisent, VMs concernées, impact ;
 - **Pont** : IP, sous-réseau, passerelle, ports, VMs branchées, impact ;
 - **Segment** : pont, VLAN (ou natif), VMs ;
 - **VM** : état, nœud, table des interfaces — le clic sur une interface donne ses détails (pont, VLAN, `MAC`, `IP`, trafic) et son impact : **VM coupée** si c'est sa seule interface, **VM dégradée** sinon. Au-delà de 10 interfaces, la table démarre **repliée** (bouton compteur pour la déplier).
@@ -87,6 +88,37 @@ Le clic sur un élément du schéma ouvre le panneau **Détails** :
 
 ---
 
+## Bonds dans la topologie
+
+Un **bond** (agrégation LACP/802.3ad, ou OVS bond) regroupe plusieurs NICs physiques en un
+seul port logique. Prox4u les **collecte** depuis l'API Proxmox (types `bond` Linux et
+`OVSBond` Open vSwitch — esclaves via `bond_slaves` / `ovs_bonds`, état UP/DOWN via le champ
+`active`) et les modélise à trois endroits :
+
+- **Schéma** : un nœud **Bond** (icône câble, pastille d'état UP/DOWN, chips des NICs
+  esclaves avec leur état) est dessiné **entre le nœud et ses ponts**, avec une arête vers
+  chaque pont qui utilise le bond (libellé = NICs esclaves). Les NICs esclaves ne sont pas
+  des nœuds du schéma (elles sont des étiquettes d'arête) — elles sont rendues dans la boîte
+  du bond. Les bonds **non utilisés** par un pont ne sont pas dessinés (visibles dans le
+  panneau du nœud et le sélecteur d'incident).
+- **Analyse d'incident** : le déroulé **Incident réseau** propose un groupe **Bond** —
+  « que se passe-t-il si ce bond tombe ? ».
+- **SPOF** : les bonds entrent dans le classement des points de défaillance uniques (un
+  bond inutilisé a un rayon nul — donnée honnête).
+
+### Sémantique d'impact
+
+| Panne simulée | Résultat sur le pont porteur du bond |
+|---|---|
+| **Une NIC esclave** tombe | **Dégradé** — le bond tient (LACP), la redondance est rompue mais la connectivité est maintenue. Si c'était le **dernier esclave actif**, le bond meurt → pont **coupé** (sauf s'il a un autre port). |
+| **Le bond** tombe | Pont **coupé** — sauf s'il a un **autre port** (redondance) → dégradé. |
+| NIC branchée **directement** sur le pont | Comportement inchangé : pont multi-ports → dégradé, port unique → coupé. |
+
+Règle de comptage : une NIC esclave compte comme **active** tant que son état n'est pas
+constaté `DOWN` — l'état inconnu n'est pas un DOWN (Proxmox omet souvent le champ `active`).
+
+---
+
 ## Configuration (récap)
 
 | Paramètre | Où | Défaut |
@@ -107,6 +139,13 @@ Le clic sur un élément du schéma ouvre le panneau **Détails** :
 - **IPs live** : seulement pour les VM QEMU **en marche** avec le guest agent installé. LXC = IP statique de configuration ; VM arrêtée = aucune IP live.
 - **Lecture seule** : le module ne modifie jamais le réseau (aucune action).
 - **Simulation PRA** : nécessite au moins **2 sites** sur l'endpoint, sinon désactivée.
+- **Redondance des bonds** : le comptage des esclaves actifs traite une NIC d'état **inconnu**
+  comme active (« inconnu ≠ DOWN ») — la perte réelle peut être plus sévère que l'analyse.
+- **Bonds inconnus** : un nom de bond référencé comme port d'un pont mais absent de la liste
+  des bonds du nœud (vieille donnée) est traité de façon **conservative** (heuristique NIC
+  directe : port unique → coupé).
+- **Bonds inutilisés** : un bond qui n'est port d'aucun pont n'est pas dessiné dans le
+  schéma (il reste visible dans le panneau du nœud et le sélecteur d'incident).
 
 ---
 

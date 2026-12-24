@@ -477,6 +477,7 @@ async function computeTopology(ep: EndpointRuntime): Promise<NetworkTopology> {
       ip: n.ip,
       nics: n.nics,
       bridges: n.bridges,
+      bonds: n.bonds, // TOP-A — la sémantique d'impact bond ne s'active que si peuplé
     })),
     vms,
   });

@@ -180,6 +180,14 @@ export interface TopologyNode {
   ip: string | null;
   nics: NodeNic[];
   bridges: NodeBridge[];
+  /**
+   * Bonds Linux/OVS du nœud (TOP-A, plan 33 vague 4 — spec 09 §A) : collectés par
+   * `parseNodeNetwork` (champ `active` normalisé UP/DOWN). REQUIS — la sémantique
+   * d'impact « bond » ne s'active que si des bonds sont présents (additive : les
+   * fixtures sans bonds conservent le comportement actuel). Les consommateurs
+   * web lisent défensivement (`?? []`) pour tolérer un serveur plus ancien.
+   */
+  bonds: NodeBond[];
 }
 
 /** VM/CT dans la topologie. */
@@ -320,6 +328,8 @@ export type NetworkFailure =
   | { kind: 'switch'; id: string }
   | { kind: 'nic'; node: string; nic: string }
   | { kind: 'bridge'; node: string; bridge: string }
+  /** TOP-A (plan 33 vague 4 — spec 09 §A) : panne d'un bond Linux/OVS. */
+  | { kind: 'bond'; node: string; bond: string }
   | { kind: 'vlan'; vlan: number }
   | { kind: 'node'; node: string };
 
@@ -353,13 +363,33 @@ export interface ImpactVmDetail {
 }
 
 /**
+ * Un esclave de bond compte-t-il comme ACTIF ? Principe « inconnu ≠ DOWN » :
+ * NIC absente de `node.nics` ou `active` null/absent → compte actif (PVE omet
+ * souvent le champ) ; seul `active === false` (DOWN constaté) décompte.
+ * TOP-A (spec 09 §A) — sémantique de redondance LACP.
+ */
+function slaveCountsActive(node: TopologyNode | undefined, slave: string): boolean {
+  const nic = (node?.nics ?? []).find((x) => x.name === slave);
+  return nic === undefined || nic.active !== false;
+}
+
+/**
  * Analyse d'impact d'une défaillance réseau (fonction pure, testée).
  *
  * Sémantique par interface VM :
  *  - « down »     : l'interface est coupée (pont/switch/nœud tombé, VLAN perdu, NIC unique perdue)
- *  - « dégradé »  : le pont a perdu un port mais en garde d'autres (bond/LACP) → redondance maintenue
+ *  - « dégradé »  : le pont a perdu un port mais en garde d'autres (bond/LACP, NIC redondante) →
+ *                   la redondance est rompue mais la connectivité tient
  * Une VM est **impactée** si toutes ses interfaces sont « down », **dégradée** sinon
  * (elle perd au moins une interface mais en conserve une opérationnelle).
+ *
+ * TOP-A (spec 09 §A) — bonds : si un port de pont est un BOND, la panne d'une NIC
+ * esclave est jugée sur les esclaves ACTIFS RESTANTS du bond (> 0 → dégradé, LACP
+ * tient ; 0 → le bond meurt → coupé sauf autre port redondant) ; la panne du BOND
+ * lui-même coupe les ponts qui s'appuient dessus (sauf port redondant). NICs
+ * branchées DIRECTEMENT sur le pont → heuristique actuelle inchangée
+ * (`ports.length > 1`). Bond inconnu (port absent de `node.bonds` — vieille
+ * donnée) → repli conservateur sur l'heuristique actuelle.
  */
 export function impactAnalysis(topo: NetworkTopology, failure: NetworkFailure): ImpactResult {
   // 1. Résoudre la défaillance en ponts affectés (par nœud) : « down » ou « dégradé ».
@@ -368,10 +398,38 @@ export function impactAnalysis(topo: NetworkTopology, failure: NetworkFailure): 
     affected.set(bk(failure.node, failure.bridge), 'down');
   } else if (failure.kind === 'nic') {
     const node = topo.nodes.find((n) => n.node === failure.node);
+    const bonds = node?.bonds ?? [];
     for (const b of node?.bridges ?? []) {
+      // TOP-A : le port est-il un BOND dont la NIC panne est esclave ? La NIC
+      // n'est PAS dans `b.ports` (le port = le nom du bond) — la vérification
+      // vient donc AVANT le filtre port direct. La redondance se juge sur les
+      // esclaves actifs restants (LACP), pas sur le nombre de ports du pont.
+      const bond = bonds.find((x) => b.ports.includes(x.name) && x.slaves.includes(failure.nic));
+      if (bond) {
+        const remaining = bond.slaves.filter((s) => s !== failure.nic && slaveCountsActive(node, s));
+        if (remaining.length > 0) {
+          // Le bond tient (redondance rompue) → le pont dégrade, ne coupe pas.
+          affected.set(bk(failure.node, b.name), 'degraded');
+        } else {
+          // Bond mort → le pont perd ce port (coupé s'il n'en a pas d'autre).
+          const otherPorts = b.ports.filter((p) => p !== bond.name);
+          affected.set(bk(failure.node, b.name), otherPorts.length > 0 ? 'degraded' : 'down');
+        }
+        continue;
+      }
+      // NIC directe (ou bond inconnu) : heuristique actuelle — pont multi-ports
+      // dégrade au lieu de couper.
       if (!b.ports.includes(failure.nic)) continue;
-      // bond : plusieurs ports → la perte d'un port dégrade, ne coupe pas
       affected.set(bk(failure.node, b.name), b.ports.length > 1 ? 'degraded' : 'down');
+    }
+  } else if (failure.kind === 'bond') {
+    // TOP-A : panne du BOND lui-même — les ponts qui s'appuient dessus perdent
+    // ce port (coupé s'il n'en a pas d'autre, dégradé sinon — port redondant).
+    const node = topo.nodes.find((n) => n.node === failure.node);
+    for (const b of node?.bridges ?? []) {
+      if (!b.ports.includes(failure.bond)) continue;
+      const otherPorts = b.ports.filter((p) => p !== failure.bond);
+      affected.set(bk(failure.node, b.name), otherPorts.length > 0 ? 'degraded' : 'down');
     }
   } else if (failure.kind === 'switch') {
     const sw = topo.switches.find((s) => s.id === failure.id);
@@ -482,10 +540,10 @@ export interface SpofEntry {
 /**
  * Classement des points de défaillance uniques (SPOF) d'une topologie — TOP-D.
  * Itère `impactAnalysis` sur TOUS les éléments (switches, nœuds, ponts, NICs,
- * VLANs ; les membres de bond passent par l'itération NIC — un pont multi-ports
- * dégrade au lieu de couper, sémantique `impactAnalysis`) et retourne le rayon
- * de souffle TRIÉ DÉCROISSANT : VMs en marche perdues d'abord, puis dégradées
- * en marche, puis totaux, puis libellé (déterminisme).
+ * VLANs et — TOP-A — **bonds** : un bond est un point de défaillance de premier
+ * classe ; radius nul pour un bond inutilisé, donnée honnête) et retourne le
+ * rayon de souffle TRIÉ DÉCROISSANT : VMs en marche perdues d'abord, puis
+ * dégradées en marche, puis totaux, puis libellé (déterminisme).
  *
  * Tous les éléments sont retournés (y compris à rayon nul — donnée honnête) ;
  * l'UI filtre `runningImpacted > 0` et affiche un top N. Coût : un
@@ -511,6 +569,8 @@ export function networkSpofRanking(topo: NetworkTopology): SpofEntry[] {
     push({ kind: 'node', node: n.node }, n.node);
     for (const b of n.bridges) push({ kind: 'bridge', node: n.node, bridge: b.name }, `${n.node} · ${b.name}`);
     for (const x of n.nics) push({ kind: 'nic', node: n.node, nic: x.name }, `${n.node} · ${x.name}`);
+    // TOP-A : bonds (radius nul si le bond n'est port d'aucun pont — honnête).
+    for (const x of n.bonds ?? []) push({ kind: 'bond', node: n.node, bond: x.name }, `${n.node} · ${x.name}`);
   }
   for (const v of topo.vlans) push({ kind: 'vlan', vlan: v }, `VLAN ${v}`);
   entries.sort(

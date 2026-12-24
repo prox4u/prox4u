@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import Fastify from 'fastify';
 import type { ParsedVmNet, VmAgentNetIf } from '@prox4u/shared';
 import type { EndpointBackups } from '../../core/poller.js';
 import { enrichVmAgentIps, retentionInputsFor } from './routes.js';
+
+const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
 const net = (iface: string, mac: string | null, ip: string | null = null): ParsedVmNet => ({
   iface,
@@ -118,5 +121,42 @@ describe('retentionInputsFor (BKP-F)', () => {
     const r = retentionInputsFor(b, 'ds');
     expect(r.prune).toBeDefined(); // la politique existe quand même
     expect(r.marginalBytesPerSnapshot).toBeNull();
+  });
+});
+
+describe('GET /api/network-topology — propagation des bonds (TOP-A)', () => {
+  /**
+   * La route mappe NodeNetwork → TopologyNode : les bonds collectés par la source
+   * DOIVENT transiter (sinon la sémantique d'impact bond côté shared est inerte).
+   * Mock : site 0 (bat-a) = motif bond (`bond0` ← nic0+nic1, vmbr0 ← bond0) ;
+   * sites 1-2 = NIC directe (`bonds: []`).
+   */
+  it('transmet les bonds de la source vers la topologie (site bond + site NIC directe)', async () => {
+    const { MockSource } = await import('../../core/mock-source.js');
+    const { registerSupervision } = await import('./routes.js');
+    const app = Fastify();
+    const ep = {
+      id: 'mock-ep',
+      name: 'Mock',
+      url: 'https://mock:8006',
+      source: new MockSource('nominal'),
+      sites: [],
+    };
+    const ctx = {
+      endpoints: [ep as never],
+      logger,
+      config: { defaultEndpointId: 'mock-ep' } as never,
+    };
+    registerSupervision(app, ctx as never, {} as never);
+    const res = await app.inject({ method: 'GET', url: '/api/network-topology' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { topologies: Array<{ endpointId: string; nodes: Array<{ node: string; bonds: unknown; bridges: Array<{ name: string; ports: string[] }> }> }> };
+    const nodes = body.topologies[0].nodes;
+    const bonded = nodes.find((n) => n.node === 'pve1')!;
+    expect(bonded.bonds).toEqual([{ name: 'bond0', slaves: ['nic0', 'nic1'], active: true }]);
+    expect(bonded.bridges.find((b) => b.name === 'vmbr0')!.ports).toEqual(['bond0']);
+    const direct = nodes.find((n) => n.node === 'pve4')!;
+    expect(direct.bonds).toEqual([]);
+    expect(direct.bridges.find((b) => b.name === 'vmbr0')!.ports).toEqual(['nic0']);
   });
 });

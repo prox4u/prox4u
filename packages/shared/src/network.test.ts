@@ -105,6 +105,7 @@ const node = (over: Partial<TopologyNode> = {}): TopologyNode => ({
   ip: null,
   nics: [],
   bridges: [{ name: 'vmbr0', ip: '192.168.1.10/24', subnet: '192.168.1.0/24', gateway: null, ports: ['nic0'], comment: null }],
+  bonds: [],
   ...over,
 });
 
@@ -122,6 +123,29 @@ const vm = (over: Partial<TopologyVm> = {}): TopologyVm => ({
 
 const topo = (over: Partial<ReturnType<typeof buildTopology>> = {}): ReturnType<typeof buildTopology> =>
   buildTopology({ endpointId: 'ep1', nodes: [node()], vms: [vm()], ...over });
+
+/**
+ * Topologie de référence TOP-A (spec 09 §A) : n2 porte `bond0` (esclaves nic0+nic1,
+ * tous UP) comme SEUL port de vmbr0 ; VM 101 en marche sur n2/vmbr0. n1 = NIC
+ * directe unique (témoin — l'heuristique actuelle doit rester inchangée).
+ */
+const bondTopo = (): ReturnType<typeof buildTopology> =>
+  buildTopology({
+    endpointId: 'ep1',
+    nodes: [
+      node({ nics: [{ name: 'nic0', ip: null, subnet: null, comment: null }] }),
+      node({
+        node: 'n2',
+        nics: [
+          { name: 'nic0', ip: null, subnet: null, comment: null, active: true },
+          { name: 'nic1', ip: null, subnet: null, comment: null, active: true },
+        ],
+        bridges: [{ name: 'vmbr0', ip: '192.168.1.11/24', subnet: '192.168.1.0/24', gateway: null, ports: ['bond0'], comment: null }],
+        bonds: [{ name: 'bond0', slaves: ['nic0', 'nic1'], active: true }],
+      }),
+    ],
+    vms: [vm(), vm({ vmid: 101, node: 'n2' })],
+  });
 
 describe('buildTopology', () => {
   it('même pont + même sous-réseau sur 2 nœuds = 1 switch inféré', () => {
@@ -510,5 +534,135 @@ describe('networkSpofRanking (TOP-D)', () => {
     const replay = impactAnalysis(refTopo(), entry.failure);
     expect(replay.impactedVms.map((v) => v.vmid)).toContain(100);
     expect(entry.label).toBe('n1 · vmbr0');
+  });
+});
+
+describe('impactAnalysis — bonds (TOP-A, spec 09 §A)', () => {
+  it('bond0 (2 esclaves actifs) : perte d’1 esclave → VM dégradée (LACP tient)', () => {
+    const r = impactAnalysis(bondTopo(), { kind: 'nic', node: 'n2', nic: 'nic0' });
+    expect(r.impactedVms).toHaveLength(0);
+    expect(r.degradedVms.map((v) => v.vmid)).toEqual([101]);
+    expect(r.degradedDetails[0]).toMatchObject({ vm: { vmid: 101 }, lostIfaces: [] });
+  });
+
+  it('panne du bond → VM coupée (≡ perte des 2 esclaves — modèle un-échec-par-analyse)', () => {
+    const r = impactAnalysis(bondTopo(), { kind: 'bond', node: 'n2', bond: 'bond0' });
+    expect(r.impactedVms.map((v) => v.vmid)).toEqual([101]);
+    expect(r.severity).toBe('crit'); // VM 101 en marche
+  });
+
+  it('bond à 1 esclave : perte de l’esclave → coupée (pas de redondance)', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({
+          node: 'n2',
+          nics: [{ name: 'nic0', ip: null, subnet: null, comment: null, active: true }],
+          bridges: [{ name: 'vmbr0', ip: '192.168.1.11/24', subnet: '192.168.1.0/24', gateway: null, ports: ['bond0'], comment: null }],
+          bonds: [{ name: 'bond0', slaves: ['nic0'], active: true }],
+        }),
+      ],
+      vms: [vm({ vmid: 101, node: 'n2' })],
+    });
+    const r = impactAnalysis(t, { kind: 'nic', node: 'n2', nic: 'nic0' });
+    expect(r.impactedVms.map((v) => v.vmid)).toEqual([101]);
+  });
+
+  it('esclave déjà active:false (DOWN) — perte du dernier esclave actif → coupée', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({
+          node: 'n2',
+          nics: [
+            { name: 'nic0', ip: null, subnet: null, comment: null, active: true },
+            { name: 'nic1', ip: null, subnet: null, comment: null, active: false },
+          ],
+          bridges: [{ name: 'vmbr0', ip: '192.168.1.11/24', subnet: '192.168.1.0/24', gateway: null, ports: ['bond0'], comment: null }],
+          bonds: [{ name: 'bond0', slaves: ['nic0', 'nic1'], active: true }],
+        }),
+      ],
+      vms: [vm({ vmid: 101, node: 'n2' })],
+    });
+    const r = impactAnalysis(t, { kind: 'nic', node: 'n2', nic: 'nic0' });
+    expect(r.impactedVms.map((v) => v.vmid)).toEqual([101]); // nic1 (DOWN) ne compte pas
+  });
+
+  it('bond + port redondant (ports [bond0, nic1]) : panne du bond → dégradée', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({
+          node: 'n2',
+          nics: [
+            { name: 'nic0', ip: null, subnet: null, comment: null, active: true },
+            { name: 'nic1', ip: null, subnet: null, comment: null, active: true },
+          ],
+          bridges: [{ name: 'vmbr0', ip: '192.168.1.11/24', subnet: '192.168.1.0/24', gateway: null, ports: ['bond0', 'nic1'], comment: null }],
+          bonds: [{ name: 'bond0', slaves: ['nic0'], active: true }],
+        }),
+      ],
+      vms: [vm({ vmid: 101, node: 'n2' })],
+    });
+    const r = impactAnalysis(t, { kind: 'bond', node: 'n2', bond: 'bond0' });
+    expect(r.impactedVms).toHaveLength(0);
+    expect(r.degradedVms.map((v) => v.vmid)).toEqual([101]);
+  });
+
+  it('bond inconnu (bonds: [] — vieille donnée) : heuristique NIC directe inchangée, panne de bond suit les ports', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({
+          node: 'n2',
+          nics: [{ name: 'nic1', ip: null, subnet: null, comment: null, active: true }],
+          bridges: [{ name: 'vmbr0', ip: '192.168.1.11/24', subnet: '192.168.1.0/24', gateway: null, ports: ['bond0', 'nic1'], comment: null }],
+          bonds: [],
+        }),
+      ],
+      vms: [vm({ vmid: 101, node: 'n2' })],
+    });
+    // NIC directe (nic1) : pont multi-ports → dégradée (heuristique actuelle).
+    expect(impactAnalysis(t, { kind: 'nic', node: 'n2', nic: 'nic1' }).degradedVms.map((v) => v.vmid)).toEqual([101]);
+    // Panne de bond0 (inconnu en tant que bond, mais port du pont) : autre port → dégradée.
+    expect(impactAnalysis(t, { kind: 'bond', node: 'n2', bond: 'bond0' }).degradedVms.map((v) => v.vmid)).toEqual([101]);
+  });
+
+  it('panne de bond sur un nœud sans ce bond → aucun impact (severity ok)', () => {
+    const r = impactAnalysis(bondTopo(), { kind: 'bond', node: 'n1', bond: 'bond0' });
+    expect(r.severity).toBe('ok');
+    expect(r.impactedVms).toHaveLength(0);
+  });
+
+  it('NIC directe (témoin) : heuristique actuelle intacte — single → coupée, 2 ports → dégradée', () => {
+    const t = bondTopo(); // n1 : vmbr0 ← nic0 (directe, unique)
+    expect(impactAnalysis(t, { kind: 'nic', node: 'n1', nic: 'nic0' }).impactedVms.map((v) => v.vmid)).toEqual([100]);
+  });
+});
+
+describe('networkSpofRanking — bonds (TOP-A)', () => {
+  it('bond sur pont mono-port → entrée au rayon « coupée » (VM en marche)', () => {
+    const bond = networkSpofRanking(bondTopo()).find((e) => e.kind === 'bond' && e.failure.kind === 'bond' && e.failure.node === 'n2');
+    expect(bond).toMatchObject({ runningImpacted: 1, runningDegraded: 0 });
+  });
+
+  it('bond inutilisé (port d’aucun pont) → rayon nul (donnée honnête)', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [node({ bonds: [{ name: 'bondX', slaves: ['nic0'], active: true }] })],
+      vms: [vm()],
+    });
+    const bond = networkSpofRanking(t).find((e) => e.kind === 'bond');
+    expect(bond).toMatchObject({ runningImpacted: 0, runningDegraded: 0, impacted: 0 });
+  });
+
+  it('NIC esclave → dégradée JAMAIS impactée ; bond → impactée (cohérent avec impactAnalysis)', () => {
+    const ranking = networkSpofRanking(bondTopo());
+    const nicEntry = ranking.find(
+      (e) => e.kind === 'nic' && e.failure.kind === 'nic' && e.failure.node === 'n2' && e.failure.nic === 'nic0',
+    );
+    expect(nicEntry).toMatchObject({ runningImpacted: 0, runningDegraded: 1 });
+    const bondEntry = ranking.find((e) => e.kind === 'bond');
+    expect(bondEntry).toMatchObject({ runningImpacted: 1 });
   });
 });
