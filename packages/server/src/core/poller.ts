@@ -5,7 +5,9 @@ import {
   computePra,
   deriveQdeviceState,
   DRIFT_SNAPSHOT_INTERVAL_MS,
+  driftApplyToBaseline,
   driftEmptyState,
+  driftFilterExcluded,
   driftMergeDiffs,
   HA_PROBE_UNAVAILABLE,
   qdeviceStateFromCorosync,
@@ -72,6 +74,7 @@ import type { TimelineEventStore } from './timeline-store.js';
 import type { StatusPageStore } from '../modules/statuspage/store.js';
 import type { ConfigDriftStore } from './config-drift-store.js';
 import type { DriftConfigStore } from './drift-config.js';
+import type { DriftAcceptJournal } from './drift-accept-journal.js';
 import type { ChargebackConfigStore } from './chargeback-config.js';
 import type { WhatIfCriticalityStore } from './whatif-criticality.js';
 import { collectDriftSnapshot, driftDiffWithNodeAttribution, type DriftGuest } from '../modules/configdrift/collect.js';
@@ -237,8 +240,15 @@ export interface AppContext {
    * Config de la dérive (data/drift.json — D8-lite, plan 29) : intervalle des
    * snapshots réglable (`intervalHours`, défaut 6 h, plancher 15 min),
    * hot-reload mtime. Optionnel (mocks → défaut 6 h).
+   * DRF-C/C2 (plan 33) : gagne `exclusions` (motifs de chemins — les écarts
+   * exclus ne sont ni comptés ni alarmés).
    */
   driftConfig?: DriftConfigStore;
+  /**
+   * Journal des acceptations d'écarts (DRF-C/C1, plan 33 — data/drift-accepts/
+   * events.json, rétention bornée). Optionnel (mocks → pas de journalisation).
+   */
+  driftAccepts?: DriftAcceptJournal;
   /**
    * Config des taux chargeback/énergie (data/chargeback.json — lot 3,
    * GitHub #51) : hot-reload mtime, module `costs`. Optionnel (mocks).
@@ -1061,7 +1071,13 @@ export class Poller implements CollectedData {
         this.ctx.logger.info(`config-drift ${rt.id} : baseline auto-posée (${Object.keys(snap.categories).join(', ')})`);
       } else {
         const raw = driftDiffWithNodeAttribution(state.baseline, snap, guests);
-        next.diffs = driftMergeDiffs(purged.diffs, raw, snap.collectedAt);
+        // DRF-C/C2 (plan 33) — exclusions `drift.json` (hot-reload) : les écarts
+        // exclus ne sont PAS journalisés (le nombre d'écarts peut baisser — les
+        // anciens exclus du journal disparaissent au tick suivant : driftMergeDiffs
+        // ne conserve que ce que `current` reconfirme).
+        const exclusions = this.ctx.driftConfig?.getExclusions() ?? [];
+        const raw2 = driftFilterExcluded(raw, exclusions);
+        next.diffs = driftMergeDiffs(purged.diffs, raw2, snap.collectedAt);
         if (next.diffs.length > 0) {
           this.ctx.logger.info(`config-drift ${rt.id} : ${next.diffs.length} écart(s) vs baseline`);
         }
@@ -1077,10 +1093,23 @@ export class Poller implements CollectedData {
    * `config_drift` du moteur). `node` filtre les diffs de config VM sur le
    * nœud (les diffs hors VM — sans attribution — sont exclus du décompte
    * nœud, comptés uniquement au niveau cluster).
+   *
+   * DRF-C/C2 (plan 33) — les exclusions `drift.json` sont appliquées EN LECTURE
+   * (effet immédiat au hot-reload, sans attendre le tick suivant) : UI et
+   * métrique d'alarme voient le même décompte filtré. `diffTotal` (total
+   * pré-troncature) devient le total POST-exclusion quand le filtre retire
+   * quelque chose — borne honnête (le pré-troncature post-exclusion n'est pas
+   * reconnecté au moment de la lecture).
    */
   getEndpointDrift(endpointId: string, node?: string): DriftState {
     const st = this.ctx.configDrift?.load(endpointId) ?? driftEmptyState();
     if (node != null && node !== '') st.diffs = st.diffs.filter((d) => d.node === node);
+    const exclusions = this.ctx.driftConfig?.getExclusions() ?? [];
+    if (exclusions.length > 0) {
+      const before = st.diffs.length;
+      st.diffs = driftFilterExcluded(st.diffs, exclusions);
+      if (st.diffs.length !== before) st.diffTotal = st.diffs.length;
+    }
     return st;
   }
 
@@ -1162,12 +1191,80 @@ export class Poller implements CollectedData {
       message = `instantané pris — première collecte : baseline auto-posée (${Object.keys(snap.categories).join(', ')}), aucun écart au démarrage`;
     } else {
       const raw = driftDiffWithNodeAttribution(prevState.baseline, snap, guests);
-      next.diffs = driftMergeDiffs(purged.diffs, raw, snap.collectedAt);
+      // DRF-C/C2 — exclusions `drift.json` (même décompte que driftTick).
+      const raw2 = driftFilterExcluded(raw, this.ctx.driftConfig?.getExclusions() ?? []);
+      next.diffs = driftMergeDiffs(purged.diffs, raw2, snap.collectedAt);
       message = `instantané pris — ${next.diffs.length} écart(s) vs baseline`;
     }
     store.save(endpointId, next);
     this.ctx.logger.info(`config-drift ${endpointId} : instantané à la demande (${Object.keys(snap.categories).join(', ')})`);
     return { ok: true, message, diffCount: next.diffs.length };
+  }
+
+  /**
+   * DRF-C/C1 (plan 33 vague 3 — spec 11 §C) — acceptation À L'UNITÉ : applique
+   * la valeur actuelle (DU DERNIER SNAPSHOT — celle que l'admin a reviewée dans
+   * l'UI, pas une collecte fraîche) sur les seuls `paths` demandés dans la
+   * référence (`driftApplyToBaseline`, pur). Les écarts acceptés sont retirés du
+   * journal immédiatement (retour visuel direct) ; la référence évolue SANS
+   * perte d'historique (baselineAt posé à l'instant de l'acceptation).
+   *
+   * Journal « accepté » (auteur + commentaire, rétention bornée) + audit HMAC
+   * côté route. Aucune collecte PVE (lecture seule du snapshot stocké) — l'opération
+   * fonctionne même endpoint injoignable AU MOMENT DE L'ACCEPTATION.
+   */
+  async acceptDriftPaths(
+    endpointId: string,
+    paths: string[],
+    actor: { id: string; username: string },
+    comment: string | null,
+  ): Promise<{ ok: boolean; message: string; applied?: string[]; skipped?: Array<{ path: string; reason: string }> }> {
+    const store = this.ctx.configDrift;
+    if (!store) return { ok: false, message: 'store config-drift indisponible' };
+    const st = this.states.get(endpointId);
+    if (!st) return { ok: false, message: `endpoint « ${endpointId} » inconnu` };
+    const prevState = store.load(endpointId);
+    if (prevState.baseline == null || prevState.baselineAt == null) {
+      return { ok: false, message: 'aucune référence (baseline) pour cet endpoint — posez-la d’abord' };
+    }
+    const current = prevState.lastSnapshot;
+    if (current == null) {
+      return { ok: false, message: 'aucun instantané — aucun écart à accepter' };
+    }
+    const { baseline, outcome } = driftApplyToBaseline(prevState.baseline, current, paths);
+    // Retrait immédiat des écarts acceptés du journal (même path = même écart).
+    const appliedSet = new Set(outcome.applied);
+    const diffs = prevState.diffs.filter((d) => !appliedSet.has(d.path));
+    const now = Date.now();
+    store.save(endpointId, {
+      baselineAt: now, // la référence a évolué — horodatée à l'acceptation
+      baseline,
+      lastSnapshotAt: prevState.lastSnapshotAt,
+      lastSnapshot: current,
+      diffs,
+    });
+    this.ctx.driftAccepts?.append({
+      at: now,
+      endpointId,
+      actorId: actor.id,
+      username: actor.username,
+      comment,
+      paths,
+      applied: outcome.applied,
+      skipped: outcome.skipped,
+    });
+    this.ctx.logger.info(
+      `config-drift ${endpointId} : ${outcome.applied.length} écart(s) accepté(s) dans la référence par ${actor.username}` +
+        (outcome.skipped.length > 0 ? ` (${outcome.skipped.length} ignoré(s))` : ''),
+    );
+    return {
+      ok: true,
+      message:
+        `${outcome.applied.length} écart(s) accepté(s) dans la référence` +
+        (outcome.skipped.length > 0 ? ` — ${outcome.skipped.length} ignoré(s) (chaîne absente ou hors périmètre)` : ''),
+      applied: outcome.applied,
+      skipped: outcome.skipped,
+    };
   }
 
   /**

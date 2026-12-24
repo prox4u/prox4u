@@ -3,13 +3,16 @@ import {
   DRIFT_CATEGORIES,
   DRIFT_MIN_INTERVAL_MS,
   DRIFT_SNAPSHOT_INTERVAL_MS,
+  driftApplyToBaseline,
   driftCountByCategory,
   driftDiffSnapshots,
   driftEmptyState,
+  driftFilterExcluded,
   driftMergeDiffs,
   driftNormalize,
   driftNormalizeSnapshot,
   driftObjectOf,
+  driftPathExcluded,
   driftResolveIntervalMs,
   driftSeverity,
   type DriftCategory,
@@ -36,6 +39,20 @@ describe('driftNormalize', () => {
     expect(driftNormalize('firewall', rule)).toEqual(rule);
     const vmOut = driftNormalize('vm', { cores: 2, lock: 'backup', pending: 1, runningmachine: 1, runningcpu: 0.5, keep: 1 }) as Record<string, unknown>;
     expect(vmOut).toEqual({ cores: 2, keep: 1 });
+  });
+
+  it('DRF-C : clé à valeur undefined → IGNORÉE (sémantique JSON — plus de diffs fantômes)', () => {
+    // parseVmConfig/parseStorageDefs peuvent produire { description: undefined }
+    // (clé absente côté PVE) : la persistance JSON perd la clé de toute façon,
+    // la conserver en mémoire faisait générer des diffs FANTÔMES régénérés à
+    // chaque tick (`added vm.102.description` avec after: "undefined").
+    const out = driftNormalize('vm', { cores: 4, description: undefined, tags: undefined, hostname: undefined }) as Record<string, unknown>;
+    expect(out).toEqual({ cores: 4 });
+    expect('description' in out).toBe(false);
+    // Round-trip : une config avec clés undefined vs sans → AUCUN écart.
+    const a = driftNormalizeSnapshot({ vm: { '101': { cores: 4 } } }, 1);
+    const b = driftNormalizeSnapshot({ vm: { '101': { cores: 4, description: undefined } } }, 2);
+    expect(driftDiffSnapshots(a, b)).toEqual([]);
   });
 
   it('trie les listes HA par sid (stabilité du diff)', () => {
@@ -478,5 +495,208 @@ describe('DRF-B (plan 11) — driftObjectOf', () => {
     const a = driftObjectOf('vm.101.cores');
     const b = driftObjectOf('vm.101.memory');
     expect(a.key).toBe(b.key);
+  });
+});
+
+// --- DRF-C (plan 33 vague 3 — spec 11 §C) : exclusions + acceptation à l'unité ---------
+
+describe('DRF-C/C2 — driftPathExcluded (motifs `*` par segment)', () => {
+  it('liste vide → jamais exclu', () => {
+    expect(driftPathExcluded('vm.101.lock', [])).toBe(false);
+  });
+
+  it('vm.*.lock / vm.*.description / vm.*.tags (exemples spec) → exclus, autres champs non', () => {
+    expect(driftPathExcluded('vm.101.lock', ['vm.*.lock'])).toBe(true);
+    expect(driftPathExcluded('vm.102.lock', ['vm.*.lock'])).toBe(true);
+    expect(driftPathExcluded('vm.101.cores', ['vm.*.lock'])).toBe(false);
+    expect(driftPathExcluded('vm.101.description', ['vm.*.description', 'vm.*.tags'])).toBe(true);
+  });
+
+  it('SEGMENTS STRICTS : un `*` = UN segment (vm.* ne couvre pas vm.101.cores)', () => {
+    expect(driftPathExcluded('vm.101.cores', ['vm.*'])).toBe(false);
+    expect(driftPathExcluded('vm.101', ['vm.*'])).toBe(true); // écart « VM entière ajoutée »
+  });
+
+  it('motif sans `*` = égalité stricte', () => {
+    expect(driftPathExcluded('dc.keyboard', ['dc.keyboard'])).toBe(true);
+    expect(driftPathExcluded('dc.other', ['dc.keyboard'])).toBe(false);
+  });
+
+  it('identifiants entre crochets = UN segment (points internes préservés)', () => {
+    expect(driftPathExcluded('storage[nfs1].content', ['storage[nfs1].content'])).toBe(true);
+    expect(driftPathExcluded('storage[nfs1].content', ['storage[*].content'])).toBe(true);
+    expect(driftPathExcluded('storage[other].content', ['storage[nfs1].content'])).toBe(false);
+    // Id de règle firewall avec CIDR (points dans l'identifiant) :
+    const fwPath = 'firewall.rules[action=ACCEPT;source=192.168.1.0/24].comment';
+    expect(driftPathExcluded(fwPath, ['firewall.rules.*.comment'])).toBe(true);
+    expect(driftPathExcluded(fwPath, ['firewall.rules[action=ACCEPT;source=192.168.1.0/24]'])).toBe(false); // nb de segments
+  });
+
+  it('motifs malformés / vides / espaces → ignorés (jamais bloquants)', () => {
+    expect(driftPathExcluded('vm.101.lock', ['vm.[101.lock'])).toBe(false); // crochet non refermé
+    expect(driftPathExcluded('vm.101.lock', ['', '   ', 'vm.*.lock'])).toBe(true);
+    expect(driftPathExcluded('vm.101.lock', [' vm.*.lock '])).toBe(true); // trim
+  });
+
+  it('driftFilterExcluded filtre la liste (même référence si aucune exclusion)', () => {
+    const diffs = [
+      { path: 'vm.101.lock', op: 'changed' as const, before: 'a', after: 'b', category: 'vm' as const },
+      { path: 'vm.101.cores', op: 'changed' as const, before: '4', after: '8', category: 'vm' as const },
+      { path: 'vm.102.lock', op: 'changed' as const, before: 'a', after: 'b', category: 'vm' as const },
+    ];
+    expect(driftFilterExcluded(diffs, [])).toBe(diffs); // même référence (no-op)
+    const kept = driftFilterExcluded(diffs, ['vm.*.lock']);
+    expect(kept.map((d) => d.path)).toEqual(['vm.101.cores']);
+  });
+});
+
+describe('DRF-C/C1 — driftApplyToBaseline', () => {
+  const GB = 1024 ** 3;
+  function fixtures() {
+    const baseline = snap({
+      dc: { keyboard: 'fr' },
+      vm: { '101': { cores: 4, memory: 8 * GB, description: 'vieux' }, '102': { cores: 2 } },
+      storage: [
+        { storage: 'nfs1', content: { images: true }, shared: true },
+        { storage: 'local', content: { images: true, rootdir: true }, shared: false },
+      ],
+      firewall: {
+        rules: [
+          { pos: 1, action: 'ACCEPT', type: 'in', source: '192.168.1.0/24' },
+          { pos: 2, action: 'DROP', type: 'in' },
+        ],
+        options: { enable: 1 },
+      },
+      ha: [{ sid: 'vm:101', state: 'started' }],
+    }, 1_000);
+    const current = snap({
+      dc: { keyboard: 'en' },
+      vm: { '101': { cores: 8, memory: 8 * GB, description: 'vieux' }, '103': { cores: 1 } },
+      storage: [
+        { storage: 'nfs1', content: { images: true, backup: true }, shared: true },
+        { storage: 'local', content: { images: true, rootdir: true }, shared: false },
+        { storage: 'neuf', content: { images: true }, shared: true },
+      ],
+      firewall: {
+        rules: [
+          { pos: 2, action: 'ACCEPT', type: 'in', source: '192.168.1.0/24', comment: 'prod' },
+          { pos: 1, action: 'DROP', type: 'in' },
+        ],
+        options: { enable: 1 },
+      },
+      ha: [{ sid: 'vm:101', state: 'stopped' }],
+    }, 2_000);
+    return { baseline, current };
+  }
+
+  it('leaf « changed » (dc.keyboard) → valeur actuelle posée, écart résolu au recours', () => {
+    const { baseline, current } = fixtures();
+    const r = driftApplyToBaseline(baseline, current, ['dc.keyboard']);
+    expect(r.outcome.applied).toEqual(['dc.keyboard']);
+    expect((r.baseline.categories.dc as { keyboard: string }).keyboard).toBe('en');
+    // Recours : plus d'écart sur ce chemin.
+    expect(driftDiffSnapshots(r.baseline, current).map((d) => d.path)).not.toContain('dc.keyboard');
+  });
+
+  it('vm : changed (cores) + added (VM 103 entière) + removed (VM 102)', () => {
+    const { baseline, current } = fixtures();
+    const r = driftApplyToBaseline(baseline, current, ['vm.101.cores', 'vm.103', 'vm.102']);
+    expect(r.outcome.applied).toEqual(['vm.101.cores', 'vm.103', 'vm.102']);
+    const vm = r.baseline.categories.vm as Record<string, { cores: number }>;
+    expect(vm['101']!.cores).toBe(8);
+    expect(vm['103']).toEqual({ cores: 1 }); // type TYPÉ (pas la chaîne du diff)
+    expect(vm['102']).toBeUndefined();
+    expect(driftDiffSnapshots(r.baseline, current).some((d) => d.path.startsWith('vm.'))).toBe(false);
+  });
+
+  it('liste à id : champ (storage[nfs1].content.backup) + élément entier ajouté (storage[neuf])', () => {
+    const { baseline, current } = fixtures();
+    const r = driftApplyToBaseline(baseline, current, ['storage[nfs1].content.backup', 'storage[neuf]']);
+    expect(r.outcome.applied).toHaveLength(2);
+    const storage = r.baseline.categories.storage as Array<{ storage: string; content: Record<string, boolean> }>;
+    expect(storage.find((s) => s.storage === 'nfs1')!.content.backup).toBe(true);
+    expect(storage.some((s) => s.storage === 'neuf')).toBe(true); // ajouté en fin (diff par id : ordre insignifiant)
+    expect(driftDiffSnapshots(r.baseline, current).some((d) => d.path.startsWith('storage['))).toBe(false);
+  });
+
+  it('ha[vm:101].state (identifiant avec `:`) → applied + résolu', () => {
+    const { baseline, current } = fixtures();
+    const r = driftApplyToBaseline(baseline, current, ['ha[vm:101].state']);
+    expect(r.outcome.applied).toEqual(['ha[vm:101].state']);
+    expect((r.baseline.categories.ha as Array<{ sid: string; state: string }>)[0]!.state).toBe('stopped');
+  });
+
+  it('firewall : id de règle avec CIDR (points) + moved (pos) acceptés → plus de moved', () => {
+    const { baseline, current } = fixtures();
+    // Le diff produit : moved ×2 (positions inversées) + changed du commentaire.
+    const diffs = driftDiffSnapshots(baseline, current);
+    const fwPaths = diffs.filter((d) => d.path.startsWith('firewall.rules[')).map((d) => d.path);
+    expect(fwPaths.length).toBeGreaterThan(0);
+    const r = driftApplyToBaseline(baseline, current, [...new Set(fwPaths)]);
+    expect(r.outcome.applied.length).toBe(fwPaths.length);
+    expect(r.outcome.skipped).toEqual([]);
+    // Après acceptation : plus d'écart firewall (positions + contenu alignés).
+    expect(driftDiffSnapshots(r.baseline, current).some((d) => d.path.startsWith('firewall'))).toBe(false);
+  });
+
+  it('removed (élément présent dans la référence, absent de l\'actuel) → supprimé', () => {
+    const { baseline } = fixtures();
+    const current = snap({ dc: { keyboard: 'fr' }, vm: {} }, 2_000);
+    const r = driftApplyToBaseline(baseline, current, ['vm.101', 'vm.102']);
+    expect(r.outcome.applied).toEqual(['vm.101', 'vm.102']);
+    expect(r.baseline.categories.vm).toEqual({});
+  });
+
+  it('chemins non résolubles → skipped avec raison (jamais de crash)', () => {
+    const { baseline, current } = fixtures();
+    const r = driftApplyToBaseline(baseline, current, [
+      'vm.999.cores', // VM absente de la référence ET de l'actuel
+      'dc', // catégorie seule (hors périmètre)
+      'xyz.a', // catégorie inconnue
+      'vm.101.', // grammaire malformée (segment vide)
+    ]);
+    expect(r.outcome.applied).toEqual([]);
+    expect(r.outcome.skipped).toHaveLength(4);
+    for (const s of r.outcome.skipped) expect(s.reason).toBeTruthy();
+  });
+
+  it('chaîne absente de la référence (élément actuel inconnu de la baseline) → skipped', () => {
+    const baseline = snap({ storage: [] }, 1_000);
+    const current = snap({ storage: [{ storage: 'neuf', content: { images: true }, shared: true }] }, 2_000);
+    // Le chemin existe dans l'actuel (content.images) mais PAS dans la référence
+    // (élément `neuf` absent de la baseline vide) → chaîne non reconstituable.
+    const r = driftApplyToBaseline(baseline, current, ['storage[neuf].content.images']);
+    expect(r.outcome.applied).toEqual([]);
+    expect(r.outcome.skipped[0]!.reason).toContain('chaîne absente');
+  });
+
+  it('pur : baseline et current non mutées ; déterministe', () => {
+    const { baseline, current } = fixtures();
+    const bCopy = JSON.parse(JSON.stringify(baseline));
+    const cCopy = JSON.parse(JSON.stringify(current));
+    const paths = ['dc.keyboard', 'vm.101.cores', 'storage[nfs1].content.backup', 'ha[vm:101].state'];
+    const r1 = driftApplyToBaseline(baseline, current, paths);
+    const r2 = driftApplyToBaseline(baseline, current, paths);
+    expect(baseline).toEqual(bCopy);
+    expect(current).toEqual(cCopy);
+    expect(r1).toEqual(r2);
+    expect(r1.baseline).not.toBe(baseline); // clone, pas la même référence
+  });
+
+  it('liste vide de chemins → no-op (baseline clonée, aucun applied/skipped)', () => {
+    const { baseline, current } = fixtures();
+    const r = driftApplyToBaseline(baseline, current, []);
+    expect(r.outcome).toEqual({ applied: [], skipped: [] });
+    expect(r.baseline.categories).toEqual(baseline.categories);
+  });
+
+  it('ROUND-TRIP : accepter TOUS les chemins d\'un diff → diff vide', () => {
+    const { baseline, current } = fixtures();
+    const diffs = driftDiffSnapshots(baseline, current);
+    expect(diffs.length).toBeGreaterThan(3); // le fixture produit bien des écarts
+    const r = driftApplyToBaseline(baseline, current, diffs.map((d) => d.path));
+    expect(r.outcome.skipped).toEqual([]);
+    expect(r.outcome.applied.length).toBe(new Set(diffs.map((d) => d.path)).size);
+    expect(driftDiffSnapshots(r.baseline, current)).toEqual([]);
   });
 });

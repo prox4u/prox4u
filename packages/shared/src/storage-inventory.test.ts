@@ -424,12 +424,12 @@ describe('groupStorageHierarchy', () => {
     const rows = buildStorageInventoryAll(
       [
         { endpointId: 'ep1', storages: [
-          { storage: 'lun-data', type: 'iscsi', content: [], shared: false, duplicateOf: ['vg-data'] },
-          { storage: 'vg-data', type: 'lvm', content: [], shared: false },
+          { storage: 'lun-data', type: 'iscsi', content: [], shared: false, duplicateOf: ['vg-data'], used: 0, total: 0 },
+          { storage: 'vg-data', type: 'lvm', content: [], shared: false, used: 0, total: 0 },
         ], vms: [] },
         { endpointId: 'ep2', storages: [
-          { storage: 'lun-data', type: 'iscsi', content: [], shared: false, duplicateOf: ['vg-data'] },
-          { storage: 'vg-data', type: 'lvm', content: [], shared: false },
+          { storage: 'lun-data', type: 'iscsi', content: [], shared: false, duplicateOf: ['vg-data'], used: 0, total: 0 },
+          { storage: 'vg-data', type: 'lvm', content: [], shared: false, used: 0, total: 0 },
         ], vms: [] },
       ],
       { ep1: 'Cluster-A', ep2: 'Cluster-B' },
@@ -440,8 +440,7 @@ describe('groupStorageHierarchy', () => {
       expect(g.row.storage).toBe('lun-data');
       expect(g.children.map((c) => c.storage)).toEqual(['vg-data']);
       // pas de contamination croisée : l'enfant porte le endpointId de son LUN
-      const epOf = (r: StorageRow): string => (r as { endpointId: string }).endpointId;
-      expect(epOf(g.children[0]!)).toBe(epOf(g.row));
+      expect(g.children[0]!.endpointId).toBe(g.row.endpointId);
     }
   });
 

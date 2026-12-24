@@ -199,6 +199,23 @@ function firewallRulePos(rule: unknown): string | null {
   return null;
 }
 
+/**
+ * Entrées d'une liste de règles firewall avec identifiant = contenu normalisé
+ * (+ suffixe `#2`, `#3`… en cas de doublon — appariement stable, D4). Réutilisé
+ * par le diff (`diffFirewallRules`) ET par la résolution de chemin du DRF-C
+ * (`driftApplyToBaseline`) : un seul endroit définit l'identifiant d'une règle.
+ */
+function firewallRuleEntries(list: unknown[]): Array<{ id: string; rule: unknown; pos: string | null }> {
+  const seen = new Map<string, number>();
+  return list.map((rule) => {
+    let id = firewallRuleId(rule);
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    if (n > 0) id = `${id}#${n + 1}`;
+    return { id, rule, pos: firewallRulePos(rule) };
+  });
+}
+
 /** Copie d'une règle SANS `pos` (la position est un indice, pas du contenu). */
 function withoutPos(rule: unknown): unknown {
   if (!isPlainObject(rule)) return rule;
@@ -281,6 +298,12 @@ export function driftNormalize(category: DriftCategory, value: unknown): unknown
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value)) {
       if (volatile.has(k)) continue;
+      // DRF-C (plan 33) — clé à valeur `undefined` = ABSENTE (sémantique JSON :
+      // la persistance la perd de toute façon). La conserver en mémoire faisait
+      // générer des diffs FANTÔMES (`added vm.<id>.description` avec
+      // `after: "undefined"`) régénérés à chaque tick tant que la baseline
+      // persistée ne portait plus la clé — bruit pur (38 écarts sur 65 au labo).
+      if (v === undefined) continue;
       out[k] = driftNormalize(category, v);
     }
     // Objets « map » (config VM indexée par vmid) : clés triées numériquement.
@@ -421,18 +444,8 @@ export function driftDiffSnapshots(
    * n'est pas du contenu — un commentaire modifié = même règle, `changed`).
    */
   const diffFirewallRules = (path: string, category: DriftCategory, before: unknown[], after: unknown[]): void => {
-    const entries = (list: unknown[]): Array<{ id: string; rule: unknown; pos: string | null }> => {
-      const seen = new Map<string, number>();
-      return list.map((rule) => {
-        let id = firewallRuleId(rule);
-        const n = seen.get(id) ?? 0;
-        seen.set(id, n + 1);
-        if (n > 0) id = `${id}#${n + 1}`;
-        return { id, rule, pos: firewallRulePos(rule) };
-      });
-    };
-    const bList = entries(before);
-    const aList = entries(after);
+    const bList = firewallRuleEntries(before);
+    const aList = firewallRuleEntries(after);
     const aById = new Map(aList.map((e) => [e.id, e]));
     const matched = new Set<string>();
     for (const b of bList) {
@@ -606,4 +619,285 @@ export function driftObjectOf(path: string): DriftObject {
   }
   const prefix = path.split('.').slice(0, 2).join('.');
   return { key: prefix, label: prefix };
+}
+
+// --- DRF-C (plan 33 vague 3 — spec 11 §C) : exclusions par motif + acceptation à l'unité
+
+/**
+ * Découpe un chemin de dérive en SEGMENTS (grammaire produit par
+ * `driftDiffSnapshots`) : `.` sépare les segments HORS crochets ; `[ident]`
+ * forme UN segment (un identifiant peut contenir des `.` — ex. ids de règles
+ * firewall avec CIDR, chemins d'ACL — jamais `]`). `null` si crochets
+ * déséquilibrés. Les crochets sont CONSERVÉS dans le segment (`[nfs1]`) : un
+ * motif s'écrit dans la notation des chemins (`storage[nfs1].content`).
+ */
+function driftPathTokens(s: string): string[] | null {
+  const segs: string[] = [];
+  let cur = '';
+  let inBracket = false;
+  let justClosed = false; // viens de fermer ']' — le '.' suivant ne doit PAS pousser de segment vide
+  for (const c of s) {
+    if (c === '[' && !inBracket) {
+      if (cur !== '') {
+        segs.push(cur);
+        cur = '';
+      }
+      inBracket = true;
+      justClosed = false;
+      continue;
+    }
+    if (c === ']' && inBracket) {
+      segs.push(`[${cur}]`);
+      cur = '';
+      inBracket = false;
+      justClosed = true;
+      continue;
+    }
+    if (c === '.' && !inBracket) {
+      if (cur !== '' || !justClosed) segs.push(cur);
+      cur = '';
+      justClosed = false;
+      continue;
+    }
+    cur += c;
+    justClosed = false;
+  }
+  if (inBracket) return null; // '[' non refermé — motif malformé (ignoré)
+  // Segment terminal : poussé sauf si la chaîne se termine juste après ']'
+  // (mais JAMAIS vide pour un '.' terminal — 'vm.101.' reste malformé).
+  if (cur !== '' || !justClosed || segs.length === 0) segs.push(cur);
+  return segs;
+}
+
+/**
+ * DRF-C/C2 — un chemin est-il EXCLU par un motif ? Motif = chemin à segments
+ * avec `*` sur n'importe quel segment — UN segment par `*` (sémantique stricte
+ * et documentée) : `vm.*.lock` exclut `vm.101.lock` mais PAS `vm.101.cores`
+ * (même nombre de segments exigé). `[*]` = joker d'IDENTIFIANT (matche n'importe
+ * quel segment `[...]`, ex. `storage[*].content`). Motif sans joker = égalité
+ * stricte. Motif malformé (crochets déséquilibrés) ou vide → ignoré (jamais
+ * bloquant). Liste vide → jamais exclu.
+ */
+export function driftPathExcluded(path: string, patterns: string[]): boolean {
+  if (patterns.length === 0) return false;
+  const segs = driftPathTokens(path);
+  if (segs == null) return false;
+  for (const raw of patterns) {
+    const p = raw.trim();
+    if (p === '') continue;
+    const pt = driftPathTokens(p);
+    if (pt == null || pt.length !== segs.length) continue;
+    if (
+      pt.every((s, i) => {
+        const seg = segs[i]!;
+        if (s === '*') return true;
+        if (s === seg) return true;
+        return s === '[*]' && seg.startsWith('[') && seg.endsWith(']');
+      })
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** Filtre les éléments dont le `path` est exclu (générique — DriftDiff et outr). */
+export function driftFilterExcluded<T extends { path: string }>(items: T[], patterns: string[]): T[] {
+  if (patterns.length === 0) return items;
+  return items.filter((it) => !driftPathExcluded(it.path, patterns));
+}
+
+/** Jeton de chemin résolvable : clé d'objet OU identifiant de liste. */
+type DriftPathToken = { type: 'key'; key: string } | { type: 'id'; id: string };
+
+/** Décomposition riche d'un chemin : catégorie + jetons (null si grammaire inconnue). */
+function driftParsePath(path: string): { cat: DriftCategory; tokens: DriftPathToken[] } | null {
+  const segs = driftPathTokens(path);
+  if (segs == null || segs.length === 0 || segs[0] === '') return null;
+  const cat = segs[0]!;
+  if (!(DRIFT_CATEGORIES as string[]).includes(cat)) return null;
+  const tokens: DriftPathToken[] = [];
+  for (const s of segs.slice(1)) {
+    if (s.startsWith('[') && s.endsWith(']') && s.length >= 2) tokens.push({ type: 'id', id: s.slice(1, -1) });
+    else if (s === '') return null; // segment vide (chemin se terminant par '.')
+    else tokens.push({ type: 'key', key: s });
+  }
+  return { cat: cat as DriftCategory, tokens };
+}
+
+/** Résultat d'une navigation : conteneur + jeton final résolu (ou échec). */
+interface DriftNavHit {
+  /** Conteneur du jeton final (objet → clé ; tableau → élément). */
+  parent: Record<string, unknown> | unknown[];
+  token: DriftPathToken;
+  /** Valeur au chemin complet. */
+  value: unknown;
+  /** Index de l'élément si le parent est un tableau (null sinon / introuvable). */
+  index: number | null;
+}
+
+/** Clés d'identifiants de la liste au CHEMIN donné (top-level ou sous-liste). */
+function listIdKeysAt(cat: DriftCategory, prefix: string): string[] | null {
+  if (prefix === cat) return LIST_ID_KEYS[cat] ?? null;
+  return SUBLIST_ID_KEYS[prefix] ?? null;
+}
+
+/**
+ * Navigue un snapshot jusqu'au jeton final — MÊME grammaire que le diff :
+ * objets par clé, listes à identifiants par id (`firewall.rules` → contenu
+ * normalisé D4, autres → `listIdKeys`/`indexById`). Échec si chaîne absente,
+ * jeton de clé sur une liste, liste multiset sans identifiant, ou primitif
+ * intermédiaire.
+ */
+function driftNav(snapshot: DriftSnapshot, cat: DriftCategory, tokens: DriftPathToken[]): DriftNavHit | null {
+  let node: unknown = snapshot.categories[cat];
+  if (node === undefined) return null;
+  let prefix: string = cat;
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i]!;
+    const last = i === tokens.length - 1;
+    if (Array.isArray(node)) {
+      if (tok.type !== 'id') return null;
+      let el: unknown;
+      let idx = -1;
+      if (prefix === 'firewall.rules') {
+        const entries = firewallRuleEntries(node);
+        const j = entries.findIndex((e) => e.id === tok.id);
+        if (j >= 0) {
+          idx = j;
+          el = entries[j]!.rule;
+        }
+      } else {
+        const idKeys = listIdKeysAt(cat, prefix);
+        if (idKeys == null) return null; // repli multiset — pas d'identifiant exploitable
+        el = indexById(node, idKeys).get(tok.id);
+        if (el !== undefined) idx = node.indexOf(el);
+      }
+      if (el === undefined) return null;
+      if (last) return { parent: node, token: tok, value: el, index: idx >= 0 ? idx : null };
+      node = el;
+      continue;
+    }
+    if (isPlainObject(node)) {
+      if (tok.type !== 'key') return null;
+      const child = node[tok.key];
+      if (child === undefined) return null;
+      if (last) return { parent: node, token: tok, value: child, index: null };
+      node = child;
+      prefix = `${prefix}.${tok.key}`;
+      continue;
+    }
+    return null;
+  }
+  return null; // aucun jeton (chemin = catégorie seule) — hors périmètre
+}
+
+/** Clone profond d'une valeur JSON-safe (snapshots normalisés + hachés). */
+function driftCloneValue(v: unknown): unknown {
+  if (v === undefined) return undefined;
+  try {
+    return JSON.parse(JSON.stringify(v)) as unknown;
+  } catch {
+    return v;
+  }
+}
+
+/** Résultat de l'acceptation à l'unité (DRF-C/C1). */
+export interface DriftAcceptOutcome {
+  /** Chemins réellement appliqués à la référence. */
+  applied: string[];
+  /** Chemins ignorés + raison (chaîne absente de la référence, multiset…). */
+  skipped: Array<{ path: string; reason: string }>;
+}
+
+/**
+ * DRF-C/C1 — applique la valeur ACTUELLE sur les seuls chemins demandés dans la
+ * référence (baseline) : « c'est normal, take this value as the new reference ».
+ * Pur — la baseline d'entrée n'est JAMAIS mutée (clone profond), `current` en
+ * lecture seule. Déterministe : même entrée → même sortie.
+ *
+ * Sémantique par écart :
+ * - chemin résoluble dans `current` → sa valeur TYPÉE (normalisée, sécrets déjà
+ *   hachés) est posée dans la baseline : remplacement (clé / élément de liste)
+ *   ou AJOUT (clé absente ; élément nouveau ajouté en fin de liste — sans
+ *   conséquence sur le diff suivant : appariement PAR IDENTIFIANT, l'ordre des
+ *   listes à id est insignifiant ; les règles firewall portent leur `pos` dans
+ *   l'objet cloné) ;
+ * - chemin ABSENT de `current` (écart « removed ») → supprimé de la baseline
+ *   (clé d'objet ou élément de liste) ;
+ * - chaîne introuvable dans la baseline, chemin = catégorie seule (repli
+ *   multiset sans identité) → IGNORÉ avec raison tracée (l'admin utilise la
+ *   réinitialisation globale de référence pour ces cas).
+ *
+ * Après application, `driftDiffSnapshots(nouvelleBaseline, current)` ne
+ * contient PLUS les chemins appliqués (valeurs identiques — même normalisation
+ * des deux côtés).
+ */
+export function driftApplyToBaseline(
+  baseline: DriftSnapshot,
+  current: DriftSnapshot,
+  paths: string[],
+): { baseline: DriftSnapshot; outcome: DriftAcceptOutcome } {
+  const clone: DriftSnapshot = {
+    categories: driftCloneValue(baseline.categories) as Partial<Record<DriftCategory, unknown>>,
+    collectedAt: baseline.collectedAt,
+    ...(baseline.partial ? { partial: baseline.partial } : {}),
+  };
+  const applied: string[] = [];
+  const skipped: Array<{ path: string; reason: string }> = [];
+
+  for (const path of paths) {
+    const parsed = driftParsePath(path);
+    if (parsed == null || parsed.tokens.length === 0) {
+      skipped.push({ path, reason: 'chemin non résolvable (catégorie seule ou grammaire inconnue)' });
+      continue;
+    }
+    const { cat, tokens } = parsed;
+    const last = tokens[tokens.length - 1]!;
+    const inCurrent = driftNav(current, cat, tokens);
+
+    if (inCurrent != null) {
+      // Écart présent côté actuel (changed/added/moved) → poser la valeur actuelle.
+      // Conteneur dans la baseline : catégorie seule ou navigation sans le jeton final.
+      const parentContainer: unknown =
+        tokens.length === 1 ? clone.categories[cat] : driftNav(clone, cat, tokens.slice(0, -1))?.value;
+      if (!isPlainObject(parentContainer) && !Array.isArray(parentContainer)) {
+        skipped.push({ path, reason: 'chaîne absente de la référence' });
+        continue;
+      }
+      const value = driftCloneValue(inCurrent.value);
+      if (Array.isArray(parentContainer)) {
+        if (last.type !== 'id') {
+          skipped.push({ path, reason: 'jeton de clé sur une liste' });
+          continue;
+        }
+        const hit = driftNav(clone, cat, tokens);
+        if (hit != null && hit.index != null && Array.isArray(hit.parent)) hit.parent[hit.index] = value;
+        else parentContainer.push(value); // élément nouveau — fin de liste (diff par id : ordre insignifiant)
+      } else {
+        if (last.type !== 'key') {
+          skipped.push({ path, reason: 'jeton d’identifiant sur un objet' });
+          continue;
+        }
+        parentContainer[last.key] = value;
+      }
+      applied.push(path);
+      continue;
+    }
+
+    // Écart absent de `current` (removed) → supprimer de la baseline.
+    const hit = driftNav(clone, cat, tokens);
+    if (hit == null) {
+      skipped.push({ path, reason: 'écart introuvable dans la référence' });
+      continue;
+    }
+    if (Array.isArray(hit.parent) && hit.index != null) hit.parent.splice(hit.index, 1);
+    else if (isPlainObject(hit.parent) && hit.token.type === 'key') delete hit.parent[hit.token.key];
+    else {
+      skipped.push({ path, reason: 'suppression non résolvable' });
+      continue;
+    }
+    applied.push(path);
+  }
+  return { baseline: clone, outcome: { applied, skipped } };
 }

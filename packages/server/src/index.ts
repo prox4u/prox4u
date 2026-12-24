@@ -34,6 +34,8 @@ import { TimelineEventStore } from './core/timeline-store.js';
 import { TimelineCountersStore } from './core/timeline-counters.js';
 import { ConfigDriftStore } from './core/config-drift-store.js';
 import { DriftConfigStore } from './core/drift-config.js';
+import { DriftAcceptJournal } from './core/drift-accept-journal.js';
+import { JsonDocStore } from './core/doc-store.js';
 import { ChargebackConfigStore } from './core/chargeback-config.js';
 import { WhatIfCriticalityStore } from './core/whatif-criticality.js';
 import { AuditWeightsStore } from './modules/audit/weights.js';
@@ -209,8 +211,15 @@ async function main(): Promise<void> {
   configDrift.init();
   // Intervalle des snapshots de dérive (D8-lite, plan 29) — data/drift.json
   // { intervalHours } (défaut 6 h, plancher 15 min), hot-reload mtime, relu
-  // par driftTick à chaque tick.
+  // par driftTick à chaque tick. DRF-C/C2 (plan 33) : gagne `exclusions`
+  // (motifs de chemins — écarts non comptés ni alarmés).
   const driftConfig = new DriftConfigStore(path.join(path.dirname(config.authFile), 'drift.json'), logger);
+  // Journal des acceptations d'écarts (DRF-C/C1, plan 33) — data/drift-accepts/
+  // events.json (rétention bornée 200), écrit par POST /api/admin/config-drift/accept.
+  const driftAccepts = new DriftAcceptJournal(
+    new JsonDocStore(path.join(path.dirname(config.authFile), 'drift-accepts'), logger),
+    logger,
+  );
   // Analytics coûts/énergie (lot 3, GitHub #51) — taux dans data/chargeback.json
   // (hot-reload mtime, défauts intégrés si absent), relu par le module `costs`.
   const chargebackConfig = new ChargebackConfigStore(path.join(path.dirname(config.authFile), 'chargeback.json'), logger);
@@ -306,6 +315,7 @@ async function main(): Promise<void> {
     timelineCounters,
     configDrift,
     driftConfig,
+    driftAccepts,
     chargebackConfig,
     whatifCriticality,
     tasks,

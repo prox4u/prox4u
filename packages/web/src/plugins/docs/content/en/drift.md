@@ -26,7 +26,21 @@ The table is **sortable** (path, category, severity, first seen — keyboard-acc
 
 After a **deliberate and approved** configuration change, an admin clicks **« Set as baseline »**: an **inline confirmation** recalls the endpoint name and the number of differences that will be purged. **Confirm** collects the current configuration fresh and makes it the reference (the action is journaled in the admin audit); **Cancel** closes without doing anything.
 
-### 3. Get alerted
+### 3. Accept a difference per unit (admin)
+
+When a difference is **intentional** but the baseline should not be reset entirely: check the differences concerned (checkbox per row — both **List** and **Object** views), then **« Accept selection (N) »**. An inline confirmation recalls the endpoint, offers an **optional comment** (why the difference is normal) and traces the action (admin audit + acceptance journal). The reference then takes the **current value** of the checked differences — without PVE collection (the value reviewed in the UI is applied; the operation works even if the endpoint is unreachable at click time). Accepted differences disappear from the journal immediately; a difference that cannot be resolved in the reference is **skipped with its reason** (never blocking). Global acceptance (« Set as baseline ») remains available.
+
+### 4. Exclude noise (`drift.json` file, admin)
+
+Fields that are **voluntarily volatile** (backup locks, descriptions, tags…) can be excluded from counting and alarming via `data/drift.json` (hot-reloaded, like `audit.json`):
+
+```json
+{ "exclusions": ["vm.*.lock", "vm.*.description", "vm.*.tags"] }
+```
+
+A pattern = a path of segments; **`*` replaces ONE segment** (`vm.*.lock` excludes `vm.101.lock` but not `vm.101.cores`); **`[*]` is an identifier wildcard** (`storage[*].content` excludes the `content` field of all datastores); a pattern without wildcard is a strict equality. Excluded differences are **neither counted nor alarmed** — the page shows a **« N exclusion(s) active — drift.json »** chip (hover = patterns) and the count drops immediately (hot-reload, without waiting for the next tick). A malformed pattern is ignored (never blocking).
+
+### 5. Get alerted
 
 An alarm rule on the **`config_drift`** metric (cluster or node target, « > » operator, typical threshold 0) fires as soon as there is at least one difference vs baseline and recovers when everything returns to the reference — fire-once/clear-once, hysteresis, suppression and webhook apply as for other metrics.
 
@@ -37,8 +51,8 @@ An alarm rule on the **`config_drift`** metric (cluster or node target, « > » 
 Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 
 1. **At the configured interval** (poller tick; default **6 h**, adjustable via `data/drift.json`, floor 15 min), per endpoint: VM configs (`qm`/`pct config` per guest), storage definitions, SDN network (zones/controllers), datacenter options, firewall (rules + options), HA rules, backup jobs, access/ACL — categories are read in **parallel** (bounded concurrency);
-2. **Normalization**: volatile keys removed **per category** (`digest`+`version` everywhere; `state` KEPT for HA rules — a `started`→`disabled` is a real change; `pos` KEPT for the firewall — a rule's position is its identity; transient keys removed for VMs), lists compared **by stable identifier** (e.g. `storage.nfs1`, `ha[vm:101]` — otherwise a PVE reordering would parse as drift), **sensitive values hashed (SHA-256)** — no password at rest;
-3. **Comparison** to the baseline → differences `{path, op, before, after}`; a firewall rule reordered (content unchanged, position changed) yields the **`moved`** operation (⇄); first snapshot = **automatic baseline** (no alert at startup);
+2. **Normalization**: volatile keys removed **per category** (`digest`+`version` everywhere; `state` KEPT for HA rules — a `started`→`disabled` is a real change; `pos` KEPT for the firewall — a rule's position is its identity; transient keys removed for VMs; keys with an `undefined` value ignored — JSON semantics, no phantom differences), lists compared **by stable identifier** (e.g. `storage.nfs1`, `ha[vm:101]` — otherwise a PVE reordering would parse as drift), **sensitive values hashed (SHA-256)** — no password at rest;
+3. **Comparison** to the baseline → differences `{path, op, before, after}`; a firewall rule reordered (content unchanged, position changed) yields the **`moved`** operation (⇄); first snapshot = **automatic baseline** (no alert at startup); the **`drift.json` exclusions** are applied at write time (excluded differences are never journaled) AND at read time (immediate effect on the UI and the alarm metric);
 4. **Conservative posture (failure ≠ empty)**: a category whose read fails marks the snapshot **`partial`** and the **previous snapshot is resumed** (never re-hashed empty — which would parse as « everything removed »); a successful `[]` = real empty, kept; unreachable endpoint with no previous state → no overwrite.
 
 **Difference tracking**: each difference keeps `firstSeenAt`/`lastSeenAt` — a known difference (same path + same value) keeps its first appearance; a difference that disappears = resolved. **Retention**: the journal is bounded (**500 differences / 30 days**, purged by **real age** since last observation) and the pre-truncation total is reported (`diffTotal` → « N shown of M »).
@@ -50,8 +64,10 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 | Item | Where | Default |
 |---|---|---|
 | Snapshot interval | `data/drift.json` (admin, hot-reloaded) | 6 h (floor 15 min) |
+| Noise exclusions | `data/drift.json` → `exclusions` (admin, hot-reloaded) | none (all differences counted) |
 | Initial baseline | automatic | first snapshot |
 | Baseline reset | page (admin only) | manual, HMAC audit |
+| Per-unit acceptance | page (admin only) + `POST /api/admin/config-drift/accept` | manual, HMAC audit + acceptance journal |
 | On-demand snapshot | `POST /api/admin/config-drift/snapshot` (admin, HMAC audit) | on demand — without touching the reference |
 | Differences retention | server (constants) | 500 differences / 30 days (purge by real age) |
 | Alert | `config_drift` alarm rule | to create (opt-in) |
@@ -60,11 +76,11 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 
 ## Known limits
 
-- **No causation or approval**: the page lists differences; it does not know whether a change was planned (an « approved change plan » would be a future evolution).
+- **No causation**: the page lists differences; it does not know whether a change was planned — the traced per-unit acceptance (with comment) covers the « intentional difference → applied to the reference » cycle, but an « approved change plan » would remain a future evolution.
 - **Network limited to SDN**: classic bridges/bonds live in `/etc/network/interfaces`, outside the PVE API — not snapshotted (VM network config remains covered via `net0…`).
 - **Non-atomic snapshots**: two reads of the same category at different instants are not atomic (theoretical false-difference risk if a change happens mid-collection). A category whose read fails is marked `partial` and its previous state is **resumed** (never a false « everything removed »); an on-demand re-snapshot is possible via `POST /api/admin/config-drift/snapshot` (admin) or by waiting for the next tick.
 - **Manual baseline after big changes**: forgetting to set it generates noise until the next reset.
-- **Default severity**: difference severity (critical / medium / low) follows **default rules** computed page-side; per-category override (`drift.json`) and a dedicated alarm metric are planned (DRF-C).
+- **Default severity**: difference severity (critical / medium / low) follows **default rules** computed page-side; per-category override (`drift.json`) and the dedicated `config_drift_critical` alarm metric remain planned (Phase 6).
 
 ---
 
@@ -74,7 +90,10 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 The first snapshot has not happened yet (recent startup) or the endpoint is unreachable. The snapshot runs at the first poller tick; check endpoint health.
 
 **A difference appears even though I changed nothing?**
-Check the path: some legitimately volatile values escape the list (e.g. fields added by PVE during an upgrade). If the difference is intentional, set a new baseline; otherwise investigate.
+Check the path: some legitimately volatile values escape the list (e.g. fields added by PVE during an upgrade). If the difference is intentional, accept it per unit (checkbox + « Accept selection ») or set a new baseline; if it should disappear from the count permanently, exclude its path via `drift.json`; otherwise investigate.
+
+**How do I permanently exclude noise (locks, tags…)?**
+Add the patterns in `data/drift.json` → `exclusions` (hot-reloaded, no restart): `["vm.*.lock", "vm.*.tags"]`. A `*` replaces ONE segment, `[*]` is an identifier wildcard. The page then shows a **« N exclusion(s) active »** chip (hover = patterns) and the count drops immediately.
 
 **Are storage passwords stored in clear text?**
 No: values of sensitive keys (passwords, keys, tokens…) are replaced by a SHA-256 hash before storage — a secret change is visible (different hash) without ever exposing the value.

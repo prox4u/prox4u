@@ -5357,6 +5357,41 @@ déploiement depuis /storage, chevron seul — tous ✓.
   NIC bond 2 perdue · 5 dégradées), clic SPOF → incident `nic:proxmox:nic2` + panneau, CSV exporté
   capturé (4 impactées + 5 dégradées, interfaces perdues), lien whatif `?ep=proxmox&
   scenario=network_failure&element=vmbr0`.
+- **Vague 3 — DRF-C dérive : exclusions `drift.json` + acceptation à l'unité tracée (2026-12-24)** :
+  quatrième chantier de la vague 3 (spec plan 11 §C — ordre C2 → C3 → C1). **C2 — exclusions** :
+  `drift.json` gagne `exclusions` (motifs de chemins, hot-reload K1 mtime — `DriftConfigStore.
+  getExclusions()`, borné 200, trim/dédoublonné) ; cœur pur shared `driftPathTokens`/`driftPathExcluded`/
+  `driftFilterExcluded` — grammaire des chemins de dérive (`.` hors crochets, `[ident]` = UN segment —
+  points internes préservés : CIDR firewall, chemins ACL), `*` = UN segment strict, `[*]` = joker
+  d'identifiant, motifs malformés ignorés ; appliquées À L'ÉCRITURE (driftTick + takeDriftSnapshot —
+  les écarts exclus ne sont jamais journalisés) ET EN LECTURE (`getEndpointDrift` — effet immédiat
+  hot-reload à l'UI + à la métrique d'alarme `config_drift` ; `diffTotal` = total post-exclusion quand
+  le filtre retire, borne honnête documentée). **C1 — acceptation à l'unité** : pur shared
+  `driftApplyToBaseline(baseline, current, paths)` (clone profond — jamais de mutation ; navigation
+  MÊME grammaire que le diff : objets par clé, listes à id par identifiant, `firewall.rules` par
+  contenu normalisé D4 — `firewallRuleEntries` extrait et partagé) ; valeurs TYPÉES depuis le
+  dernier snapshot reviewé par l'admin (PAS de collecte fraîche — fonctionne endpoint down au clic) ;
+  élément absent de l'actuel = supprimé de la référence ; chaîne introuvable / catégorie seule =
+  skipped avec raison. Route `POST /api/admin/config-drift/accept` (admin — paths bornés 500
+  dédoublonnés/trimés, commentaire 500, audit HMAC détails) + journal « accepté » NEUF
+  `DriftAcceptJournal` (K1 `data/drift-accepts/events.json`, rétention bornée 200, append
+  best-effort) ; GET /api/config-drift += `exclusions` (chip UI). **UI drift_v2** : cases à cocher
+  PAR ÉCART (admin, deux vues Liste/Objet, stopPropagation), toolbar « Accepter la sélection (N) » +
+  « Effacer », confirmation R8-like avec commentaire optionnel, chip « N exclusion(s) active(s) —
+  drift.json » (title = motifs). **FIX BUG PRÉEXISTANT** (réduction du bruit, dans le périmètre) :
+  `driftNormalize` sautait les clés à valeur `undefined` (sémantique JSON — la persistance les perdait
+  déjà) → élimine les diffs FANTÔMES régénérés à chaque tick (`after: "undefined"` — 38 sur 65 au
+  labo : `vm.*.arch/hostname/tags/unprivileged/cpuHost/description`, `storage[*].nodes`). **C3 =
+  VÉRIF SEULE** (badge/filtre gravité déjà livrés DRF-B ; métrique `config_drift_critical` = Phase 6,
+  HORS périmètre). i18n +12 clés FR==EN (2456=2456 vérifié). Docs FR/EN drift (sections 3/4, table
+  config, limites, FAQ). Tests : shared +19 (exclusions 7, applyToBaseline 11, normalize undefined 1),
+  serveur +12 (poller 6, routes 6). Recette : shared build + 1274/1274, server typecheck 0 +
+  1216/1216, web typecheck 0 + 34/34, build web OK, rebuild complet + redémarrage, vérif live labo :
+  exclusions hot-reload (65 → 44 diffs, chip UI, 9 `vm.*.disks` exclus à la relecture), snapshot forcé
+  → fantômes purgés (65 → 27, 0 restant), acceptation réelle de 2 écarts (`vm.103.cpuAlloc` changed +
+  `vm.104.description` added — applied×2, journal 27 → 25, référence évolutive : cpuAlloc=20 TYPÉ,
+  re-snapshot sans re-diff, événement tracé auteur+commentaire), UI : 25 cases + « Accepter la
+  sélection (2) » + panneau confirmation avec commentaire.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

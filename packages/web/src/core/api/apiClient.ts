@@ -363,6 +363,8 @@ export function fetchNodeTrends(endpoint?: string, days?: number): Promise<NodeT
 export interface ConfigDriftSummary {
   endpoints: Array<{ endpointId: string; hasBaseline: boolean; baselineAt: number | null; lastSnapshotAt: number | null; diffCount: number }>;
   categories: DriftCategory[];
+  /** DRF-C/C2 (plan 33) — motifs d'exclusion actifs (drift.json, hot-reload). */
+  exclusions?: string[];
   fetchedAt: number;
 }
 
@@ -379,6 +381,8 @@ export interface ConfigDriftDetail {
   /** D1 (plan 29) — éléments non lus du dernier snapshot (null = snapshot complet). */
   partial?: { categories: DriftCategory[]; vmids: number[] } | null;
   categories: DriftCategory[];
+  /** DRF-C/C2 (plan 33) — motifs d'exclusion actifs (drift.json, hot-reload). */
+  exclusions?: string[];
   fetchedAt: number;
 }
 
@@ -400,6 +404,32 @@ export async function postConfigDriftBaseline(endpoint: string): Promise<{ ok: b
   const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
   if (!res.ok) throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
   return { ok: body.ok ?? true, message: body.message ?? '' };
+}
+
+/**
+ * DRF-C/C1 (plan 33) — acceptation À L'UNITÉ d'écarts dans la référence
+ * (admin uniquement — audit HMAC + journal « accepté »). `comment` optionnel
+ * (tracé avec l'auteur). Réponse : chemins appliqués / ignorés (+ raison).
+ */
+export async function postConfigDriftAccept(
+  endpoint: string,
+  paths: string[],
+  comment?: string,
+): Promise<{ ok: boolean; message: string; applied: string[]; skipped: Array<{ path: string; reason: string }> }> {
+  const res = await fetch('/api/admin/config-drift/accept', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint, paths, ...(comment ? { comment } : {}) }),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    ok?: boolean;
+    message?: string;
+    error?: string;
+    applied?: string[];
+    skipped?: Array<{ path: string; reason: string }>;
+  };
+  if (!res.ok) throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
+  return { ok: body.ok ?? true, message: body.message ?? '', applied: body.applied ?? [], skipped: body.skipped ?? [] };
 }
 
 /** Timeline unifiée (tâches PVE + alarmes + nœuds + audit admin) — plugin timeline. */

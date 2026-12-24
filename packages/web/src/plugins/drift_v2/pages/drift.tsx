@@ -14,7 +14,7 @@ import {
   type DriftDiff,
   type DriftSeverity,
 } from '@prox4u/shared';
-import { fetchConfigDriftDetail, fetchConfigDriftSummary, postConfigDriftBaseline, type ConfigDriftDetail } from '../../../core/api/apiClient';
+import { fetchConfigDriftDetail, fetchConfigDriftSummary, postConfigDriftAccept, postConfigDriftBaseline, type ConfigDriftDetail } from '../../../core/api/apiClient';
 import { useMulti } from '../../../core/data/use-endpoint';
 import { useAuth } from '../../../store/auth';
 import { Badge } from '../../../components/ui/badge';
@@ -89,8 +89,12 @@ function fmtAgoOf(tms: number | null, t: T): string {
  * (pattern STO-C : role=button, tabIndex, Entrée/Espace). Composant de module
  * (pas imbriqué dans la page) : pas de remontage à chaque rendu → le focus
  * clavier survit à la sélection.
+ *
+ * DRF-C/C1 (plan 33) — `onCheck` posé (ADMIN uniquement) : case à cocher en
+ * première colonne pour l'acceptation à l'unité (« Accepter la sélection »).
+ * Le clic sur la case NE sélectionne pas la ligne (stopPropagation).
  */
-function DiffRow({ r, showCategory, isSel, onSelect, t }: { r: DriftRow; showCategory: boolean; isSel: boolean; onSelect: (d: DriftDiff) => void; t: T }) {
+function DiffRow({ r, showCategory, isSel, onSelect, t, checked, onCheck }: { r: DriftRow; showCategory: boolean; isSel: boolean; onSelect: (d: DriftDiff) => void; t: T; checked?: boolean; onCheck?: (d: DriftDiff) => void }) {
   return (
     <tr
       role="button"
@@ -106,6 +110,19 @@ function DiffRow({ r, showCategory, isSel, onSelect, t }: { r: DriftRow; showCat
       className={`cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring ${isSel ? 'bg-primary/10' : 'hover:bg-primary/5'}`}
       title={t('drift.detail.title')}
     >
+      {onCheck && (
+        <td className="w-8 px-3 py-1.5">
+          <input
+            type="checkbox"
+            checked={checked ?? false}
+            onChange={() => onCheck(r.d)}
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={(e) => e.stopPropagation()}
+            aria-label={t('drift.accept.check', { path: r.d.path })}
+            className="h-3.5 w-3.5 cursor-pointer accent-primary"
+          />
+        </td>
+      )}
       <td className="px-3 py-1.5">
         <span className={`inline-flex h-5 w-5 items-center justify-center rounded border font-mono ${OP_CLASS[r.d.op]}`} title={t(`drift.op.${r.d.op}`)}>
           {OP_GLYPH[r.d.op]}
@@ -148,7 +165,10 @@ function DiffRow({ r, showCategory, isSel, onSelect, t }: { r: DriftRow; showCat
  * (`firstSeenAt` déjà fusionné par le poller — D6-lite).
  *
  * La surcharge `drift.json` des seuils de gravité et la métrique d'alarme
- * `config_drift_critical` arrivent au DRF-C (plan 11 §C).
+ * `config_drift_critical` restent hors périmètre DRF-C (Phase 6). DRF-C (plan
+ * 33) livre : exclusions `drift.json` (chip « N exclusions actives ») et
+ * acceptation À L'UNITÉ (cases par écart — admin — + « Accepter la sélection »
+ * avec confirmation R8-like et commentaire tracé).
  */
 export function DriftPage() {
   const { t } = useTranslation();
@@ -182,6 +202,11 @@ export function DriftPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [baselineMsg, setBaselineMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  // DRF-C/C1 (plan 33) — acceptation à l'unité : cases cochées (clés path+after),
+  // panneau de confirmation R8-like + commentaire optionnel (tracé audit + journal).
+  const [checked, setChecked] = useState<Set<string>>(new Set());
+  const [acceptOpen, setAcceptOpen] = useState(false);
+  const [acceptComment, setAcceptComment] = useState('');
 
   const target = endpoints.some((e) => e.id === epParam) ? epParam : endpoints[0]?.id ?? '';
 
@@ -218,6 +243,8 @@ export function DriftPage() {
       setPage(1);
       setSelected(null);
       setConfirmOpen(false);
+      setChecked(new Set()); // DRF-C — la sélection d'acceptation est propre à la vue
+      setAcceptOpen(false);
     },
     [sp, setSp],
   );
@@ -345,6 +372,38 @@ export function DriftPage() {
     }
   };
 
+  // --- DRF-C/C1 : acceptation à l'unité ---------------------------------------------
+  // Clé stable d'un écart (path + valeur après — comme `isSelected`) ; les écarts
+  // cochés sont DÉDUITS des diffs courants (un rechargement ne laisse pas de clé
+  // orpheline). Chemins dédoublonnés côté client (la route re-dédoublonne).
+  const diffKey = (d: DriftDiff): string => `${d.path}\u0000${d.after}`;
+  const toggleCheck = (d: DriftDiff) =>
+    setChecked((prev) => {
+      const next = new Set(prev);
+      const k = diffKey(d);
+      if (next.has(k)) next.delete(k);
+      else next.add(k);
+      return next;
+    });
+  const checkedDiffs = useMemo(() => diffs.filter((d) => checked.has(diffKey(d))), [diffs, checked]);
+  const checkedPaths = useMemo(() => [...new Set(checkedDiffs.map((d) => d.path))], [checkedDiffs]);
+
+  const confirmAccept = async () => {
+    if (!target || checkedPaths.length === 0) return;
+    setBaselineMsg(null);
+    try {
+      const res = await postConfigDriftAccept(target, checkedPaths, acceptComment.trim() !== '' ? acceptComment.trim() : undefined);
+      setBaselineMsg({ ok: res.ok, text: res.message });
+      setChecked(new Set());
+      setAcceptOpen(false);
+      setAcceptComment('');
+      setSelected(null);
+      void load();
+    } catch (e) {
+      setBaselineMsg({ ok: false, text: (e as Error).message });
+    }
+  };
+
   const onSort = (key: DriftSortKey) => setSort((s) => toggleSort(s, key, key === 'firstSeen' ? 'desc' : 'asc'));
   const sectionLabels = { expand: t('backups.collapse.expand'), collapse: t('backups.collapse.collapse') };
 
@@ -360,6 +419,12 @@ export function DriftPage() {
 
   const tableHead = (showCategory: boolean) => (
     <tr>
+      {/* DRF-C/C1 — colonne « accepter » (ADMIN uniquement) : case à cocher par écart. */}
+      {isAdmin && (
+        <th className="w-8 px-3" scope="col">
+          <span className="sr-only">{t('drift.accept.checkColumn')}</span>
+        </th>
+      )}
       <th className="h-9 px-3 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('drift.col.op')}</th>
       {showCategory && <SortableHead label={t('drift.col.category')} sortKey="category" sort={sort} onSort={onSort} />}
       <SortableHead label={t('drift.col.sev')} sortKey="sev" sort={sort} onSort={onSort} initialDir="asc" />
@@ -423,6 +488,36 @@ export function DriftPage() {
             </Button>
             <Button variant="outline" size="sm" onClick={() => setConfirmOpen(false)}>
               {t('drift.baseline.confirmNo')}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* DRF-C/C1 : confirmation EN LIGNE de l'acceptation à l'unité (R8-like) —
+          décompte + commentaire optionnel tracé (audit HMAC + journal « accepté »). */}
+      {acceptOpen && isAdmin && checkedDiffs.length > 0 && (
+        <div className="no-print rounded-xl border border-primary/40 bg-primary/5 p-3 text-xs">
+          <div className="font-semibold text-primary">{t('drift.accept.confirmTitle', { n: checkedDiffs.length })}</div>
+          <p className="mt-1 leading-relaxed text-muted-foreground">{t('drift.accept.confirmBody', { name: endpointName })}</p>
+          <label className="mt-2 block">
+            <span className="text-muted-foreground">{t('drift.accept.comment')}</span>
+            <Input
+              value={acceptComment}
+              onChange={(e) => setAcceptComment(e.target.value)}
+              maxLength={500}
+              className="mt-1"
+              placeholder={t('drift.accept.commentPlaceholder')}
+            />
+          </label>
+          {checkedPaths.length !== checkedDiffs.length && (
+            <p className="mt-1 text-[11px] text-muted-foreground">{t('drift.accept.pathsNote', { n: checkedPaths.length })}</p>
+          )}
+          <div className="mt-2 flex gap-2">
+            <Button variant="default" size="sm" onClick={() => void confirmAccept()} disabled={loading || checkedPaths.length === 0}>
+              {t('drift.accept.yes')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setAcceptOpen(false)}>
+              {t('drift.accept.no')}
             </Button>
           </div>
         </div>
@@ -560,6 +655,38 @@ export function DriftPage() {
               <Download className="h-3.5 w-3.5" />
               {t('drift.export.json')}
             </Button>
+
+            {/* DRF-C/C1 — acceptation à l'unité (admin) : la sélection cochée part
+                dans la référence (tracé audit + journal « accepté »). */}
+            {isAdmin && checkedDiffs.length > 0 && (
+              <>
+                <span className="mx-1 h-5 w-px bg-border" aria-hidden />
+                <Button variant="default" size="sm" onClick={() => setAcceptOpen((v) => !v)} disabled={loading} aria-expanded={acceptOpen}>
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {t('drift.accept.selection', { n: checkedDiffs.length })}
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChecked(new Set());
+                    setAcceptOpen(false);
+                  }}
+                  className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                >
+                  {t('drift.accept.clear')}
+                </button>
+              </>
+            )}
+
+            {/* DRF-C/C2 — motifs d'exclusion actifs (drift.json, hot-reload). */}
+            {(detail?.exclusions?.length ?? 0) > 0 && (
+              <span
+                className="ml-auto h-7 self-center rounded-full border bg-secondary/50 px-2 text-xs text-muted-foreground"
+                title={detail!.exclusions!.join('\n')}
+              >
+                {t('drift.exclude.active', { n: detail!.exclusions!.length })}
+              </span>
+            )}
           </div>
 
           {/* Compteur annoncé aux technologies d'assistance (changements de filtre). */}
@@ -622,7 +749,16 @@ export function DriftPage() {
                   <thead className="border-b text-muted-foreground">{tableHead(true)}</thead>
                   <tbody className="divide-y">
                     {paged.map((r, i) => (
-                      <DiffRow key={`${r.d.path}-${i}`} r={r} showCategory isSel={isSelected(r.d)} onSelect={toggleSelect} t={t} />
+                      <DiffRow
+                        key={`${r.d.path}-${i}`}
+                        r={r}
+                        showCategory
+                        isSel={isSelected(r.d)}
+                        onSelect={toggleSelect}
+                        t={t}
+                        checked={isAdmin ? checked.has(diffKey(r.d)) : undefined}
+                        onCheck={isAdmin ? toggleCheck : undefined}
+                      />
                     ))}
                   </tbody>
                 </table>
@@ -693,7 +829,16 @@ export function DriftPage() {
                           <thead className="border-b text-muted-foreground">{tableHead(false)}</thead>
                           <tbody className="divide-y">
                             {g.rows.map((r, i) => (
-                              <DiffRow key={`${r.d.path}-${i}`} r={r} showCategory={false} isSel={isSelected(r.d)} onSelect={toggleSelect} t={t} />
+                              <DiffRow
+                                key={`${r.d.path}-${i}`}
+                                r={r}
+                                showCategory={false}
+                                isSel={isSelected(r.d)}
+                                onSelect={toggleSelect}
+                                t={t}
+                                checked={isAdmin ? checked.has(diffKey(r.d)) : undefined}
+                                onCheck={isAdmin ? toggleCheck : undefined}
+                              />
                             ))}
                           </tbody>
                         </table>

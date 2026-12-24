@@ -9,16 +9,26 @@ import { JsonDocStore } from './doc-store.js';
  *
  * Shape :
  * ```json
- * { "intervalHours": 6 }
+ * { "intervalHours": 6, "exclusions": ["vm.*.lock", "vm.*.description"] }
  * ```
  * Tout champ absent → défauts intégrés (`driftResolveIntervalMs` : 6 h,
- * plancher 15 min) — module dormant sans fichier, comme les défauts
- * d'overcommit.json.
+ * plancher 15 min ; `exclusions` : aucune) — module dormant sans fichier,
+ * comme les défauts d'overcommit.json.
+ *
+ * DRF-C/C2 (plan 33) : `exclusions` = motifs de chemins de dérive (`*` par
+ * segment — cf. `driftPathExcluded` shared) ; les écarts exclus ne sont PAS
+ * comptés ni alarmés (filtrés à l'écriture par driftTick ET en lecture par
+ * `getEndpointDrift` — effet immédiat au hot-reload, sans attendre le tick).
  */
 export interface DriftConfigFile {
   /** Intervalle entre deux snapshots en HEURES (défaut 6, min 0,25 = 15 min). */
   intervalHours?: number;
+  /** DRF-C/C2 — motifs de chemins exclus du comptage/d'alarme (défaut []). */
+  exclusions?: string[];
 }
+
+/** DRF-C/C2 — plafond du nombre de motifs d'exclusion (borne défensive). */
+export const DRIFT_MAX_EXCLUSIONS = 200;
 
 export class DriftConfigStore {
   private cache: { mtimeMs: number; data: DriftConfigFile } | null = null;
@@ -56,5 +66,24 @@ export class DriftConfigStore {
    */
   getIntervalMs(): number {
     return driftResolveIntervalMs(this.read().intervalHours);
+  }
+
+  /**
+   * DRF-C/C2 — motifs d'exclusion EFFECTIFS (hot-reload mtime) : chaînes seules,
+   * trimées, dédoublonnées, bornées à `DRIFT_MAX_EXCLUSIONS`. Champ absent /
+   * non-tableau → [] (aucune exclusion — comportement pré-DRF-C).
+   */
+  getExclusions(): string[] {
+    const raw = this.read().exclusions;
+    if (!Array.isArray(raw)) return [];
+    const out: string[] = [];
+    for (const v of raw) {
+      if (typeof v !== 'string') continue;
+      const t = v.trim();
+      if (t === '' || out.includes(t)) continue;
+      out.push(t);
+      if (out.length >= DRIFT_MAX_EXCLUSIONS) break;
+    }
+    return out;
   }
 }

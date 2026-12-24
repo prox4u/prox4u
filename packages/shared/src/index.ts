@@ -322,8 +322,11 @@ export {
   driftEmptyState,
   driftSeverity,
   driftObjectOf,
+  driftPathExcluded,
+  driftFilterExcluded,
+  driftApplyToBaseline,
 } from './config-drift.js';
-export type { DriftCategory, DriftDiff, DriftSnapshot, DriftState, DriftSeverity, DriftObject } from './config-drift.js';
+export type { DriftCategory, DriftDiff, DriftSnapshot, DriftState, DriftSeverity, DriftObject, DriftAcceptOutcome } from './config-drift.js';
 export {
   DEFAULT_CHARGEBACK_RATES,
   COST_RANGES_MS,

@@ -6,6 +6,8 @@ import { DEFAULT_AUDIT_CONFIG, DEFAULT_HEALTH_CONFIG, DRIFT_MIN_INTERVAL_MS, DRI
 import { Poller, influxAlerts, vmDiskUsage, type AppContext, type EndpointRuntime } from './poller.js';
 import { ConfigDriftStore } from './config-drift-store.js';
 import { DriftConfigStore } from './drift-config.js';
+import { DriftAcceptJournal } from './drift-accept-journal.js';
+import { JsonDocStore } from './doc-store.js';
 import type { DataSource } from './data-source.js';
 import type { InfluxClient } from './influx.js';
 
@@ -356,7 +358,9 @@ describe('Poller config-drift — takeDriftSnapshot + journal fusionné (D6-lite
       endpoints: [rt],
       config: { health: DEFAULT_HEALTH_CONFIG, audit: DEFAULT_AUDIT_CONFIG },
       configDrift: store,
-      ...(driftIntervalMs != null ? { driftConfig: { getIntervalMs: () => driftIntervalMs } as unknown as DriftConfigStore } : {}),
+      ...(driftIntervalMs != null
+        ? { driftConfig: { getIntervalMs: () => driftIntervalMs, getExclusions: () => [] } as unknown as DriftConfigStore }
+        : {}),
       logger,
     } as unknown as AppContext;
     return { poller: new Poller(ctx, {} as AppContext['hub']), store, dir };
@@ -473,6 +477,175 @@ describe('DriftConfigStore (D8-lite, plan 29) — data/drift.json hot-reload', (
       writeFileSync(file, '{pas-du-json'); // illisible → dernière bonne valeur
       await touch();
       expect(store.getIntervalMs()).toBe(DRIFT_MIN_INTERVAL_MS);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+// --- DRF-C (plan 33 vague 3 — spec 11 §C) : exclusions + acceptation à l'unité ---------
+
+describe('Poller config-drift DRF-C — exclusions (C2) + acceptDriftPaths (C1)', () => {
+  const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+  /** Source minimale : `dc` (/cluster/options) + `acl` (/access/acl) répondent. */
+  function src(getDc: () => Record<string, unknown>, getAcl: () => unknown[]): DataSource {
+    return {
+      getPveJson: async (p: string) => (p === '/cluster/options' ? getDc() : p === '/access/acl' ? getAcl() : null),
+      getVmConfig: async () => null,
+    } as unknown as DataSource;
+  }
+
+  function makeCtx(source: DataSource, over: { exclusions?: string[]; accepts?: DriftAcceptJournal } = {}) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'drift-drfc-'));
+    const store = new ConfigDriftStore(dir, logger);
+    store.init();
+    const rt: EndpointRuntime = { id: 'e1', name: 'e1', url: '', source, sites: [] };
+    const ctx = {
+      endpoints: [rt],
+      config: { health: DEFAULT_HEALTH_CONFIG, audit: DEFAULT_AUDIT_CONFIG },
+      configDrift: store,
+      driftConfig: {
+        getIntervalMs: () => 6 * 3_600_000,
+        getExclusions: () => over.exclusions ?? [],
+      } as unknown as DriftConfigStore,
+      ...(over.accepts ? { driftAccepts: over.accepts } : {}),
+      logger,
+    } as unknown as AppContext;
+    return { poller: new Poller(ctx, {} as AppContext['hub']), store, dir };
+  }
+
+  it('getEndpointDrift : exclusions appliquées EN LECTURE (hot-reload, diffTotal honnête)', () => {
+    const { poller, store, dir } = makeCtx(src(() => ({ keyboard: 'fr' }), () => []), { exclusions: ['dc.keyboard'] });
+    try {
+      store.save('e1', {
+        baselineAt: 1,
+        baseline: { categories: { dc: { keyboard: 'fr' } }, collectedAt: 1 },
+        lastSnapshotAt: 2,
+        lastSnapshot: { categories: { dc: { keyboard: 'en' } }, collectedAt: 2 },
+        diffs: [
+          { path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc' },
+          { path: 'acl[/|b@pam|PVEAdmin|user]', op: 'changed', before: 'a', after: 'b', category: 'acl' },
+        ],
+        diffTotal: 2,
+      });
+      const st = poller.getEndpointDrift('e1');
+      expect(st.diffs.map((d) => d.path)).toEqual(['acl[/|b@pam|PVEAdmin|user]']);
+      expect(st.diffTotal).toBe(1); // total post-exclusion (borne honnête documentée)
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('getEndpointDrift : SANS exclusion → journal tel quel (comportement pré-DRF-C)', () => {
+    const { poller, store, dir } = makeCtx(src(() => ({ keyboard: 'fr' }), () => []));
+    try {
+      store.save('e1', {
+        baselineAt: 1,
+        baseline: { categories: { dc: { keyboard: 'fr' } }, collectedAt: 1 },
+        lastSnapshotAt: 2,
+        lastSnapshot: { categories: { dc: { keyboard: 'en' } }, collectedAt: 2 },
+        diffs: [{ path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc' }],
+      });
+      expect(poller.getEndpointDrift('e1').diffs).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('driftTick : les écarts exclus ne sont PAS journalisés (disparaissent au tick)', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr', console: 'fr' };
+    const { poller, store, dir } = makeCtx(src(() => dc, () => []), { exclusions: ['dc.keyboard'] });
+    try {
+      const internals = poller as unknown as {
+        states: Map<string, { rt: EndpointRuntime; lastVms: unknown[] }>;
+        driftTick(st: unknown, now: number): Promise<void>;
+      };
+      const st = internals.states.get('e1')!;
+      const t0 = new Date('2026-12-21T10:00:00Z').getTime();
+      vi.setSystemTime(new Date(t0));
+      await internals.driftTick(st, t0); // baseline auto
+      vi.setSystemTime(new Date(t0 + 7 * 3_600_000)); // > 6 h → tick
+      dc = { keyboard: 'en', console: 'en' };
+      await internals.driftTick(st, t0 + 7 * 3_600_000);
+      const paths = store.load('e1').diffs.map((d) => d.path).sort();
+      expect(paths).toEqual(['dc.console']); // dc.keyboard exclu — jamais journalisé
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('acceptDriftPaths : valeur actuelle posée dans la référence + écart retiré du journal + journal « accepté »', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const dir = mkdtempSync(path.join(tmpdir(), 'drift-drfc-'));
+    const accepts = new DriftAcceptJournal(new JsonDocStore(dir, logger), logger);
+    const { poller, store } = makeCtx(src(() => dc, () => []), { accepts });
+    try {
+      vi.setSystemTime(new Date('2026-12-21T10:00:00Z'));
+      const r1 = await poller.takeDriftSnapshot('e1'); // baseline auto (keyboard fr)
+      expect(r1.ok).toBe(true);
+      vi.setSystemTime(new Date('2026-12-21T12:00:00Z'));
+      dc = { keyboard: 'en' };
+      const r2 = await poller.takeDriftSnapshot('e1'); // écart dc.keyboard
+      expect(r2.diffCount).toBe(1);
+
+      vi.setSystemTime(new Date('2026-12-21T13:00:00Z'));
+      const r3 = await poller.acceptDriftPaths('e1', ['dc.keyboard'], { id: 'u1', username: 'alice' }, 'clavier EN voulu');
+      expect(r3.ok).toBe(true);
+      expect(r3.applied).toEqual(['dc.keyboard']);
+      expect(r3.message).toContain('1 écart(s) accepté(s)');
+
+      const st = store.load('e1');
+      expect(st.diffs).toHaveLength(0); // retiré du journal immédiatement
+      expect((st.baseline?.categories.dc as { keyboard: string }).keyboard).toBe('en'); // référence évolutive
+      expect(st.baselineAt).toBe(new Date('2026-12-21T13:00:00Z').getTime());
+
+      // Journal « accepté » (auteur + commentaire + paths).
+      const events = accepts.list();
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ endpointId: 'e1', actorId: 'u1', username: 'alice', comment: 'clavier EN voulu', paths: ['dc.keyboard'], applied: ['dc.keyboard'] });
+
+      // Le même snapshot → plus d'écart (la référence a la valeur actuelle).
+      const r4 = await poller.takeDriftSnapshot('e1');
+      expect(r4.diffCount).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('acceptDriftPaths : chemin non résolvable → skipped tracé (référence intacte)', async () => {
+    const { poller, store, dir } = makeCtx(src(() => ({ keyboard: 'fr' }), () => []));
+    try {
+      store.save('e1', {
+        baselineAt: 1,
+        baseline: { categories: { dc: { keyboard: 'fr' } }, collectedAt: 1 },
+        lastSnapshotAt: 2,
+        lastSnapshot: { categories: { dc: { keyboard: 'fr' } }, collectedAt: 2 },
+        diffs: [],
+      });
+      const r = await poller.acceptDriftPaths('e1', ['vm.999.cores'], { id: 'u1', username: 'alice' }, null);
+      expect(r.ok).toBe(true);
+      expect(r.applied).toEqual([]);
+      expect(r.skipped).toHaveLength(1);
+      expect(store.load('e1').baseline).toMatchObject({ categories: { dc: { keyboard: 'fr' } } });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('acceptDriftPaths : endpoint inconnu / sans référence → ok:false', async () => {
+    const { poller, dir } = makeCtx(src(() => ({ keyboard: 'fr' }), () => []));
+    try {
+      const inconnu = await poller.acceptDriftPaths('inconnu', ['dc.keyboard'], { id: 'u1', username: 'a' }, null);
+      expect(inconnu.ok).toBe(false);
+      expect(inconnu.message).toContain('inconnu');
+      const sansRef = await poller.acceptDriftPaths('e1', ['dc.keyboard'], { id: 'u1', username: 'a' }, null);
+      expect(sansRef.ok).toBe(false);
+      expect(sansRef.message).toContain('baseline');
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

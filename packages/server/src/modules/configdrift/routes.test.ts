@@ -28,14 +28,20 @@ function mockPoller(resetOk: boolean): Poller {
     takeDriftSnapshot: vi.fn(async () =>
       resetOk ? { ok: true, message: 'instantané pris — 2 écart(s) vs baseline', diffCount: 2 } : { ok: false, message: 'endpoint injoignable' },
     ),
+    acceptDriftPaths: vi.fn(async (_id: string, paths: string[]) =>
+      resetOk
+        ? { ok: true, message: `${paths.length} écart(s) accepté(s) dans la référence`, applied: paths, skipped: [] }
+        : { ok: false, message: 'aucune référence (baseline) pour cet endpoint' },
+    ),
   } as unknown as Poller;
 }
 
-function makeCtx(auditAppend: ReturnType<typeof vi.fn>): AppContext {
+function makeCtx(auditAppend: ReturnType<typeof vi.fn>, exclusions: string[] = []): AppContext {
   return {
     config: {} as AppContext['config'],
     endpoints: [{ id: 'e1', name: 'E1' }, { id: 'e2', name: 'E2' }],
     logger,
+    driftConfig: { getExclusions: () => exclusions } as unknown as AppContext['driftConfig'],
     auth: {
       store: {} as AppContext['auth']['store'],
       sessions: {} as AppContext['auth']['sessions'],
@@ -154,6 +160,81 @@ describe('POST /api/admin/config-drift/snapshot (D8-lite, plan 29)', () => {
   it('endpoint injoignable (snapshot ko) → 422, pas d’audit', async () => {
     const { app, auditAppend } = await buildApp('admin', false);
     const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/snapshot', payload: { endpoint: 'e1' } });
+    expect(res.statusCode).toBe(422);
+    expect(auditAppend).not.toHaveBeenCalled();
+    await app.close();
+  });
+});
+// --- DRF-C (plan 33 vague 3) : exclusions (C2) + acceptation à l'unité (C1) -------------
+
+describe('GET /api/config-drift — exclusions (DRF-C/C2)', () => {
+  it('motifs actifs exposés (add-only) — résumé et détail', async () => {
+    const auditAppend = vi.fn();
+    const app = Fastify();
+    app.addHook('preHandler', (req, _reply, done) => {
+      (req as { authUser?: unknown }).authUser = { id: 'u1', username: 'user', role: 'user', groupIds: [] };
+      done();
+    });
+    registerConfigDrift(app, makeCtx(auditAppend, ['vm.*.lock', 'dc.keyboard']), mockPoller(true));
+    await app.ready();
+    const sum = await app.inject({ method: 'GET', url: '/api/config-drift' });
+    expect((sum.json() as { exclusions: string[] }).exclusions).toEqual(['vm.*.lock', 'dc.keyboard']);
+    const det = await app.inject({ method: 'GET', url: '/api/config-drift?endpoint=e1' });
+    expect((det.json() as { exclusions: string[] }).exclusions).toEqual(['vm.*.lock', 'dc.keyboard']);
+    await app.close();
+  });
+
+  it('sans drift.json → exclusions [] (comportement pré-DRF-C)', async () => {
+    const { app } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift' });
+    expect((res.json() as { exclusions: string[] }).exclusions).toEqual([]);
+    await app.close();
+  });
+});
+
+describe('POST /api/admin/config-drift/accept (DRF-C/C1)', () => {
+  it('non admin → 403', async () => {
+    const { app, auditAppend } = await buildApp('user');
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/accept', payload: { endpoint: 'e1', paths: ['dc.keyboard'] } });
+    expect(res.statusCode).toBe(403);
+    expect(auditAppend).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('sans endpoint / sans paths → 400', async () => {
+    const { app } = await buildApp('admin');
+    const noEp = await app.inject({ method: 'POST', url: '/api/admin/config-drift/accept', payload: { paths: ['dc.keyboard'] } });
+    expect(noEp.statusCode).toBe(400);
+    const noPaths = await app.inject({ method: 'POST', url: '/api/admin/config-drift/accept', payload: { endpoint: 'e1', paths: [] } });
+    expect(noPaths.statusCode).toBe(400);
+    const junk = await app.inject({ method: 'POST', url: '/api/admin/config-drift/accept', payload: { endpoint: 'e1', paths: [42, '', '  '] } });
+    expect(junk.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('admin → ok + applied/skipped + audit HMAC avec détails (chemins dédoublonnés/trimés)', async () => {
+    const { app, auditAppend } = await buildApp('admin');
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/admin/config-drift/accept',
+      payload: { endpoint: 'e1', paths: [' dc.keyboard ', 'dc.keyboard', 'vm.101.cores'], comment: '  voulus  ' },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { ok: boolean; applied: string[] };
+    expect(body.ok).toBe(true);
+    expect(body.applied).toEqual(['dc.keyboard', 'vm.101.cores']); // dédoublonnés + trimés
+    expect(auditAppend).toHaveBeenCalledWith(
+      { id: 'u1', username: 'admin' },
+      'config-drift.accept',
+      'e1',
+      { paths: 2, applied: 2, skipped: 0, comment: 'voulus' },
+    );
+    await app.close();
+  });
+
+  it('poller ko (pas de référence) → 422, pas d’audit', async () => {
+    const { app, auditAppend } = await buildApp('admin', false);
+    const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/accept', payload: { endpoint: 'e1', paths: ['dc.keyboard'] } });
     expect(res.statusCode).toBe(422);
     expect(auditAppend).not.toHaveBeenCalled();
     await app.close();

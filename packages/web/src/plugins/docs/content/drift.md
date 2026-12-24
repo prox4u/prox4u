@@ -26,7 +26,21 @@ La table est **triable** (chemin, catégorie, gravité, première apparition —
 
 Après un changement de configuration **volontaire et approuvé**, un admin clique **« Définir comme baseline »** : une **confirmation en ligne** rappelle le nom de l'endpoint et le nombre d'écarts qui seront purgés. **Confirmer** collecte la configuration à la fraîche et en fait la référence (l'action est journalisée dans l'audit admin) ; **Annuler** ferme sans rien faire.
 
-### 3. Être alerté
+### 3. Accepter un écart à l'unité (admin)
+
+Quand un écart est **voulu** mais que la baseline ne doit pas être repoussée en entier : cochez les écarts concernés (case à cocher par ligne — les deux vues **Liste** et **Objet**), puis **« Accepter la sélection (N) »**. Une confirmation en ligne rappelle l'endpoint, propose un **commentaire optionnel** (pourquoi l'écart est normal) et trace l'action (audit admin + journal des acceptations). La référence prend alors la **valeur actuelle** des écarts cochés — sans collecte PVE (la valeur reviewée dans l'UI est appliquée ; l'opération fonctionne même endpoint injoignable au moment du clic). Les écarts acceptés disparaissent immédiatement du journal ; un écart non résoluble dans la référence est **ignoré avec sa raison** (jamais bloquant). L'acceptation globale (« Définir comme baseline ») reste disponible.
+
+### 4. Exclure du bruit (fichier `drift.json`, admin)
+
+Des champs **volontairement volatiles** (verrous de backup, descriptions, tags…) peuvent être exclus du comptage et de l'alarme via `data/drift.json` (rechargé à chaud, comme `audit.json`) :
+
+```json
+{ "exclusions": ["vm.*.lock", "vm.*.description", "vm.*.tags"] }
+```
+
+Un motif = un chemin à segments ; **`*` remplace UN segment** (`vm.*.lock` exclut `vm.101.lock` mais pas `vm.101.cores`) ; **`[*]` est un joker d'identifiant** (`storage[*].content` exclut le champ `content` de tous les datastores) ; un motif sans joker est une égalité stricte. Les écarts exclus ne sont **ni comptés ni alarmés** — la page affiche un **« N exclusion(s) active(s) — drift.json »** (survol = motifs) et le décompte baisse immédiatement (hot-reload, sans attendre le tick suivant). Un motif malformé est ignoré (jamais bloquant).
+
+### 5. Être alerté
 
 Une règle d'alarme sur la métrique **`config_drift`** (cible cluster ou nœud, opérateur « > », seuil 0 typique) déclenche dès qu'il y a au moins un écart vs baseline et récupère quand tout revient à la référence — fire-once/clear-once, hystérésis, suppression et webhook s'appliquent comme pour les autres métriques.
 
@@ -37,8 +51,8 @@ Une règle d'alarme sur la métrique **`config_drift`** (cible cluster ou nœud,
 La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture côté PVE) :
 
 1. **À l'intervalle réglé** (tick du poller ; défaut **6 h**, ajustable via `data/drift.json`, plancher 15 min), par endpoint : config VM (`qm`/`pct config` par guest), définitions de stockages, réseau SDN (zones/controllers), options datacenter, firewall (règles + options), règles HA, jobs de backup, accès/ACL — les catégories sont lues en **parallèle** (concurrence bornée) ;
-2. **Normalisation** : clés volatiles retirées **par catégorie** (`digest`+`version` partout ; `state` CONSERVÉ pour les règles HA — un `started`→`disabled` est un vrai changement ; `pos` CONSERVÉ pour le firewall — la position est l'identité d'une règle ; clés passagères retirées pour les VM), listes comparées **par identifiant stable** (ex. `storage.nfs1`, `ha[vm:101]` — sinon un réordonnancement PVE parserait en dérive), **valeurs sensibles hachées (SHA-256)** — jamais de mot de passe au repos ;
-3. **Comparaison** à la baseline → écarts `{chemin, op, avant, après}` ; une règle firewall réordonnée (contenu inchangé, position changé) donne l'opération **`moved`** (⇄) ; premier snapshot = **baseline automatique** (pas d'alerte au démarrage) ;
+2. **Normalisation** : clés volatiles retirées **par catégorie** (`digest`+`version` partout ; `state` CONSERVÉ pour les règles HA — un `started`→`disabled` est un vrai changement ; `pos` CONSERVÉ pour le firewall — la position est l'identité d'une règle ; clés passagères retirées pour les VM ; clés à valeur `undefined` ignorées — sémantique JSON, plus de diffs fantômes), listes comparées **par identifiant stable** (ex. `storage.nfs1`, `ha[vm:101]` — sinon un réordonnancement PVE parserait en dérive), **valeurs sensibles hachées (SHA-256)** — jamais de mot de passe au repos ;
+3. **Comparaison** à la baseline → écarts `{chemin, op, avant, après}` ; une règle firewall réordonnée (contenu inchangé, position changé) donne l'opération **`moved`** (⇄) ; premier snapshot = **baseline automatique** (pas d'alerte au démarrage) ; les **exclusions `drift.json`** sont appliquées à l'écriture (les écarts exclus ne sont jamais journalisés) ET en lecture (effet immédiat à l'UI et à la métrique d'alarme) ;
 4. **Posture conservatrice (échec ≠ vide)** : une catégorie dont la lecture échoue marque le snapshot **`partial`** et l'**instantané précédent est repris** (jamais re-haché vide — ce qui parserait en « tout supprimé ») ; un `[]` réussi = vide réel, conservé ; endpoint injoignable sans état précédent → pas d'écrasement.
 
 **Suivi des écarts** : chaque écart conserve `firstSeenAt`/`lastSeenAt` — un écart connu (même chemin + même valeur) garde sa première apparition ; un écart disparu = résolu. **Rétention** : le journal est borné (**500 écarts / 30 jours**, purge par **âge réel** depuis la dernière observation) et le total pré-troncature est rapporté (`diffTotal` → « N affichés sur M »).
@@ -50,8 +64,10 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
 | Élément | Où | Défaut |
 |---|---|---|
 | Intervalle de snapshot | `data/drift.json` (admin, rechargé à chaud) | 6 h (plancher 15 min) |
+| Exclusions de bruit | `data/drift.json` → `exclusions` (admin, rechargé à chaud) | aucune (tous les écarts comptés) |
 | Baseline initiale | automatique | premier snapshot |
 | Reset baseline | page (admin uniquement) | manuel, audit HMAC |
+| Acceptation à l'unité | page (admin uniquement) + `POST /api/admin/config-drift/accept` | manuel, audit HMAC + journal des acceptations |
 | Instantané à la demande | `POST /api/admin/config-drift/snapshot` (admin, audit HMAC) | à la demande — sans toucher la référence |
 | Rétention des écarts | serveur (constantes) | 500 écarts / 30 jours (purge par âge réel) |
 | Alerte | règle d'alarme `config_drift` | à créer (opt-in) |
@@ -60,11 +76,11 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
 
 ## Limites connues
 
-- **Pas de causalité ni d'approbation** : la page liste les écarts ; elle ne sait pas si un changement était planifié (un « plan de changement approuvé » serait une évolution ultérieure).
+- **Pas de causalité** : la page liste les écarts ; elle ne sait pas si un changement était planifié — l'acceptation à l'unité tracée (avec commentaire) couvre le cycle « écart voulu → appliqué à la référence », mais un « plan de changement approuvé » resterait une évolution ultérieure.
 - **Réseau limité au SDN** : les bridges/bonds classiques vivent dans `/etc/network/interfaces`, hors API PVE — non snapshottés (la config réseau des VM reste couverte via `net0…`).
 - **Snapshots séparés par catégorie** : deux lectures d'une même catégorie à des instants différents ne sont pas atomiques (risque théorique de faux écart en cas de changement pendant la collecte). Une catégorie en échec de lecture est marquée `partial` et son état précédent est **repris** (jamais de faux « tout supprimé ») ; un re-snapshot à la demande est possible via `POST /api/admin/config-drift/snapshot` (admin) ou en attendant le tick suivant.
 - **Baseline manuelle après gros changement** : oublier de la poser génère du bruit jusqu'au prochain reset.
-- **Gravité par défaut** : la gravité des écarts (critique / moyenne / faible) suit des **règles par défaut** calculées côté page ; la surcharge par catégorie (`drift.json`) et la métrique d'alarme dédiée sont prévues (DRF-C).
+- **Gravité par défaut** : la gravité des écarts (critique / moyenne / faible) suit des **règles par défaut** calculées côté page ; la surcharge par catégorie (`drift.json`) et la métrique d'alarme dédiée `config_drift_critical` restent prévues (Phase 6).
 
 ---
 
@@ -74,7 +90,10 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
 Le premier snapshot n'a pas encore eu lieu (démarrage récent) ou l'endpoint est injoignable. Le snapshot part au premier tick du poller ; vérifiez la santé de l'endpoint.
 
 **Un écart apparaît alors que je n'ai rien changé ?**
-Vérifiez le chemin : certaines valeurs légitimement volatiles échappent à la liste (ex. champs ajoutés par PVE lors d'une mise à jour). Si l'écart est voulu, posez une nouvelle baseline ; sinon investigatez.
+Vérifiez le chemin : certaines valeurs légitimement volatiles échappent à la liste (ex. champs ajoutés par PVE lors d'une mise à jour). Si l'écart est voulu, acceptez-le à l'unité (case à cocher + « Accepter la sélection ») ou posez une nouvelle baseline ; s'il doit disparaître durablement du décompte, exclez son chemin via `drift.json` ; sinon investigatez.
+
+**Comment exclure durablement du bruit (verrous, tags…) ?**
+Ajoutez les motifs dans `data/drift.json` → `exclusions` (rechargé à chaud, sans redémarrage) : `["vm.*.lock", "vm.*.tags"]`. Un `*` remplace UN segment, `[*]` est un joker d'identifiant. La page affiche alors un **« N exclusion(s) active(s) »** (survol = motifs) et le décompte baisse immédiatement.
 
 **Les mots de passe des stockages apparaissent-ils en clair ?**
 Non : les valeurs des clés sensibles (mots de passe, clés, tokens…) sont remplacées par un hash SHA-256 avant stockage — un changement de secret se voit (hash différent) sans jamais exposer la valeur.
