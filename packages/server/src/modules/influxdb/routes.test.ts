@@ -108,6 +108,14 @@ interface MockOpts {
   /** lignes renvoyées par querySql PAR fenêtre (losses — INF-B/B2) */
   lossesRows?: Partial<Record<'24h' | '7d' | '30d', Array<Record<string, string | number | null>>>>;
   lossesError?: Error;
+  /** schéma renvoyé par tableSchema (explore — INF-B/B5) ; null par défaut */
+  schema?: { time: string; tags: string[]; fields: Array<{ name: string; type: string }> } | null;
+  /** lignes de stats (count/min/max) de l'explorateur (INF-B/B5) */
+  statsRows?: Array<Record<string, string | number | null>>;
+  /** lignes d'aperçu (LIMIT 50) de l'explorateur (INF-B/B5) */
+  previewRows?: Array<Record<string, string | number | null>>;
+  /** texte brut de /metrics (ressources — INF-B/B6) ; absent = null */
+  metricsText?: string;
   /** groupes de l'utilisateur courant (pour canAct) */
   groupIds?: string[];
   role?: Role;
@@ -148,6 +156,9 @@ function makeCtx(over: MockOpts = {}): AppContext {
       if (sql.includes("'7 days'")) return over.lossesRows['7d'] ?? [];
       if (sql.includes("'30 days'")) return over.lossesRows['30d'] ?? [];
     }
+    // INF-B/B5 — explorateur : stats (count/min/max) puis aperçu (LIMIT 50).
+    if (sql && sql.includes('count() AS n')) return over.statsRows ?? [];
+    if (sql && sql.includes('LIMIT 50')) return over.previewRows ?? [];
     if (over.historyError) throw over.historyError;
     return over.historyRows ?? [];
   });
@@ -187,6 +198,10 @@ function makeCtx(over: MockOpts = {}): AppContext {
       getServerInfo: async () => ({ version: over.version ?? '3.11.5', raw: {} }),
       listDatabases: async () => over.databases ?? [{ name: 'raw', retention: '31d' }, { name: 'consolidated', retention: null }],
       listTables: vi.fn(async () => over.tables ?? []),
+      // INF-B/B5 — explorateur : schéma de table (information_schema).
+      tableSchema: vi.fn(async () => over.schema ?? null),
+      // INF-B/B6 — ressources : /metrics Prometheus (texte brut, null = indispo).
+      getMetrics: vi.fn(async () => over.metricsText ?? null),
       querySql,
       flush: vi.fn(async () => undefined),
       dropDatabase: vi.fn(async () => undefined),
@@ -583,6 +598,194 @@ describe('GET /api/influxdb/losses (INF-B/B2 — pertes fenêtrées influxdb_sel
     await app.inject({ method: 'GET', url: '/api/influxdb/losses' });
     const qs = (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql;
     expect(qs).toHaveBeenCalledTimes(3);
+    await app.close();
+  });
+});
+
+describe('GET /api/influxdb/explore (INF-B/B5 — explorateur des bases)', () => {
+  it('tables + schéma + stats (count/min/max) mappés, db par défaut = raw', async () => {
+    const ctx = makeCtx({
+      tables: ['node_metrics'],
+      schema: { time: 'time', tags: ['node'], fields: [{ name: 'usage', type: 'float64' }] },
+      statsRows: [{ n: 42, first_time: '2026-11-23T10:00:00Z', last_time: '2026-11-23T10:05:00Z' }],
+    });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/explore' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.db).toBe('raw');
+    expect(body.tables).toHaveLength(1);
+    expect(body.tables[0]).toEqual({
+      name: 'node_metrics',
+      tags: ['node'],
+      fields: [{ name: 'usage', type: 'float64' }],
+      rowCount: 42,
+      firstAt: Math.floor(Date.parse('2026-11-23T10:00:00Z') / 1000),
+      lastAt: Math.floor(Date.parse('2026-11-23T10:05:00Z') / 1000),
+    });
+    expect(typeof body.fetchedAt).toBe('number');
+    await app.close();
+  });
+
+  it('table vide → rowCount 0 mais firstAt/lastAt null (honnête)', async () => {
+    const ctx = makeCtx({ tables: ['empty_t'], schema: null, statsRows: [{ n: 0, first_time: null, last_time: null }] });
+    const app = await boot(ctx, admin);
+    const body = (await app.inject({ method: 'GET', url: '/api/influxdb/explore?db=raw' })).json();
+    expect(body.tables[0].rowCount).toBe(0);
+    expect(body.tables[0].firstAt).toBe(null);
+    expect(body.tables[0].tags).toEqual([]);
+    await app.close();
+  });
+
+  it('schéma et stats en échec → tags/fields vides, stats null (jamais un faux 0, jamais de 500)', async () => {
+    const ctx = makeCtx({ tables: ['bad_t'], schema: null });
+    // stats KO : querySql lève sur les requêtes de stats.
+    const qs = (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql;
+    qs.mockImplementation(async () => {
+      throw new Error('table inexistante');
+    });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/explore?db=raw' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().tables[0]).toEqual({ name: 'bad_t', tags: [], fields: [], rowCount: null, firstAt: null, lastAt: null });
+    await app.close();
+  });
+
+  it('db invalide → 400', async () => {
+    const ctx = makeCtx({ tables: [] });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/explore?db=bad%27db' });
+    expect(res.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('InfluxDB désactivé → tables vides (pas de crash)', async () => {
+    const ctx = makeCtx({ enabled: false });
+    const app = await boot(ctx, admin);
+    const body = (await app.inject({ method: 'GET', url: '/api/influxdb/explore?db=raw' })).json();
+    expect(body.tables).toEqual([]);
+    await app.close();
+  });
+
+  it('cache 15 min : le 2ᵉ appel ne re-queue pas les stats', async () => {
+    const ctx = makeCtx({
+      tables: ['t1', 't2'],
+      schema: null,
+      statsRows: [{ n: 1, first_time: null, last_time: null }],
+    });
+    const app = await boot(ctx, admin);
+    await app.inject({ method: 'GET', url: '/api/influxdb/explore?db=raw' });
+    await app.inject({ method: 'GET', url: '/api/influxdb/explore?db=raw' });
+    const qs = (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql;
+    expect(qs).toHaveBeenCalledTimes(2); // 1 stats par table, puis cache
+    await app.close();
+  });
+});
+
+describe('GET /api/influxdb/explore/preview (INF-B/B5 — 50 dernières lignes)', () => {
+  it('lignes + colonnes + chaîne tronquée à 200 caractères, truncated=false', async () => {
+    const long = 'x'.repeat(250);
+    const ctx = makeCtx({
+      previewRows: [{ time: '2026-11-23T10:00:00Z', node: 'proxmox', label: long }],
+    });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/explore/preview?db=raw&table=node_metrics' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.columns).toEqual(['time', 'node', 'label']);
+    expect(body.rows).toHaveLength(1);
+    expect(body.rows[0][2]).toBe(`${'x'.repeat(200)}…`);
+    expect(body.truncated).toBe(false);
+    await app.close();
+  });
+
+  it('exactement 50 lignes → truncated=true (il peut y en avoir davantage)', async () => {
+    const rows = Array.from({ length: 50 }, (_, i) => ({ time: `t${i}`, v: i }));
+    const ctx = makeCtx({ previewRows: rows });
+    const app = await boot(ctx, admin);
+    const body = (await app.inject({ method: 'GET', url: '/api/influxdb/explore/preview?db=raw&table=t1' })).json();
+    expect(body.rows).toHaveLength(50);
+    expect(body.truncated).toBe(true);
+    await app.close();
+  });
+
+  it('table/db invalides → 400 ; erreur SQL → 502 ; désactivé → 503', async () => {
+    const ctx = makeCtx({ previewRows: [] });
+    const app = await boot(ctx, admin);
+    expect((await app.inject({ method: 'GET', url: '/api/influxdb/explore/preview?db=raw&table=bad%27t' })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/influxdb/explore/preview?db=raw&table=t1' })).statusCode).toBe(200);
+    await app.close();
+
+    const ctxErr = makeCtx({ previewRows: [] });
+    const qsErr = (ctxErr as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql;
+    qsErr.mockImplementation(async () => {
+      throw new Error('boom');
+    });
+    const appErr = await boot(ctxErr, admin);
+    expect((await appErr.inject({ method: 'GET', url: '/api/influxdb/explore/preview?db=raw&table=t1' })).statusCode).toBe(502);
+    await appErr.close();
+
+    const ctxOff = makeCtx({ enabled: false });
+    const appOff = await boot(ctxOff, admin);
+    expect((await appOff.inject({ method: 'GET', url: '/api/influxdb/explore/preview?db=raw&table=t1' })).statusCode).toBe(503);
+    await appOff.close();
+  });
+});
+
+describe('GET /api/influxdb/resources (INF-B/B6 — /metrics Prometheus)', () => {
+  const LAB_METRICS = [
+    'datafusion_mem_pool_bytes{state="limit"} 3052863488',
+    'datafusion_mem_pool_bytes{state="reserved"} 0',
+    'influxdb3_parquet_cache_access_total{status="cached"} 100',
+    'influxdb3_parquet_cache_access_total{status="miss"} 300',
+    'influxdb3_parquet_cache_size_bytes 50515253',
+    'influxdb3_parquet_cache_size_number_of_files 2981',
+    'influxdb3_write_bytes_total 866126944',
+    'influxdb3_write_lines_total 3874198',
+    'influxdb3_write_lines_rejected_total 0',
+  ].join('\n');
+
+  it('/metrics dispo → valeurs parsées + hit rate 0.25, available=true', async () => {
+    const ctx = makeCtx({ metricsText: LAB_METRICS });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/resources' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.available).toBe(true);
+    expect(body.memPoolLimitBytes).toBe(3052863488);
+    expect(body.parquetCacheBytes).toBe(50515253);
+    expect(body.parquetCacheHitRate).toBeCloseTo(0.25, 6);
+    expect(body.writeLinesTotal).toBe(3874198);
+    await app.close();
+  });
+
+  it('/metrics null (absent/injoignable) → available:false, tout null', async () => {
+    const ctx = makeCtx({});
+    const app = await boot(ctx, admin);
+    const body = (await app.inject({ method: 'GET', url: '/api/influxdb/resources' })).json();
+    expect(body.available).toBe(false);
+    expect(body.memPoolLimitBytes).toBe(null);
+    expect(body.parquetCacheHitRate).toBe(null);
+    await app.close();
+  });
+
+  it('InfluxDB désactivé → available:false (pas d’appel /metrics)', async () => {
+    const ctx = makeCtx({ enabled: false, metricsText: LAB_METRICS });
+    const app = await boot(ctx, admin);
+    const body = (await app.inject({ method: 'GET', url: '/api/influxdb/resources' })).json();
+    expect(body.available).toBe(false);
+    const gm = (ctx.influx as unknown as { getMetrics: ReturnType<typeof vi.fn> }).getMetrics;
+    expect(gm).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('cache 60 s : le 2ᵉ appel ne re-fetch pas /metrics', async () => {
+    const ctx = makeCtx({ metricsText: LAB_METRICS });
+    const app = await boot(ctx, admin);
+    await app.inject({ method: 'GET', url: '/api/influxdb/resources' });
+    await app.inject({ method: 'GET', url: '/api/influxdb/resources' });
+    const gm = (ctx.influx as unknown as { getMetrics: ReturnType<typeof vi.fn> }).getMetrics;
+    expect(gm).toHaveBeenCalledTimes(1);
     await app.close();
   });
 });

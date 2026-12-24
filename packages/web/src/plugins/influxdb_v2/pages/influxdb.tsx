@@ -7,6 +7,8 @@ import { useAuth } from '../../../store/auth';
 import { InfluxKpiRow } from '../components/kpi-row';
 import { InfluxHistoryCharts } from '../components/history-charts';
 import { InfluxLossesCard } from '../components/losses-card';
+import { InfluxResourcesCard } from '../components/resources-card';
+import { InfluxExploreCard } from '../components/explore-card';
 import { InfluxDatabasesCard } from '../components/databases-card';
 import { InfluxArchiveCard } from '../components/archive-card';
 import { InfluxSizingCard } from '../components/sizing-card';
@@ -72,12 +74,16 @@ export function InfluxDbPage() {
           <InfluxKpiRow data={data} />
           <InfluxHistoryCharts />
           {/* INF-B (plan 33) — pertes fenêtrées 24 h/7 j/30 j depuis influxdb_self (B2)
-              + compteurs depuis le démarrage (libellé explicite). */}
+              + compteurs depuis le démarrage (libellé explicite) + ressources serveur
+              /metrics Prometheus (B6). */}
           <InfluxLossesCard />
+          <InfluxResourcesCard />
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <InfluxDatabasesCard databases={data.databases} enabled={data.enabled} />
             <InfluxArchiveCard archive={data.archive} />
           </div>
+          {/* INF-B/B5 — explorateur des bases (lecture seule, gate D7). */}
+          <InfluxExploreCard databases={data.databases} />
           {/* INF-B (plan 33) — supervision du flux : consolidation (B1) + fraîcheur
               par nœud × source (B4). */}
           <InfluxConsolidationCard consolidation={data.consolidation ?? null} />

@@ -5455,6 +5455,37 @@ déploiement depuis /storage, chevron seul — tous ✓.
   2 183 / resets 38, sinceStartup frais (222 flushed) ; history day 289 points dont **127 à
   null** (pannes du jour — avant : fausses plates à 0) + champ failedBatches mappé ; Playwright :
   carte pertes (3 fenêtres + note resets), 5 graphiques dont « Lots en échec (cumul) », 5 canvas.
+- **Vague 3 — INF-B-3 InfluxDB auto-monitoring : explorateur des bases (B5) + ressources serveur /metrics (B6) (2026-12-24)** :
+  troisième et dernier sous-chantier d'INF-B (B5 → B6). **B5 — explorateur** : types shared
+  add-only (`InfluxExploreTable/Response`, `InfluxExplorePreviewResponse`) ; routes
+  `GET /api/influxdb/explore?db=` (tables + schéma `tableSchema` + stats bornées
+  `count/min/max` PAR table, cache serveur 15 min par base, échecs isolés par table →
+  null/[] honnêtes, jamais de faux 0 ni de 500) et `GET /api/influxdb/explore/preview?db=&table=`
+  (50 DERNIÈRES lignes, `ORDER BY time DESC LIMIT 50`, chaînes tronquées 200 caractères,
+  `truncated` = limite atteinte, 400 noms invalides / 502 erreur SQL / 503 désactivé) ;
+  **gate D7 branché** : helper `gateQuery` (`ctx.influxQueryGate.interactive` — concurrence
+  bornée, priorité interactif > fond ; optionnel → appel direct dans les mocks) sur listTables/
+  tableSchema/stats/preview (l'encapsulation runtime de `querySql` = follow-up documenté) ;
+  carte `explore-card.tsx` (chips de bases, table schéma+stats, modale Aperçu 50 lignes,
+  bouton refresh). **B6 — ressources** : `InfluxClient.getMetrics()` (GET /metrics Bearer,
+  texte brut, null si injoignable) ; module pur shared `influx-resources.ts`
+  (`parseInfluxResources` — exposition Prometheus tolérante : pool DataFusion limit/reserved,
+  cache Parquet taille+fichiers+accès (miss + miss_while_fetching additionnés), écritures
+  serveurs ; histogrammes grpc/http ignorés ; absent = null jamais faux 0 — +
+  `buildInfluxResources` : available false si /metrics null, hit rate = hits/(hits+misses)) ;
+  route `GET /api/influxdb/resources` (cache 60 s, cas indisponible caché aussi) ; carte
+  `resources-card.tsx` (unités binaires B→TiB, hit rate %, note « pas de CPU processus —
+  InfluxDB 3 Core ne l'expose pas », vérifié labo). i18n +27 clés FR==EN (2577=2577 vérifié).
+  Docs FR/EN influxdb (§4bis explorateur + ressources) bundlées. Tests : shared +8
+  (influx-resources 8), serveur +13 (explore 6, preview 3, resources 4). Recette : shared
+  build + 1309/1309, server typecheck 0 + 1246/1246 (1 flake archiver au 1ᵉr passage,
+  re-passe vert sans changement), web typecheck 0 + 34/34, build web OK, rebuild dist +
+  redémarrage service systemd, vérif live labo : resources `available:true` (pool 3.05 GiB,
+  cache Parquet 52.8 MiB, hit rate 0.2249, 3.99 M lignes écrites, 0 rejetée) ; explore raw =
+  27 tables (schémas réels, stats fraîches — cpu 2.46 M lignes, dernière à la seconde) ;
+  preview dm_names 50 lignes truncated + 400 table invalide ; Playwright : cartes ressources +
+  explorateur (27 boutons Aperçu), modale « Aperçu — cpu (50 dernières lignes) » 50×15 + note
+  troncature, fermeture Échap.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

@@ -8,6 +8,9 @@ export type { FreshnessState, FreshnessWriter, FreshnessSource, FreshnessDatum, 
 // INF-B/B2 — pertes fenêtrées depuis influxdb_self (compteurs cumulés + remises à zéro).
 export { computeWindowLoss, emptyLossWindow } from './influx-losses.js';
 export type { InfluxCounterSample, InfluxLossWindow, InfluxLossWindowKey, InfluxSinceStartupCounters, InfluxLossesResponse } from './influx-losses.js';
+// INF-B/B6 — ressources du serveur InfluxDB (/metrics Prometheus : pool DataFusion, cache Parquet, écritures).
+export { parseInfluxResources, buildInfluxResources } from './influx-resources.js';
+export type { InfluxResourcesSnapshot, InfluxResourcesResponse } from './influx-resources.js';
 export { deriveQuorumState, deriveQdeviceState, qdeviceStateFromCorosync } from './quorum.js';
 export { extractNodeHaStates, extractHaProbe, isNodeInMaintenance, resolveNodeHa, HA_PROBE_UNAVAILABLE } from './node-ha.js';
 export { computePra, sitesFromTopology } from './pra.js';

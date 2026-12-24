@@ -23,7 +23,7 @@ import type {
   VmNetResponse,
   ZfsArcResponse,
 } from '@prox4u/shared';
-import type { InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossesResponse } from '@prox4u/shared';
+import type { InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossesResponse, InfluxResourcesResponse } from '@prox4u/shared';
 import type {
   WhatIfScenario,
   WhatIfElement,
@@ -541,6 +541,23 @@ export function fetchInfluxHistory(range: InfluxHistoryRange = 'day'): Promise<I
 /** INF-B/B2 — pertes fenêtrées (24 h/7 j/30 j) depuis influxdb_self + compteurs depuis démarrage. */
 export function fetchInfluxLosses(): Promise<InfluxLossesResponse> {
   return getJson<InfluxLossesResponse>('/api/influxdb/losses');
+}
+
+/** INF-B/B5 — explorateur : tables d'une base (schéma + stats, cache serveur 15 min). */
+export function fetchInfluxExplore(db: string): Promise<InfluxExploreResponse> {
+  return getJson<InfluxExploreResponse>(`/api/influxdb/explore?db=${encodeURIComponent(db)}`);
+}
+
+/** INF-B/B5 — explorateur : 50 dernières lignes d'une table (colonnes tronquées). */
+export function fetchInfluxExplorePreview(db: string, table: string): Promise<InfluxExplorePreviewResponse> {
+  return getJson<InfluxExplorePreviewResponse>(
+    `/api/influxdb/explore/preview?db=${encodeURIComponent(db)}&table=${encodeURIComponent(table)}`,
+  );
+}
+
+/** INF-B/B6 — ressources du serveur InfluxDB (/metrics Prometheus, cache serveur 60 s). */
+export function fetchInfluxResources(): Promise<InfluxResourcesResponse> {
+  return getJson<InfluxResourcesResponse>('/api/influxdb/resources');
 }
 
 /** INF-B/B4 — fraîcheur des sources de métriques par nœud (cache serveur 1 min). */

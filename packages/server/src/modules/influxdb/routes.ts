@@ -1,8 +1,8 @@
 import { createReadStream, existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { ExpectedNode, FreshnessDatum, InfluxConsolidationState, InfluxCounterSample, InfluxFreshnessResponse, InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossWindow, InfluxLossWindowKey, InfluxLossesResponse } from '@prox4u/shared';
-import { buildFreshnessModel, computeInfluxSizing, computeWindowLoss, emptyLossWindow, FRESHNESS_THRESHOLD_FACTOR, INFLUX_FRESHNESS_SOURCES } from '@prox4u/shared';
+import type { ExpectedNode, FreshnessDatum, InfluxConsolidationState, InfluxCounterSample, InfluxExploreField, InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossWindow, InfluxLossWindowKey, InfluxLossesResponse, InfluxResourcesResponse } from '@prox4u/shared';
+import { buildFreshnessModel, buildInfluxResources, computeInfluxSizing, computeWindowLoss, emptyLossWindow, FRESHNESS_THRESHOLD_FACTOR, INFLUX_FRESHNESS_SOURCES } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
@@ -359,6 +359,11 @@ const HISTORY_TF: Record<InfluxHistoryRange, { bucket: string; window: string; b
   all: { bucket: '1 day', window: '3650 days', bucketSec: 86400 },
 };
 const HISTORY_CACHE_TTL_MS = 5 * 60_000;
+// INF-B/B5 — explorateur : cache 15 min par base (spec 07 §B5 — stats à la
+// demande, jamais en fond de tick).
+const EXPLORE_CACHE_TTL_MS = 15 * 60_000;
+// INF-B/B6 — ressources serveur (/metrics) : cache 60 s (spec 07 §B6).
+const RESOURCES_CACHE_TTL_MS = 60_000;
 
 // INF-B/B4 — fraîcheur : fenêtre 24 h (limite de fichiers InfluxDB 3 Core) + cache 1 min.
 const FRESHNESS_WINDOW_SEC = 86_400;
@@ -404,6 +409,20 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
   // INF-B/B2 — pertes fenêtrées : cache 5 min (comme l'historique — 3 requêtes
   // max() par appel, inutiles à plus haute fréquence).
   const lossesCache = { at: 0, value: null as InfluxLossesResponse | null };
+  // INF-B/B5 — explorateur : cache 15 min PAR base (spec 07 §B5 — count/min/max
+  // à la demande, jamais en fond de tick).
+  const exploreCache = new Map<string, { at: number; value: InfluxExploreResponse }>();
+  // INF-B/B6 — ressources serveur : cache 60 s (y compris le cas « indisponible »
+  // — éviter de marteler un /metrics mort).
+  const resourcesCache = { at: 0, value: null as InfluxResourcesResponse | null };
+
+  /**
+   * D7 (plan 32) — toute requête InfluxDB INTERACTIVE passe par le budget de
+   * requêtes (`ctx.influxQueryGate`, concurrence bornée, priorité interactif >
+   * fond). Optionnel : absent des mocks de tests → appel direct.
+   */
+  const gateQuery = <T>(fn: () => Promise<T>): Promise<T> =>
+    ctx.influxQueryGate ? ctx.influxQueryGate.interactive(fn) : fn();
   // INF-B/B4 — fraîcheur des sources : cache 1 min (les requêtes max(time) 24 h
   // coûtent cher sur gros parc — spec 07 §B4 ; le fan-out shards est inside fanOutQuery).
   const freshnessCache = { at: 0, value: null as InfluxFreshnessResponse | null };
@@ -568,6 +587,126 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     }
     lossesCache.value = value;
     lossesCache.at = Date.now();
+    return value;
+  });
+
+  // ---------- INF-B/B5 : explorateur des bases (spec 07 §B5) ----------
+
+  /**
+   * Explorateur LECTURE SEULE (ouvert aux sessions, comme /tables) : par base,
+   * les tables avec leur schéma (tags/champs typés) et des stats bornées
+   * (count/min/max) — requêtes INTERACTIVES passées par le gate D7, cache
+   * serveur 15 min par base. Chaque table est isolée : schéma ou stats en
+   * échec → `null`/`[]` (honnête), jamais un 500 ni un faux 0.
+   */
+  app.get('/api/influxdb/explore', async (req, reply) => {
+    const q = req.query as { db?: string };
+    const db = q.db ?? ctx.influx.rawDb;
+    if (!validName(db)) return reply.code(400).send({ error: 'invalid', code: 'bad-db' });
+    const cached = exploreCache.get(db);
+    if (cached && Date.now() - cached.at < EXPLORE_CACHE_TTL_MS) return cached.value;
+    if (!influxReady(ctx)) return { db, tables: [], fetchedAt: Date.now() };
+    try {
+      const names = await gateQuery(() => ctx.influx.listTables(db));
+      const tables = await Promise.all(
+        names.map(async (name): Promise<InfluxExploreResponse['tables'][number]> => {
+          let tags: string[] = [];
+          let fields: InfluxExploreField[] = [];
+          let rowCount: number | null = null;
+          let firstAt: number | null = null;
+          let lastAt: number | null = null;
+          if (validName(name)) {
+            try {
+              const schema = await gateQuery(() => ctx.influx.tableSchema(db, name));
+              if (schema) {
+                tags = schema.tags;
+                fields = schema.fields.map((f) => ({ name: f.name, type: f.type }));
+              }
+            } catch {
+              /* schéma illisible → vide (honnête) */
+            }
+            try {
+              const rows = await gateQuery(() =>
+                ctx.influx.querySql<Record<string, string | number | null>>(
+                  db,
+                  `SELECT count() AS n, min(time) AS first_time, max(time) AS last_time FROM "${name}"`,
+                ),
+              );
+              const r = rows[0];
+              if (r) {
+                rowCount = numOrNull(r.n);
+                firstAt = r.first_time == null ? null : influxTsToUnix(r.first_time);
+                lastAt = r.last_time == null ? null : influxTsToUnix(r.last_time);
+              }
+            } catch {
+              /* stats KO → null (jamais un faux 0) */
+            }
+          }
+          return { name, tags, fields, rowCount, firstAt, lastAt };
+        }),
+      );
+      const value: InfluxExploreResponse = { db, tables, fetchedAt: Date.now() };
+      exploreCache.set(db, { at: Date.now(), value });
+      return value;
+    } catch (err) {
+      ctx.logger.warn(`influxdb-explore(${db}) : InfluxDB indisponible (${(err as Error).message})`);
+      return { db, tables: [], fetchedAt: Date.now() };
+    }
+  });
+
+  /**
+   * Aperçu des 50 DERNIÈRES lignes d'une table (spec 07 §B5) — `LIMIT 50`,
+   * chaînes tronquées à 200 caractères, gate D7. Pas de cache (clic utilisateur,
+   * requête bornée). `truncated: true` = exactement 50 lignes (il peut y en
+   * avoir davantage au-delà).
+   */
+  app.get('/api/influxdb/explore/preview', async (req, reply) => {
+    const q = req.query as { db?: string; table?: string };
+    const db = q.db ?? ctx.influx.rawDb;
+    const table = q.table ?? '';
+    if (!validName(db) || !validName(table)) return reply.code(400).send({ error: 'invalid', code: 'bad-params' });
+    if (!influxReady(ctx)) return reply.code(503).send({ error: 'unavailable', code: 'influx-disabled' });
+    try {
+      const rows = await gateQuery(() =>
+        ctx.influx.querySql<Record<string, string | number | null>>(
+          db,
+          `SELECT * FROM "${table}" ORDER BY time DESC LIMIT 50`,
+        ),
+      );
+      const columns = rows.length > 0 ? Object.keys(rows[0]) : [];
+      const truncate = (v: string | number | null): string | number | null =>
+        typeof v === 'string' && v.length > 200 ? `${v.slice(0, 200)}…` : v;
+      const value: InfluxExplorePreviewResponse = {
+        db,
+        table,
+        columns,
+        rows: rows.map((r) => columns.map((c) => truncate(r[c] ?? null))),
+        truncated: rows.length === 50,
+      };
+      return value;
+    } catch (err) {
+      ctx.logger.warn(`influxdb-explore-preview(${db}.${table}) : ${(err as Error).message}`);
+      return reply.code(502).send({ error: 'preview-failed', code: 'query-failed' });
+    }
+  });
+
+  // ---------- INF-B/B6 : ressources du serveur InfluxDB (spec 07 §B6) ----------
+
+  /**
+   * Ressources via `/metrics` Prometheus (Bearer — `InfluxClient.getMetrics`) :
+   * pool mémoire DataFusion, cache Parquet (+ hit rate), écritures serveur.
+   * Parsing PUR shared (`buildInfluxResources`) — métrique absente = `null`
+   * (jamais un faux 0) ; `/metrics` injoignable = `available: false` (l'UI
+   * n'affiche rien d'inventé). Pas de CPU processus côté InfluxDB 3 Core.
+   * Cache 60 s (y compris le cas indisponible).
+   */
+  app.get('/api/influxdb/resources', async (): Promise<InfluxResourcesResponse> => {
+    const now = Date.now();
+    if (resourcesCache.value && now - resourcesCache.at < RESOURCES_CACHE_TTL_MS) return resourcesCache.value;
+    const text = influxReady(ctx) ? await ctx.influx.getMetrics() : null;
+    const value = buildInfluxResources(text, now);
+    resourcesCache.value = value;
+    resourcesCache.at = now;
     return value;
   });
 

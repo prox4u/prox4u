@@ -77,6 +77,16 @@ Two cards complete the global health:
    - the archive **Directory**.
 3. The **Sizing** card (P3 calculator) recommends the InfluxDB 3 Core configuration adapted to the **real fleet** (VMs / nodes / datastores from the last poll + tick): **write queue**, **flush**, **query-file-limit**, **retention** — with the **justification** (collapsible) and **warnings** if the current configuration is undersized. Useful before a production deployment (size without guessing).
 
+### 4bis. Database explorer & server resources
+
+**Database explorer** (read-only, open to all sessions) — the **Database explorer** card walks through the tables of a database (**raw** / **consolidated**, selector):
+
+- **schema**: tags and typed fields (hover = full list with types);
+- **bounded stats**: row **count**, **first** and **last** data point — computed on demand (one `count/min/max` query per table, through the **InfluxDB query budget** — bounded concurrency, priority to interactions), **server cache 15 min** per database; an unreadable table or failed stats shows "—" (never a fake 0);
+- **preview**: a **Preview** button per table → dialog with the **last 50 rows** (columns truncated at 200 characters; "50 rows shown — the table may contain more" when the limit is reached).
+
+**Server resources** — the **Server resources (InfluxDB)** card reads `/metrics` (Prometheus, Bearer) from InfluxDB 3 Core and shows **only what is available**: **DataFusion** memory pool (limit + reserved), **Parquet cache** (size, files, **hit rate**), cumulative server writes (**bytes, lines, rejected lines** — since InfluxDB startup). InfluxDB 3 Core **exposes no process CPU**; if `/metrics` is unreachable, the card says so honestly (no invented value).
+
 ### 5. Act on the database (authorized groups)
 
 The **Actions** panel is only visible if your account is an **admin** or a member of one of the authorized groups (default: **Administrateurs**, **Exploitations**).

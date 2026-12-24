@@ -77,6 +77,16 @@ Deux cartes complètent la santé globale :
    - le **Dossier** d'archivage.
 3. La carte **Dimensionnement** (calculateur P3) recommande la config InfluxDB 3 Core adaptée au **parc réel** (VMs / nœuds / datastores du dernier poll + tick) : **file d'écriture**, **flush**, **query-file-limit**, **rétention** — avec la **justification** (repliable) et des **avertissements** si la config actuelle est sous-dimensionnée. Utile avant un déploiement prod (dimensionner sans deviner).
 
+### 4bis. Explorateur de bases & ressources serveur
+
+**Explorateur de bases** (lecture seule, ouvert à toutes les sessions) — la carte **Explorateur de bases** parcourt les tables d'une base (**raw** / **consolidated**, sélecteur) :
+
+- **schéma** : tags et champs typés (survol = liste complète avec types) ;
+- **stats bornées** : nombre de **lignes**, **première** et **dernière** donnée — calculées à la demande (une requête `count/min/max` par table, passées par le **budget de requêtes InfluxDB** — concurrence bornée, priorité aux interactions), **cache serveur 15 min** par base ; une table illisible ou dont les stats échouent affiche « — » (jamais un faux 0) ;
+- **aperçu** : bouton **Aperçu** par table → modale avec les **50 dernières lignes** (colonnes tronquées à 200 caractères ; « 50 lignes affichées — la table peut en contenir davantage » si la limite est atteinte).
+
+**Ressources serveur** — la carte **Ressources serveur (InfluxDB)** lit `/metrics` (Prometheus, Bearer) d'InfluxDB 3 Core et n'affiche **que ce qui est disponible** : pool mémoire **DataFusion** (borne + réserve), **cache Parquet** (taille, fichiers, **taux de hit**), écritures serveur cumulées (**octets, lignes, lignes rejetées** — depuis le démarrage d'InfluxDB). InfluxDB 3 Core **n'expose pas de CPU processus** ; si `/metrics` est injoignable, la carte le dit honnêtement (aucune valeur inventée).
+
 ### 5. Agir sur la base (groupes autorisés)
 
 Le panneau **Actions** n'est visible que si votre compte est **admin** ou membre d'un des groupes autorisés (défaut : **Administrateurs**, **Exploitations**).

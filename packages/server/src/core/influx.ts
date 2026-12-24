@@ -689,6 +689,28 @@ export class InfluxClient {
   }
 
   /**
+   * Métriques Prometheus du serveur (INF-B/B6) : GET /metrics avec Bearer —
+   * texte brut de l'exposition (pool DataFusion, cache Parquet, écritures).
+   * `null` si l'endpoint est absent/injoignable (versions sans /metrics, auth
+   * refusée, réseau) — l'appelant affiche alors « non disponible », jamais
+   * zéro inventé. Pas de métrique CPU processus côté InfluxDB 3 Core (vérifié
+   * au labo, 2026-12-24).
+   */
+  async getMetrics(): Promise<string | null> {
+    try {
+      const res = await fetch(`${this.cfg.url}/metrics`, {
+        headers: { Authorization: `Bearer ${this.cfg.token}` },
+        signal: AbortSignal.timeout(5_000),
+        dispatcher: this.dispatcher,
+      });
+      if (!res.ok) return null;
+      return await res.text();
+    } catch {
+      return null;
+    }
+  }
+
+  /**
    * Liste les bases (P4) via GET /api/v3/configure/database?format=json.
    * InfluxDB 3 Core exige le paramètre `format` (400 sinon) et renvoie un
    * tableau d'objets `{ "iox::database": "<nom>" }` — sans rétention (l'API

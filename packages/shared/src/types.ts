@@ -403,6 +403,48 @@ export interface InfluxHistoryResponse {
   source: 'influx' | 'empty' | 'disabled';
 }
 
+// ---------- INF-B/B5 — explorateur des bases (spec plan 07 §B5) ----------
+
+/** Champ typé d'une table (schéma lu depuis information_schema). */
+export interface InfluxExploreField {
+  name: string;
+  /** type InfluxDB (utf8/int64/uint64/float64/bool) — sloppy côté UI */
+  type: string;
+}
+
+/** Une table de la base : schéma (tags/champs) + stats bornées (cache 15 min). */
+export interface InfluxExploreTable {
+  name: string;
+  /** colonnes tags (Dictionary) — [] si schéma illisible */
+  tags: string[];
+  /** champs typés — [] si schéma illisible */
+  fields: InfluxExploreField[];
+  /** nombre total de lignes — null si le count a échoué (honnête, jamais un faux 0) */
+  rowCount: number | null;
+  /** première / dernière donnée (unix seconds) — null si table vide ou stats KO */
+  firstAt: number | null;
+  lastAt: number | null;
+}
+
+/** Réponse GET /api/influxdb/explore?db=… (cache serveur 15 min par base). */
+export interface InfluxExploreResponse {
+  db: string;
+  tables: InfluxExploreTable[];
+  fetchedAt: number;
+}
+
+/** Réponse GET /api/influxdb/explore/preview?db=…&table=… (50 dernières lignes). */
+export interface InfluxExplorePreviewResponse {
+  db: string;
+  table: string;
+  /** colonnes dans l'ordre du SELECT * (schéma de la table) */
+  columns: string[];
+  /** lignes (valeurs scalaires, chaînes tronquées à 200 caractères) */
+  rows: Array<Array<string | number | null>>;
+  /** true si exactement 50 lignes renvoyées (il peut y en avoir davantage) */
+  truncated: boolean;
+}
+
 /**
  * État d'une instance consolidée (INF-B/B1, plan 33 vague 3 — spec 07 §B1) :
  * lignes écrites + dernière réécriture réussie pour UNE instance InfluxDB
