@@ -603,6 +603,20 @@ export interface CapacityForecast {
   daysTo90: number | null;
   /** projection 30 j, % (vide si insufficientData ou !reliable) */
   projection: { time: number; value: number }[];
+  /**
+   * BKP-F (plan 33 vague 3) — le datastore est PLAFONNÉ PAR LA RÉTENTION :
+   * l'empreinte en régime stable (politique de prune mesurée × taille
+   * marginale) est sous le seuil de 90 % → la saturation n'arrivera JAMAIS.
+   * `daysTo90` est alors toujours null (pas d'ETA inventé) et `reliable` true
+   * (l'énoncé « plafonné » vient de la politique, pas de la régression).
+   */
+  cappedByRetention: boolean;
+  /**
+   * Empreinte stable en % de la capacité (BKP-F) — null si politique/taille
+   * marginale inconnues. Si ≥ 90 : la saturation est réelle (l'ETA linéaire
+   * reste valable pendant le remplissage) ; si < 90 : `cappedByRetention`.
+   */
+  steadyStatePct: number | null;
 }
 
 // --- Annonces in-app (bannières — piste G8) ------------------------------------------

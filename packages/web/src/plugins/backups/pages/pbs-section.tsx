@@ -179,8 +179,15 @@ function PbsServerBlock({ s, q, vmNames }: { s: PbsServerData & { summary: PbsSu
     ],
     [
       t('pbs.kpi.full'),
-      s.summary.fullInDays == null ? t('pbs.kpi.fullNone') : t('pbs.kpi.fullIn', { n: Math.round(s.summary.fullInDays) }),
-      s.summary.fullInDays != null && s.summary.fullInDays < 14,
+      // BKP-F — régime-aware : plateau détecté sur l'historique récent (prune
+      // en régime stable) → « stable — plateau » plutôt qu'une ETA PBS qui
+      // reflète la phase de remplissage et ne tiendra pas.
+      s.summary.fullInDays == null
+        ? t('pbs.kpi.fullNone')
+        : s.summary.fullInRegime === 'steady'
+          ? t('pbs.kpi.fullSteady')
+          : t('pbs.kpi.fullIn', { n: Math.round(s.summary.fullInDays) }),
+      s.summary.fullInDays != null && s.summary.fullInRegime !== 'steady' && s.summary.fullInDays < 14,
     ],
     [t('pbs.kpi.failedJobs'), String(s.summary.failedJobs), s.summary.failedJobs > 0],
   ];

@@ -39,7 +39,7 @@ Dépliez ou repliez un LUN (**Déplier le LUN** / **Replier le LUN**) pour montr
 
 1. Dépliez une ligne de la table (chevron — ou au **clavier** : **Tab** jusqu'à la ligne, puis **Entrée** ou **Espace**) : une **grille personnalisable** s'ouvre avec **3 widgets** — l'historique d'**Occupation** et la **Capacity planning** sont **chargés à ce moment** (à la demande, pour le **seul datastore ouvert** — aucun préchargement de tous les datastores à l'ouverture de la page, d'où un drill-down plus léger) :
    - **Occupation** — graphe d'historique, période **1 an** ou **31 j** ;
-   - **Capacity planning** — jours avant 90 % + pente ;
+   - **Capacity planning** — jours avant 90 % + pente — ou **« stable — plafonné par la rétention »** si l'empreinte en régime stable (politique de prune des jobs de backup × taille marginale mesurée) reste sous 90 % : la saturation n'arrivera jamais, aucune ETA inventée ;
    - **VMs hébergées** — nom, vmid, taille disque, nœud, état (50 par page, **Afficher plus**).
 2. Personnalisez la grille : **glissez** les cartes par leur en-tête, **redimensionnez** avec la poignée, **Retirer** une carte (elle part dans la **Bibliothèque de graphiques**), réinsérez-la depuis la bibliothèque, ou **Réinitialiser la disposition**.
 3. La disposition est **enregistrée pour votre compte, par datastore** — chaque utilisateur a sa propre vue.
@@ -54,7 +54,7 @@ Cliquez **Export CSV** : un fichier plat, **une ligne par VM sur un datastore** 
 
 - **Inventaire** : le poller interroge Proxmox (`/cluster/resources` + config des VMs) et consolide l'inventaire ; l'endpoint `/api/storage-inventory` est **mis en cache 5 min** côté serveur.
 - **Volumes physiques** : calculés par le poller (fonction pure, hiérarchie iSCSI → LVM, capacité du LUN comptée une fois) et poussés dans le **snapshot WebSocket** — zéro recalcul côté client.
-- **Occupation + prévision** : l'historique est lu dans InfluxDB (`datastore_metrics`), avec **repli RRD Proxmox** si moins de 7 jours de données ; la prévision de saturation (jours avant 80/90 %, pente, projection 30 j) est calculée depuis cet historique.
+- **Occupation + prévision** : l'historique est lu dans InfluxDB (`datastore_metrics`), avec **repli RRD Proxmox** si moins de 7 jours de données ; la prévision de saturation (jours avant 80/90 %, pente, projection 30 j) est calculée depuis cet historique. Si des **jobs de backup couvrent le datastore** (politique `prune-backups` + taille des fichiers mesurée), le forecast tient compte de la **rétention** : quand l'empreinte en régime stable plafonne sous 90 %, le widget affiche **« stable — plafonné par la rétention (~N %) »** au lieu d'une date de saturation qui n'arrivera jamais.
 
 | Événement | Quand | Détail |
 |---|---|---|

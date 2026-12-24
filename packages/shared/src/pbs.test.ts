@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   PBS_TASK_WINDOW_DAYS,
   pbsBackupCountsByGuest,
+  pbsForecastRegime,
+  pbsSummary,
   pbsTaskCountsOf,
   pbsTaskSummary,
   pbsTaskTone,
   pbsWorkerIdGuestKey,
 } from './pbs.js';
-import type { PbsTask } from './pbs.js';
+import type { PbsServerData, PbsTask, PbsUsageForecast } from './pbs.js';
 
 const NOW_SEC = 1_765_450_000; // instant de référence (fixe — tests déterministes)
 const DAY = 86400;
@@ -119,5 +121,118 @@ describe('pbsTaskSummary', () => {
 
   it('fenêtre vide → liste vide', () => {
     expect(pbsTaskSummary([task({ starttimeSec: NOW_SEC - 60 * DAY })], NOW_SEC)).toEqual([]);
+  });
+});
+
+// --- BKP-F (plan 33 vague 3) : régime du forecast PBS + résumé -------------------------
+
+describe('pbsForecastRegime', () => {
+  function fc(over: Partial<PbsUsageForecast> = {}): PbsUsageForecast {
+    return {
+      store: 'ds0',
+      totalBytes: 100e9,
+      usedBytes: 50e9,
+      availBytes: 50e9,
+      history: null,
+      historyStartSec: null,
+      historyDeltaSec: null,
+      estimatedFullSec: null,
+      error: null,
+      ...over,
+    };
+  }
+
+  it('historique plat → steady (plateau de rétention)', () => {
+    const f = fc({ history: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], historyDeltaSec: 86400 });
+    const r = pbsForecastRegime(f);
+    expect(r.state).toBe('steady');
+    expect(r.recentSlopePctPerDay).toBe(0);
+    expect(r.steps).toBe(7);
+  });
+
+  it('historique montant → filling (+2 %/jour ≫ seuil 0,05)', () => {
+    const f = fc({ history: [0.4, 0.42, 0.44, 0.46, 0.48, 0.5, 0.52], historyDeltaSec: 86400 });
+    const r = pbsForecastRegime(f);
+    expect(r.state).toBe('filling');
+    expect(r.recentSlopePctPerDay).toBeCloseTo(2, 5);
+  });
+
+  it('moins de 3 pas valides → unknown (jamais de faux steady)', () => {
+    expect(pbsForecastRegime(fc({ history: [0.5, null, 0.5] })).state).toBe('unknown');
+    expect(pbsForecastRegime(fc({ history: null })).state).toBe('unknown');
+    expect(pbsForecastRegime(fc({ history: [] })).state).toBe('unknown');
+    expect(pbsForecastRegime(fc({ history: [0.5, 0.5] })).steps).toBe(2);
+  });
+
+  it('nulls filtrés, seule la QUEUE de 7 pas est analysée', () => {
+    // Un pic isolé hors queue (0.1) ne doit pas influencer le verdict.
+    const f = fc({ history: [0.1, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], historyDeltaSec: 86400 });
+    const r = pbsForecastRegime(f);
+    expect(r.steps).toBe(7);
+    expect(r.state).toBe('steady');
+  });
+
+  it('normalisation par historyDeltaSec : pas horaires → pente ×24', () => {
+    // +0.004 %/heure (0.00004 relatif) → +0.096 %/jour > 0.05 → filling.
+    const f = fc({ history: Array.from({ length: 7 }, (_, i) => 0.5 + i * 0.00004), historyDeltaSec: 3600 });
+    const r = pbsForecastRegime(f);
+    expect(r.state).toBe('filling');
+    expect(r.recentSlopePctPerDay).toBeCloseTo(0.096, 3);
+  });
+
+  it('historyDeltaSec absent → pas ≈ 1 jour (hypothèse documentée)', () => {
+    const f = fc({ history: [0.5, 0.501, 0.502, 0.503] }); // +0.1 %/pas → filling
+    expect(pbsForecastRegime(f).state).toBe('filling');
+    const flat = fc({ history: [0.5, 0.5, 0.5005, 0.5] }); // |pente| < 0.05 → steady
+    expect(pbsForecastRegime(flat).state).toBe('steady');
+  });
+
+  it('queue personnalisable (tailSteps)', () => {
+    const f = fc({ history: [0.1, 0.2, 0.3, 0.5, 0.5, 0.5], historyDeltaSec: 86400 });
+    expect(pbsForecastRegime(f, 3).state).toBe('steady'); // queue = [0.5, 0.5, 0.5]
+    expect(pbsForecastRegime(f, 6).state).toBe('filling'); // queue complète montante
+  });
+});
+
+describe('pbsSummary — fullInRegime (BKP-F)', () => {
+  const DAY_S = 86400;
+  function srv(forecasts: PbsUsageForecast[]): PbsServerData {
+    return {
+      id: 'pbs1', name: 'PBS labo', url: 'https://pbs:8007', fetchedAtSec: NOW_SEC,
+      datastores: [], jobs: [], tasks: [], forecasts, error: null,
+    };
+  }
+
+  it('aucun forecast → fullInDays null + fullInRegime null', () => {
+    const s = pbsSummary(srv([]), NOW_SEC);
+    expect(s.fullInDays).toBeNull();
+    expect(s.fullInRegime).toBeNull();
+  });
+
+  it('forecast plateau (historique plat) → fullInRegime steady', () => {
+    const f: PbsUsageForecast = {
+      store: 'ds0', totalBytes: 100e9, usedBytes: 50e9, availBytes: 50e9,
+      history: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], historyStartSec: NOW_SEC - 600 * DAY_S, historyDeltaSec: DAY_S,
+      estimatedFullSec: NOW_SEC + 30 * DAY_S, error: null,
+    };
+    const s = pbsSummary(srv([f]), NOW_SEC);
+    expect(s.fullInDays).toBe(30);
+    expect(s.fullInRegime).toBe('steady');
+  });
+
+  it('la saturation LA PLUS PROCHE détermine le régime (filling ici)', () => {
+    const near: PbsUsageForecast = {
+      store: 'ds-near', totalBytes: 100e9, usedBytes: 50e9, availBytes: 50e9,
+      history: [0.4, 0.42, 0.44, 0.46, 0.48, 0.5, 0.52], historyStartSec: null, historyDeltaSec: DAY_S,
+      estimatedFullSec: NOW_SEC + 10 * DAY_S, error: null,
+    };
+    const far: PbsUsageForecast = {
+      store: 'ds-far', totalBytes: 100e9, usedBytes: 50e9, availBytes: 50e9,
+      history: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5], historyStartSec: null, historyDeltaSec: DAY_S,
+      estimatedFullSec: NOW_SEC + 90 * DAY_S, error: null,
+    };
+    const s = pbsSummary(srv([far, near]), NOW_SEC);
+    expect(s.fullInDays).toBe(10);
+    expect(s.fullInRegime).toBe('filling');
   });
 });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ParsedVmNet, VmAgentNetIf } from '@prox4u/shared';
-import { enrichVmAgentIps } from './routes.js';
+import type { EndpointBackups } from '../../core/poller.js';
+import { enrichVmAgentIps, retentionInputsFor } from './routes.js';
 
 const net = (iface: string, mac: string | null, ip: string | null = null): ParsedVmNet => ({
   iface,
@@ -57,5 +58,65 @@ describe('enrichVmAgentIps', () => {
     );
     expect(r.agentIps).toBeUndefined();
     expect(r.nets[0].ip).toBeNull();
+  });
+});
+
+// --- BKP-F (plan 33 vague 3) : entrées de rétention du plateau datastore --------------
+
+function backups(over: Partial<EndpointBackups> = {}): EndpointBackups {
+  return { jobs: [], states: [], storagesScanned: [], fetchedAt: 0, ...over };
+}
+
+describe('retentionInputsFor (BKP-F)', () => {
+  it('backups absents → politique vide (pas de plateau)', () => {
+    expect(retentionInputsFor(null, 'local')).toEqual({});
+  });
+
+  it('job activé couvrant le datastore → politique parsée + taille marginale moyenne', () => {
+    const b = backups({
+      jobs: [{ id: 'nightly', enabled: true, storage: 'backup-dir', pruneBackups: 'keep-last=7,keep-daily=14' }],
+      states: [
+        { vmid: 101, name: 'a', node: 'pve1', type: 'qemu', isTemplate: false, lastBackupAtSec: 1, lastBackupSize: 10e9, lastBackupVolid: 'backup-dir:backup/vzdump-qemu-101-x.vma.zst', lastAttempt: null, jobIds: [], pbsRuns30d: null },
+        { vmid: 102, name: 'b', node: 'pve1', type: 'qemu', isTemplate: false, lastBackupAtSec: 1, lastBackupSize: 20e9, lastBackupVolid: 'backup-dir:backup/vzdump-qemu-102-x.vma.zst', lastAttempt: null, jobIds: [], pbsRuns30d: null },
+        { vmid: 103, name: 'c', node: 'pve1', type: 'qemu', isTemplate: false, lastBackupAtSec: 1, lastBackupSize: 99e9, lastBackupVolid: 'autre:backup/vzdump-qemu-103-x.vma.zst', lastAttempt: null, jobIds: [], pbsRuns30d: null },
+      ],
+    });
+    const r = retentionInputsFor(b, 'backup-dir');
+    expect(r.prune).toEqual({ last: 7, hourly: 0, daily: 14, weekly: 0, monthly: 0, yearly: 0 });
+    expect(r.marginalBytesPerSnapshot).toBe(15e9); // (10+20)/2 — « autre: » exclu
+  });
+
+  it('plusieurs jobs couvrants → MAX par bucket (fusion documentée)', () => {
+    const b = backups({
+      jobs: [
+        { id: 'j1', enabled: true, storage: 'ds', pruneBackups: 'keep-last=7,keep-daily=14' },
+        { id: 'j2', enabled: true, storage: 'ds', pruneBackups: 'keep-last=3,keep-weekly=4' },
+      ],
+    });
+    const r = retentionInputsFor(b, 'ds');
+    expect(r.prune).toEqual({ last: 7, hourly: 0, daily: 14, weekly: 4, monthly: 0, yearly: 0 });
+    expect(r.marginalBytesPerSnapshot).toBeNull(); // aucun fichier → pas de marginale
+  });
+
+  it('job désactivé / autre datastore / sans prune-backups → ignoré', () => {
+    const disabled = backups({ jobs: [{ id: 'j', enabled: false, storage: 'ds', pruneBackups: 'keep-daily=7' }] });
+    expect(retentionInputsFor(disabled, 'ds').prune).toBeUndefined();
+    const other = backups({ jobs: [{ id: 'j', enabled: true, storage: 'autre', pruneBackups: 'keep-daily=7' }] });
+    expect(retentionInputsFor(other, 'ds').prune).toBeUndefined();
+    const noPolicy = backups({ jobs: [{ id: 'j', enabled: true, storage: 'ds' }, { id: 'k', enabled: true, storage: 'ds', pruneBackups: 'keep-all=1' }] });
+    expect(retentionInputsFor(noPolicy, 'ds').prune).toBeUndefined();
+  });
+
+  it('fichiers sans taille rapportée (null / 0) → exclus de la marginale', () => {
+    const b = backups({
+      jobs: [{ id: 'j', enabled: true, storage: 'ds', pruneBackups: 'keep-daily=7' }],
+      states: [
+        { vmid: 1, name: 'a', node: 'n', type: 'qemu', isTemplate: false, lastBackupAtSec: 1, lastBackupSize: null, lastBackupVolid: 'ds:backup/x', lastAttempt: null, jobIds: [], pbsRuns30d: null },
+        { vmid: 2, name: 'b', node: 'n', type: 'qemu', isTemplate: false, lastBackupAtSec: 1, lastBackupSize: 0, lastBackupVolid: 'ds:backup/y', lastAttempt: null, jobIds: [], pbsRuns30d: null },
+      ],
+    });
+    const r = retentionInputsFor(b, 'ds');
+    expect(r.prune).toBeDefined(); // la politique existe quand même
+    expect(r.marginalBytesPerSnapshot).toBeNull();
   });
 });

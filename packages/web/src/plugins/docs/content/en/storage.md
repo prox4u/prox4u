@@ -39,7 +39,7 @@ Expand or collapse a LUN (**Expand the LUN** / **Collapse the LUN**) to show or 
 
 1. Expand a table row (chevron — or via **keyboard**: **Tab** to the row, then **Enter** or **Space**): a **customizable grid** opens with **3 widgets** — the **Occupation** history and **Capacity planning** are **loaded at that moment** (on demand, for the **single opened datastore** only — no preloading of all datastores when the page opens, hence a lighter drill-down) :
    - **Occupancy** — history chart, **1 year** or **31 d** period ;
-   - **Capacity planning** — days until 90 % + slope ;
+   - **Capacity planning** — days until 90 % + slope — or **“steady — capped by retention”** when the steady-state footprint (backup jobs' prune policy × measured marginal size) stays below 90 %: saturation will never happen, no invented ETA ;
    - **Hosted VMs** — name, vmid, disk size, node, state (50 per page, **Show more**).
 2. Customize the grid : **drag** cards by their header, **resize** with the handle, **Remove** a card (it goes to the **Chart library**), re-insert it from the library, or **Reset layout**.
 3. The layout is **saved for your account, per datastore** — each user has their own view.
@@ -54,7 +54,7 @@ Click **Export CSV** : a flat file, **one row per VM on a datastore** (server, d
 
 - **Inventory** : the poller queries Proxmox (`/cluster/resources` + VM configs) and consolidates the inventory ; the `/api/storage-inventory` endpoint is **cached for 5 minutes** on the server.
 - **Physical volumes** : computed by the poller (pure function, iSCSI → LVM hierarchy, LUN capacity counted once) and pushed into the **WebSocket snapshot** — zero recomputation on the client side.
-- **Occupancy + forecast** : the history is read from InfluxDB (`datastore_metrics`), with a **Proxmox RRD fallback** if less than 7 days of data ; the saturation forecast (days until 80/90 %, slope, 30-day projection) is computed from that history.
+- **Occupancy + forecast** : the history is read from InfluxDB (`datastore_metrics`), with a **Proxmox RRD fallback** if less than 7 days of data ; the saturation forecast (days until 80/90 %, slope, 30-day projection) is computed from that history. When **backup jobs cover the datastore** (`prune-backups` policy + measured file sizes), the forecast accounts for **retention**: when the steady-state footprint caps below 90 %, the widget shows **“steady — capped by retention (~N %)”** instead of a saturation date that will never come.
 
 | Event | When | Detail |
 |---|---|---|

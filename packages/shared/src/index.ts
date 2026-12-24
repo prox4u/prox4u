@@ -42,6 +42,9 @@ export type {
 export type { SitesMapHealth, SitesMapNode, SitesMapSite, SitesMapModel, SitesMapRoom, SitesMapBuilding, SitesMapSiteAligned, SitesMapModelAligned } from './sites-map.js';
 export { buildPrometheusPayload, escapePromLabelValue } from './prometheus.js';
 export { linearRegression, buildForecast, forecastReliable, FORECAST_MIN_R2, FORECAST_MIN_SLOPE_RATIO } from './capacity.js';
+// Rétention des backups (BKP-F, plan 33 vague 3) — parse/prune simulé/régime stable.
+export { EMPTY_PRUNE_POLICY, hasPrunePolicy, parsePrunePolicy, retainedCount, simulatePrune, steadyStateFootprintBytes } from './retention.js';
+export type { PrunePolicy } from './retention.js';
 export type { RegressionResult } from './capacity.js';
 export { parseVmPressure, psiSeverity } from './psi.js';
 export {
@@ -114,7 +117,7 @@ export type { NetworkRow, NetworkRowAll, NetworkVmRef, NetworkSeverity, Inventor
 export { buildStorageInventory, buildStorageInventoryAll, filterStorageRows, groupMatches, groupStorageHierarchy, storageSeverity, sortStorageRows, buildDatastoreForecast } from './storage-inventory.js';
 export { buildStorageVolumes } from './storage-volumes.js';
 export type { StorageVolumesResult, LunSizes } from './storage-volumes.js';
-export type { StorageRow, StorageRowAll, StorageVmRef, StorageKind, StorageInventoryFilter, StorageInventoryEndpoint, StorageInventoryResponse, StorageHierarchyGroup, StorageSortKey, StorageSortDir, StorageSort, DatastorePoint, DatastoreHistoryEntry, DatastoreHistoryResponse, DatastoreRange } from './storage-inventory.js';
+export type { StorageRow, StorageRowAll, StorageVmRef, StorageKind, StorageInventoryFilter, StorageInventoryEndpoint, StorageInventoryResponse, StorageHierarchyGroup, StorageSortKey, StorageSortDir, StorageSort, DatastorePoint, DatastoreForecastPolicy, DatastoreHistoryEntry, DatastoreHistoryResponse, DatastoreRange } from './storage-inventory.js';
 export { buildVmTree, buildVmTreeByPool, buildVmTreeByTag, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, groupVmRowsWithEp, parseVmSearch, poolTagBranchVms, sortVmRows, sortVmRowsWithEp, vmTreeFingerprint, vmTreeMatches } from './vm-view.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
@@ -230,6 +233,8 @@ export {
   pbsStateTone,
   pbsJobFailed,
   pbsForecastDays,
+  pbsForecastRegime,
+  PBS_STEADY_SLOPE_PCT_PER_DAY,
   pbsSummary,
   PBS_TASK_WINDOW_DAYS,
   pbsTaskTone,
@@ -250,6 +255,7 @@ export type {
   PbsTaskCounts,
   PbsTaskSummaryRow,
   PbsUsageForecast,
+  PbsForecastRegime,
   PbsServerData,
   PbsSummary,
   PbsResponse,

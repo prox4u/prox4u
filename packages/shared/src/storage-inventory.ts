@@ -19,6 +19,7 @@
  */
 
 import { buildForecast } from './capacity.js';
+import { hasPrunePolicy, retainedCount, steadyStateFootprintBytes, type PrunePolicy } from './retention.js';
 import { usageSeverity } from './overcommit.js';
 import type { CapacityForecast, OvercommitConfig, PveStorage, PveStorageType, SeverityOrNa } from './types.js';
 
@@ -326,14 +327,34 @@ export interface DatastorePoint {
 const DAY_SEC = 86_400;
 
 /**
+ * Entrées de rétention d'un datastore (BKP-F) — fournies par le serveur
+ * (jobs de backup couvrants + tailles de fichiers mesurées) :
+ * - `prune` : politique fusionnée des jobs couvrant (parse + max par bucket
+ *   côté serveur — cf. supervision/routes.ts) ;
+ * - `marginalBytesPerSnapshot` : taille marginale mesurée (moyenne des
+ *   derniers fichiers de backup du datastore) — null = inconnue ;
+ * - `cadencePerDay` : backups par jour (défaut 1 — vzdump nocturne ; hypothèse
+ *   documentée, la cadence réelle n'est pas déduite des fichiers).
+ */
+export interface DatastoreForecastPolicy {
+  prune?: PrunePolicy | null;
+  marginalBytesPerSnapshot?: number | null;
+  cadencePerDay?: number | null;
+}
+
+/**
  * Capacity planning d'un datastore : construit la série journalière
  * (moyenne des % utilisés/total, minuit UTC) puis applique la prévision disque
  * standard (`buildForecast`). Fonctions pures testées — aucun I/O.
  *
  * - moins de 7 jours d'historique valide → `insufficientData` (pas de projection).
  * - pente ≤ 0 → `daysTo80`/`daysTo90` = null (datastore stable ou en décrue).
+ * - BKP-F : si `policy` complet (politique + taille marginale + capacité),
+ *   calcule le PLATEAU de rétention (empreinte stable en % capacité via
+ *   retention.ts) et le transmet à `buildForecast` → « stable — plafonné par
+ *   la rétention » plutôt qu'une ETA de saturation mensongère.
  */
-export function buildDatastoreForecast(points: DatastorePoint[]): CapacityForecast {
+export function buildDatastoreForecast(points: DatastorePoint[], policy?: DatastoreForecastPolicy): CapacityForecast {
   const byDay = new Map<number, { sum: number; n: number }>();
   for (const p of points) {
     if (!p.total || p.total <= 0) continue; // capacité inconnue → pas de % fiable
@@ -347,7 +368,25 @@ export function buildDatastoreForecast(points: DatastorePoint[]): CapacityForeca
   const daily = [...byDay.entries()]
     .map(([time, { sum, n }]) => ({ time, value: Math.round((sum / n) * 10) / 10 }))
     .sort((a, b) => a.time - b.time);
-  return buildForecast('disk', daily);
+  // BKP-F — plateau de rétention : empreinte stable (retention.ts) en % de la
+  // capacité courante. Capacité = dernier point CONNU (total > 0) de la série.
+  let plateauPct: number | null = null;
+  if (policy?.prune != null && hasPrunePolicy(policy.prune)) {
+    let total = 0;
+    for (let i = points.length - 1; i >= 0; i--) {
+      const p = points[i]!;
+      if (p.total > 0) { total = p.total; break; }
+    }
+    const marginal = policy.marginalBytesPerSnapshot;
+    if (total > 0 && marginal != null && marginal > 0) {
+      const cadence = policy.cadencePerDay != null && policy.cadencePerDay > 0 ? policy.cadencePerDay : 1;
+      const retained = retainedCount(policy.prune, cadence);
+      if (retained > 0) {
+        plateauPct = Math.round((steadyStateFootprintBytes(retained, marginal) / total) * 1000) / 10;
+      }
+    }
+  }
+  return buildForecast('disk', daily, Date.now(), plateauPct);
 }
 
 /** Un datastore avec son historique d'occupation et sa prévision de saturation. */

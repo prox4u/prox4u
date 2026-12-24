@@ -17,6 +17,8 @@
  * deploiement/12-pbs-token.sh).
  */
 
+import { linearRegression } from './capacity.js';
+
 /** Type de backup PBS (BackupType PBS : vm / ct / host). */
 export type PbsBackupType = 'vm' | 'ct' | 'host';
 
@@ -176,6 +178,13 @@ export interface PbsSummary {
   failedJobs: number;
   /** saturation la plus proche (jours) — null si aucune estimation. */
   fullInDays: number | null;
+  /**
+   * BKP-F — régime du datastore à la saturation LA PLUS PROCHE : « steady »
+   * (plateau détecté sur l'historique récent — l'ETA PBS reflète la phase de
+   * remplissage, pas le régime stable), « filling » (remplissage réel),
+   * « unknown » (historique insuffisant) ou null (aucune estimation).
+   */
+  fullInRegime: PbsForecastRegime['state'] | null;
 }
 
 /** Réponse de GET /api/pbs. */
@@ -228,6 +237,46 @@ export function pbsForecastDays(forecast: PbsUsageForecast, nowSec: number): num
 }
 
 /**
+ * BKP-F (plan 33 vague 3) — RÉGIME d'un forecast PBS. `estimated-full-date`
+ * est une régression linéaire calculée par PBS sur ~30 jours qui IGNORE la
+ * rétention et la déduplication : un datastore qui a atteint son plateau
+ * (prune en régime stable) affiche une date de saturation qui n'arrivera
+ * jamais. On détecte l'APLISSEMENT de la courbe (historique récent — PBS
+ * `history` = usage relatif 0..1 par pas, `historyDeltaSec` = intervalle entre
+ * pas) : pente |< 0,05 %/jour| sur la queue → « steady » (plateau) ; sinon
+ * « filling » (remplissage réel — l'ETA PBS redevient exploitable) ; < 3 pas
+ * valides → « unknown » (pas de verdict — jamais de faux « steady »).
+ */
+export interface PbsForecastRegime {
+  state: 'filling' | 'steady' | 'unknown';
+  /** Pente récente normalisée (%/jour) — null si unknown. */
+  recentSlopePctPerDay: number | null;
+  /** Pas valides (non-null) retenus sur la queue. */
+  steps: number;
+}
+
+/** Seuil de platitude : |pente| < 0,05 %/jour → plateau (documenté, testé). */
+export const PBS_STEADY_SLOPE_PCT_PER_DAY = 0.05;
+
+/** Nombre de pas de l'historique PBS analysés (queue). */
+const PBS_REGIME_TAIL_STEPS = 7;
+
+export function pbsForecastRegime(forecast: PbsUsageForecast, tailSteps: number = PBS_REGIME_TAIL_STEPS): PbsForecastRegime {
+  const hist = (forecast.history ?? []).filter((v): v is number => v != null);
+  const tail = hist.slice(-Math.max(1, tailSteps));
+  if (tail.length < 3) return { state: 'unknown', recentSlopePctPerDay: null, steps: tail.length };
+  // Régression sur la queue (valeurs en %, pas en 0..1).
+  const pts = tail.map((y, i) => ({ x: i, y: y * 100 }));
+  const { slope } = linearRegression(pts); // pente par PAS
+  // Normalisation en %/JOUR : historyDeltaSec = intervalle entre pas PBS.
+  const deltaSec = forecast.historyDeltaSec;
+  const stepDays = deltaSec != null && deltaSec > 0 ? deltaSec / 86400 : 1; // sinon : pas ≈ 1 jour (documenté)
+  const perDay = slope / stepDays;
+  const state: PbsForecastRegime['state'] = Math.abs(perDay) < PBS_STEADY_SLOPE_PCT_PER_DAY ? 'steady' : 'filling';
+  return { state, recentSlopePctPerDay: Math.round(perDay * 1000) / 1000, steps: tail.length };
+}
+
+/**
  * Résumé agrégé d'un serveur PBS (`PbsSummary`) — pur, testé.
  * `oldestAgeHours` = âge du backup LE PLUS VIEUX tous datastores confondus
  * (null si aucun guest backupé). `fullInDays` = la saturation la plus proche.
@@ -247,9 +296,10 @@ export function pbsSummary(server: PbsServerData, nowSec: number): PbsSummary {
     }
   }
   let fullInDays: number | null = null;
+  let nearest: PbsUsageForecast | null = null;
   for (const f of server.forecasts) {
     const d = pbsForecastDays(f, nowSec);
-    if (d != null && (fullInDays == null || d < fullInDays)) fullInDays = d;
+    if (d != null && (fullInDays == null || d < fullInDays)) { fullInDays = d; nearest = f; }
   }
   return {
     datastores: server.datastores.length,
@@ -260,6 +310,10 @@ export function pbsSummary(server: PbsServerData, nowSec: number): PbsSummary {
     oldestAgeHours: oldest,
     failedJobs: server.jobs.filter(pbsJobFailed).length,
     fullInDays,
+    // BKP-F — régime du datastore à la saturation la plus proche (plateau PBS
+    // détecté sur l'historique récent → l'UI affiche « stable — plateau » au
+    // lieu d'une ETA qui ne tiendra pas une fois la rétention en régime).
+    fullInRegime: nearest != null ? pbsForecastRegime(nearest).state : null,
   };
 }
 

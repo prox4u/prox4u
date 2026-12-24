@@ -36,7 +36,7 @@ The **RPO is defined by the rule threshold** — no dedicated configuration file
 
 If at least one **PBS** server is declared in the `pbs` section of `clusters.json`, the Backups page shows a **PBS section** with one block per server:
 
-- **KPIs**: datastores, capacity (used / total), usage %, backed-up guests, **oldest backup age**, **estimated saturation** (in red if < 14 days), failed jobs;
+- **KPIs**: datastores, capacity (used / total), usage %, backed-up guests, **oldest backup age**, **estimated saturation** (in red if < 14 days — or **“steady — plateau detected”** when the recent history flattens out: retention is in steady state, the PBS date reflected the fill phase), failed jobs;
 - **datastores table**: capacity, usage, guests, oldest age, garbage-collection schedule, maintenance mode;
 - **per-guest table**: datastore, type (vm/ct/host), ID — **VM name when known** (« Name (Id) » format, e.g. « Centreon (106) » — name read from the PVE side, falls back to the bare ID), snapshot count, last backup date, **age** (highlighted ≥ 48 h) and the **“Backups (30d)” counter** (✓ / ⚠ / ✗ / ⟳ badges of the PBS backup runs of the last 30 days — failures are visible) — the page search also filters this table (the name is searchable too);
 - **“Available backups” table**: **all** restorable backups of the PBS (retained snapshots — prune-job retention removes the older ones): date, datastore, type, ID (« Name (Id) »), size, owner, protected 🔒 — newest first (latest 100 shown);
@@ -70,7 +70,7 @@ The poller collects backups **per endpoint, 15 min cache** (vzdump files move at
 
 **Conservative posture**: if a backup datastore is **unreadable** (permissions, broken datastore) or the endpoint is unreachable, Prox4u publishes **no sample** rather than fake “VMs without backup” — no false RPO alarm during an outage. The page then shows “collection not possible”.
 
-**And on the PBS side?** The poller collects each PBS server (`pbs` section of `clusters.json`) with the same **15 min cache**: datastore list, capacity + guests + **full snapshot list** per datastore, prune/sync/verify jobs, usage history + estimated saturation (computed by PBS itself), recent tasks (latest 500). “Optional” endpoints missing on older PBS versions (jobs, forecast) are simply absent — never a global error.
+**And on the PBS side?** The poller collects each PBS server (`pbs` section of `clusters.json`) with the same **15 min cache**: datastore list, capacity + guests + **full snapshot list** per datastore, prune/sync/verify jobs, usage history + estimated saturation (computed by PBS itself), recent tasks (latest 500). “Optional” endpoints missing on older PBS versions (jobs, forecast) are simply absent — never a global error. The PBS saturation date being a regression that **ignores retention and deduplication**, Prox4u detects the **flattening** of the recent history: when the datastore is in a **plateau** (prune in steady state), the KPI shows **“steady — plateau detected”** instead of a date that will not hold.
 
 **Snapshots ≠ tasks.** Two complementary sources: **snapshots** (`/admin/datastore/{store}/snapshots`) = the **available** backups (restorable — prune-job retention removes the older ones); **tasks** (`/nodes/localhost/tasks`) = the **recent runs** (30 days, failures included). A VM can therefore have 5 runs and 2 retained snapshots — both views are displayed. The “Backups (30d)” counters (guest table + merged PVE table) derive from `backup`-type tasks; the “Available backups” list derives from snapshots.
 

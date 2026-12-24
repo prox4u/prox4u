@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PveStorage, PveStorageType } from './types.js';
 import { DEFAULT_OVERCOMMIT_CONFIG } from './overcommit.js';
+import { parsePrunePolicy } from './retention.js';
 import {
   buildDatastoreForecast,
   buildStorageInventory,
@@ -301,6 +302,69 @@ describe('buildDatastoreForecast', () => {
     ];
     const f = buildDatastoreForecast(pts);
     expect(f.insufficientData).toBe(true); // 1 seul jour valide
+  });
+});
+
+// --- BKP-F (plan 33 vague 3) : plateau de rétention du datastore ----------------------
+
+describe('buildDatastoreForecast — plateau de rétention (BKP-F)', () => {
+  const GB = 1024 ** 3;
+  const DAY = 86_400;
+  const now = 1_700_000_000;
+  // Série 30 j : 10 → 39 % (pente 1 %/j, R² = 1 → fiable), capacité 100 Go.
+  const pts = Array.from({ length: 30 }, (_, i) => ({
+    time: now - (29 - i) * DAY,
+    used: (10 + i) * GB,
+    total: 100 * GB,
+  }));
+
+  it('sans politique → comportement inchangé (ETA linéaire, capped false)', () => {
+    const f = buildDatastoreForecast(pts);
+    expect(f.cappedByRetention).toBe(false);
+    expect(f.steadyStatePct).toBeNull();
+    expect(f.daysTo90).not.toBeNull();
+  });
+
+  it('politique + taille marginale → plateau calculé, ETA 90 % annulée si sous le seuil', () => {
+    // keep-daily=45 à 1/jour → 45 retenus × 2 Go = 90 Go = 90 % → NON plafonné (≥ 90).
+    const withPolicy = buildDatastoreForecast(pts, {
+      prune: parsePrunePolicy('keep-daily=45'),
+      marginalBytesPerSnapshot: 2 * GB,
+    });
+    expect(withPolicy.cappedByRetention).toBe(false);
+    expect(withPolicy.steadyStatePct).toBe(90);
+    expect(withPolicy.daysTo90).not.toBeNull();
+    // keep-daily=30 × 2 Go = 60 Go = 60 % → PLAFONNÉ : plus jamais 90 %.
+    const capped = buildDatastoreForecast(pts, {
+      prune: parsePrunePolicy('keep-daily=30'),
+      marginalBytesPerSnapshot: 2 * GB,
+    });
+    expect(capped.cappedByRetention).toBe(true);
+    expect(capped.steadyStatePct).toBe(60);
+    expect(capped.daysTo90).toBeNull();
+    for (const p of capped.projection) expect(p.value).toBeLessThanOrEqual(60);
+  });
+
+  it('politique sans taille marginale (ou inversement) → pas de plateau', () => {
+    const noMarginal = buildDatastoreForecast(pts, { prune: parsePrunePolicy('keep-daily=30') });
+    expect(noMarginal.cappedByRetention).toBe(false);
+    expect(noMarginal.steadyStatePct).toBeNull();
+    const noPolicy = buildDatastoreForecast(pts, { marginalBytesPerSnapshot: 2 * GB });
+    expect(noPolicy.cappedByRetention).toBe(false);
+    expect(noPolicy.steadyStatePct).toBeNull();
+  });
+
+  it('politique vide (hasPrunePolicy false) → pas de plateau', () => {
+    const f = buildDatastoreForecast(pts, { prune: parsePrunePolicy('keep-all=1'), marginalBytesPerSnapshot: 2 * GB });
+    expect(f.cappedByRetention).toBe(false);
+    expect(f.steadyStatePct).toBeNull();
+  });
+
+  it('cadence par défaut 1/jour ; cadence explicite respectée (keep-daily même dénombré)', () => {
+    // 2 backups/jour + keep-daily=30 → toujours 30 jours retenus → même plateau.
+    const a = buildDatastoreForecast(pts, { prune: parsePrunePolicy('keep-daily=30'), marginalBytesPerSnapshot: 2 * GB });
+    const b = buildDatastoreForecast(pts, { prune: parsePrunePolicy('keep-daily=30'), marginalBytesPerSnapshot: 2 * GB, cadencePerDay: 2 });
+    expect(a.steadyStatePct).toBe(b.steadyStatePct);
   });
 });
 

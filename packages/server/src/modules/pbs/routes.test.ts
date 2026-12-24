@@ -83,6 +83,8 @@ describe('GET /api/pbs', () => {
       oldestAgeHours: 50,
       failedJobs: 1,
       fullInDays: 12,
+      // BKP-F — historique du fixture < 3 pas → régime inconnu (jamais de faux verdict).
+      fullInRegime: 'unknown',
     });
   });
 

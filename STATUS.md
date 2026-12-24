@@ -5301,6 +5301,37 @@ déploiement depuis /storage, chevron seul — tous ✓.
   1199/1199, web typecheck 0 + 34/34, build web OK, vérif live labo : parité table ↔ panneau
   volumes sur l'endpoint iSCSI réel (`baie-iscsi` → `Lun-iscsi` « · sous baie-iscsi » dans
   les DEUX scopes « Tous » et endpoint seul).
+- **Vague 3 — BKP-F rétention : plateau vs ETA (2026-12-24)** : deuxième chantier de la
+  vague 3 (spec plan 03 §F). La prévision de saturation projetait une droite à l'infini
+  alors que le prune plafonne la volumétrie (« plein dans 40 j » qui n'arrivera jamais).
+  NEUF module shared `retention.ts` (PUR, testé — socle du futur simulateur SIM Phase 5) :
+  `PrunePolicy` + `parsePrunePolicy` (tolérant, `keep-last/hourly/daily/weekly/monthly/
+  yearly`, tokens inconnus ignorés), `simulatePrune` (réimplémente l'algo de prune
+  PVE/Borg — buckets calendaires UTC, sélection « un par fenêtre distincte », RECOUVREMENT
+  par union, instants futurs ignorés), `retainedCount` (régime stable sur série synthétique
+  800 j ancrée 2024-01-01 — déterministe), `steadyStateFootprintBytes`, `hasPrunePolicy`.
+  `capacity.ts` : `CapacityForecast` += `cappedByRetention` / `steadyStatePct` (add-only D6)
+  + 4ᵉ argument optionnel `plateauPct` à `buildForecast` — plateau < 90 % → saturation
+  IMPOSSIBLE : `daysTo90` null, projection aplatie au plateau, `reliable: true` (l'énoncé
+  « plafonné » vient de la politique mesurée, pas de la régression — garde-fous R²/pente
+  conservés pour la COURBE : tendance non fiable → projection vide, jamais d'ETA inventée) ;
+  plateau ≥ 90 % → ETA linéaire conservée (saturation réelle). `buildDatastoreForecast`
+  += option `DatastoreForecastPolicy` (politique fusionnée + taille marginale + cadence
+  défaut 1/jour documentée) → calcule le plateau (% capacité). Serveur : supervision
+  `retentionInputsFor` (policy MAX par bucket des jobs couvrants activés + marginale =
+  moyenne des derniers fichiers de backup par préfixe volid `datastore:`) branché dans
+  `influxDatastoreHistory` + `rrdDatastoreHistory` (backups via poller — cache 15 min).
+  PBS (dédup → modèle par politique peu fiable) : détection d'APLISSEMENT régime-aware —
+  NEUF `pbsForecastRegime` (queue 7 pas de l'historique PBS, pente normalisée %/jour via
+  `historyDeltaSec`, |pente| < 0,05 → « steady », < 3 pas → « unknown » jamais de faux
+  verdict) + `PbsSummary.fullInRegime` (add-only) → KPI PBS « Saturation estimée » affiche
+  « stable — plateau détecté » au lieu d'une date qui reflétait la phase de remplissage.
+  UI : widget `storage-capacity` du drill-down → badge « stable — plafonné par la rétention
+  (~N %) » + ligne « empreinte stable ». i18n +3 clés FR==EN. Docs FR/EN (storage +
+  backups). Tests : shared +46 (retention 25, capacity plateau 6, datastore policy 5,
+  pbs régime+summary 10), serveur +5 (retentionInputsFor) + 1 fixture pbs mise à jour.
+  Recette : shared build + 1244/1244, server typecheck 0 + 1204/1204, web typecheck 0 +
+  34/34, build web OK, rebuild complet + redémarrage serveur, vérif live labo.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

@@ -79,11 +79,20 @@ export function forecastReliable(r2: number, slope: number, last: number): boole
  * - GARDE-FOU (GitHub #43) : si la tendance n'est pas fiable (R² < 0.5 ou
  *   pente < 1 %/jour relative), `reliable: false` + daysTo80/90 null +
  *   projection vide — pas d'ETA inventé sur des données bruitées/plates.
+ * - PLATEAU RÉTENTION (BKP-F) : si `plateauPct` (empreinte stable en % de la
+ *   capacité — cf. retention.ts) est fourni et SOUS le seuil de 90 %, la
+ *   saturation n'arrivera jamais → `cappedByRetention: true`, `daysTo90` null,
+ *   projection aplatie au plateau. L'énoncé « plafonné » vient de la politique
+ *   de prune mesurée (pas de la régression) → `reliable: true` même si la
+ *   tendance ne passe pas les garde-fous — mais aucune ETA inventée (`daysTo80`
+ *   null tant que le plateau est sous 80 % ou la tendance non fiable).
  */
 export function buildForecast(
   metric: CapacityMetric,
   dailyHistory: { time: number; value: number }[],
   now: number = Date.now(),
+  /** Empreinte stable (% capacité) — borne de plateau BKP-F ; null/absent = pas de modèle de rétention. */
+  plateauPct?: number | null,
 ): CapacityForecast {
   if (dailyHistory.length < 7) {
     return {
@@ -95,6 +104,8 @@ export function buildForecast(
       daysTo80: null,
       daysTo90: null,
       projection: [],
+      cappedByRetention: false,
+      steadyStatePct: null,
     };
   }
 
@@ -108,6 +119,37 @@ export function buildForecast(
     return d < 0 ? null : Math.round(d);
   };
 
+  // BKP-F — plateau de rétention SOUS le seuil de 90 % : saturation impossible.
+  const capped = plateauPct != null && plateauPct < 90;
+  if (capped) {
+    const regOk = forecastReliable(r2, slope, last);
+    const lastTime = dailyHistory.length > 0 ? dailyHistory[dailyHistory.length - 1].time : now;
+    const daySec = 86_400;
+    return {
+      metric,
+      insufficientData: false,
+      // L'énoncé « plafonné par la rétention » est fiable (politique mesurée) —
+      // indépendamment des garde-fous de régression (conservés pour la courbe).
+      reliable: true,
+      history: dailyHistory,
+      slopePerDay: Math.round(slope * 1000) / 1000,
+      // daysTo80 : seulement si le plateau est AU-DESSUS de 80 % (le cap ne
+      // l'empêche pas d'être franchi) ET la tendance fiable (sinon pas d'ETA).
+      daysTo80: regOk && plateauPct! >= 80 ? daysTo(80) : null,
+      daysTo90: null, // jamais atteinte — plafonné par la rétention
+      // Courbe : seulement si la tendance est fiable — aplatie au plateau
+      // (la volumétrie ne peut pas dépasser l'empreinte stable).
+      projection: regOk
+        ? Array.from({ length: 30 }, (_, i) => ({
+            time: lastTime + (i + 1) * daySec,
+            value: Math.round(clamp(last + slope * (i + 1), 0, plateauPct!) * 10) / 10,
+          }))
+        : [],
+      cappedByRetention: true,
+      steadyStatePct: plateauPct!,
+    };
+  }
+
   // Garde-fou : tendance pas fiable → pas d'ETA, pas de projection.
   const reliable = forecastReliable(r2, slope, last);
   if (!reliable) {
@@ -120,6 +162,8 @@ export function buildForecast(
       daysTo80: null,
       daysTo90: null,
       projection: [],
+      cappedByRetention: false,
+      steadyStatePct: plateauPct ?? null,
     };
   }
 
@@ -139,5 +183,7 @@ export function buildForecast(
     daysTo80: daysTo(80),
     daysTo90: daysTo(90),
     projection,
+    cappedByRetention: false,
+    steadyStatePct: plateauPct ?? null,
   };
 }

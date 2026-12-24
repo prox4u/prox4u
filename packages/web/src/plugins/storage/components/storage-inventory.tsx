@@ -782,6 +782,10 @@ function CapacityPanelBody({ hist }: { hist: DatastoreHistoryEntry | undefined }
         <div className="space-y-1.5 text-[11px]">
           {fc.insufficientData ? (
             <Badge tone="default">{t('storage.drilldown.insufficient')}</Badge>
+          ) : fc.cappedByRetention ? (
+            // BKP-F — empreinte stable sous 90 % : la saturation n'arrivera
+            // JAMAIS (plafonné par la rétention) — pas d'ETA inventé.
+            <Badge tone="ok">{t('capacity.cappedByRetention', { pct: Math.round(fc.steadyStatePct ?? 0) })}</Badge>
           ) : fc.daysTo90 !== null ? (
             <Badge tone={fc.daysTo90 < 30 ? 'crit' : fc.daysTo90 < 90 ? 'warn' : 'ok'}>
               {t('capacity.daysTo90', { days: fc.daysTo90 })}
@@ -793,6 +797,10 @@ function CapacityPanelBody({ hist }: { hist: DatastoreHistoryEntry | undefined }
             {fc.insufficientData
               ? '—'
               : `pente ${fc.slopePerDay >= 0 ? '+' : ''}${fc.slopePerDay.toFixed(2)} %/j`}
+            {/* BKP-F — empreinte stable (rétention) si le modèle est disponible. */}
+            {!fc.insufficientData && fc.steadyStatePct != null
+              ? ` · ${t('capacity.steadyState', { pct: Math.round(fc.steadyStatePct) })}`
+              : ''}
           </div>
         </div>
       )}

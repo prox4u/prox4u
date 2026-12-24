@@ -2,24 +2,74 @@ import type { FastifyInstance } from 'fastify';
 import {
   buildDatastoreForecast,
   buildTopology,
+  hasPrunePolicy,
   matchAgentNetsByMac,
+  parsePrunePolicy,
   primaryAgentIp,
+  type DatastoreForecastPolicy,
   type DatastoreHistoryResponse,
   type DatastorePoint,
   type DatastoreRange,
   type NetworkTopology,
   type ParsedVmNet,
+  type PrunePolicy,
   type PveVmResource,
   type StorageInventoryEndpoint,
   type StorageVmRef,
   type TopologyVm,
   type VmAgentNetIf,
 } from '@prox4u/shared';
-import type { AppContext, EndpointRuntime, Poller } from '../../core/poller.js';
+import type { AppContext, EndpointBackups, EndpointRuntime, Poller } from '../../core/poller.js';
 import { influxTsToUnix, type SqlRow } from '../../core/influx.js';
 import { fanOutQuery } from '../../core/influx-shards.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * BKP-F (plan 33 vague 3) — entrées de rétention d'un datastore (plateau du
+ * forecast de saturation) :
+ * - politique de prune FUSIONNÉE des jobs couvrants (activés, `storage` = le
+ *   datastore, `prune-backups` non vide) — MAX par bucket : approximation
+ *   documentée quand plusieurs jobs couvrent le même datastore (l'union réelle
+ *   des fichiers retenus est entre max et somme par bucket) ;
+ * - taille marginale MESURÉE : moyenne des tailles des derniers fichiers de
+ *   backup des guests dont le dernier fichier est sur le datastore (préfixe
+ *   `datastore:` du volid — convention PVE +PBS).
+ * Entrées incomplètes → `{}` (pas de plateau — comportement pré-BKP-F).
+ */
+export function retentionInputsFor(backups: EndpointBackups | null, datastore: string): DatastoreForecastPolicy {
+  if (backups == null) return {};
+  const merge = (a: PrunePolicy, b: PrunePolicy): PrunePolicy => ({
+    last: Math.max(a.last, b.last),
+    hourly: Math.max(a.hourly, b.hourly),
+    daily: Math.max(a.daily, b.daily),
+    weekly: Math.max(a.weekly, b.weekly),
+    monthly: Math.max(a.monthly, b.monthly),
+    yearly: Math.max(a.yearly, b.yearly),
+  });
+  let merged: PrunePolicy | null = null;
+  for (const j of backups.jobs) {
+    if (!j.enabled || j.storage !== datastore) continue;
+    const p = parsePrunePolicy(j.pruneBackups);
+    if (!hasPrunePolicy(p)) continue;
+    merged = merged == null ? p : merge(merged, p);
+  }
+  if (merged == null) return {};
+  const sizes = backups.states
+    .filter((s) => s.lastBackupVolid != null && s.lastBackupVolid.startsWith(`${datastore}:`) && s.lastBackupSize != null && s.lastBackupSize > 0)
+    .map((s) => s.lastBackupSize as number);
+  const marginal = sizes.length > 0 ? sizes.reduce((a, b) => a + b, 0) / sizes.length : null;
+  return { prune: merged, marginalBytesPerSnapshot: marginal };
+}
+
+/** BKP-F — backups d'un endpoint en sécurité (échec/absent → null → pas de plateau). */
+async function endpointBackupsSafe(poller: Poller, endpointId: string): Promise<EndpointBackups | null> {
+  try {
+    return await poller.getEndpointBackups(endpointId);
+  } catch {
+    return null;
+  }
+}
 
 interface CacheEntry<T> {
   at: number;
@@ -32,7 +82,7 @@ interface CacheEntry<T> {
  * VM→pont via `bridge=` des interfaces netN / mpN de la config, switches physiques inférés
  * (même nom de pont + même sous-réseau = même switch — builder pur testé dans shared).
  */
-export function registerSupervision(app: FastifyInstance, ctx: AppContext, _poller: Poller): void {
+export function registerSupervision(app: FastifyInstance, ctx: AppContext, poller: Poller): void {
   const topoCache = new Map<string, CacheEntry<NetworkTopology>>();
   const storageCache = new Map<string, CacheEntry<StorageInventoryEndpoint>>();
   const historyCache = new Map<string, CacheEntry<DatastoreHistoryResponse>>();
@@ -101,7 +151,10 @@ export function registerSupervision(app: FastifyInstance, ctx: AppContext, _poll
     const cacheKey = `${ep.id}:${range}`;
     const cached = historyCache.get(cacheKey);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
-    const value = await computeDatastoreHistory(ctx, ep, range);
+    // BKP-F — backups de l'endpoint (jobs prune + tailles mesurées) : entrées
+    // du plateau de rétention du forecast. Cache poller 15 min → appel léger.
+    const backups = await endpointBackupsSafe(poller, ep.id);
+    const value = await computeDatastoreHistory(ctx, ep, range, backups);
     historyCache.set(cacheKey, { at: Date.now(), value });
     return value;
   });
@@ -126,19 +179,21 @@ async function computeDatastoreHistory(
   ctx: AppContext,
   ep: EndpointRuntime,
   range: DatastoreRange,
+  /** BKP-F — backups collectés (jobs + fichiers) : plateau de rétention du forecast. */
+  backups: EndpointBackups | null,
 ): Promise<DatastoreHistoryResponse> {
   const empty: DatastoreHistoryResponse = { endpointId: ep.id, range, datastores: [] };
   // 1) InfluxDB (usage réel) — prioritaire dès qu'il a ≥ 7 jours.
   if (ctx.influx.enabled) {
     try {
-      const fromInflux = await influxDatastoreHistory(ctx, ep, range);
+      const fromInflux = await influxDatastoreHistory(ctx, ep, range, backups);
       if (fromInflux.datastores.some((d) => distinctDays(d.points) >= MIN_HISTORY_DAYS)) return fromInflux;
     } catch (err) {
       ctx.logger.warn(`storage-datastore-history(${ep.id}) : InfluxDB indisponible → backup RRD (${(err as Error).message})`);
     }
   }
   // 2) Backup RRD (1 an, proxy) — tant qu'InfluxDB est insuffisant.
-  const fromRrd = await rrdDatastoreHistory(ctx, ep, range);
+  const fromRrd = await rrdDatastoreHistory(ctx, ep, range, backups);
   return fromRrd.datastores.length > 0 ? fromRrd : empty;
 }
 
@@ -157,6 +212,7 @@ async function influxDatastoreHistory(
   ctx: AppContext,
   ep: EndpointRuntime,
   range: DatastoreRange,
+  backups: EndpointBackups | null,
 ): Promise<DatastoreHistoryResponse> {
   const window = range === 'month' ? '31 days' : '365 days';
   // Les DEUX buckets InfluxDB :
@@ -200,7 +256,7 @@ async function influxDatastoreHistory(
   }
   const datastores = [...byStorage.entries()].map(([storage, { total, points }]) => {
     points.sort((a, b) => a.time - b.time);
-    return { storage, totalBytes: total, points, forecast: buildDatastoreForecast(points) };
+    return { storage, totalBytes: total, points, forecast: buildDatastoreForecast(points, retentionInputsFor(backups, storage)) };
   });
   datastores.sort((a, b) => a.storage.localeCompare(b.storage));
   return { endpointId: ep.id, range, datastores };
@@ -215,6 +271,7 @@ async function rrdDatastoreHistory(
   ctx: AppContext,
   ep: EndpointRuntime,
   range: DatastoreRange,
+  backups: EndpointBackups | null,
 ): Promise<DatastoreHistoryResponse> {
   const timeframe = range === 'month' ? 'month' : 'year';
   const empty: DatastoreHistoryResponse = { endpointId: ep.id, range, datastores: [] };
@@ -281,7 +338,7 @@ async function rrdDatastoreHistory(
         points = flatSeries(now, days, daySec, realUsed, total);
       }
       if (points.length > 0) {
-        datastores.push({ storage, totalBytes: total, points, forecast: buildDatastoreForecast(points) });
+        datastores.push({ storage, totalBytes: total, points, forecast: buildDatastoreForecast(points, retentionInputsFor(backups, storage)) });
       }
     }
     datastores.sort((a, b) => a.storage.localeCompare(b.storage));
