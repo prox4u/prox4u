@@ -5427,6 +5427,34 @@ déploiement depuis /storage, chevron seul — tous ✓.
   le service répondre) ; déployer = rebuild dist + tuer le process dist (systemd relance avec le
   nouveau dist), vérifier via `ss -tlnp | grep :8080` + `systemctl is-active prox4u` (PAS server.sh
   status) ; logs = journalctl, pas logs/server.log.
+- **Vague 3 — INF-B-2 InfluxDB auto-monitoring : santé d'historique juste (trous `null`) + pertes fenêtrées (2026-12-24)** :
+  deuxième sous-chantier d'INF-B (B3 → B2). **B3 — historique plus juste** : `fillHistoryGaps`
+  comble désormais les buckets manquants à `null` (et non 0 — une panne ne doit plus ressembler
+  à « file vide ») ; type shared `InfluxHistoryPoint` : valeurs → `number | null` + champ
+  `failedBatches` add-only ; SQL += `max(failed_batches_total)` ; helper `numOrNull` (remplace
+  `num` — null/NaN → null = donnée inconnue). Front (influxdb_v2) : `connectNulls: false` +
+  **zones grisées markArea** (`gapRanges` — intervalles de nulls, gris `gaugeTrack`) + 5ᵉ graphe
+  **« Lots en échec (cumul) »** (rouge) + `writeRate` null-aware (trou ou reset du compteur →
+  débit inconnu `null`, jamais un faux 0) + tooltip `—` sur null. Plugins GELÉS adaptés au
+  minimum (typecheck strict) : v1 `history-charts` (garde null, comportement inchangé), v4/v5
+  `influxdb-card` (nulls traversent → trous automatiques, ECharts). **B2 — compteurs fenêtrés** :
+  module pur shared `influx-losses.ts` (`computeWindowLoss` — somme des hausses de cumulés
+  `influxdb_self`, buckets null sautés, **remises à zéro détectées** = baisse de compteur →
+  contribut 0 + `resets` une fois par échantillon — les 3 compteurs repartent au même restart ;
+  limites documentées : pertes antérieures au dernier restart inaccessibles, résolution =
+  bucket) ; route `GET /api/influxdb/losses` (cache 5 min, 3 fenêtres figées 24 h/7 j/30 j =
+  buckets 5 min/15 min/1 h réutilisant HISTORY_TF, `sinceStartup` depuis `getStats()` — mémoire,
+  libellé explicite, source empty/disabled honnête) ; carte `losses-card.tsx` (compteurs depuis
+  démarrage + tableau des fenêtres + badge resets + note partielle). i18n +18 clés FR==EN
+  (2550=2550 vérifié). Docs FR/EN influxdb (§2 : 5 graphiques + trous/zones grisées ; §2bis
+  pertes fenêtrées) bundlées. Tests : shared +9 (influx-losses 9), serveur +7 (losses 6,
+  history colonne absente 1). Recette : shared build + 1301/1301, server typecheck 0 +
+  1233/1233, web typecheck 0 + 34/34, build web OK, rebuild dist + redémarrage service systemd,
+  vérif live labo : losses `source:influx` — 24 h `{dropped:0, failedBatches:0, flushed:292891,
+  resets:13, samples:162}` (13 restarts du jour détectés), 7 j dropped 64 120 / lots échoués
+  2 183 / resets 38, sinceStartup frais (222 flushed) ; history day 289 points dont **127 à
+  null** (pannes du jour — avant : fausses plates à 0) + champ failedBatches mappé ; Playwright :
+  carte pertes (3 fenêtres + note resets), 5 graphiques dont « Lots en échec (cumul) », 5 canvas.
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

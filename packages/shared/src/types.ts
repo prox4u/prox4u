@@ -373,18 +373,26 @@ export interface InfluxStatus {
 /** Échelles de temps de l'historique InfluxDB — tokens unifiés (MetricsTimeframe). */
 export type InfluxHistoryRange = MetricsTimeframe;
 
-/** Point d'historique InfluxDB (agrégation par bucket depuis influxdb_self). */
+/**
+ * Point d'historique InfluxDB (agrégation par bucket depuis influxdb_self).
+ * INF-B/B3 : les valeurs sont `number | null` — `null` = AUCUNE donnée dans le
+ * bucket (santé INCONNUE, jamais un faux 0 qui ferait passer une panne pour
+ * « file vide »). Le front dessine un trou (`connectNulls: false`) + une zone
+ * grisée « pas de données » sur ces intervalles.
+ */
 export interface InfluxHistoryPoint {
   /** unix seconds (début du bucket) */
   t: number;
-  /** profondeur de file (instantané max du bucket) */
-  queueDepth: number;
-  /** total des lignes abandonnées (monotone) */
-  dropped: number;
-  /** latence moyenne de la dernière requête (ms) */
-  queryMs: number;
-  /** total des lignes enfileées (monotone) */
-  enqueued: number;
+  /** profondeur de file (instantané max du bucket) — null = pas de data */
+  queueDepth: number | null;
+  /** total des lignes abandonnées (monotone) — null = pas de data */
+  dropped: number | null;
+  /** latence moyenne de la dernière requête (ms) — null = pas de data */
+  queryMs: number | null;
+  /** total des lignes enfileées (monotone) — null = pas de data */
+  enqueued: number | null;
+  /** total des lots d'écriture en échec (monotone, INF-B/B3) — null = pas de data */
+  failedBatches: number | null;
 }
 
 /** Réponse GET /api/influxdb/history. */

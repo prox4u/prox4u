@@ -25,12 +25,24 @@ Monitors the **health** of the **InfluxDB 3 Core** metrics database that powers 
 
 ### 2. Check the health history
 
-1. In the **History — InfluxDB health** card, choose the **window**: **24 hours**, **7 days** or **30 days**.
-2. Four charts:
+1. In the **History — InfluxDB health** card, choose the **window**: **24 hours**, **7 days** or **30 days** (per chart).
+2. Five charts:
    - **Write queue** (lines);
    - **Dropped lines (cumulative)**;
+   - **Failed batches (cumulative)**;
    - **Query latency** (ms);
    - **Write rate** (lines/s).
+3. **A gap in the curve = no data** (not « zero »): when the server or InfluxDB was down, the affected buckets come back `null` — the curve breaks and a **grayed zone** marks the « no data » interval. An outage therefore no longer looks like an « empty queue ». The write rate also shows a gap after an interruption (rate unknown, never a fake 0).
+
+### 2bis. Losses & write counters (24 h / 7 d / 30 d windows)
+
+The **dropped / failed batches / written lines** counters live in **memory**: they reset on every Prox4u restart. The **Losses & write counters** card therefore shows two things:
+
+- **Since startup (current process)** — the in-memory counters, explicitly labelled;
+- **Losses per window (24 h / 7 d / 30 d)** — computed from the `influxdb_self` table (self-telemetry, persisted on the InfluxDB side): the sum of **increases of cumulative counters** between buckets. A **collection gap does not reset** the counter (the delta is computed up to the next known value).
+- **Detected resets**: a counter that *decreases* = Prox4u restart (the cumulative restarts from 0) — the card shows it (badge + note): losses **before the last restart** within the window are then not accessible (partial losses, bucket resolution).
+
+> The windows are fixed (24 h / 7 d / 30 d) and computed server-side (5 min cache) — three `max(counter)` queries per bucket on `influxdb_self`. If InfluxDB is unavailable, the card shows the honest message (« no data ») and keeps the in-memory counters.
 
 ### 3. Track the data flow (consolidation + freshness)
 

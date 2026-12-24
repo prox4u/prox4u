@@ -45,26 +45,54 @@ function useInfluxHistoryByRange(rangesKey: string): { byRange: Record<string, I
 
 /**
  * Débit d'écriture (lignes/s) : delta du compteur monotone enqueued entre buckets.
- * `enqueued = 0` = trou de data (0-fill serveur) → débit non calculable = 0
- * (sinon le delta à la sortie du trou vaudrait le total cumulé → pic artificiel).
+ * INF-B/B3 : extrémité `null` (trou de data) ou delta négatif (remise à zéro du
+ * compteur = redémarrage Prox4u) → débit INCONNU = `null` (jamais un faux 0 qui
+ * sous-estimerait le débit après un trou).
  */
-function writeRate(points: InfluxHistoryResponse['points']): Array<[number, number]> {
-  const out: Array<[number, number]> = [];
+function writeRate(points: InfluxHistoryResponse['points']): Array<[number, number | null]> {
+  const out: Array<[number, number | null]> = [];
   for (let i = 1; i < points.length; i++) {
     const dt = points[i].t - points[i - 1].t;
     if (dt <= 0) continue;
     const prev = points[i - 1].enqueued;
     const cur = points[i].enqueued;
-    const d = prev > 0 && cur > 0 ? cur - prev : 0;
-    out.push([points[i].t * 1000, Math.max(0, d / dt)]);
+    if (prev === null || cur === null) {
+      out.push([points[i].t * 1000, null]);
+      continue;
+    }
+    const d = cur - prev;
+    out.push([points[i].t * 1000, d >= 0 ? d / dt : null]);
   }
+  return out;
+}
+
+/**
+ * Intervalles de valeurs `null` consécutives (bornes en ms) → zones grisées
+ * markArea « pas de données » (INF-B/B3 — une panne ne doit plus ressembler
+ * à « file vide »). La zone d'une série de nulls s'arrête où la donnée
+ * reprend ; une série entièrement null → bandeau complet (honnête).
+ */
+function gapRanges(series: Array<[number, number | null]>): Array<[{ xAxis: number }, { xAxis: number }]> {
+  const out: Array<[{ xAxis: number }, { xAxis: number }]> = [];
+  let start: number | null = null;
+  for (const [t, v] of series) {
+    if (v === null) {
+      if (start === null) start = t;
+    } else if (start !== null) {
+      out.push([{ xAxis: start }, { xAxis: t }]);
+      start = null;
+    }
+  }
+  // Trou en fin de série (pas de point « reprise ») → jusqu'au dernier point.
+  if (start !== null && series.length > 0) out.push([{ xAxis: start }, { xAxis: series[series.length - 1][0] }]);
   return out;
 }
 
 interface MiniChartProps {
   title: string;
   unit: string;
-  series: Array<[number, number]>;
+  /** Série temporelle — `null` = pas de donnée (trou + zone grisée, INF-B/B3). */
+  series: Array<[number, number | null]>;
   color: string;
   loading: boolean;
   empty: boolean;
@@ -88,7 +116,7 @@ function MiniChart({ title, unit, series, color, loading, empty, tf, onTf }: Min
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
         axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-        valueFormatter: (v) => (typeof v === 'number' ? `${v.toFixed(1)} ${unit}` : String(v)),
+        valueFormatter: (v) => (typeof v === 'number' ? `${v.toFixed(1)} ${unit}` : v === null ? '—' : String(v)),
       },
       xAxis: {
         type: 'time',
@@ -102,7 +130,23 @@ function MiniChart({ title, unit, series, color, loading, empty, tf, onTf }: Min
         axisLabel: { color: ct.axisLabel, fontSize: 10 },
         splitLine: { lineStyle: { color: ct.splitLine } },
       },
-      series: [{ type: 'line', data: series, showSymbol: false, lineStyle: { width: 1.5, color }, areaStyle: { opacity: 0.08, color } }],
+      series: [
+        {
+          type: 'line',
+          data: series,
+          showSymbol: false,
+          // INF-B/B3 : trou dans la courbe sur les buckets sans data (jamais de
+          // pente tracée à travers un trou) + zone grisée « pas de données ».
+          connectNulls: false,
+          lineStyle: { width: 1.5, color },
+          areaStyle: { opacity: 0.08, color },
+          markArea: {
+            silent: true,
+            itemStyle: { color: ct.gaugeTrack },
+            data: gapRanges(series),
+          },
+        },
+      ],
     }),
     [series, color, ct, unit],
   );
@@ -129,8 +173,10 @@ function MiniChart({ title, unit, series, color, loading, empty, tf, onTf }: Min
 }
 
 /**
- * 4 graphiques d'historique InfluxDB (file, abandons, latence, débit d'écriture)
- * + sélecteur de fenêtre (24 h / 7 j / 30 j). Données : GET /api/influxdb/history.
+ * 5 graphiques d'historique InfluxDB (file, abandons, lots en échec, latence,
+ * débit d'écriture) + sélecteur de fenêtre (24 h / 7 j / 30 j). Données :
+ * GET /api/influxdb/history. INF-B/B3 : les buckets sans data valent `null` →
+ * trou dans la courbe (`connectNulls: false`) + zone grisée « pas de données ».
  */
 export function InfluxHistoryCharts() {
   const { t } = useTranslation();
@@ -144,13 +190,19 @@ export function InfluxHistoryCharts() {
   const { byRange, loading } = useInfluxHistoryByRange(rangesKey);
 
   // Séries à L'ÉCHELE DU GRAPHE (chaque MiniChart lit sa propre entrée).
-  const seriesOf = (id: string, get: (p: InfluxHistoryResponse['points'][number]) => number | null): Array<[number, number]> => {
+  // INF-B/B3 : les valeurs peuvent être `null` (buckets sans data) — le graphe
+  // dessine un trou + une zone grisée plutôt qu'une fausse valeur.
+  const seriesOf = (
+    id: string,
+    get: (p: InfluxHistoryResponse['points'][number]) => number | null,
+  ): Array<[number, number | null]> => {
     const pts = byRange[rangeOf(id)]?.points ?? [];
-    return pts.map((p) => [p.t * 1000, get(p)] as [number, number]);
+    return pts.map((p): [number, number | null] => [p.t * 1000, get(p)]);
   };
   const queue = useMemo(() => seriesOf('queue', (p) => p.queueDepth), [byRange, rangeMap]); // eslint-disable-line react-hooks/exhaustive-deps
   const dropped = useMemo(() => seriesOf('dropped', (p) => p.dropped), [byRange, rangeMap]); // eslint-disable-line react-hooks/exhaustive-deps
   const queryMs = useMemo(() => seriesOf('queryMs', (p) => p.queryMs), [byRange, rangeMap]); // eslint-disable-line react-hooks/exhaustive-deps
+  const failedBatches = useMemo(() => seriesOf('failed', (p) => p.failedBatches), [byRange, rangeMap]); // eslint-disable-line react-hooks/exhaustive-deps
   const rate = useMemo(() => writeRate(byRange[rangeOf('rate')]?.points ?? []), [byRange, rangeMap]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Source « day » : bandeau d'état (désactivé / vide).
@@ -173,6 +225,8 @@ export function InfluxHistoryCharts() {
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
           <MiniChart title={t('influxdb.charts.queue')} unit={t('influxdb.charts.unit.lines')} tf={rangeOf('queue')} onTf={(r) => setRangeOf('queue', r)} series={queue} color={ct.cpu} loading={loading} empty={empty} />
           <MiniChart title={t('influxdb.charts.dropped')} unit={t('influxdb.charts.unit.lines')} tf={rangeOf('dropped')} onTf={(r) => setRangeOf('dropped', r)} series={dropped} color={ct.disk} loading={loading} empty={empty} />
+          {/* INF-B/B3 — série « lots en échec » (rouge = échec, comme les températures). */}
+          <MiniChart title={t('influxdb.charts.failedBatches')} unit={t('influxdb.charts.unit.batches')} tf={rangeOf('failed')} onTf={(r) => setRangeOf('failed', r)} series={failedBatches} color={ct.temp} loading={loading} empty={empty} />
           <MiniChart title={t('influxdb.charts.queryMs')} unit="ms" tf={rangeOf('queryMs')} onTf={(r) => setRangeOf('queryMs', r)} series={queryMs} color={ct.ram} loading={loading} empty={empty} />
           <MiniChart title={t('influxdb.charts.rate')} unit={t('influxdb.charts.unit.linesPerSec')} tf={rangeOf('rate')} onTf={(r) => setRangeOf('rate', r)} series={rate} color={ct.netIn} loading={loading} empty={empty} />
         </div>

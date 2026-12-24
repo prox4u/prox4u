@@ -6,6 +6,7 @@ import type { InfluxDbResponse } from '../../../core/api/types';
 import { useAuth } from '../../../store/auth';
 import { InfluxKpiRow } from '../components/kpi-row';
 import { InfluxHistoryCharts } from '../components/history-charts';
+import { InfluxLossesCard } from '../components/losses-card';
 import { InfluxDatabasesCard } from '../components/databases-card';
 import { InfluxArchiveCard } from '../components/archive-card';
 import { InfluxSizingCard } from '../components/sizing-card';
@@ -22,7 +23,8 @@ import { Skeleton } from '../../../components/ui/skeleton';
  * + CHANTIER 30 : carte « Réparation & redémarrage » (diagnostic conteneur,
  * redémarrage et réparation WAL — admin strict pour les opérations).
  * Lecture : GET /api/influxdb (refresh 30 s + après action) ; graphiques :
- * GET /api/influxdb/history (cache serveur 5 min).
+ * GET /api/influxdb/history (cache serveur 5 min) ; pertes fenêtrées :
+ * GET /api/influxdb/losses (INF-B/B2, cache serveur 5 min).
  */
 export function InfluxDbPage() {
   const { t } = useTranslation();
@@ -69,6 +71,9 @@ export function InfluxDbPage() {
         <>
           <InfluxKpiRow data={data} />
           <InfluxHistoryCharts />
+          {/* INF-B (plan 33) — pertes fenêtrées 24 h/7 j/30 j depuis influxdb_self (B2)
+              + compteurs depuis le démarrage (libellé explicite). */}
+          <InfluxLossesCard />
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             <InfluxDatabasesCard databases={data.databases} enabled={data.enabled} />
             <InfluxArchiveCard archive={data.archive} />

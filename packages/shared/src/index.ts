@@ -5,6 +5,9 @@ export { computeInfluxSizing, SIZING_CONSTANTS } from './influx-sizing.js';
 export type { InfluxSizingInput, InfluxSizingResult } from './influx-sizing.js';
 export { buildFreshnessModel, INFLUX_FRESHNESS_SOURCES, FRESHNESS_THRESHOLD_FACTOR } from './influx-freshness.js';
 export type { FreshnessState, FreshnessWriter, FreshnessSource, FreshnessDatum, FreshnessRow, ExpectedNode, FreshnessModel, InfluxFreshnessResponse } from './influx-freshness.js';
+// INF-B/B2 — pertes fenêtrées depuis influxdb_self (compteurs cumulés + remises à zéro).
+export { computeWindowLoss, emptyLossWindow } from './influx-losses.js';
+export type { InfluxCounterSample, InfluxLossWindow, InfluxLossWindowKey, InfluxSinceStartupCounters, InfluxLossesResponse } from './influx-losses.js';
 export { deriveQuorumState, deriveQdeviceState, qdeviceStateFromCorosync } from './quorum.js';
 export { extractNodeHaStates, extractHaProbe, isNodeInMaintenance, resolveNodeHa, HA_PROBE_UNAVAILABLE } from './node-ha.js';
 export { computePra, sitesFromTopology } from './pra.js';

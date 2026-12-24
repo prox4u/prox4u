@@ -1,8 +1,8 @@
 import { createReadStream, existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { ExpectedNode, FreshnessDatum, InfluxConsolidationState, InfluxFreshnessResponse, InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
-import { buildFreshnessModel, computeInfluxSizing, FRESHNESS_THRESHOLD_FACTOR, INFLUX_FRESHNESS_SOURCES } from '@prox4u/shared';
+import type { ExpectedNode, FreshnessDatum, InfluxConsolidationState, InfluxCounterSample, InfluxFreshnessResponse, InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossWindow, InfluxLossWindowKey, InfluxLossesResponse } from '@prox4u/shared';
+import { buildFreshnessModel, computeInfluxSizing, computeWindowLoss, emptyLossWindow, FRESHNESS_THRESHOLD_FACTOR, INFLUX_FRESHNESS_SOURCES } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
@@ -365,17 +365,24 @@ const FRESHNESS_WINDOW_SEC = 86_400;
 const FRESHNESS_WINDOW = '24 hours';
 const FRESHNESS_CACHE_TTL_MS = 60_000;
 
-/** Convertit une valeur SQL en nombre (0 si null/NaN). */
-function num(v: string | number | null | undefined): number {
+/**
+ * Convertit une valeur SQL en nombre OU null (INF-B/B3 — santé plus juste) :
+ * null/NaN → `null` = donnée INCONNUE (jamais un faux 0). Utilisé pour les
+ * valeurs d'`InfluxHistoryPoint` — les buckets réels dont une colonne serait
+ * null restent honnêtes (« pas de donnée » plutôt que « zéro »).
+ */
+function numOrNull(v: string | number | null | undefined): number | null {
   const n = typeof v === 'number' ? v : Number(v);
-  return Number.isFinite(n) ? n : 0;
+  return Number.isFinite(n) ? n : null;
 }
 
 /**
  * Complète la série d'historique : 1 point par bucket entre le 1er et le dernier
  * point réel. Un bucket sans data (serveur/InfluxDB arrêté) n'est pas renvoyé par
  * la requête SQL — sans comblement, ECharts relie linéairement les points restants
- * et dessine une fausse pente à travers le trou. Règle : pas de data → 0.
+ * et dessine une fausse pente à travers le trou. Règle INF-B/B3 : pas de data →
+ * `null` (santé INCONNUE — le front dessine un trou `connectNulls: false` + une
+ * zone grisée, jamais un faux 0 qui ferait passer une panne pour « file vide »).
  * Série déjà continue → retournée telle quelle (fast path, zéro copie).
  */
 function fillHistoryGaps(points: InfluxHistoryPoint[], bucketSec: number): InfluxHistoryPoint[] {
@@ -386,7 +393,7 @@ function fillHistoryGaps(points: InfluxHistoryPoint[], bucketSec: number): Influ
   const byT = new Map(points.map((p) => [p.t, p]));
   const out: InfluxHistoryPoint[] = [];
   for (let t = first; t <= last; t += bucketSec) {
-    out.push(byT.get(t) ?? { t, queueDepth: 0, dropped: 0, queryMs: 0, enqueued: 0 });
+    out.push(byT.get(t) ?? { t, queueDepth: null, dropped: null, queryMs: null, enqueued: null, failedBatches: null });
   }
   return out;
 }
@@ -394,6 +401,9 @@ function fillHistoryGaps(points: InfluxHistoryPoint[], bucketSec: number): Influ
 export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, collected?: CollectedData): void {
   const historyCache = new Map<string, { at: number; value: InfluxHistoryResponse }>();
   const tablesCache = new Map<string, { at: number; value: string[] }>();
+  // INF-B/B2 — pertes fenêtrées : cache 5 min (comme l'historique — 3 requêtes
+  // max() par appel, inutiles à plus haute fréquence).
+  const lossesCache = { at: 0, value: null as InfluxLossesResponse | null };
   // INF-B/B4 — fraîcheur des sources : cache 1 min (les requêtes max(time) 24 h
   // coûtent cher sur gros parc — spec 07 §B4 ; le fan-out shards est inside fanOutQuery).
   const freshnessCache = { at: 0, value: null as InfluxFreshnessResponse | null };
@@ -460,7 +470,8 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
                   max(queue_depth) AS queue_depth,
                   max(dropped_total) AS dropped_total,
                   avg(last_query_ms) AS query_ms,
-                  max(enqueued_total) AS enqueued_total
+                  max(enqueued_total) AS enqueued_total,
+                  max(failed_batches_total) AS failed_batches_total
            FROM influxdb_self
            WHERE time >= now() - INTERVAL '${window}'
            GROUP BY t ORDER BY t`,
@@ -470,10 +481,11 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
           points: fillHistoryGaps(
             rows.map((r) => ({
               t: influxTsToUnix(r.t),
-              queueDepth: num(r.queue_depth),
-              dropped: num(r.dropped_total),
-              queryMs: num(r.query_ms),
-              enqueued: num(r.enqueued_total),
+              queueDepth: numOrNull(r.queue_depth),
+              dropped: numOrNull(r.dropped_total),
+              queryMs: numOrNull(r.query_ms),
+              enqueued: numOrNull(r.enqueued_total),
+              failedBatches: numOrNull(r.failed_batches_total),
             })),
             bucketSec,
           ),
@@ -487,6 +499,75 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
       value = { range, points: [], source: 'disabled' };
     }
     historyCache.set(range, { at: Date.now(), value });
+    return value;
+  });
+
+  // ---------- INF-B/B2 : pertes fenêtrées depuis influxdb_self (spec 07 §B2) ----------
+
+  /**
+   * Fenêtres de pertes (figées) → bucket/fenêtre SQL — réutilise les échelles de
+   * l'historique (24 h → 5 min, 7 j → 15 min, 30 j → 1 h). La résolution = bucket :
+   * une remise à zéro survenue DANS un bucket peut être masquée par le max() —
+   * limite documentée (computeWindowLoss).
+   */
+  const LOSSES_WINDOWS: Record<InfluxLossWindowKey, { bucket: string; window: string }> = {
+    '24h': { bucket: HISTORY_TF.day.bucket, window: HISTORY_TF.day.window },
+    '7d': { bucket: HISTORY_TF.week.bucket, window: HISTORY_TF.week.window },
+    '30d': { bucket: HISTORY_TF.month.bucket, window: HISTORY_TF.month.window },
+  };
+
+  app.get('/api/influxdb/losses', async (_req, _reply): Promise<InfluxLossesResponse> => {
+    const cached = lossesCache.value;
+    if (cached && Date.now() - lossesCache.at < HISTORY_CACHE_TTL_MS) return cached;
+    // Compteurs DEPUIS le démarrage (mémoire du processus courant — toujours
+    // disponibles, même si InfluxDB est indisponible : c'est le compteur brut,
+    // remis à zéro au restart — l'UI le libelle explicitement).
+    const s = ctx.influx.getStats();
+    const sinceStartup = { dropped: s.dropped, failedBatches: s.failedBatches, flushed: s.flushed };
+    const zeroWindows = (): Record<InfluxLossWindowKey, InfluxLossWindow> => ({
+      '24h': emptyLossWindow(),
+      '7d': emptyLossWindow(),
+      '30d': emptyLossWindow(),
+    });
+    let value: InfluxLossesResponse;
+    if (!influxReady(ctx)) {
+      value = { sinceStartup, windows: zeroWindows(), source: 'disabled' };
+    } else {
+      try {
+        const entries = await Promise.all(
+          (Object.keys(LOSSES_WINDOWS) as InfluxLossWindowKey[]).map(async (key) => {
+            const { bucket, window } = LOSSES_WINDOWS[key];
+            const rows = await ctx.influx.querySql<Record<string, string | number | null>>(
+              ctx.influx.rawDb,
+              `SELECT date_bin(INTERVAL '${bucket}', time) AS t,
+                      max(dropped_total) AS dropped,
+                      max(failed_batches_total) AS failed_batches,
+                      max(flushed_total) AS flushed
+               FROM influxdb_self
+               WHERE time >= now() - INTERVAL '${window}'
+               GROUP BY t ORDER BY t`,
+            );
+            const samples: InfluxCounterSample[] = rows.map((r) => ({
+              t: influxTsToUnix(r.t),
+              dropped: numOrNull(r.dropped),
+              failedBatches: numOrNull(r.failed_batches),
+              flushed: numOrNull(r.flushed),
+            }));
+            return [key, computeWindowLoss(samples)] as const;
+          }),
+        );
+        value = {
+          sinceStartup,
+          windows: Object.fromEntries(entries) as Record<InfluxLossWindowKey, InfluxLossWindow>,
+          source: entries.some(([, w]) => w.samples > 0) ? 'influx' : 'empty',
+        };
+      } catch (err) {
+        ctx.logger.warn(`influxdb-losses : InfluxDB indisponible (${(err as Error).message})`);
+        value = { sinceStartup, windows: zeroWindows(), source: 'empty' };
+      }
+    }
+    lossesCache.value = value;
+    lossesCache.at = Date.now();
     return value;
   });
 

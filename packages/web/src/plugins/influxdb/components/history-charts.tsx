@@ -45,8 +45,9 @@ function useInfluxHistoryByRange(rangesKey: string): { byRange: Record<string, I
 
 /**
  * Débit d'écriture (lignes/s) : delta du compteur monotone enqueued entre buckets.
- * `enqueued = 0` = trou de data (0-fill serveur) → débit non calculable = 0
- * (sinon le delta à la sortie du trou vaudrait le total cumulé → pic artificiel).
+ * Gelées (v1) — adaptation INF-B/B3 : `enqueued` peut désormais valoir `null`
+ * (trou de data) → garde null, débit = 0 comme avant (la v2 canonical affiche
+ * `null` = trou ; ici on préserve le comportement historique).
  */
 function writeRate(points: InfluxHistoryResponse['points']): Array<[number, number]> {
   const out: Array<[number, number]> = [];
@@ -55,7 +56,7 @@ function writeRate(points: InfluxHistoryResponse['points']): Array<[number, numb
     if (dt <= 0) continue;
     const prev = points[i - 1].enqueued;
     const cur = points[i].enqueued;
-    const d = prev > 0 && cur > 0 ? cur - prev : 0;
+    const d = prev != null && cur != null && prev > 0 && cur > 0 ? cur - prev : 0;
     out.push([points[i].t * 1000, Math.max(0, d / dt)]);
   }
   return out;

@@ -23,7 +23,7 @@ import type {
   VmNetResponse,
   ZfsArcResponse,
 } from '@prox4u/shared';
-import type { InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse } from '@prox4u/shared';
+import type { InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossesResponse } from '@prox4u/shared';
 import type {
   WhatIfScenario,
   WhatIfElement,
@@ -536,6 +536,11 @@ export function fetchInfluxDb(): Promise<InfluxDbResponse> {
 /** Historique InfluxDB (file/abandons/latence/enfilement) — graphiques, cache serveur 5 min. */
 export function fetchInfluxHistory(range: InfluxHistoryRange = 'day'): Promise<InfluxHistoryResponse> {
   return getJson<InfluxHistoryResponse>(`/api/influxdb/history?range=${range}`);
+}
+
+/** INF-B/B2 — pertes fenêtrées (24 h/7 j/30 j) depuis influxdb_self + compteurs depuis démarrage. */
+export function fetchInfluxLosses(): Promise<InfluxLossesResponse> {
+  return getJson<InfluxLossesResponse>('/api/influxdb/losses');
 }
 
 /** INF-B/B4 — fraîcheur des sources de métriques par nœud (cache serveur 1 min). */

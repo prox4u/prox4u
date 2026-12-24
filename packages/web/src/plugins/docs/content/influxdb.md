@@ -25,12 +25,24 @@ Surveille la **santé** de la base de métriques **InfluxDB 3 Core** qui aliment
 
 ### 2. Consulter l'historique de santé
 
-1. Dans la carte **Historique — santé InfluxDB**, choisissez la **fenêtre** : **24 heures**, **7 jours** ou **30 jours**.
-2. Quatre graphiques :
+1. Dans la carte **Historique — santé InfluxDB**, choisissez la **fenêtre** : **24 heures**, **7 jours** ou **30 jours** (par graphique).
+2. Cinq graphiques :
    - **File d'écriture** (lignes) ;
    - **Lignes abandonnées (cumul)** ;
+   - **Lots en échec (cumul)** ;
    - **Latence requête** (ms) ;
    - **Débit d'écriture** (lignes/s).
+3. **Trou dans la courbe = pas de données** (et non « zéro ») : quand le serveur ou InfluxDB s'est arrêté, les buckets concernés sont renvoyés `null` — la courbe s'interrompt et une **zone grisée** marque l'intervalle « pas de données ». Une panne ne ressemble donc plus à une « file vide ». Le débit d'écriture affiche aussi un trou après une interruption (débit inconnu, jamais un faux 0).
+
+### 2bis. Pertes & compteurs d'écriture (fenêtres 24 h / 7 j / 30 j)
+
+Les compteurs **abandonnées / lots en échec / lignes écrites** sont en **mémoire** : remis à zéro à chaque redémarrage de Prox4u. La carte **Pertes & compteurs d'écriture** affiche donc deux choses :
+
+- **Depuis le démarrage (processus courant)** — les compteurs en mémoire, libellés explicitement ;
+- **Pertes par fenêtre (24 h / 7 j / 30 j)** — calculées depuis la table `influxdb_self` (auto-télémétrie, persistée côté InfluxDB) : somme des **hausses de compteurs cumulés** entre buckets. Un **trou de collecte ne remet pas** le compteur à zéro (le delta se calcule jusqu'à la valeur connue suivante).
+- **Remises à zéro détectées** : un compteur qui *baisse* = redémarrage Prox4u (le cumul repart de 0) — la carte l'indique (badge + note) : les pertes **antérieures au dernier redémarrage** dans la fenêtre ne sont alors pas accessibles (pertes partielles, résolution = bucket).
+
+> Les fenêtres sont figées (24 h / 7 j / 30 j) et calculées côté serveur (cache 5 min) — trois requêtes `max(compteur)` par bucket sur `influxdb_self`. Si InfluxDB est indisponible, la carte affiche le message honnête (« aucune donnée ») et conserve les compteurs mémoire.
 
 ### 3. Suivre le flux de données (consolidation + fraîcheur)
 

@@ -105,6 +105,9 @@ interface MockOpts {
   /** lignes renvoyées par querySql (history) */
   historyRows?: Array<Record<string, string | number | null>>;
   historyError?: Error;
+  /** lignes renvoyées par querySql PAR fenêtre (losses — INF-B/B2) */
+  lossesRows?: Partial<Record<'24h' | '7d' | '30d', Array<Record<string, string | number | null>>>>;
+  lossesError?: Error;
   /** groupes de l'utilisateur courant (pour canAct) */
   groupIds?: string[];
   role?: Role;
@@ -136,7 +139,15 @@ interface MockOpts {
 
 function makeCtx(over: MockOpts = {}): AppContext {
   const enabled = over.enabled ?? true;
-  const querySql = vi.fn(async () => {
+  const querySql = vi.fn(async (_db?: string, sql?: string) => {
+    // INF-B/B2 — requêtes de pertes : lignes par fenêtre (détectées via l'INTERVAL
+    // du SQL). Les tests history ne posent pas `lossesRows` → chemin inchangé.
+    if (over.lossesError) throw over.lossesError;
+    if (over.lossesRows && sql) {
+      if (sql.includes("'24 hours'")) return over.lossesRows['24h'] ?? [];
+      if (sql.includes("'7 days'")) return over.lossesRows['7d'] ?? [];
+      if (sql.includes("'30 days'")) return over.lossesRows['30d'] ?? [];
+    }
     if (over.historyError) throw over.historyError;
     return over.historyRows ?? [];
   });
@@ -393,10 +404,10 @@ describe('GET /api/influxdb', () => {
 });
 
 describe('GET /api/influxdb/history', () => {
-  it('day : points mappés (t unix, valeurs numériques), source=influx', async () => {
+  it('day : points mappés (t unix, valeurs numériques, série lots en échec), source=influx', async () => {
     const rows = [
-      { t: '2026-11-23T10:00:00Z', queue_depth: 5, dropped_total: 0, query_ms: 10, enqueued_total: 100 },
-      { t: '2026-11-23T10:05:00Z', queue_depth: 7, dropped_total: 2, query_ms: 20, enqueued_total: 200 },
+      { t: '2026-11-23T10:00:00Z', queue_depth: 5, dropped_total: 0, query_ms: 10, enqueued_total: 100, failed_batches_total: 0 },
+      { t: '2026-11-23T10:05:00Z', queue_depth: 7, dropped_total: 2, query_ms: 20, enqueued_total: 200, failed_batches_total: 1 },
     ];
     const ctx = makeCtx({ historyRows: rows });
     const app = await boot(ctx, admin);
@@ -412,15 +423,17 @@ describe('GET /api/influxdb/history', () => {
       dropped: 0,
       queryMs: 10,
       enqueued: 100,
+      failedBatches: 0,
     });
     expect(body.points[1].queueDepth).toBe(7);
+    expect(body.points[1].failedBatches).toBe(1);
     await app.close();
   });
 
-  it('trou de data → buckets manquants comblés à 0 (pas de fausse pente)', async () => {
+  it('B3 : trou de data → buckets manquants comblés à NULL (santé inconnue, jamais un faux 0)', async () => {
     const rows = [
-      { t: '2026-11-23T10:00:00Z', queue_depth: 5, dropped_total: 0, query_ms: 10, enqueued_total: 100 },
-      { t: '2026-11-23T10:15:00Z', queue_depth: 7, dropped_total: 2, query_ms: 20, enqueued_total: 200 },
+      { t: '2026-11-23T10:00:00Z', queue_depth: 5, dropped_total: 0, query_ms: 10, enqueued_total: 100, failed_batches_total: 0 },
+      { t: '2026-11-23T10:15:00Z', queue_depth: 7, dropped_total: 2, query_ms: 20, enqueued_total: 200, failed_batches_total: 1 },
     ];
     const ctx = makeCtx({ historyRows: rows });
     const app = await boot(ctx, admin);
@@ -430,13 +443,27 @@ describe('GET /api/influxdb/history', () => {
     expect(body.points).toHaveLength(4); // 10:00 · 10:05 · 10:10 · 10:15
     expect(body.points[1]).toEqual({
       t: Math.floor(Date.parse('2026-11-23T10:05:00Z') / 1000),
-      queueDepth: 0,
-      dropped: 0,
-      queryMs: 0,
-      enqueued: 0,
+      queueDepth: null,
+      dropped: null,
+      queryMs: null,
+      enqueued: null,
+      failedBatches: null,
     });
-    expect(body.points[2].queueDepth).toBe(0);
+    expect(body.points[2].queueDepth).toBe(null);
+    expect(body.points[2].failedBatches).toBe(null);
     expect(body.points[3].queueDepth).toBe(7); // dernier point réel conservé
+    expect(body.points[3].failedBatches).toBe(1);
+    await app.close();
+  });
+
+  it('B3 : colonne failed_batches_total absente (ligne ancienne donnée) → null, le reste mappé', async () => {
+    const rows = [{ t: '2026-11-23T10:00:00Z', queue_depth: 5, dropped_total: 0, query_ms: 10, enqueued_total: 100 }];
+    const ctx = makeCtx({ historyRows: rows });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/history?range=day' });
+    const body = res.json();
+    expect(body.points[0].failedBatches).toBe(null);
+    expect(body.points[0].queueDepth).toBe(5);
     await app.close();
   });
 
@@ -471,6 +498,91 @@ describe('GET /api/influxdb/history', () => {
     await app.inject({ method: 'GET', url: '/api/influxdb/history?range=day' });
     const qs = (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql;
     expect(qs).toHaveBeenCalledTimes(1);
+    await app.close();
+  });
+});
+
+describe('GET /api/influxdb/losses (INF-B/B2 — pertes fenêtrées influxdb_self)', () => {
+  it('InfluxDB activé → fenêtres calculées (deltas de cumulés) + sinceStartup, source=influx', async () => {
+    const ctx = makeCtx({
+      lossesRows: {
+        '24h': [
+          { t: '2026-11-23T10:00:00Z', dropped: 0, failed_batches: 0, flushed: 100 },
+          { t: '2026-11-23T10:05:00Z', dropped: 2, failed_batches: 1, flushed: 250 },
+        ],
+        '7d': [
+          { t: '2026-11-17T10:00:00Z', dropped: 0, failed_batches: 0, flushed: 10 },
+          { t: '2026-11-23T10:00:00Z', dropped: 2, failed_batches: 1, flushed: 300 },
+        ],
+        '30d': [],
+      },
+    });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/losses' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.source).toBe('influx');
+    // sinceStartup = mémoire du processus (writeStats du mock : flushed 97, dropped 0).
+    expect(body.sinceStartup).toEqual({ dropped: 0, failedBatches: 0, flushed: 97 });
+    expect(body.windows['24h']).toEqual({ dropped: 2, failedBatches: 1, flushed: 150, resets: 0, samples: 2 });
+    expect(body.windows['7d']).toEqual({ dropped: 2, failedBatches: 1, flushed: 290, resets: 0, samples: 2 });
+    expect(body.windows['30d']).toEqual({ dropped: 0, failedBatches: 0, flushed: 0, resets: 0, samples: 0 });
+    await app.close();
+  });
+
+  it('baisse de compteur dans la fenêtre (redémarrage) → resets compté, pertes de la transition à 0', async () => {
+    const ctx = makeCtx({
+      lossesRows: {
+        '24h': [
+          { t: '2026-11-23T10:00:00Z', dropped: 10, failed_batches: 0, flushed: 0 },
+          { t: '2026-11-23T10:05:00Z', dropped: 3, failed_batches: 0, flushed: 0 },
+        ],
+      },
+    });
+    const app = await boot(ctx, admin);
+    const body = (await app.inject({ method: 'GET', url: '/api/influxdb/losses' })).json();
+    expect(body.windows['24h'].resets).toBe(1);
+    expect(body.windows['24h'].dropped).toBe(0);
+    await app.close();
+  });
+
+  it('fenêtres sans aucune ligne → source=empty (fenêtres zéro, sinceStartup conservé)', async () => {
+    const ctx = makeCtx({ lossesRows: {} });
+    const app = await boot(ctx, admin);
+    const body = (await app.inject({ method: 'GET', url: '/api/influxdb/losses' })).json();
+    expect(body.source).toBe('empty');
+    expect(body.windows['24h']).toEqual({ dropped: 0, failedBatches: 0, flushed: 0, resets: 0, samples: 0 });
+    expect(body.sinceStartup).toEqual({ dropped: 0, failedBatches: 0, flushed: 97 });
+    await app.close();
+  });
+
+  it('erreur SQL (table absente / InfluxDB down) → source=empty, jamais de 500', async () => {
+    const ctx = makeCtx({ lossesError: new Error('cannot find table influxdb_self') });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({ method: 'GET', url: '/api/influxdb/losses' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(body.source).toBe('empty');
+    expect(body.windows['30d'].samples).toBe(0);
+    await app.close();
+  });
+
+  it('InfluxDB désactivé → source=disabled, sinceStartup présent (compteurs mémoire)', async () => {
+    const ctx = makeCtx({ enabled: false });
+    const app = await boot(ctx, admin);
+    const body = (await app.inject({ method: 'GET', url: '/api/influxdb/losses' })).json();
+    expect(body.source).toBe('disabled');
+    expect(body.sinceStartup).toEqual({ dropped: 0, failedBatches: 0, flushed: 97 });
+    await app.close();
+  });
+
+  it('cache 5 min : le 2ᵉ appel ne re-query pas (3 fenêtres = 3 requêtes, pas 6)', async () => {
+    const ctx = makeCtx({ lossesRows: { '24h': [{ t: '2026-11-23T10:00:00Z', dropped: 0, failed_batches: 0, flushed: 1 }] } });
+    const app = await boot(ctx, admin);
+    await app.inject({ method: 'GET', url: '/api/influxdb/losses' });
+    await app.inject({ method: 'GET', url: '/api/influxdb/losses' });
+    const qs = (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql;
+    expect(qs).toHaveBeenCalledTimes(3);
     await app.close();
   });
 });
