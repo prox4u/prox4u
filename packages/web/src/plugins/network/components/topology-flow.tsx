@@ -448,16 +448,20 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
   }
   // Arêtes 2 + 4 — nœud → bond (si le pont a un port bond), sinon nœud → pont
   // (ponts à NICs directes ET ponts internes sans switch : libellé = ports du pont).
+  // TOP-K — ancrage chip : l'arête naît du chip NIC dont le NOM correspond au port du
+  // pont (port « nic2 » → chip « nic2 »), l'arête nœud→bond du chip du premier esclave
+  // NIC ; repli bas du nœud (« sb ») quand le port n'est pas une chip du nœud.
   for (const lane of lanes) {
     for (const br of lane.bridges) {
       const bonds = (lane.node.bonds ?? []).filter((bd) => br.b.ports.includes(bd.name));
       if (bonds.length > 0) {
         for (const bd of bonds) {
+          const slave = bd.slaves.find((s) => lane.node.nics.some((x) => x.name === s));
           edges.push({
             id: `e-nd-bond-${lane.node.node}-${bd.name}`,
             source: `nd:${lane.node.node}`,
             target: `bond:${lane.node.node}:${bd.name}`,
-            sourceHandle: 'sb',
+            sourceHandle: slave ? `nic:${slave}` : 'sb',
             style: STRUCT,
             markerEnd: ARROW,
           });
@@ -465,11 +469,12 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
         continue;
       }
       if (!groupOf(br.b)) continue; // TOP-J — pont interne : arête nœud→switch interne plus bas
+      const port = br.b.ports.find((p) => lane.node.nics.some((x) => x.name === p));
       edges.push({
         id: `e-nd-${lane.node.node}-${br.b.name}`,
         source: `nd:${lane.node.node}`,
         target: `br:${lane.node.node}:${br.b.name}`,
-        sourceHandle: 'sb',
+        sourceHandle: port ? `nic:${port}` : 'sb',
         label: br.b.ports.length > 0 ? br.b.ports.join('+') : undefined,
         style: STRUCT,
         labelStyle: LABEL_STYLE,
@@ -766,7 +771,7 @@ function NodeServer({ data }: NodeProps) {
           {n.nics.map((nic) => (
             <span
               key={nic.name}
-              className="flex items-center gap-1 rounded bg-secondary px-1 py-px text-[9px] text-muted-foreground"
+              className="relative flex items-center gap-1 rounded bg-secondary px-1 py-px text-[9px] text-muted-foreground"
               title={`${nic.name} — ${nic.active === true ? t('topo.bond.up') : nic.active === false ? t('topo.bond.down') : t('topo.bond.unknown')}`}
             >
               <span
@@ -776,6 +781,11 @@ function NodeServer({ data }: NodeProps) {
                 )}
               />
               {nic.name}
+              {/* TOP-K — handle source PAR CHIP NIC : l'arête nœud→pont naît sous le chip
+                  qui porte le pont (correspondance par nom : port « nic2 » → chip « nic2 »),
+                  l'arête nœud→bond sous le chip du premier esclave NIC. Chip en « relative »
+                  pour que le handle (absolu) se pose sous LE chip, où qu'il soit (wrap inclus). */}
+              <Handle type="source" position={Position.Bottom} id={`nic:${nic.name}`} style={{ opacity: 0, pointerEvents: 'none' }} />
             </span>
           ))}
         </div>

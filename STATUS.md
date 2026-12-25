@@ -5619,6 +5619,21 @@ déploiement depuis /storage, chevron seul — tous ✓.
   centré + iswitch à droite, arêtes 1-4 + `e-nd-isw-`, 0 perforation ; captures « de mes
   yeux » ; mock arrêté.
 
+- **Vague 5 — TOP-K topologie : arêtes nœud→pont/bond ancrées sur le chip NIC du port (2026-12-25)** :
+  annotations utilisateur (cercles rouges : chip `nic2` ↔ libellé d'arête `nic2` ↔ `nic2` du
+  sous-titre pont ; croix/flèche « NFS » sur l'arête interne — provenait du build d'avant
+  `e69c5a6`, navigateur sur bundle ancient) + « si NIC2 se branché sur nic2 » : règle
+  validée = **correspondance par nom** (le pont prend sa NIC par son port → l'arête naît du
+  chip du port). **Livré** : un `<Handle source id="nic:<nom>">` invisible par chip NIC de
+  la boîte nœud (chip en `relative`, handle `Position.Bottom` dedans — le trait naît sous LE
+  chip, wrap inclus) ; arête 4 nœud→pont = chip du premier port présent parmi les chips du
+  nœud (repli `sb` si donnée incohérente) ; arête 2 nœud→bond = chip du premier esclave NIC
+  (repli `sb`) ; arêtes 1, 4' (flanc droit), 3, 5-7 inchangées. Mécanique : les handles
+  React Flow sont résolus par `id` dans le DOM du nœud (pas besoin d'être enfants directs de
+  la racine). Docs FR/EN §1 point 3. Vérif Playwright au pixel : proxmox +0/+1 px sous le
+  chip nic2 ; cluster +0/+2 px sous nic0 ; mock bond pve1 +0/+1 px sous l'esclave nic0,
+  pve4 +0/+1 px sous nic0, iswitch pve1 au flanc (-1/0) px ; captures. Mock arrêté.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.
