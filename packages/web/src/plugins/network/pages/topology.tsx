@@ -407,6 +407,13 @@ export function TopologyPage() {
                     <Cable className="h-3 w-3 text-primary" /> {t('topo.legend.bond')}
                   </span>
                 )}
+                {/* TOP-F D3 — état des NICs : vert UP / rouge DOWN / gris inconnu. */}
+                <span className="flex items-center gap-1">
+                  <span className="h-2 w-2 rounded-full bg-ok" />
+                  <span className="h-2 w-2 rounded-full bg-crit" />
+                  <span className="h-2 w-2 rounded-full bg-muted-foreground/50" />
+                  <span className="ml-0.5">{t('topo.legend.nicState')}</span>
+                </span>
                 <span className="flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded border bg-secondary" /> {t('topo.legend.bridge')}
                 </span>
@@ -658,7 +665,19 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
       <>
         <Row label={t('common.state')} value={n.online ? t('nodes.online') : t('nodes.offline')} />
         <Row label={t('topo.detail.ip')} value={n.ip ?? '—'} />
-        <Row label={t('topo.detail.nics')} value={n.nics.map((x) => x.name).join(', ') || '—'} />
+        <Row
+          label={t('topo.detail.nics')}
+          value={
+            n.nics.length > 0
+              ? n.nics
+                  .map(
+                    (x) =>
+                      `${x.name} (${x.active === true ? t('topo.bond.up') : x.active === false ? t('topo.bond.down') : t('topo.bond.unknown')})`,
+                  )
+                  .join(', ')
+              : '—'
+          }
+        />
         <Row
           label={t('topo.detail.bonds')}
           value={(n.bonds ?? []).map((x) => x.name).join(', ') || '—'}

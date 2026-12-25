@@ -369,6 +369,21 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
       }
     }
   }
+  // TOP-F D6 — le nœud est la SOURCE réseau : il doit porter ses ponts (la boîte
+  // nœud ne doit jamais être isolée « dans le vide » — règle utilisateur). Arête
+  // structurelle : indigo primaire plein + flèche, NON animée (≠ trafic). Boucle
+  // séparée : les ponts internes (sans switch après D1) doivent aussi être rattachés.
+  for (const lane of lanes) {
+    for (const br of lane.bridges) {
+      edges.push({
+        id: `e-nd-${lane.node.node}-${br.b.name}`,
+        source: `nd:${lane.node.node}`,
+        target: `br:${lane.node.node}:${br.b.name}`,
+        style: { strokeWidth: 1.5, stroke: 'var(--color-primary)' },
+        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: 'var(--color-primary)' },
+      });
+    }
+  }
   for (const lane of lanes) {
     for (const br of lane.bridges) {
       if (hasVlans) {
@@ -550,14 +565,17 @@ function SwitchNode({ data }: NodeProps) {
         <Network className="h-3.5 w-3.5 shrink-0 text-primary" />
         <span className="truncate">{s.name}</span>
       </div>
+      {/* TOP-F D2 — une seule mention « inféré » (la clé contient déjà « (inféré) ») ;
+          switch déclaré (network.json) → libellé distinct. */}
       <div className="mt-0.5 text-[10px] text-muted-foreground">
-        {t('topo.legend.switch')} · {s.inferred ? t('topo.inferred') : '—'}
+        {s.inferred ? t('topo.legend.switch') : t('topo.switch.declared')}
       </div>
     </div>
   );
 }
 
 function NodeServer({ data }: NodeProps) {
+  const { t } = useTranslation();
   const n = (data as { node: NetworkTopology['nodes'][number] }).node;
   return (
     <div className="w-[230px] rounded-xl border bg-card px-3 py-2 shadow-sm">
@@ -568,13 +586,35 @@ function NodeServer({ data }: NodeProps) {
         <span className={cn('ml-auto h-1.5 w-1.5 shrink-0 rounded-full', n.online ? 'bg-ok' : 'bg-crit')} />
       </div>
       <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
-        {n.ip ?? '—'} · {n.bridges.length} ponts · {n.nics.length} NICs
+        {n.ip ?? '—'} · {n.bridges.length} ponts
       </div>
+      {/* TOP-F D3 — état UP/DOWN/inconnu de chaque NIC (chips, style BondNode) ;
+          inconnu = gris (jamais de faux vert/rouge — « inconnu ≠ DOWN »). */}
+      {n.nics.length > 0 && (
+        <div className="mt-1 flex flex-wrap gap-1">
+          {n.nics.map((nic) => (
+            <span
+              key={nic.name}
+              className="flex items-center gap-1 rounded bg-secondary px-1 py-px text-[9px] text-muted-foreground"
+              title={`${nic.name} — ${nic.active === true ? t('topo.bond.up') : nic.active === false ? t('topo.bond.down') : t('topo.bond.unknown')}`}
+            >
+              <span
+                className={cn(
+                  'h-1 w-1 shrink-0 rounded-full',
+                  nic.active === true ? 'bg-ok' : nic.active === false ? 'bg-crit' : 'bg-muted-foreground/50',
+                )}
+              />
+              {nic.name}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
 
 function BridgeNode({ data }: NodeProps) {
+  const { t } = useTranslation();
   const d = data as { bridge: NodeBridge; color?: string; management?: boolean };
   const b = d.bridge;
   return (
@@ -587,7 +627,8 @@ function BridgeNode({ data }: NodeProps) {
         {d.management && <Shield className="h-3 w-3 shrink-0 text-primary" aria-label="réseau interne Proxmox (sans NIC physique)" />}
       </div>
       <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
-        {b.ip ?? b.subnet ?? 'sans IP'}
+        {/* TOP-F D4 — pont interne : « Interne Proxmox » (cohérent inventaire) au lieu de « sans IP ». */}
+        {b.ip ?? b.subnet ?? (d.management ? t('topo.inv.kind.management') : 'sans IP')}
         {b.ports.length > 0 ? ` · ${b.ports.join(' ')}` : ''}
       </div>
     </div>

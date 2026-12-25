@@ -292,26 +292,38 @@ export function parseVmNets(type: 'qemu' | 'lxc', config: Record<string, unknown
  * Inférence des switches : les ponts de tous les nœuds sont groupés par
  * (nom de pont, sous-réseau) — un groupe = un switch physique.
  * Les ponts sans IP (ex. « nfs ») sont groupés par nom seul.
+ *
+ * TOP-F D1 (2026-12-25) : un réseau qui ne repose sur AUCUNE carte réseau
+ * (nulle part) est un réseau **interne** (règle utilisateur : « quand un réseau
+ * ne repose pas sur une carte réseau, c'est un réseau interne ») — il ne devient
+ * PAS switch inféré : de tels groupes sont exclus de `switches` (le pont reste
+ * visible via la zone localnetwork + bouclier + `internalNetworkSegments`).
+ * Cas mixte : pont sans NIC sur un nœud mais NIC ailleurs sur le même groupe
+ * (nom, sous-réseau) → switch conservé.
  */
 export function buildTopology(input: {
   endpointId: string;
   nodes: TopologyNode[];
   vms: TopologyVm[];
 }): NetworkTopology {
-  const groups = new Map<string, { bridgeName: string; subnet: string | null }>();
+  const groups = new Map<string, { bridgeName: string; subnet: string | null; hasNic: boolean }>();
   for (const node of input.nodes) {
     for (const b of node.bridges) {
       const key = `${b.name}\u0000${b.subnet ?? ''}`;
-      if (!groups.has(key)) groups.set(key, { bridgeName: b.name, subnet: b.subnet });
+      const g = groups.get(key);
+      if (!g) groups.set(key, { bridgeName: b.name, subnet: b.subnet, hasNic: b.ports.length > 0 });
+      else if (b.ports.length > 0) g.hasNic = true;
     }
   }
-  const switches: TopologySwitch[] = [...groups.values()].map((g) => ({
-    id: `sw-${g.bridgeName}${g.subnet ? `-${g.subnet.replace(/[/.]/g, '-')}` : ''}`,
-    name: g.subnet ? `${g.bridgeName} · ${g.subnet}` : g.bridgeName,
-    inferred: true,
-    subnet: g.subnet,
-    bridgeName: g.bridgeName,
-  }));
+  const switches: TopologySwitch[] = [...groups.values()]
+    .filter((g) => g.hasNic)
+    .map((g) => ({
+      id: `sw-${g.bridgeName}${g.subnet ? `-${g.subnet.replace(/[/.]/g, '-')}` : ''}`,
+      name: g.subnet ? `${g.bridgeName} · ${g.subnet}` : g.bridgeName,
+      inferred: true,
+      subnet: g.subnet,
+      bridgeName: g.bridgeName,
+    }));
 
   // VLANs découverts depuis l'usage (l'API PVE ne liste pas les VLANs d'un pont).
   const vlanSet = new Set<number>();

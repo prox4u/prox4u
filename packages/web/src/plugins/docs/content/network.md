@@ -13,8 +13,8 @@ Schéma de câblage **auto-découvert** depuis l'API Proxmox (switches → nœud
 
 1. Ouvrez **Topologie réseau** dans le menu (route `/topology`).
 2. En haut, choisissez la **vue** : **Tous les serveurs** (vue agrégée, inventaire seul) ou un **endpoint** précis (cluster Proxmox).
-3. Le schéma s'affiche en hiérarchie : **switches** → **nœuds Proxmox** → **ponts** (Linux ou Open vSwitch) → **segments VLAN** → **VMs / conteneurs**.
-4. La **légende** sous le schéma explique les éléments : switch (inféré), nœud, pont, segment, réseau interne Proxmox (icône bouclier), VM en marche / arrêtée.
+3. Le schéma s'affiche en hiérarchie : **switches** → **nœuds Proxmox** → **ponts** (Linux ou Open vSwitch) → **segments VLAN** → **VMs / conteneurs**. Chaque nœud est relié aux **ponts qu'il héberge** (le nœud est la source du réseau) ; ses **NICs** apparaissent en chips avec leur état **UP / DOWN / inconnu**.
+4. La **légende** sous le schéma explique les éléments : switch (inféré), nœud, bond (LACP), pont, segment, état des NICs (UP / DOWN / inconnu), réseau interne Proxmox (icône bouclier), VM en marche / arrêtée.
 5. Le bouton **Actualiser** recharge la topologie (le serveur met en cache 5 minutes par endpoint).
 6. Après avoir déplacé des éléments à la souris, **Réinitialiser le layout** remet le schéma en ordre.
 
@@ -63,7 +63,7 @@ En dessous du schéma, l'encart **Points de défaillance uniques** classe les é
 Le clic sur un élément du schéma ouvre le panneau **Détails** :
 
 - **Switch** (inféré) : sous-réseau, nœuds connectés, impact ;
-- **Nœud** : état, IP, NICs physiques, bonds, ponts ;
+- **Nœud** : état, IP, NICs physiques (avec état UP/DOWN/inconnu), bonds, ponts ;
 - **Bond** : état (UP/DOWN), NICs esclaves (avec leur état), ponts qui l'utilisent, VMs concernées, impact ;
 - **Pont** : IP, sous-réseau, passerelle, ports, VMs branchées, impact ;
 - **Segment** : pont, VLAN (ou natif), VMs ;
@@ -74,6 +74,8 @@ Le clic sur un élément du schéma ouvre le panneau **Détails** :
 ## Ce qui se passe en fond
 
 - **Source** : API Proxmox (lecture seule) — NICs, ponts, VLANs et branchements VM (parsing de `bridge=` des interfaces de la configuration VM).
+- **Réseaux internes vs externes** : un réseau qui ne repose sur **aucune carte réseau** (sur aucun nœud) est un **réseau interne** — zone « réseau interne Proxmox » + icône bouclier, **sans switch inféré**. Un pont porté par une NIC sur au moins un nœud conserve son switch inféré (cas mixte : pont sans NIC sur un nœud mais NIC ailleurs = switch conservé).
+- **État des NICs** : le champ `active` de Proxmox (UP/DOWN) est affiché en chips sur le nœud et dans ses détails ; état **inconnu = gris** (jamais de faux vert/rouge).
 - **Open vSwitch (OVS)** : les nœuds configurés en OVS sont pris en charge — ponts OVS (`vmbr0`), bonds OVS et ports internes OVS sont reconnus et dessinés dans le schéma comme dans l'inventaire. L'adresse IP de gestion d'un pont OVS vit sur un port interne enfant : Prox4u la rapporte automatiquement sur le pont.
 - **Cache serveur** : la topologie est mise en cache **5 minutes par endpoint** ; **Actualiser** force le rechargement.
 - **IPs live (guest agent)** : pour chaque VM QEMU en marche, Prox4u interroge le **guest agent** (`network-get-interfaces`, cache **60 s**) et joint le résultat à la configuration Proxmox **par `MAC`** pour afficher les vraies `IP` de chaque interface (IPv4 + IPv6). VM arrêtée ou LXC : IP de configuration statique.
@@ -146,6 +148,8 @@ constaté `DOWN` — l'état inconnu n'est pas un DOWN (Proxmox omet souvent le 
   directe : port unique → coupé).
 - **Bonds inutilisés** : un bond qui n'est port d'aucun pont n'est pas dessiné dans le
   schéma (il reste visible dans le panneau du nœud et le sélecteur d'incident).
+- **État des NICs** : dépend du champ `active` de Proxmox — souvent absent, l'état est alors
+  **inconnu** (chip grise) ; Prox4u ne déduit jamais un état.
 
 ---
 

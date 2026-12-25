@@ -5524,6 +5524,32 @@ déploiement depuis /storage, chevron seul — tous ✓.
   avec état, vmbr0, 5 VMs, impact), SPOF : bond 6ᵉ (hors top 5 à juste titre) ; instance
   8081 arrêtée. Débloque WIF-E3 + métrique 6.5 (futurs).
 
+- **Vague 5 — TOP-F topologie : réseaux internes ≠ switchs inférés + état NICs + arêtes nœud→ponts (2026-12-25)** :
+  suite de la vague 4 (plan `35-topf-reseaux-internes-nic-detail.md`, règles utilisateur 2026-12-25).
+  **D1 (shared)** : un réseau qui ne repose sur AUCUNE carte réseau nulle part est un réseau
+  **interne** — exclusion de `switches` dans `buildTopology` (règle « au moins un nœud avec
+  ports > 0 » ; cas mixte conservé) → `nfs` n'a plus de boîte « Switch (inféré) » ; ponts internes
+  visibles via zone localnetwork + bouclier + `internalNetworkSegments`. Tests : interne → 0
+  switch (+ `internalNetworkSegments` non vide), cas mixte → switch conservé (1321/1321, +1 net).
+  **D2** : sous-titre switch dédoublonné (« Switch (inféré) » seul ; switch déclaré network.json →
+  nouvelle clé `topo.switch.declared`). **D3** : état UP/DOWN/inconnu des NICs — chips nom +
+  pastille (vert/rouge/gris, « inconnu ≠ DOWN ») dans la boîte nœud (remplace le compteur « · N
+  NICs »), états au panneau détail nœud (« nic2 (UP) »), entrée légende `topo.legend.nicState`.
+  **D4** : pont interne → sous-titre « Interne Proxmox » (réemploi `topo.inv.kind.management`) au
+  lieu de « sans IP ». **D5** : `nfs` quitte le sélecteur d'incident et le SPOF en tant que
+  « switch » (rayon 0 de toute façon ; panne toujours simulable via le pont `br:`) — documenté.
+  **D6 (obligatoire)** : arêtes **nœud → ponts** (règle utilisateur : « la source réseau est un
+  nœud Proxmox, donc un nœud Proxmox ne doit pas être dans le vide ») — indigo primaire plein +
+  flèche, non animée (structurel ≠ trafic) ; boucle séparée du layout (les ponts internes sans
+  switch sont aussi rattachés). Docs FR/EN (hiérarchie + règle interne/externe + état NICs +
+  limites) ; i18n +2 clés (2588=2588). Recette : shared 1321/1321, server typecheck 0 +
+  1247/1247, web typecheck 0 + 34/34, build web OK, rebuild dist + redémarrage systemd ; vérif
+  live labo (Playwright) : vue proxmox — plus de switch nfs, arêtes `e-nd-proxmox-vmbr0` +
+  `e-nd-proxmox-nfs`, chips nic2 vert UP + 4 gris Inconnu (2 lignes), sous-titre simple, groupe
+  Switch sans nfs, panneau nœud avec états ; vue clusterproxmox — 2 arêtes nd (ProxSite1/2
+  connectés), chips vertes ; mock 8081 — 2 switchs (nfs exclu), 3 bonds TOP-A intacts, 9 arêtes
+  nd ; captures « de mes yeux » (boîte nœud chips + arête indigo). Mock arrêté.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

@@ -173,15 +173,34 @@ describe('buildTopology', () => {
     expect(t.switches).toHaveLength(2);
   });
 
-  it('pont sans IP groupé par nom seul (ex. « nfs »)', () => {
+  it('pont sans NIC nulle part = réseau interne, PAS de switch inféré (TOP-F D1)', () => {
     const nfs = { name: 'nfs', ip: null, subnet: null, gateway: null, ports: [], comment: null };
     const t = buildTopology({
       endpointId: 'ep1',
       nodes: [node({ bridges: [nfs] }), node({ node: 'n2', bridges: [{ ...nfs }] })],
       vms: [],
     });
+    // Règle utilisateur : « quand un réseau ne repose pas sur une carte réseau,
+    // c'est un réseau interne » → pas de boîte « Switch (inféré) » pour nfs.
+    expect(t.switches).toHaveLength(0);
+    // Le pont interne reste visible via la règle interne existante.
+    expect(internalNetworkSegments(t).size).toBeGreaterThan(0);
+  });
+
+  it('cas mixte : pont sans NIC sur un nœud mais NIC ailleurs = switch conservé', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({ bridges: [{ name: 'vmbr9', ip: null, subnet: null, gateway: null, ports: [], comment: null }] }),
+        node({
+          node: 'n2',
+          bridges: [{ name: 'vmbr9', ip: '10.9.0.5/24', subnet: '10.9.0.0/24', gateway: null, ports: ['nic0'], comment: null }],
+        }),
+      ],
+      vms: [],
+    });
     expect(t.switches).toHaveLength(1);
-    expect(t.switches[0]).toMatchObject({ id: 'sw-nfs', name: 'nfs', subnet: null });
+    expect(t.switches[0]).toMatchObject({ id: 'sw-vmbr9-10-9-0-0-24', bridgeName: 'vmbr9' });
   });
 
   it('nœuds et VMs passés tels quels (pas de mutation)', () => {
