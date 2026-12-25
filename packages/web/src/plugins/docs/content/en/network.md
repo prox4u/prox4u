@@ -13,7 +13,7 @@ An **auto-discovered** wiring diagram from the Proxmox API (switches → nodes �
 
 1. Open **Network topology** in the menu (route `/topology`).
 2. At the top, choose the **view**: **All servers** (aggregated view, inventory only) or a specific **endpoint** (Proxmox cluster).
-3. The diagram is displayed hierarchically: **switches** → **Proxmox nodes** → **bridges** (Linux or Open vSwitch) → **VLAN segments** → **VMs / containers**. Each node is linked to the **bridges it hosts** (the node is the source of the network); its **NICs** appear as chips with their **UP / DOWN / unknown** state.
+3. The diagram is displayed hierarchically: **switches** → **Proxmox nodes** → **bridges** (Linux or Open vSwitch) → **VLAN segments** → **VMs / containers**. The **node** is what provides the network interface: it is linked to the **switch(es)** it feeds (the NIC plugs into the switch); **internal** bridges (no switch) stay linked to the node that hosts them; its **NICs** appear as chips with their **UP / DOWN / unknown** state.
 4. The **legend** under the diagram explains the elements: switch (inferred), node, bond (LACP), bridge, segment, NIC state (UP / DOWN / unknown), Proxmox internal network (shield icon), running / stopped VM.
 5. The **Refresh** button reloads the topology (the server caches it for 5 minutes per endpoint).
 6. After moving elements with the mouse, **Reset layout** puts the diagram back in order.

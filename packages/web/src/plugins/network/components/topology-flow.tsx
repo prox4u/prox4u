@@ -369,16 +369,36 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
       }
     }
   }
-  // TOP-F D6 — le nœud est la SOURCE réseau : il doit porter ses ponts (la boîte
-  // nœud ne doit jamais être isolée « dans le vide » — règle utilisateur). Arête
-  // structurelle : indigo primaire plein + flèche, NON animée (≠ trafic). Boucle
-  // séparée : les ponts internes (sans switch après D1) doivent aussi être rattachés.
+  // TOP-G (révision TOP-F D6, décision utilisateur 2026-12-25) — c'est le NŒUD qui
+  // propose l'interface réseau : la NIC se branche sur le SWITCH → le lien visible
+  // est nœud ↔ switch (pas nœud ↔ pont, qui contournait la boîte switch). Les ponts
+  // EXTERNES restent rattachés au switch (arête switch→pont existante, libellé =
+  // ports) ; seuls les ponts INTERNES (sans switch, ex. nfs) gardent une arête
+  // nœud→pont — sinon ils ne toucheraient rien après D1.
   for (const lane of lanes) {
+    const swIds = new Set<string>();
     for (const br of lane.bridges) {
+      const s = groupOf(br.b);
+      if (s) swIds.add(s.id);
+    }
+    for (const swId of swIds) {
+      edges.push({
+        id: `e-ndsw-${lane.node.node}-${swId}`,
+        source: `nd:${lane.node.node}`,
+        target: `sw:${swId}`,
+        sourceHandle: 'st', // NIC : prise haute de la boîte nœud
+        targetHandle: 'tb', // prise basse du switch
+        style: { strokeWidth: 1.5, stroke: 'var(--color-primary)' },
+        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: 'var(--color-primary)' },
+      });
+    }
+    for (const br of lane.bridges) {
+      if (groupOf(br.b)) continue; // pont externe : rattaché via son switch
       edges.push({
         id: `e-nd-${lane.node.node}-${br.b.name}`,
         source: `nd:${lane.node.node}`,
         target: `br:${lane.node.node}:${br.b.name}`,
+        sourceHandle: 'sb',
         style: { strokeWidth: 1.5, stroke: 'var(--color-primary)' },
         markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14, color: 'var(--color-primary)' },
       });
@@ -560,7 +580,10 @@ function SwitchNode({ data }: NodeProps) {
   const s = (data as { switch: TopologySwitch }).switch;
   return (
     <div className="w-[210px] rounded-xl border border-indigo-400/50 bg-card px-3 py-2 shadow-md shadow-indigo-500/10">
-      <FlowHandles />
+      {/* TOP-G — handles explicites : la source (bas) porte switch→pont ; la cible
+          (bas) porte l'arête montante nœud→switch (switch AU-DESSUS du nœud). */}
+      <Handle type="source" position={Position.Bottom} id="sb" style={{ opacity: 0, pointerEvents: 'none' }} />
+      <Handle type="target" position={Position.Bottom} id="tb" style={{ opacity: 0, pointerEvents: 'none' }} />
       <div className="flex items-center gap-1.5 text-xs font-semibold">
         <Network className="h-3.5 w-3.5 shrink-0 text-primary" />
         <span className="truncate">{s.name}</span>
@@ -579,7 +602,10 @@ function NodeServer({ data }: NodeProps) {
   const n = (data as { node: NetworkTopology['nodes'][number] }).node;
   return (
     <div className="w-[230px] rounded-xl border bg-card px-3 py-2 shadow-sm">
-      <FlowHandles />
+      {/* TOP-G — handles explicites : NIC prise HAUTE (« st ») pour l'arête
+          nœud→switch, prise basse (« sb ») pour l'arête nœud→pont interne. */}
+      <Handle type="source" position={Position.Top} id="st" style={{ opacity: 0, pointerEvents: 'none' }} />
+      <Handle type="source" position={Position.Bottom} id="sb" style={{ opacity: 0, pointerEvents: 'none' }} />
       <div className="flex items-center gap-1.5 text-xs font-semibold">
         <Server className="h-3.5 w-3.5 shrink-0" />
         <span className="truncate">{n.node}</span>

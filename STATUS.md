@@ -5550,6 +5550,25 @@ déploiement depuis /storage, chevron seul — tous ✓.
   connectés), chips vertes ; mock 8081 — 2 switchs (nfs exclu), 3 bonds TOP-A intacts, 9 arêtes
   nd ; captures « de mes yeux » (boîte nœud chips + arête indigo). Mock arrêté.
 
+- **Vague 5 — TOP-G topologie : lien nœud ↔ switch (révision TOP-F D6, 2026-12-25)** :
+  retour utilisateur sur le schéma live (captures annotées : croix sur les courbes nœud→ponts,
+  flèches nœuds→switch ; « le noeud proxmox qui propose l'interface réseau.... ») : le lien
+  visible est **nœud ↔ switch** (le nœud porte la NIC, elle se branche sur le switch), pas
+  nœud→pont (les courbes contornaient la boîte switch). **Livré** : arêtes `e-ndsw-<nœud>-<sw>`
+  par couple (nœud, switch) couvert par un pont du nœud — indigo primaire plein + flèche,
+  non animée (structurel ≠ trafic), sans libellé (NICs déjà dans les chips du nœud + libellé
+  switch→pont) ; arêtes nœud→pont **restreintes aux ponts internes** (décision utilisateur :
+  « garder nœud→pont pour nfs seul » — nfs ne toucherait rien après TOP-F D1) ; handles
+  explicites (`NodeServer` sources `st` haute / `sb` basse ; `SwitchNode` source `sb` + cible
+  `tb` basse) pour que l'arête montante évite la boucle bézier des handles par défaut (switch
+  AU-DESSUS du nœud). Docs FR/EN §1 point 3. Chantier web seul (shared/server intacts).
+  Recette : web typecheck 0 + 34/34 + build OK, rebuild dist + redémarrage systemd ; vérif live
+  (Playwright) : vue proxmox — arête `e-ndsw-proxmox-sw-vmbr0-…` (flèche montante verticale
+  entre la boîte nœud et le switch, capture « de mes yeux ») + `e-nd-proxmox-nfs` conservée,
+  plus d'arête nœud→vmbr0 ; vue clusterproxmox — les 2 arêtes `e-ndsw-` convergent vers le
+  switch ; mock 8081 sanity demo-a : 6 arêtes `e-ndsw-` (pve1-6), 3 `e-nd-` (nfs interne),
+  3 bonds TOP-A intacts ; mock arrêté.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

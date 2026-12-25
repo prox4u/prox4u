@@ -13,7 +13,7 @@ Schéma de câblage **auto-découvert** depuis l'API Proxmox (switches → nœud
 
 1. Ouvrez **Topologie réseau** dans le menu (route `/topology`).
 2. En haut, choisissez la **vue** : **Tous les serveurs** (vue agrégée, inventaire seul) ou un **endpoint** précis (cluster Proxmox).
-3. Le schéma s'affiche en hiérarchie : **switches** → **nœuds Proxmox** → **ponts** (Linux ou Open vSwitch) → **segments VLAN** → **VMs / conteneurs**. Chaque nœud est relié aux **ponts qu'il héberge** (le nœud est la source du réseau) ; ses **NICs** apparaissent en chips avec leur état **UP / DOWN / inconnu**.
+3. Le schéma s'affiche en hiérarchie : **switches** → **nœuds Proxmox** → **ponts** (Linux ou Open vSwitch) → **segments VLAN** → **VMs / conteneurs**. C'est le **nœud** qui propose l'interface réseau : il est relié au(x) **switch(x)** qu'il alimente (la NIC se branche sur le switch) ; les ponts **internes** (sans switch) restent reliés au nœud qui les héberge ; ses **NICs** apparaissent en chips avec leur état **UP / DOWN / inconnu**.
 4. La **légende** sous le schéma explique les éléments : switch (inféré), nœud, bond (LACP), pont, segment, état des NICs (UP / DOWN / inconnu), réseau interne Proxmox (icône bouclier), VM en marche / arrêtée.
 5. Le bouton **Actualiser** recharge la topologie (le serveur met en cache 5 minutes par endpoint).
 6. Après avoir déplacé des éléments à la souris, **Réinitialiser le layout** remet le schéma en ordre.
