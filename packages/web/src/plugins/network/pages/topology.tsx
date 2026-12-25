@@ -397,7 +397,7 @@ export function TopologyPage() {
               {/* Légende */}
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground">
                 <span className="flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded border border-indigo-400/60 bg-card" /> {t('topo.legend.switch')}
+                  <span className="h-2.5 w-2.5 rounded border border-indigo-400/60 bg-card" /> {t('topo.switch.external')}
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded border bg-card" /> {t('topo.legend.node')}
@@ -423,7 +423,7 @@ export function TopologyPage() {
                   </span>
                 )}
                 <span className="flex items-center gap-1.5">
-                  <Shield className="h-3 w-3 text-primary" /> {t('topo.legend.management')}
+                  <Shield className="h-3 w-3 text-primary" /> {t('topo.iswitch')}
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full bg-ok" /> {t('topo.status.running')}

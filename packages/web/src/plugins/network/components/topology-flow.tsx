@@ -67,6 +67,7 @@ interface Props {
 const SW = { w: 210, h: 64 };
 const ND = { w: 230, h: 78 };
 const BOND = { w: 150, h: 54 }; // TOP-A — nœud bond (chips esclaves NIC)
+const ISW = { w: 210, h: 64 }; // TOP-J — switch interne Proxmox (pont virtuel sans NIC)
 const BR = { w: 165, h: 54 };
 const SEG = { w: 96, h: 40 };
 const VM = { w: 200, h: 62 };
@@ -133,17 +134,23 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
   // (régression labo impossible sans bond).
   const hasBonds = t.nodes.some((n) => (n.bonds ?? []).some((bd) => n.bridges.some((b) => b.ports.includes(bd.name))));
   const Y_BOND = Y_NODE + ND.h + 60;
-  const yBridge = hasBonds ? Y_BOND + BOND.h + 60 : Y_BRIDGE;
+
+  // TOP-J — switch interne Proxmox : les ponts sans NIC (aucun switch inféré, cf. TOP-F
+  // D1) forment une rangée DÉDIÉE sous la rangée nœuds (« switch interne »), en miroir
+  // du switch externe de la rangée 1 (couple externe/interne assumé par l'utilisateur).
+  const swByGroup = new Map<string, TopologySwitch>();
+  for (const s of t.switches) swByGroup.set(`${s.bridgeName}\u0000${s.subnet ?? ''}`, s);
+  const groupOf = (b: NodeBridge): TopologySwitch | undefined =>
+    swByGroup.get(`${b.name}\u0000${b.subnet ?? ''}`);
+  const hasInternal = t.nodes.some((n) => n.bridges.some((b) => !groupOf(b)));
+  const Y_ISW = hasBonds ? Y_BOND + BOND.h + 60 : Y_NODE + ND.h + 60;
+  // Régression : sans interne NI bond → yBridge strictement identique à avant TOP-J.
+  const yBridge = hasInternal ? Y_ISW + ISW.h + 60 : hasBonds ? Y_BOND + BOND.h + 60 : Y_BRIDGE;
   const ySegment = yBridge + BR.h + 70;
   const Y_VM = hasVlans ? ySegment + SEG.h + 70 : yBridge + BR.h + 80;
 
   // Segments « réseau interne Proxmox » — ponts sans NIC physique (ex. bridge « nfs »).
   const mgmt = internalNetworkSegments(t);
-
-  const swByGroup = new Map<string, TopologySwitch>();
-  for (const s of t.switches) swByGroup.set(`${s.bridgeName}\u0000${s.subnet ?? ''}`, s);
-  const groupOf = (b: NodeBridge): TopologySwitch | undefined =>
-    swByGroup.get(`${b.name}\u0000${b.subnet ?? ''}`);
 
   const vmsByNode = new Map<string, TopologyVm[]>();
   for (const v of t.vms) {
@@ -178,11 +185,18 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
       const w = Math.max(BR.w, segRowW);
       return { b, x: 0, w, segments, vms };
     });
-    const rowW = bridges.reduce((s, x) => s + x.w, 0) + Math.max(0, bridges.length - 1) * GAP_BR;
+    // TOP-J — la rangée ponts ne contient plus que les ponts EXTERNES (les internes
+    // deviennent la colonne « switch interne » à droite du couloir) : rowW = externes.
+    const extBridges = bridges.filter((br) => groupOf(br.b));
+    const rowW = extBridges.reduce((s, x) => s + x.w, 0) + Math.max(0, extBridges.length - 1) * GAP_BR;
     // TOP-A — la rangée bond (bonds utilisés comme ports) élargit le couloir si besoin.
     const usedBonds = (node.bonds ?? []).filter((bd) => bridges.some((br) => br.b.ports.includes(bd.name)));
     const bondRowW = usedBonds.length * BOND.w + Math.max(0, usedBonds.length - 1) * GAP_BR;
-    const w = Math.max(ND.w, rowW, bondRowW);
+    // TOP-J — colonne switch interne ancrée à DROITE du couloir : les arêtes nœud→pont
+    // et nœud→bond (centrés) traversent la rangée iswitch — la colonne doit rester hors
+    // de leur passage (marge ≥ 120 px d'écart au centre du nœud).
+    const iswRowW = bridges.filter((br) => !groupOf(br.b)).length * ISW.w;
+    const w = Math.max(ND.w, rowW, bondRowW, hasInternal ? 300 + 2 * iswRowW : 0);
     lanes.push({ node, x: cursor, w, bridges });
     cursor += w + GAP_X;
   }
@@ -199,12 +213,25 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
         if (!netColor.has(k)) netColor.set(k, NET_PALETTE[netColor.size % NET_PALETTE.length]);
       }
 
-  // Ponts centrés dans le couloir ; segments centrés sous chaque pont ; VMs sous leur segment.
+  // Ponts externes centrés dans le couloir ; segments centrés sous chaque pont ; VMs
+  // sous leur segment. TOP-J — les ponts internes ne sont plus posés sur la rangée
+  // ponts : leurs segments se centrent sous leur colonne « switch interne » (droite).
   const vmX = new Map<number, number>();
+  const iswX = new Map<string, number>(); // `${nœud}\u0000${pont}` → x de la boîte iswitch
   for (const lane of lanes) {
-    const rowW = lane.bridges.reduce((s, x) => s + x.w, 0) + Math.max(0, lane.bridges.length - 1) * GAP_BR;
+    const internals = lane.bridges.filter((br) => !groupOf(br.b));
+    if (internals.length > 0) {
+      const rowW = internals.length * ISW.w + (internals.length - 1) * GAP_BR;
+      let ix = lane.x + lane.w - rowW;
+      for (const br of internals) {
+        iswX.set(`${lane.node.node}\u0000${br.b.name}`, ix);
+        ix += ISW.w + GAP_BR;
+      }
+    }
+    const extBridges = lane.bridges.filter((br) => groupOf(br.b));
+    const rowW = extBridges.reduce((s, x) => s + x.w, 0) + Math.max(0, extBridges.length - 1) * GAP_BR;
     let bx = lane.x + (lane.w - rowW) / 2;
-    for (const br of lane.bridges) {
+    for (const br of extBridges) {
       br.x = bx;
       const segRowW = br.segments.reduce((s, x) => s + x.w, 0) + Math.max(0, br.segments.length - 1) * GAP_SEG;
       let sx = br.x + (br.w - segRowW) / 2;
@@ -219,6 +246,22 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
         sx += seg.w + GAP_SEG;
       }
       bx += br.w + GAP_BR;
+    }
+    // TOP-J — segments des ponts internes : centrés sous la colonne switch interne.
+    for (const br of internals) {
+      const cx = (iswX.get(`${lane.node.node}\u0000${br.b.name}`) ?? lane.x) + ISW.w / 2;
+      const segRowW = br.segments.reduce((s, x) => s + x.w, 0) + Math.max(0, br.segments.length - 1) * GAP_SEG;
+      let sx = cx - segRowW / 2;
+      for (const seg of br.segments) {
+        seg.x = sx;
+        const vmRowW = seg.rowVms.length * (VM.w + GAP_VM) - (seg.rowVms.length ? GAP_VM : 0);
+        let vx = seg.x + (seg.w - vmRowW) / 2;
+        for (const v of seg.rowVms) {
+          vmX.set(v.vmid, vx);
+          vx += VM.w + GAP_VM;
+        }
+        sx += seg.w + GAP_SEG;
+      }
     }
   }
 
@@ -261,7 +304,7 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
   if (lanes.length > 0) {
     const zoneLeft = Math.min(...lanes.map((l) => l.x));
     const zoneRight = Math.max(...lanes.map((l) => l.x + l.w));
-    const zoneTop = yBridge - ZONE_PAD;
+    const zoneTop = (hasInternal ? Y_ISW : yBridge) - ZONE_PAD;
     const zoneBottom = Y_VM + VM.h + ZONE_PAD;
     nodes.push({
       id: 'zone:localnetwork',
@@ -295,6 +338,7 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
       });
     }
     for (const br of lane.bridges) {
+      if (!groupOf(br.b)) continue; // TOP-J — pont interne : rendu en switch interne (rangée dédiée)
       nodes.push({
         id: `br:${lane.node.node}:${br.b.name}`,
         type: 'bridge',
@@ -307,6 +351,36 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
           color: hasVlans ? undefined : netColor.get(netKey(br.b, null)),
           management: mgmt.has(segmentKey(br.b.name, null)),
         },
+      });
+      if (hasVlans) {
+        for (const seg of br.segments) {
+          nodes.push({
+            id: `seg:${lane.node.node}:${br.b.name}:${seg.vlan ?? 'natif'}`,
+            type: 'segment',
+            position: { x: seg.x, y: ySegment },
+            data: {
+              kind: 'segment',
+              node: lane.node.node,
+              bridge: br.b.name,
+              vlan: seg.vlan,
+              color: netColor.get(netKey(br.b, seg.vlan)),
+              management: mgmt.has(segmentKey(br.b.name, seg.vlan)),
+            },
+          });
+        }
+      }
+    }
+    // TOP-J — rangée « switch interne Proxmox » : un pont sans NIC (aucun switch inféré)
+    // devient une boîte de switch virtuel (style switch externe + bouclier), reliée au
+    // nœud qui l'héberge ; ses segments/VMs pendent dessous (arêtes iface inchangées).
+    for (const br of lane.bridges) {
+      if (groupOf(br.b)) continue;
+      nodes.push({
+        id: `isw:${lane.node.node}:${br.b.name}`,
+        type: 'iswitch',
+        position: { x: iswX.get(`${lane.node.node}\u0000${br.b.name}`) ?? lane.x, y: Y_ISW },
+        // data.kind = 'bridge' → panneau détail et sélection existants réutilisés.
+        data: { kind: 'bridge', node: lane.node.node, bridge: br.b, color: undefined, management: true },
       });
       if (hasVlans) {
         for (const seg of br.segments) {
@@ -390,6 +464,7 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
         }
         continue;
       }
+      if (!groupOf(br.b)) continue; // TOP-J — pont interne : arête nœud→switch interne plus bas
       edges.push({
         id: `e-nd-${lane.node.node}-${br.b.name}`,
         source: `nd:${lane.node.node}`,
@@ -421,17 +496,35 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
       }
     }
   }
+  // TOP-J — arête nœud → switch interne Proxmox : chaîne virtuelle sans NIC (le nœud
+  // héberge le switch virtuel). Indigo plein + flèche, NON animée, sans libellé (aucun
+  // port) ; couloir vide bas du nœud → haut de la boîte iswitch.
+  for (const lane of lanes) {
+    for (const br of lane.bridges) {
+      if (groupOf(br.b)) continue;
+      edges.push({
+        id: `e-nd-isw-${lane.node.node}-${br.b.name}`,
+        source: `nd:${lane.node.node}`,
+        target: `isw:${lane.node.node}:${br.b.name}`,
+        sourceHandle: 'sr', // TOP-J — flanc droit du nœud (colonne interne à droite)
+        style: STRUCT,
+        markerEnd: ARROW,
+      });
+    }
+  }
   // Arêtes 5-7 — pont→segment, segment→vm, pont→vm : inchangées (couleur réseau,
   // animation trafic, libellé iface via le type 'iface').
   for (const lane of lanes) {
     for (const br of lane.bridges) {
+      // TOP-J — pont interne : source des arêtes iface = switch interne (pas de boîte pont).
+      const srcId = groupOf(br.b) ? `br:${lane.node.node}:${br.b.name}` : `isw:${lane.node.node}:${br.b.name}`;
       if (hasVlans) {
         for (const seg of br.segments) {
           const segId = `seg:${lane.node.node}:${br.b.name}:${seg.vlan ?? 'natif'}`;
           const segTraffic = seg.vms.reduce((sum, v) => sum + (v.netInBps ?? 0) + (v.netOutBps ?? 0), 0);
           edges.push({
             id: `e-br-seg-${lane.node.node}-${br.b.name}-${seg.vlan ?? 'natif'}`,
-            source: `br:${lane.node.node}:${br.b.name}`,
+            source: srcId,
             target: segId,
             animated: segTraffic > 0,
             style: { strokeWidth: edgeWidth(segTraffic), stroke: netColor.get(netKey(br.b, seg.vlan))! },
@@ -470,7 +563,7 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
           const color = netColor.get(netKey(br.b, null))!;
           edges.push({
             id: `e-br-${lane.node.node}-${br.b.name}-${v.vmid}`,
-            source: `br:${lane.node.node}:${br.b.name}`,
+            source: srcId,
             target: `vm:${v.vmid}`,
             type: 'iface',
             label: net?.iface,
@@ -547,10 +640,11 @@ function computeActiveUpper(topology: NetworkTopology, visibleVms: Set<number>):
     if (!visibleVms.has(v.vmid)) continue;
     active.add(`nd:${v.node}`);
     for (const net of v.nets) {
-      active.add(`br:${v.node}:${net.bridge}`);
+      const swId = swIdByBridge.get(`${v.node}\u0000${net.bridge}`);
+      // TOP-J — pont interne (aucun switch) : rendu en boîte switch interne → id actif isw:.
+      active.add(swId ? `br:${v.node}:${net.bridge}` : `isw:${v.node}:${net.bridge}`);
       for (const id of bondIdsByBridge.get(`${v.node}\u0000${net.bridge}`) ?? []) active.add(id);
       if (hasVlans) active.add(`seg:${v.node}:${net.bridge}:${net.tag ?? 'natif'}`);
-      const swId = swIdByBridge.get(`${v.node}\u0000${net.bridge}`);
       if (swId) active.add(`sw:${swId}`);
     }
   }
@@ -610,7 +704,34 @@ function SwitchNode({ data }: NodeProps) {
       {/* TOP-F D2 — une seule mention « inféré » (la clé contient déjà « (inféré) ») ;
           switch déclaré (network.json) → libellé distinct. */}
       <div className="mt-0.5 text-[10px] text-muted-foreground">
-        {s.inferred ? t('topo.legend.switch') : t('topo.switch.declared')}
+        {/* TOP-F D2 — une seule mention « inféré » ; TOP-J — couple externe/interne :
+            switch physique inféré → « Switch externe (inféré) », déclaré → « Switch déclaré ». */}
+        {s.inferred ? t('topo.switch.external') : t('topo.switch.declared')}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * TOP-J — switch interne Proxmox : pont virtuel SANS carte réseau (aucun switch inféré,
+ * TOP-F D1) rendu en boîte de switch (style switch externe + bouclier) sur sa propre
+ * rangée sous les nœuds — le couple « switch externe / switch interne » demandé par
+ * l'utilisateur. data.kind = 'bridge' → panneau détail existant réutilisé au clic.
+ */
+function IswitchNode({ data }: NodeProps) {
+  const { t } = useTranslation();
+  const d = data as { bridge: NodeBridge };
+  const b = d.bridge;
+  return (
+    <div className="w-[210px] rounded-xl border border-indigo-400/50 bg-card px-3 py-2 shadow-md shadow-indigo-500/10">
+      <FlowHandles />
+      <div className="flex items-center gap-1.5 text-xs font-semibold">
+        <Shield className="h-3.5 w-3.5 shrink-0 text-primary" aria-label="réseau interne Proxmox (sans NIC physique)" />
+        <span className="truncate">{b.name}</span>
+      </div>
+      <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
+        {t('topo.iswitch')}
+        {b.subnet ? ` · ${b.subnet}` : ''}
       </div>
     </div>
   );
@@ -623,9 +744,13 @@ function NodeServer({ data }: NodeProps) {
     <div className="w-[230px] rounded-xl border bg-card px-3 py-2 shadow-sm">
       {/* TOP-I — chaîne physique verticale : cible HAUTE (« tt ») pour l'arête
           switch→nœud (le switch est au-dessus) ; source BASSE (« sb ») pour les
-          arêtes nœud→bond et nœud→pont (zone NIC/chips, rangées inférieures). */}
+          arêtes nœud→bond et nœud→pont (zone NIC/chips, rangées inférieures).
+          TOP-J — source DROITE (« sr ») pour l'arête nœud→switch interne : la colonne
+          interne est à droite du couloir, l'arête part du flanc et n'évite pas la
+          boîte bond (centrée) comme une prise basse le ferait. */}
       <Handle type="target" position={Position.Top} id="tt" style={{ opacity: 0, pointerEvents: 'none' }} />
       <Handle type="source" position={Position.Bottom} id="sb" style={{ opacity: 0, pointerEvents: 'none' }} />
+      <Handle type="source" position={Position.Right} id="sr" style={{ opacity: 0, pointerEvents: 'none' }} />
       <div className="flex items-center gap-1.5 text-xs font-semibold">
         <Server className="h-3.5 w-3.5 shrink-0" />
         <span className="truncate">{n.node}</span>
@@ -775,6 +900,7 @@ const nodeTypes = {
   node: NodeServer,
   bond: BondNode,
   bridge: BridgeNode,
+  iswitch: IswitchNode, // TOP-J — switch interne Proxmox
   segment: SegmentNode,
   vm: VmNode,
 };

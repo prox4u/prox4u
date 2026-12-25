@@ -534,6 +534,8 @@ export const en: Record<string, string> = {
   'topo.legend.bond': 'Bond (LACP)',
   'topo.legend.nicState': 'NIC: UP / DOWN / unknown',
   'topo.switch.declared': 'Declared switch',
+  'topo.switch.external': 'External switch (inferred)',
+  'topo.iswitch': 'Internal Proxmox switch',
   'topo.legend.bridge': 'Linux bridge',
   'topo.legend.vm': 'VM / container',
   'topo.sim.title': 'PRA N-1 simulation',

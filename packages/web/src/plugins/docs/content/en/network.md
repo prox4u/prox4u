@@ -13,8 +13,8 @@ An **auto-discovered** wiring diagram from the Proxmox API (switches → nodes �
 
 1. Open **Network topology** in the menu (route `/topology`).
 2. At the top, choose the **view**: **All servers** (aggregated view, inventory only) or a specific **endpoint** (Proxmox cluster).
-3. The diagram is displayed as a **physical vertical chain**: **switch(es)** ↔ **Proxmox nodes** ↔ [**bonds**] ↔ **bridges** (Linux or Open vSwitch) ↔ [**VLAN segments**] ↔ **VMs / containers**. Each link reflects reality: the node's **NICs** plug into the switch(es) it feeds (the switch→node edge is labelled with the NICs connected to that switch); bridges are hosted by the node (the node→bridge edge carries the bridge ports); bonds sit between the node and the bridge. **Internal** bridges (no switch, e.g. `nfs`) are linked directly to the node that hosts them; **NICs** appear as chips with their **UP / DOWN / unknown** state.
-4. The **legend** under the diagram explains the elements: switch (inferred), node, bond (LACP), bridge, segment, NIC state (UP / DOWN / unknown), Proxmox internal network (shield icon), running / stopped VM.
+3. The diagram is displayed as a **physical vertical chain**: **external switch(es)** ↔ **Proxmox nodes** ↔ [**bonds**] / [**internal Proxmox switches**] ↔ **bridges** (Linux or Open vSwitch) ↔ [**VLAN segments**] ↔ **VMs / containers**. Each link reflects reality: the node's **NICs** plug into the external switch(es) it feeds (the switch→node edge is labelled with the NICs connected to that switch); bridges are hosted by the node (the node→bridge edge carries the bridge ports); bonds sit between the node and the bridge; networks without a NIC (e.g. `nfs`) are **internal Proxmox switches** — a dedicated row under the nodes, linked to the node that hosts them. **NICs** appear as chips with their **UP / DOWN / unknown** state.
+4. The **legend** under the diagram explains the elements: external switch (inferred), node, bond (LACP), internal Proxmox switch (shield icon), bridge, segment, NIC state (UP / DOWN / unknown), running / stopped VM.
 5. The **Refresh** button reloads the topology (the server caches it for 5 minutes per endpoint).
 6. After moving elements with the mouse, **Reset layout** puts the diagram back in order.
 
@@ -74,7 +74,7 @@ Clicking an element in the diagram opens the **Details** panel:
 ## What happens in the background
 
 - **Source**: Proxmox API (read-only) — NICs, bridges, VLANs and VM attachments (parsing of `bridge=` from the VM configuration interfaces).
-- **Internal vs external networks**: a network that rests on **no NIC** (on no node) is an **internal** network — "Proxmox internal network" zone + shield icon, **no inferred switch**. A bridge carried by a NIC on at least one node keeps its inferred switch (mixed case: bridge without NIC on one node but NIC elsewhere = switch kept).
+- **Internal vs external networks**: a network that rests on **no NIC** (on no node) is an **internal** network — rendered as an **internal Proxmox switch** (virtual switch box + shield icon) on a **dedicated row under the nodes**, linked to the node that hosts it, **no inferred switch**. A bridge carried by a NIC on at least one node keeps its inferred switch (mixed case: bridge without NIC on one node but NIC elsewhere = switch kept).
 - **NIC state**: Proxmox's `active` field (UP/DOWN) is displayed as chips on the node and in its details; **unknown state = grey** (never a fake green/red).
 - **Open vSwitch (OVS)**: nodes configured with OVS are supported — OVS bridges (`vmbr0`), OVS bonds and OVS internal ports are recognized and drawn in the diagram as well as the inventory. An OVS bridge's management IP lives on a child internal port: Prox4u reports it on the bridge automatically.
 - **Server cache**: the topology is cached for **5 minutes per endpoint**; **Refresh** forces a reload.

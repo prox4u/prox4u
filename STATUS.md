@@ -5592,6 +5592,33 @@ déploiement depuis /storage, chevron seul — tous ✓.
   nœud→bond + nfs interne, pve4-6 libellés `nic0` (arêtes 1+4) ; captures « de mes yeux »
   (chaîne + couloir) ; mock arrêté.
 
+- **Vague 5 — TOP-J topologie : rangée « switch interne Proxmox » + couple externe/interne (2026-12-25)** :
+  demande utilisateur (« en dessous de rangée 2 il faut ajouter switch interne proxmox.
+  cela est plus logique » + « sans oublier rangée 1 switch externe ») ; proposition 1
+  validée (switch interne **par nœud**, rangée dédiée sous les nœuds), proposition 2
+  (hub unique) écartée (ment sur la topologie réelle — bridges `nfs` non interconnectés).
+  **Livré** : rangée 1 = switch externe (sous-titre « Switch externe (inféré) », clé
+  `topo.switch.external`) ; **nouvelle rangée iswitch** entre bond et ponts : un pont sans
+  NIC (TOP-F D1) devient une boîte de switch virtuel (bord indigo + bouclier + nom +
+  « Switch interne Proxmox », clé `topo.iswitch`), une par nœud hébergeant le réseau
+  interne, arête `e-nd-isw-` (indigo plein + flèche, non animée, sans libellé) ; rangée
+  ponts = externes uniquement, arêtes 5-7 re-ciblées (`isw:` source pour internes) ;
+  segments/VMs internes pendent sous le switch interne ; zone localnetwork alignée sur la
+  rangée iswitch ; colonne iswitch ancrée à droite du couloir (largeur min `300 + 2×iswRowW`)
+  + arête iswitch ancrée sur le **flanc droit** du nœud (handle `sr`) — le cas mock pve1-3
+  (bond + interne) montrait une perforation de la boîte bond, corrigée structurellement
+  (0/41 échantillons dans la boîte, labo + mock) ; régression sans interne NI bond =
+  constantes Y/largeurs identiques à TOP-I ; données shared/serveur intactes (incident,
+  SPOF, inventaire ; `data.kind='bridge'` → panneau détail réutilisé ; `computeActiveUpper`
+  id `isw:`). Légende FR/EN alignée ; docs §1 points 3-4 + section réseaux internes.
+  Recette : shared build, web typecheck 0 + 34/34 + build OK, i18n 2590=2590 ; rebuild
+  dist + redémarrage systemd ; vérif live : vue proxmox — boîte `isw:proxmox:nfs` à droite
+  de la rangée nœud en tête de zone, arête `e-nd-isw-proxmox-nfs` posée sur la prise
+  haute, plus de `br:proxmox:nfs`, sous-titre « Switch externe (inféré) », 0 perforation ;
+  vue clusterproxmox inchangée (aucun interne) ; mock 8081 demo-a — 3 isw (pve1-3), bond
+  centré + iswitch à droite, arêtes 1-4 + `e-nd-isw-`, 0 perforation ; captures « de mes
+  yeux » ; mock arrêté.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.
