@@ -13,7 +13,7 @@ An **auto-discovered** wiring diagram from the Proxmox API (switches → nodes �
 
 1. Open **Network topology** in the menu (route `/topology`).
 2. At the top, choose the **view**: **All servers** (aggregated view, inventory only) or a specific **endpoint** (Proxmox cluster).
-3. The diagram is displayed hierarchically: **switches** → **Proxmox nodes** → **bridges** (Linux or Open vSwitch) → **VLAN segments** → **VMs / containers**. The **node** is what provides the network interface: it is linked to the **switch(es)** it feeds (the NIC plugs into the switch); **internal** bridges (no switch) stay linked to the node that hosts them; its **NICs** appear as chips with their **UP / DOWN / unknown** state.
+3. The diagram is displayed as a **physical vertical chain**: **switch(es)** ↔ **Proxmox nodes** ↔ [**bonds**] ↔ **bridges** (Linux or Open vSwitch) ↔ [**VLAN segments**] ↔ **VMs / containers**. Each link reflects reality: the node's **NICs** plug into the switch(es) it feeds (the switch→node edge is labelled with the NICs connected to that switch); bridges are hosted by the node (the node→bridge edge carries the bridge ports); bonds sit between the node and the bridge. **Internal** bridges (no switch, e.g. `nfs`) are linked directly to the node that hosts them; **NICs** appear as chips with their **UP / DOWN / unknown** state.
 4. The **legend** under the diagram explains the elements: switch (inferred), node, bond (LACP), bridge, segment, NIC state (UP / DOWN / unknown), Proxmox internal network (shield icon), running / stopped VM.
 5. The **Refresh** button reloads the topology (the server caches it for 5 minutes per endpoint).
 6. After moving elements with the mouse, **Reset layout** puts the diagram back in order.
@@ -98,10 +98,11 @@ Open vSwitch `OVSBond` types — slaves via `bond_slaves` / `ovs_bonds`, UP/DOWN
 `active` field) and models them in three places:
 
 - **Diagram**: a **Bond** node (cable icon, UP/DOWN state dot, chips for the slave NICs with
-  their state) is drawn **between the node and its bridges**, with an edge to every bridge
-  using the bond (label = slave NICs). Slave NICs are not diagram nodes (they are edge
-  labels) — they are rendered inside the bond box. Bonds **unused** by any bridge are not
-  drawn (visible in the node panel and the incident selector).
+  their state) is drawn **between the node and its bridges**: the node is linked to the
+  bond, which is linked to every bridge using it (label = slave NICs). The node's slave
+  NICs also appear in the switch→node edge label. Slave NICs are not diagram nodes (they
+  are edge labels) — they are rendered inside the bond box. Bonds **unused** by any bridge
+  are not drawn (visible in the node panel and the incident selector).
 - **Incident analysis**: the **Network incident** dropdown offers a **Bond** group —
   "what happens if this bond fails?".
 - **SPOF**: bonds enter the single point of failure ranking (an unused bond has a zero

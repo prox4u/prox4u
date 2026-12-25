@@ -13,7 +13,7 @@ Schéma de câblage **auto-découvert** depuis l'API Proxmox (switches → nœud
 
 1. Ouvrez **Topologie réseau** dans le menu (route `/topology`).
 2. En haut, choisissez la **vue** : **Tous les serveurs** (vue agrégée, inventaire seul) ou un **endpoint** précis (cluster Proxmox).
-3. Le schéma s'affiche en hiérarchie : **switches** → **nœuds Proxmox** → **ponts** (Linux ou Open vSwitch) → **segments VLAN** → **VMs / conteneurs**. C'est le **nœud** qui propose l'interface réseau : il est relié au(x) **switch(x)** qu'il alimente (la NIC se branche sur le switch) ; les ponts **internes** (sans switch) restent reliés au nœud qui les héberge ; ses **NICs** apparaissent en chips avec leur état **UP / DOWN / inconnu**.
+3. Le schéma s'affiche en **chaîne physique verticale** : **switch(x)** ↔ **nœuds Proxmox** ↔ [**bonds**] ↔ **ponts** (Linux ou Open vSwitch) ↔ [**segments VLAN**] ↔ **VMs / conteneurs**. Chaque maillon reflète la réalité : les **NICs** du nœud se branchent sur le(x) switch(x) qu'il alimente (l'arête switch→nœud porte en libellé les NICs branchées sur ce switch) ; les ponts sont portés par le nœud (l'arête nœud→pont porte les ports du pont) ; les bonds se situent entre le nœud et le pont. Les ponts **internes** (sans switch, ex. `nfs`) sont reliés directement au nœud qui les héberge ; les **NICs** apparaissent en chips avec leur état **UP / DOWN / inconnu**.
 4. La **légende** sous le schéma explique les éléments : switch (inféré), nœud, bond (LACP), pont, segment, état des NICs (UP / DOWN / inconnu), réseau interne Proxmox (icône bouclier), VM en marche / arrêtée.
 5. Le bouton **Actualiser** recharge la topologie (le serveur met en cache 5 minutes par endpoint).
 6. Après avoir déplacé des éléments à la souris, **Réinitialiser le layout** remet le schéma en ordre.
@@ -98,11 +98,12 @@ seul port logique. Prox4u les **collecte** depuis l'API Proxmox (types `bond` Li
 `active`) et les modélise à trois endroits :
 
 - **Schéma** : un nœud **Bond** (icône câble, pastille d'état UP/DOWN, chips des NICs
-  esclaves avec leur état) est dessiné **entre le nœud et ses ponts**, avec une arête vers
-  chaque pont qui utilise le bond (libellé = NICs esclaves). Les NICs esclaves ne sont pas
-  des nœuds du schéma (elles sont des étiquettes d'arête) — elles sont rendues dans la boîte
-  du bond. Les bonds **non utilisés** par un pont ne sont pas dessinés (visibles dans le
-  panneau du nœud et le sélecteur d'incident).
+  esclaves avec leur état) est dessiné **entre le nœud et ses ponts** : le nœud est relié
+  au bond, qui est relié à chaque pont qui l'utilise (libellé = NICs esclaves). Les NICs
+  esclaves du nœud figurent aussi dans le libellé de l'arête switch→nœud. Les NICs
+  esclaves ne sont pas des nœuds du schéma (elles sont des étiquettes d'arête) — elles
+  sont rendues dans la boîte du bond. Les bonds **non utilisés** par un pont ne sont pas
+  dessinés (visibles dans le panneau du nœud et le sélecteur d'incident).
 - **Analyse d'incident** : le déroulé **Incident réseau** propose un groupe **Bond** —
   « que se passe-t-il si ce bond tombe ? ».
 - **SPOF** : les bonds entrent dans le classement des points de défaillance uniques (un

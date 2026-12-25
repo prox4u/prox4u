@@ -5569,6 +5569,29 @@ déploiement depuis /storage, chevron seul — tous ✓.
   switch ; mock 8081 sanity demo-a : 6 arêtes `e-ndsw-` (pve1-6), 3 `e-nd-` (nfs interne),
   3 bonds TOP-A intacts ; mock arrêté.
 
+- **Vague 5 — TOP-I topologie : chaîne physique verticale switch↔nœud↔pont↔VM (2026-12-25)** :
+  proposition 1 validée par l'utilisateur après trois allers/retours de routing (TOP-F D6 →
+  TOP-G → TOP-H intermédiaire NON commité,subsumé par TOP-I). Modèle définitif : chaque
+  arête vit dans un **couloir vide** entre deux rangées (layout inchangé) — arête 1 switch→
+  nœud (`e-sw-nd-`, bas switch → haut nœud, libellé = NICs du nœud sur CE switch : ports
+  directs + esclaves de bond), arêtes 2/4 nœud→bond / nœud→pont (`e-nd-bond-` / `e-nd-`,
+  bas nœud, libellé arête 4 = ports du pont — couvre ponts à NICs directes ET ponts internes
+  sans switch comme `nfs`), arête 3 bond→pont (`e-bond-`, libellé = esclaves) ; style
+  indigo primaire plein + flèche NON animé (structurel ≠ trafic, constantes STRUCT/ARROW/
+  LABEL_*) ; arêtes 5-7 (pont→segment, segment→vm, pont→vm) inchangées. Supprimés :
+  switch→pont (libellé NICs remonté en arête 1), nœud→switch bas-bas, cas spécial pont
+  interne. Handles : `NodeServer` cible `tt` (haut) + source `sb` (bas) ; `SwitchNode`
+  source `sb` seule. Cas limites documentés (plan 38) : couloir large (S-courbes plates
+  dans le couloir, inhérentes à la largeur du couloir), pont mixte [bond, NIC directe],
+  switchs empilés, bond inutilisé hors graphe. Docs FR/EN §1 point 3 + section bonds.
+  Recette : web typecheck 0 + 34/34 + build OK (shared/server intacts), rebuild dist +
+  redémarrage systemd ; vérif live labo (Playwright) : vue proxmox — `e-sw-nd-…` vertical
+  libellé `nic2` + `e-nd-proxmox-vmbr0` libellé `nic2` + `e-nd-proxmox-nfs` sans libellé,
+  plus d'`e-ndsw-` ; vue clusterproxmox — 2 × `e-sw-nd-` (S-courbes courtes dans le
+  couloir) ; mock 8081 demo-a : pve1-3 libellés esclaves `nic0+nic1` (arêtes 1+3) +
+  nœud→bond + nfs interne, pve4-6 libellés `nic0` (arêtes 1+4) ; captures « de mes yeux »
+  (chaîne + couloir) ; mock arrêté.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.
