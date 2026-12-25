@@ -30,6 +30,29 @@ La vraie surveillance passe par le module **Alarmes & Centreon** (métriques év
 
 Le **RPO se définit par le seuil de la règle** — aucun fichier de configuration dédié. Une VM jamais backupée compte comme si son dernier backup datait d'un million d'heures : toute règle `> <RPO raisonnable>` déclenche.
 
+### 3. Simuler une rétention (PBS)
+
+La section repliable **« Simulateur de rétention (PBS) »** (sous la section PBS, affichée
+seulement s'il existe un serveur PBS supervisé) répond à une question capacitaire :
+« **si la rétention du datastore était telle quelle, l'empreinte en régime stable
+dépasserait-elle la capacité ?** » — simulation LECTURE SEULE nourrie par les snapshots
+conservés (horodatages + tailles) :
+
+- **sélecteur de datastore** (serveur PBS × datastore) ;
+- **rétention simulée** : 6 buckets `keep-last/hourly/daily/weekly/monthly/yearly` +
+  presets (« Typique 7/4/4/6/2 », « 7 derniers », « Tout garder (hors modèle) ») ;
+- **KPIs** : utilisé/capacité actuel, snapshots conservés, cadence mesurée (médiane des
+  intervalles de l'historique), retenus (maintenant → régime stable), empreinte en régime
+  stable ;
+- **verdict** : « Plafonné par la rétention — jamais de saturation » (empreinte stable <
+  capacité), « Saturation réelle » + ETA linéaire, ou « Verdict inconnu » (politique vide =
+  « tout garder », hors modèle ; capacité inconnue) ;
+- **courbe** (90 j, pas 7 j) : empreinte projetée vs capacité et plateau en régime stable.
+
+Le socle shared `retention.ts` (BKP-F) est réutilisé : `simulatePrune` sur l'historique
+réel étendu d'un pas de cadence, `retainedCount` / `steadyStateFootprintBytes` pour le
+plateau.
+
 ---
 
 ## Supervision PBS (Proxmox Backup Server)
@@ -93,6 +116,7 @@ Le poller collecte les backups **chaque endpoint, cache 15 min** (les fichiers v
 - **Jobs `--all` / pool** : PVE ne renseigne PAS le vmid dans la tâche vzdump d'un job « toutes les VM » (`id: ''`) — ces runs ne sont pas attribuables à une VM dans « dernier essai ». Les **fichiers** de backup, eux, sont toujours attribuables (volid).
 - **PBS (Proxmox Backup Server)** : la supervision directe est disponible (section PBS ci-dessus — datastores, capacity, âge par guest, jobs, forecast). En revanche les **règles d'alarme PBS** (datastore presque plein, job en échec) ne sont pas encore branchées au moteur d'alarmes — pour alerter, utilisez le forecast de saturation affiché ou un Centreon externe. L'attribution best-effort des fichiers vzdump PBS (`…/vm/<vmid>/…` dans le volid) reste faite côté PVE.
 - **Rétention du log de tâches** : le log PVE est borné — pour un RPO de plusieurs jours, l'âge via fichiers reste la source fiable (le « dernier essai » peut être absent).
+- **Simulateur de rétention** : cadence (médiane des intervalles de l'historique) et taille marginale (utilisée / nb snapshots — dédup PBS ignorée, borne conservatrice) **grossières avec peu de snapshots** ; la politique actuelle des jobs n'est pas mappée stockage PVE → datastore PBS (V2).
 
 ---
 

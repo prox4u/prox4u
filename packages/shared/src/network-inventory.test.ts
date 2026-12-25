@@ -17,6 +17,7 @@ function node(node: string, online: boolean, bridges: { name: string; subnet?: s
     online,
     ip: null,
     nics: [],
+    bonds: [],
     bridges: bridges.map((b) => ({ name: b.name, ip: null, subnet: b.subnet ?? null, gateway: null, ports: [], comment: null })),
   };
 }
@@ -110,6 +111,7 @@ describe('buildNetworkInventory — kind interne/externe', () => {
         node: 'pve1',
         online: true,
         ip: '192.168.1.10',
+        bonds: [],
         nics: [],
         bridges: [
           { name: 'vmbr0', ip: '192.168.1.10/24', subnet: '192.168.1.0/24', gateway: null, ports: ['nic0'], comment: null },

@@ -13,6 +13,7 @@ import { Skeleton } from '../../../components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { VersionBadge } from '../../../components/ui/version-badge';
 import { PbsSection, TaskCountsBadges } from './pbs-section';
+import { SimSection } from './sim-section';
 import { ArrowDown, ArrowUp, ArrowUpDown, Download, RefreshCw, Search } from 'lucide-react';
 
 type SortKey = 'vmid' | 'name' | 'node' | 'age';
@@ -396,6 +397,8 @@ export function BackupsPage() {
           {/* BKP-B : recherche différée — la frappe reste fluide, les blocs PBS
               (mémoïsés par serveur) ne se filtent qu'au render différé. */}
           <PbsSection servers={pbsServers} search={deferredSearch} vmNames={vmNames} />
+          {/* SIM MVP (plan 43) — simulateur de rétention PBS, lecture seule. */}
+          <SimSection servers={pbsServers} labels={sectionLabels} />
         </div>
       )}
     </div>

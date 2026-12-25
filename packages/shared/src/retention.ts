@@ -180,3 +180,112 @@ export function steadyStateFootprintBytes(retainedCount: number, marginalBytesPe
   const bytes = n * m;
   return Number.isFinite(bytes) ? Math.round(bytes) : 0;
 }
+/** Un point de la courbe d'empreinte projetée (SIM MVP, plan 43). */
+export interface RetentionFootprintPoint {
+  /** instant du pas (unix s) */
+  tSec: number;
+  /** snapshots retenus par la politique à cet instant */
+  retainedCount: number;
+  /** empreinte = retenus × taille marginale (octets) */
+  footprintBytes: number;
+}
+
+/**
+ * Verdict capacitaire : `capped` = empreinte stable sous la capacité (jamais de
+ * saturation — le prune plafonne) ; `saturates` = saturation réelle (ETA linéaire) ;
+ * `unknown` = politique vide (« tout garder » PVE, hors modèle) ou capacité inconnue.
+ */
+export type RetentionVerdict = 'capped' | 'saturates' | 'unknown';
+
+export interface RetentionFootprintResult {
+  points: RetentionFootprintPoint[];
+  /** snapshots retenus MAINTENANT par la politique */
+  retainedNow: number;
+  /** retenus en régime stable pour la cadence mesurée */
+  steadyRetained: number;
+  /** empreinte en régime stable (octets) */
+  steadyFootprint: number;
+  /** cadence mesurée (snapshots/jour) — médiane de l'historique, défaut 1 */
+  cadencePerDay: number;
+  /** cadence estimée (historique < 4 snapshots → repli 1/jour, à lire avec prudence) */
+  cadenceEstimated: boolean;
+  verdict: RetentionVerdict;
+  /** ETA de saturation (unix s) si verdict `saturates` — null si non calculable */
+  etaSaturationSec: number | null;
+}
+
+/**
+ * SIM MVP (plan 43, Phase 5) — empreinte projetée sous une politique de rétention
+ * HYPOTHÉTIQUE : historique réel étendu d'un pas de cadence jusqu'à now+horizon
+ * (un snapshot par cadence), puis `simulatePrune` à chaque pas (l'horizon de pas
+ * ne voit QUE le passé ≤ pas : les buckets calendaires restent relatifs à l'instant
+ * simulé). Empreinte = retenus × taille marginale (moyenne assumée — borne d'ordre
+ * de grandeur, cf. `steadyStateFootprintBytes`).
+ *
+ * Verdict : politique vide → `unknown` (« pas de rétention = tout garder », hors
+ * modèle) ; capacité null → `unknown` ; empreinte stable < capacité → `capped` ;
+ * sinon `saturates` + ETA linéaire du remplissage avant régime stable
+ * ((capacité − utilisé) / (marginal × cadence)) — approximation documentée.
+ */
+export function simulateRetentionFootprint(input: {
+  snapshotTimesSec: number[];
+  marginalBytesPerSnapshot: number;
+  policy: PrunePolicy;
+  nowSec: number;
+  horizonDays?: number;
+  stepDays?: number;
+  capacityBytes: number | null;
+  usedBytes: number | null;
+}): RetentionFootprintResult {
+  const horizonDays = input.horizonDays ?? 90;
+  const stepDays = input.stepDays ?? 7;
+  const nowSec = input.nowSec;
+  // Cadence = médiane des intervalles de l'historique — SEULEMENT avec ≥ 4
+  // snapshots (3+ intervalles : une médiane a du sens) ; sinon repli 1/jour
+  // EXPLICITE (`cadenceEstimated`) : avec 2-3 snapshots la médiane est du bruit
+  // (cas labo : 3 snapshots → « 75/jour » absurde).
+  const times = [...input.snapshotTimesSec].sort((a, b) => a - b);
+  let cadencePerDay = 1;
+  let cadenceEstimated = true;
+  if (times.length >= 4) {
+    const deltas: number[] = [];
+    for (let i = 1; i < times.length; i++) deltas.push(times[i] - times[i - 1]);
+    deltas.sort((a, b) => a - b);
+    const med = deltas[Math.floor(deltas.length / 2)];
+    if (med > 0) cadencePerDay = 86_400 / med;
+    cadenceEstimated = false;
+  }
+  const marginal = Number.isFinite(input.marginalBytesPerSnapshot) ? Math.max(0, input.marginalBytesPerSnapshot) : 0;
+  // Historique étendu jusqu'à now+horizon (un snapshot par cadence).
+  const horizonEnd = nowSec + horizonDays * 86_400;
+  const interval = 86_400 / cadencePerDay;
+  const extended = [...times];
+  let t = times.length > 0 ? times[times.length - 1] : nowSec;
+  while (t < horizonEnd) {
+    t += interval;
+    if (t <= horizonEnd) extended.push(t);
+  }
+  // Pas de simulation : now, now+step, …, horizonEnd — chaque pas ne voit que ≤ pas.
+  const points: RetentionFootprintPoint[] = [];
+  for (let tau = nowSec; tau <= horizonEnd; tau += stepDays * 86_400) {
+    const subset = extended.filter((x) => x <= tau);
+    const retained = simulatePrune(subset, input.policy, tau);
+    points.push({ tSec: tau, retainedCount: retained.length, footprintBytes: retained.length * marginal });
+  }
+  const retainedNow = points.length > 0 ? points[0].retainedCount : 0;
+  const steadyRetained = retainedCount(input.policy, cadencePerDay);
+  const steadyFootprint = steadyStateFootprintBytes(steadyRetained, marginal);
+  let verdict: RetentionVerdict = 'unknown';
+  let etaSaturationSec: number | null = null;
+  if (hasPrunePolicy(input.policy) && input.capacityBytes != null && input.capacityBytes > 0) {
+    if (steadyFootprint < input.capacityBytes) verdict = 'capped';
+    else {
+      verdict = 'saturates';
+      const growthPerDay = marginal * cadencePerDay;
+      if (growthPerDay > 0 && input.usedBytes != null && input.capacityBytes > input.usedBytes) {
+        etaSaturationSec = Math.round(nowSec + ((input.capacityBytes - input.usedBytes) / growthPerDay) * 86_400);
+      }
+    }
+  }
+  return { points, retainedNow, steadyRetained, steadyFootprint, cadencePerDay, cadenceEstimated, verdict, etaSaturationSec };
+}

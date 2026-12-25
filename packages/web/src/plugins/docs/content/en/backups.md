@@ -30,6 +30,27 @@ Real monitoring goes through the **Alarms & Centreon** module (event metrics, sa
 
 The **RPO is defined by the rule threshold** — no dedicated configuration file. A VM never backed up counts as if its last backup was a million hours ago: any rule `> <reasonable RPO>` fires.
 
+### 3. Simulate a retention (PBS)
+
+The collapsible section **"Retention simulator (PBS)"** (below the PBS section, shown only
+when a supervised PBS server exists) answers a capacity question: **"if the datastore
+retention were such-and-such, would the steady-state footprint exceed capacity?"** — a
+READ-ONLY simulation fed by the kept snapshots (timestamps + sizes):
+
+- **datastore selector** (PBS server × datastore);
+- **simulated retention**: 6 buckets `keep-last/hourly/daily/weekly/monthly/yearly` +
+  presets ("Typical 7/4/4/6/2", "Last 7", "Keep all (out of model)");
+- **KPIs**: current used/capacity, kept snapshots, measured cadence (median of history
+  intervals), retained (now → steady state), steady-state footprint;
+- **verdict**: "Capped by retention — never saturates" (steady footprint < capacity),
+  "Real saturation" + linear ETA, or "Verdict unknown" (empty policy = "keep all", out of
+  model; capacity unknown);
+- **curve** (90 d, 7 d steps): projected footprint vs capacity and steady-state plateau.
+
+The shared `retention.ts` foundation (BKP-F) is reused: `simulatePrune` over the real
+history extended by cadence steps, `retainedCount` / `steadyStateFootprintBytes` for the
+plateau.
+
 ---
 
 ## PBS monitoring (Proxmox Backup Server)
@@ -93,6 +114,7 @@ The poller collects backups **per endpoint, 15 min cache** (vzdump files move at
 - **`--all` / pool jobs**: PVE does NOT set the vmid in the vzdump task of an “all VMs” job (`id: ''`) — those runs are not attributable to a VM in “last attempt”. The backup **files**, however, are always attributable (volid).
 - **PBS (Proxmox Backup Server)**: direct monitoring is available (PBS section above — datastores, capacity, per-guest age, jobs, forecast). However **PBS alarm rules** (datastore nearly full, failed job) are not yet wired into the alarm engine — to alert, use the displayed saturation forecast or an external Centreon. The best-effort attribution of PBS vzdump files (`…/vm/<vmid>/…` pattern in the volid) is still done on the PVE side.
 - **Task log retention**: the PVE log is bounded — for a multi-day RPO, the file-based age remains the reliable source (“last attempt” may be missing).
+- **Retention simulator**: cadence (median of history intervals) and marginal size (used / snapshot count — PBS dedup ignored, conservative bound) are **coarse with few snapshots**; the jobs' current policy is not mapped PVE storage → PBS datastore (V2).
 
 ---
 

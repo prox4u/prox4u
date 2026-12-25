@@ -5649,6 +5649,32 @@ déploiement depuis /storage, chevron seul — tous ✓.
   Nœud) + simulation `br:proxmox:nfs` → deep-link actif + « 0 VMs impactées · 5 dégradées ».
   Recette : web typecheck 0 + 34/34 + build OK, rebuild dist + relance systemd, mock arrêté.
 
+- **Phase 5 — SIM MVP simulateur de rétention backup PBS (2026-12-25)** :
+  chantier 1 de l'ordre du plan 42 (« go » après close vague 5). Section repliable
+  **« Simulateur de rétention (PBS) »** sur /backups (après la section PBS, seulement si un
+  serveur PBS supervisé existe) — LECTURE SEULE : sélecteur datastore (serveur × datastore),
+  6 buckets keep-* + presets (« Typique 7/4/4/6/2 », « 7 derniers », « Tout garder (hors
+  modèle) »), KPIs (utilisé/capacité, snapshots conservés, cadence, retenus maintenant →
+  régime stable, empreinte stable), badge verdict (« Plafonné par la rétention — jamais de
+  saturation » / « Saturation réelle » + ETA linéaire / « Verdict inconnu ») et courbe
+  ECharts 90 j (empreinte projetée vs capacité vs plateau). **Shared add-only** :
+  `simulateRetentionFootprint` (retention.ts — historique réel étendu d'un pas de cadence,
+  `simulatePrune` par pas, plateau via `retainedCount`/`steadyStateFootprintBytes`, verdict
+  capacitaire + ETA) + 7 tests (capped, saturates+ETA, capacité null, politique vide,
+  historique vide, empreinte = retenus × marginale, cadence estimée) ; exports index.
+  **Honnêteté cadence** : inférence par médiane SEULEMENT avec ≥ 4 snapshots, sinon repli
+  1/jour EXPLICITE (`cadenceEstimated` + mention UI « (estimée — peu de snapshots) ») — le
+  cas labo (3 snapshots) donnait « 75,92 snapshots/jour » absurde avant ce garde-fou.
+  Taille marginale = utilisée / nb snapshots (dédup PBS ignorée — borne conservatrice).
+  Données : `PbsResponse` existant (cache 15 min), zéro appel serveur neuf ; politique
+  actuelle des jobs non mappée stockage PVE → datastore PBS (V2 documenté). Corrigé au
+  passage : fixtures `bonds: []` dans network-inventory.test.ts (erreurs tsc préexistantes
+  de l'époque TOP-A). Docs FR/EN notice backups (§3 simulateur + limites). Recette :
+  shared 1328/1328, server typecheck 0 + 1247/1247, web typecheck 0 + 34/34, i18n 2612=2612,
+  build web OK, rebuild dist + relance systemd ; vérif live labo « de mes yeux » (PBS réel :
+  datastore 300 Go, 3 snapshots — verdict capped, cadence estimée 1.00/j, courbe + plateau)
+  ; captures.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

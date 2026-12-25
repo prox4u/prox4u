@@ -5,6 +5,7 @@ import {
   parsePrunePolicy,
   retainedCount,
   simulatePrune,
+  simulateRetentionFootprint,
   steadyStateFootprintBytes,
   type PrunePolicy,
 } from './retention.js';
@@ -191,5 +192,111 @@ describe('steadyStateFootprintBytes', () => {
     expect(steadyStateFootprintBytes(-3, 2 * GB)).toBe(0);
     expect(steadyStateFootprintBytes(14, -1)).toBe(0);
     expect(steadyStateFootprintBytes(14, Number.NaN)).toBe(0);
+  });
+});
+describe('simulateRetentionFootprint (SIM MVP, plan 43)', () => {
+  const NOW = ANCHOR + 700 * DAY; // après l'historique quotidien 60 j
+
+  it('capped : empreinte stable sous la capacité → jamais de saturation', () => {
+    const r = simulateRetentionFootprint({
+      snapshotTimesSec: dailySeries(30),
+      marginalBytesPerSnapshot: 100 * 1024 * 1024, // 100 Mio/jour
+      policy: policy({ last: 7, daily: 14, weekly: 4, monthly: 6, yearly: 2 }),
+      nowSec: NOW,
+      capacityBytes: 5 * GB,
+      usedBytes: 1 * GB,
+    });
+    expect(r.verdict).toBe('capped');
+    expect(r.etaSaturationSec).toBeNull();
+    expect(r.steadyFootprint).toBeLessThan(5 * GB);
+    expect(r.points.length).toBeGreaterThan(1);
+    expect(r.cadencePerDay).toBe(1);
+  });
+
+  it('saturates + ETA linéaire : régime stable au-dessus de la capacité', () => {
+    const r = simulateRetentionFootprint({
+      snapshotTimesSec: dailySeries(30),
+      marginalBytesPerSnapshot: 1 * GB, // 1 Gio/jour
+      policy: policy({ last: 7, daily: 14, weekly: 4, monthly: 6, yearly: 2 }),
+      nowSec: NOW,
+      capacityBytes: 5 * GB,
+      usedBytes: 0,
+    });
+    expect(r.verdict).toBe('saturates');
+    expect(r.etaSaturationSec).not.toBeNull();
+    // 1 Gio/jour × capacité 5 Gio (utilisé 0) → saturation ≈ 5 jours.
+    expect(r.etaSaturationSec! - NOW).toBeGreaterThanOrEqual(4 * DAY);
+    expect(r.etaSaturationSec! - NOW).toBeLessThanOrEqual(6 * DAY);
+  });
+
+  it('capacité null → unknown ; politique vide → unknown (« tout garder », hors modèle)', () => {
+    const base = { snapshotTimesSec: dailySeries(10), marginalBytesPerSnapshot: GB, nowSec: NOW, usedBytes: 0 };
+    const noCap = simulateRetentionFootprint({
+      ...base,
+      capacityBytes: null,
+      policy: policy({ last: 7 }),
+    });
+    expect(noCap.verdict).toBe('unknown');
+    const empty = simulateRetentionFootprint({ ...base, capacityBytes: 5 * GB, policy: EMPTY_PRUNE_POLICY });
+    expect(empty.verdict).toBe('unknown');
+    expect(empty.points.every((p) => p.retainedCount === 0)).toBe(true);
+  });
+
+  it('historique vide → repli cadence 1/jour, la simulation tient', () => {
+    const r = simulateRetentionFootprint({
+      snapshotTimesSec: [],
+      marginalBytesPerSnapshot: 100 * 1024 * 1024,
+      policy: policy({ last: 7, daily: 14 }),
+      nowSec: NOW,
+      capacityBytes: 5 * GB,
+      usedBytes: 0,
+    });
+    expect(r.cadencePerDay).toBe(1);
+    expect(r.points.length).toBeGreaterThan(1);
+  });
+
+  it('empreinte = retenus × marginale à chaque pas ; retenus ≤ bucket daily', () => {
+    const marginal = 200 * 1024 * 1024;
+    const r = simulateRetentionFootprint({
+      snapshotTimesSec: dailySeries(30),
+      marginalBytesPerSnapshot: marginal,
+      policy: policy({ last: 7, daily: 14 }),
+      nowSec: NOW,
+      capacityBytes: null,
+      usedBytes: null,
+    });
+    for (const p of r.points) expect(p.footprintBytes).toBe(p.retainedCount * marginal);
+    expect(r.retainedNow).toBeLessThanOrEqual(14);
+    // Le pas initial voit tout l'historique ≤ now : 14 jours distincts retenus.
+    expect(r.retainedNow).toBe(14);
+  });
+});
+
+describe('simulateRetentionFootprint — cadence estimée', () => {
+  const NOW = ANCHOR + 700 * DAY;
+  it('historique clairsemé (3 snapshots) → repli 1/jour EXPLICITE, pas de médiane bruitée', () => {
+    const sparse = [NOW - 2 * DAY, NOW - 1 * DAY, NOW - 90 * DAY];
+    const r = simulateRetentionFootprint({
+      snapshotTimesSec: sparse,
+      marginalBytesPerSnapshot: GB,
+      policy: policy({ daily: 14 }),
+      nowSec: NOW,
+      capacityBytes: null,
+      usedBytes: null,
+    });
+    expect(r.cadencePerDay).toBe(1);
+    expect(r.cadenceEstimated).toBe(true);
+  });
+  it('historique dense (30 snapshots) → cadence mesurée, pas estimée', () => {
+    const r = simulateRetentionFootprint({
+      snapshotTimesSec: dailySeries(30),
+      marginalBytesPerSnapshot: GB,
+      policy: policy({ daily: 14 }),
+      nowSec: NOW,
+      capacityBytes: null,
+      usedBytes: null,
+    });
+    expect(r.cadencePerDay).toBe(1);
+    expect(r.cadenceEstimated).toBe(false);
   });
 });

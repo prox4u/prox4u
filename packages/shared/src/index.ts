@@ -51,8 +51,8 @@ export type { SitesMapHealth, SitesMapNode, SitesMapSite, SitesMapModel, SitesMa
 export { buildPrometheusPayload, escapePromLabelValue } from './prometheus.js';
 export { linearRegression, buildForecast, forecastReliable, FORECAST_MIN_R2, FORECAST_MIN_SLOPE_RATIO } from './capacity.js';
 // Rétention des backups (BKP-F, plan 33 vague 3) — parse/prune simulé/régime stable.
-export { EMPTY_PRUNE_POLICY, hasPrunePolicy, parsePrunePolicy, retainedCount, simulatePrune, steadyStateFootprintBytes } from './retention.js';
-export type { PrunePolicy } from './retention.js';
+export { EMPTY_PRUNE_POLICY, hasPrunePolicy, parsePrunePolicy, retainedCount, simulatePrune, simulateRetentionFootprint, steadyStateFootprintBytes } from './retention.js';
+export type { PrunePolicy, RetentionFootprintPoint, RetentionFootprintResult, RetentionVerdict } from './retention.js';
 export type { RegressionResult } from './capacity.js';
 export { parseVmPressure, psiSeverity } from './psi.js';
 export {
