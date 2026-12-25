@@ -104,7 +104,9 @@ Open vSwitch `OVSBond` types — slaves via `bond_slaves` / `ovs_bonds`, UP/DOWN
   are edge labels) — they are rendered inside the bond box. Bonds **unused** by any bridge
   are not drawn (visible in the node panel and the incident selector).
 - **Incident analysis**: the **Network incident** dropdown offers a **Bond** group —
-  "what happens if this bond fails?".
+  "what happens if this bond fails?". Internal bridges (no NIC) form their own
+  **Internal Proxmox switch** group — same failure encoding (`br:`) as the rest, only
+  the grouping differs.
 - **SPOF**: bonds enter the single point of failure ranking (an unused bond has a zero
   radius — honest data).
 

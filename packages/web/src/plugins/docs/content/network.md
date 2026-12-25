@@ -105,7 +105,9 @@ seul port logique. Prox4u les **collecte** depuis l'API Proxmox (types `bond` Li
   sont rendues dans la boîte du bond. Les bonds **non utilisés** par un pont ne sont pas
   dessinés (visibles dans le panneau du nœud et le sélecteur d'incident).
 - **Analyse d'incident** : le déroulé **Incident réseau** propose un groupe **Bond** —
-  « que se passe-t-il si ce bond tombe ? ».
+  « que se passe-t-il si ce bond tombe ? ». Les ponts internes (sans NIC) forment un
+  groupe propre **Switch interne Proxmox** — même encodage de panne (`br:`) que le
+  reste, seul le regroupement diffère.
 - **SPOF** : les bonds entrent dans le classement des points de défaillance uniques (un
   bond inutilisé a un rayon nul — donnée honnête).
 

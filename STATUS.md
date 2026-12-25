@@ -5634,6 +5634,21 @@ déploiement depuis /storage, chevron seul — tous ✓.
   chip nic2 ; cluster +0/+2 px sous nic0 ; mock bond pve1 +0/+1 px sous l'esclave nic0,
   pve4 +0/+1 px sous nic0, iswitch pve1 au flanc (-1/0) px ; captures. Mock arrêté.
 
+- **Vague 5 — TOP-L topologie : sélecteur d'incident « Switch interne Proxmox » (2026-12-25)** :
+  après validation TOP-K par l'utilisateur (« ok, je valide » + consigne « tu ne supprime
+  rien » — libellés d'arêtes/sous-titres/chips conservés), cohérence de bout en bout des
+  réseaux internes : les ponts internes (aucun switch inféré) quittent le groupe « Pont »
+  du sélecteur d'incident pour un groupe propre **« Switch interne Proxmox »** (clé i18n
+  `topo.iswitch` réutilisée) — **même encodage de panne `br:<nœud>:<pont>`** → incidentMap,
+  `impactAnalysis` et deep-links `?incident=` inchangés, seul le regroupement change.
+  Option « chip virtuel » d'ancrage de l'arête nfs écartée (l'ancrage flanc droit TOP-J
+  validé reste) ; VLAN sur nfs : aucun dans les données labo/mock (fixture `tag: null`) —
+  pris en charge par le layout (segments pendent sous la boîte iswitch), non
+  démonstrationnable en l'état. Docs FR/EN section analyse d'incident. Vérif live :
+  optgroups labo proxmox (Switch / Pont / **Switch interne Proxmox** : proxmox · nfs / NIC /
+  Nœud) + simulation `br:proxmox:nfs` → deep-link actif + « 0 VMs impactées · 5 dégradées ».
+  Recette : web typecheck 0 + 34/34 + build OK, rebuild dist + relance systemd, mock arrêté.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

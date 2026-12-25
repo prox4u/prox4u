@@ -2,7 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState, type React
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Cable, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
-import type { ImpactResult, NetworkFailure, NetworkTopology, SitePra, SpofEntry, TopologyVm } from '@prox4u/shared';
+import type { ImpactResult, NetworkFailure, NetworkTopology, NodeBridge, SitePra, SpofEntry, TopologyVm } from '@prox4u/shared';
 import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
 import type { NetworkTopologyResponse } from '../../../core/api/types';
@@ -209,9 +209,17 @@ export function TopologyPage() {
     };
     add(t('topo.incident.switch'), topo.switches.map((s) => ({ key: `sw:${s.id}`, label: s.name })));
     add(t('topo.incident.vlan'), topo.vlans.map((v) => ({ key: `vlan:${v}`, label: `${t('topo.vlan.label')} ${v}` })));
+    // TOP-J/K — ponts internes (aucune NIC nulle part → aucun switch inféré) : groupe
+    // propre « Switch interne Proxmox ». MÊME encodage de panne (`br:`) que le graphe et
+    // les deep-links — seul le regroupement du sélecteur change (cohérence avec la boîte).
+    const hasSwitch = (b: NodeBridge) => topo.switches.some((s) => s.bridgeName === b.name && s.subnet === b.subnet);
     add(
       t('topo.incident.bridge'),
-      topo.nodes.flatMap((n) => n.bridges.map((b) => ({ key: `br:${n.node}:${b.name}`, label: `${n.node} · ${b.name}` }))),
+      topo.nodes.flatMap((n) => n.bridges.filter(hasSwitch).map((b) => ({ key: `br:${n.node}:${b.name}`, label: `${n.node} · ${b.name}` }))),
+    );
+    add(
+      t('topo.iswitch'),
+      topo.nodes.flatMap((n) => n.bridges.filter((b) => !hasSwitch(b)).map((b) => ({ key: `br:${n.node}:${b.name}`, label: `${n.node} · ${b.name}` }))),
     );
     add(
       t('topo.incident.nic'),
