@@ -13,7 +13,9 @@ import {
   type WhatIfCriticalityConfig,
   type WhatIfInput,
   type WhatIfVm,
+  type WhatIfBackupInput,
 } from './whatif.js';
+import type { BackupGuestState } from './backups.js';
 
 const vm = (over: Partial<WhatIfVm> & { vmid: number }): WhatIfVm => ({
   name: `vm-${over.vmid}`,
@@ -387,8 +389,15 @@ describe('rankWhatIfSpof', () => {
 });
 
 describe('SPOF_WEIGHTS', () => {
-  it('W1 (plan 29) : échelle gravité down=1 moved=0.05 degraded=0.4 restarted=0.3 unknown=0.8', () => {
-    expect(SPOF_WEIGHTS).toEqual({ down: 1, moved: 0.05, degraded: 0.4, restarted: 0.3, unknown: 0.8 });
+  it('W1 (plan 29) : échelle gravité down=1 moved=0.05 degraded=0.4 restarted=0.3 unknown=0.8 (+ WIF-D protection-lost=0.6)', () => {
+    expect(SPOF_WEIGHTS).toEqual({
+      down: 1,
+      moved: 0.05,
+      degraded: 0.4,
+      restarted: 0.3,
+      unknown: 0.8,
+      'protection-lost': 0.6, // WIF-D (plan 46) — add-only à l'échelle W1.
+    });
     // Les défauts intégrés de la config portent la MÊME échelle (source réglable).
     expect(WHATIF_DEFAULT_CRITICALITY.outcomeWeights).toEqual(SPOF_WEIGHTS);
   });
@@ -626,5 +635,164 @@ describe('simulateWhatIf — physical_network (WIF-E3, plan 45)', () => {
   it('topologie physique absente ou défaillance non résolue → outcomes vides', () => {
     expect(simulateWhatIf(physInput({ physical: null })).outcomes).toHaveLength(0);
     expect(simulateWhatIf(physInput({ element: { kind: 'network', id: 'sw:x' } })).outcomes).toHaveLength(0);
+  });
+});
+
+// --- WIF-D (plan 46) — panne PBS = perte de protection -------------------------
+
+describe('simulateWhatIf — backup_failure (WIF-D, plan 46)', () => {
+  // Horodatage RÉEL (le moteur compare à Date.now() — un NOW figé dans le futur
+  // ferait clampé les âges à 0 via Math.max).
+  const NOW_SEC = Math.floor(Date.now() / 1000);
+  const H = 3600;
+
+  function guest(over: Partial<BackupGuestState> & { vmid: number }): BackupGuestState {
+    return {
+      name: `vm${over.vmid}`,
+      node: 'pve1',
+      type: 'qemu',
+      isTemplate: false,
+      lastBackupAtSec: null,
+      lastBackupSize: null,
+      lastBackupVolid: null,
+      lastAttempt: null,
+      jobIds: [],
+      pbsRuns30d: null,
+      ...over,
+    };
+  }
+
+  function backupInput(over: Partial<WhatIfBackupInput> = {}): WhatIfBackupInput {
+    return {
+      datastores: [{ server: 'srv1', store: 'ds1', guests: [{ vmid: 101, lastBackupAtSec: NOW_SEC - 5 * H }] }],
+      states: [guest({ vmid: 101, lastBackupAtSec: NOW_SEC - 5 * H, lastBackupVolid: 'pve-pbs:backup/vm/101/last' })],
+      replications: [],
+      ...over,
+    };
+  }
+
+  const backupCase = (over: Partial<WhatIfInput> = {}): WhatIfInput =>
+    baseInput({ scenario: 'backup_failure', element: { kind: 'backup', id: 'ds1', server: 'srv1' }, ...over });
+
+  it('aucune source → protection-lost, RPO ∞, RTO none, verdict noSource', () => {
+    const r = simulateWhatIf(backupCase({ backup: backupInput() }));
+    expect(r.outcomes).toHaveLength(1);
+    expect(r.outcomes[0]).toMatchObject({
+      vmid: 101,
+      kind: 'protection-lost',
+      reason: 'backup-lost-no-source',
+      assertion: 'calculated',
+    });
+    expect(r.outcomes[0].backup).toEqual({ rpoAfterHours: null, rtoAfter: 'none' });
+    expect(r.protection).toEqual({ affectedCount: 1, noSourceCount: 1, replicationCount: 0, olderCount: 0, maxRpoAfterHours: null });
+  });
+
+  it('réplication fraîche → reason replication, RPO = âge réplication ; HA → relocate/restart', () => {
+    const r = simulateWhatIf(backupCase({ backup: backupInput({ replications: [{ vmid: 101, lastEndAgeHours: 2 }] }) }));
+    expect(r.outcomes[0]).toMatchObject({ reason: 'backup-lost-replication' });
+    expect(r.outcomes[0].backup).toEqual({ rpoAfterHours: 2, rtoAfter: 'restore' }); // sans HA → restore
+    const ha = simulateWhatIf(
+      backupCase({ backup: backupInput({ replications: [{ vmid: 101, lastEndAgeHours: 2 }] }), haRules: [{ sid: 'vm:101' }] }),
+    );
+    expect(ha.outcomes[0].backup).toEqual({ rpoAfterHours: 2, rtoAfter: 'relocate' });
+    const haOnly = simulateWhatIf(backupCase({ backup: backupInput(), haRules: [{ sid: 'vm:101' }] }));
+    expect(haOnly.outcomes[0].backup).toEqual({ rpoAfterHours: null, rtoAfter: 'restart' }); // HA seule → restart, RPO ∞
+  });
+
+  it('autre backup PLUS VIEUX sur un autre datastore → reason older, RPO = son âge', () => {
+    const input = backupInput({
+      datastores: [
+        { server: 'srv1', store: 'ds1', guests: [{ vmid: 101, lastBackupAtSec: NOW_SEC - 5 * H }] },
+        { server: 'srv1', store: 'ds2', guests: [{ vmid: 101, lastBackupAtSec: NOW_SEC - 20 * H }] },
+      ],
+    });
+    const r = simulateWhatIf(backupCase({ backup: input }));
+    expect(r.outcomes[0]).toMatchObject({ reason: 'backup-lost-older' });
+    expect(r.outcomes[0].backup!.rpoAfterHours).toBeCloseTo(20, 1);
+    expect(r.outcomes[0].backup!.rtoAfter).toBe('restore');
+    expect(r.protection).toMatchObject({ olderCount: 1, noSourceCount: 0 });
+    expect(r.protection!.maxRpoAfterHours).toBeCloseTo(20, 1);
+  });
+
+  it('dernier backup PVE ailleurs (nettement plus récent que D) → exclue (protection fraîche reste)', () => {
+    const input = backupInput({ states: [guest({ vmid: 101, lastBackupAtSec: NOW_SEC - 1 * H, lastBackupVolid: 'local:backup/vm/101/last' })] });
+    // âge sur D = 5 h ; dernier fichier = 1 h (plus frais → la protection la plus fraîche est ailleurs).
+    const r = simulateWhatIf(backupCase({ backup: input }));
+    expect(r.outcomes).toHaveLength(0);
+    expect(r.protection?.affectedCount).toBe(0);
+  });
+
+  it('autre datastore PBS AUSSI FRAÎS (âge ≥ D) → exclue (pas de perte réelle)', () => {
+    const input = backupInput({
+      datastores: [
+        { server: 'srv1', store: 'ds1', guests: [{ vmid: 101, lastBackupAtSec: NOW_SEC - 5 * H }] },
+        { server: 'srv2', store: 'dsX', guests: [{ vmid: 101, lastBackupAtSec: NOW_SEC - 5 * H }] },
+      ],
+    });
+    expect(simulateWhatIf(backupCase({ backup: input })).outcomes).toHaveLength(0);
+  });
+
+  it('VM hors de D / template → exclues', () => {
+    const input = backupInput({
+      states: [guest({ vmid: 102 }), guest({ vmid: 101, isTemplate: true, lastBackupAtSec: NOW_SEC - 5 * H })],
+    });
+    expect(simulateWhatIf(backupCase({ backup: input })).outcomes).toHaveLength(0);
+  });
+
+  it('input backup absent ou serveur non résolu → outcomes vides (dégradation propre)', () => {
+    expect(simulateWhatIf(backupCase()).outcomes).toHaveLength(0);
+    // Champ add-only absent (pas de clé) quand le scénario ne peut pas tourner.
+    expect(simulateWhatIf(backupCase()).protection).toBeUndefined();
+    const mismatch = simulateWhatIf(
+      backupCase({ element: { kind: 'backup', id: 'ds1', server: 'other' }, backup: backupInput() }),
+    );
+    expect(mismatch.outcomes).toHaveLength(0);
+  });
+
+  it('verdict agrégé : maxRpoAfterHours = max des RPO finies ; comptages par raison', () => {
+    const input = backupInput({
+      datastores: [
+        {
+          server: 'srv1',
+          store: 'ds1',
+          guests: [
+            { vmid: 101, lastBackupAtSec: NOW_SEC - 5 * H },
+            { vmid: 102, lastBackupAtSec: NOW_SEC - 8 * H },
+            { vmid: 103, lastBackupAtSec: NOW_SEC - 3 * H },
+          ],
+        },
+        { server: 'srv1', store: 'ds2', guests: [{ vmid: 102, lastBackupAtSec: NOW_SEC - 30 * H }] },
+      ],
+      states: [
+        guest({ vmid: 101, lastBackupAtSec: NOW_SEC - 5 * H }),
+        guest({ vmid: 102, lastBackupAtSec: NOW_SEC - 8 * H }),
+        guest({ vmid: 103, lastBackupAtSec: NOW_SEC - 3 * H }),
+      ],
+      replications: [{ vmid: 103, lastEndAgeHours: 1 }],
+    });
+    const r = simulateWhatIf(backupCase({ backup: input }));
+    // 101 : sans source ; 102 : autre backup plus vieux (30 h) ; 103 : réplication (1 h).
+    expect(r.outcomes).toHaveLength(3);
+    expect(r.protection).toMatchObject({
+      affectedCount: 3,
+      noSourceCount: 1,
+      replicationCount: 1,
+      olderCount: 1,
+    });
+    expect(r.protection!.maxRpoAfterHours).toBeCloseTo(30, 1);
+  });
+
+  it('join criticité : tag critical ×3 ; score SPOF = poids 0,6 × criticité', () => {
+    const r = simulateWhatIf(backupCase({ backup: backupInput(), vms: [vm({ vmid: 101, tags: ['critical'] })] }));
+    expect(r.outcomes[0].criticality).toBe(3);
+    expect(r.spofScore).toBeCloseTo(1.8, 2);
+  });
+});
+
+describe('whatIfElementId / parseWhatIfElementId — backup (WIF-D, plan 46)', () => {
+  it('round-trip backup:<serveur>/<datastore>', () => {
+    const id = whatIfElementId({ kind: 'backup', id: 'Backup-FS-300go', server: 'ServeurBackup' });
+    expect(id).toBe('backup:ServeurBackup/Backup-FS-300go');
+    expect(parseWhatIfElementId(id)).toMatchObject({ kind: 'backup', id: 'ServeurBackup/Backup-FS-300go' });
   });
 });

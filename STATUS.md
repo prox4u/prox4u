@@ -5746,6 +5746,34 @@ déploiement depuis /storage, chevron seul — tous ✓.
   labo « de mes yeux » (clusterproxmox : 1 switch inféré + 4 NICs, sw → 2 VMs down,
   élément xyz → 400, liens croisés dans les DEUX sens présents) ; captures.
 
+- **Phase 5 — WIF-D : panne PBS = perte de protection (2026-12-26)** :
+  plan 46 (décisions D1-D4 figées : `pbs_failure` legacy CONSERVÉ dormant + NOUVEAU scénario
+  `backup_failure`, candidates par datastore groupées par serveur, table outcomes + kind
+  `protection-lost` + bandeau verdict, nouvelle catégorie RTO `none`). Scénario dans /whatif
+  (whatif_v2) : simule la panne d'un datastore PBS → perte de protection par VM (RPO/RTO
+  après panne — la VM tourne, c'est sa capacité de reprise qui chute) : aucune autre source →
+  RPO ∞ + `none` ; réplication fraîche restante → RPO = son âge ; autre backup (plus vieux)
+  restant → RPO dégradé. **Règle d'impact par ÂGES** (le volid PVE porte l'ID du stockage PVE,
+  pas le nom du datastore PBS) : affectée ssi D détient un backup + dernière backup PVE pas
+  nettement plus fraîche (tolérance 1 h) + aucun autre datastore PBS AUSSI FRAÎS.
+  **Shared add-only** : union scénario/kind/raison étendues (3 codes), `WhatIfRtoAfter`
+  (`none`), `WhatIfBackupInput`/`BackupFailureSummary`, `WhatIfInput.backup`, champ
+  `outcome.backup` + `result.protection`, poids SPOF `protection-lost: 0.6`, encodage
+  `backup:<serveur>/<datastore>` (+ `rankWhatIfSpof` porte `server` — bug attrapé par le
+  test SPOF), WHY_STEPS += 3 ; +10 tests shared. Serveur : `backupInputFor` (PBS cache
+  15 min ⊕ backups ⊕ réplications avec âges — ZÉRO appel neuf), élément `backup:` + 400
+  `element-invalide`, candidates groupées par serveur, rankOne porte backup ; +5 tests
+  routes. Web : 5ᵉ bouton scénario, **dérivation scenario += backup_failure** (piège
+  récurrent ×3 — rattrapé par tsc), sélecteur optgroups généralisés (familles connues puis
+  groupes inconnus = noms serveur), KIND_ORDER/CLASS += protection-lost, **bandeau verdict**
+  (affectées / sans reprise possible / repli réplication / backup plus vieux / RPO max),
+  classement += backup, i18n FR==EN (2675). Docs FR/EN (§1 + 3 limites : jointure vmid
+  globale, dernière backup ailleurs, jobs PBS natifs). Recette : shared 1378/1378, server
+  typecheck 0 + 1260/1260, web typecheck 0 + 34/34, i18n 2675=2675, builds OK, dist
+  server+web rebuildées + systemd relancé ; vérif live labo « de mes yeux » (endpoint
+  proxmox : datastore réel Backup-FS-300go → 2 VMs protection-lost no-source — 105 HA →
+  restart, 106 sans HA → none ; élément xyz → 400) ; capture.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

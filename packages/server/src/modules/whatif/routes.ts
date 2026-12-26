@@ -12,6 +12,7 @@ import {
   whatIfElementId,
   type ResilienceResponse,
   type WhatIfElement,
+  type WhatIfInput,
   type WhatIfResult,
   type WhatIfScenario,
 } from '@prox4u/shared';
@@ -23,7 +24,7 @@ import { computeTopology } from '../supervision/routes.js';
 import { buildWhatIfTopology, type WhatIfTopology } from './collect.js';
 
 function parseScenario(raw: unknown): WhatIfScenario {
-  return raw === 'network_failure' || raw === 'pbs_failure' || raw === 'node_failure' || raw === 'physical_network'
+  return raw === 'network_failure' || raw === 'pbs_failure' || raw === 'node_failure' || raw === 'physical_network' || raw === 'backup_failure'
     ? raw
     : 'storage_failure';
 }
@@ -94,7 +95,23 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
    * (`{ id, node }`) ; un stockage partagé reste un élément unique (le moteur le
    * limite aux nœuds de `PveStorage.nodes`).
    */
-  function candidates(topo: WhatIfTopology, scenario: WhatIfScenario): Array<{ kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'network'; id: string; node?: string; label?: string; group?: string; failure?: WhatIfElement['failure'] }> {
+  function candidates(
+    topo: WhatIfTopology,
+    scenario: WhatIfScenario,
+    backup?: WhatIfInput['backup'],
+  ): Array<{ kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'network' | 'backup'; id: string; node?: string; label?: string; group?: string; failure?: WhatIfElement['failure']; server?: string }> {
+    if (scenario === 'backup_failure') {
+      // WIF-D (plan 46) — datastores PBS groupés PAR SERVEUR (optgroup du
+      // sélecteur, motif WIF-E3). Encodage `backup:<serveur>/<datastore>`.
+      if (backup == null) return [];
+      return backup.datastores.map((d) => ({
+        kind: 'backup' as const,
+        id: d.store,
+        server: d.server,
+        label: `${d.serverName ?? d.server} · ${d.store}`,
+        group: d.serverName ?? d.server,
+      }));
+    }
     if (scenario === 'node_failure') {
       // WIF-E1 (plan 45) — un élément candidate PAR NŒUD du cluster.
       return topo.nodes.map((n) => ({ kind: 'node' as const, id: n.node }));
@@ -165,6 +182,44 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     return out;
   }
 
+  /**
+   * WIF-D (plan 46) — données de backup pour le scénario `backup_failure` :
+   * datastores PBS (cache 15 min) ⊕ état de backup PVE (cache 15 min) ⊕
+   * réplications fraîches avec âge (cache poller). `null` si les backups sont
+   * indisponibles (moteur → outcomes vides, dégradation propre).
+   */
+  async function backupInputFor(endpointId: string, force: boolean): Promise<WhatIfInput['backup']> {
+    const [pbsServers, backups, replications] = await Promise.all([
+      collected.getPbsServers(force).catch(() => []),
+      collected.getEndpointBackups(endpointId, force).catch(() => null),
+      collected.getEndpointReplications(endpointId).catch(() => []),
+    ]);
+    const nameByServer = new Map(pbsServers.map((s) => [s.id, s.name]));
+    return {
+      datastores: pbsServers.flatMap((s) =>
+        s.datastores
+          .filter((d) => d.error == null)
+          .map((d) => ({
+            server: s.id,
+            store: d.name,
+            serverName: nameByServer.get(s.id),
+            guests: d.guests
+              .map((g) => ({ vmid: Number(g.backupId), lastBackupAtSec: g.lastBackupAtSec }))
+              // backupType 'host' → backupId = nom de nœud (non numérique) → exclu.
+              .filter((g) => Number.isFinite(g.vmid)),
+          })),
+      ),
+      // Backups indisponibles → états vides : le moteur ne peut pas conclure
+      // (0 affectée — dégradation propre documentée, pas de 503 ici : la liste
+      // des candidates datastore doit rester disponible).
+      states: backups?.states ?? [],
+      // Répliations FRAÎCHES avec âge vérifiable (null = jamais exécutée → ignorée).
+      replications: replications
+        .filter((r) => r.lastResult === 'ok' && r.lastEndAgeHours != null)
+        .map((r) => ({ vmid: r.vmid, lastEndAgeHours: r.lastEndAgeHours as number })),
+    };
+  }
+
   app.get('/api/whatif', async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
     const endpointId = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
@@ -187,15 +242,32 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
             ? ('node' as const)
             : scenario === 'physical_network'
               ? ('network' as const)
-              : ('storage' as const);
+              : scenario === 'backup_failure'
+                ? ('backup' as const)
+                : ('storage' as const);
     // WIF-E3 (plan 45) — élément réseau physique : `element` = la clé d'encodage
     // partagée avec /topology ; forme inconnue → 400 (pas de simulation muette).
     const physicalFailure = scenario === 'physical_network' ? parseNetworkFailureKey(elementId) : null;
     if (scenario === 'physical_network' && physicalFailure == null) {
       return reply.code(400).send({ error: 'element-invalide', message: `élément réseau « ${elementId} » non reconnu (formes : sw:/br:/bond:/nic:)` });
     }
+    // WIF-D (plan 46) — datastore PBS : `backup:<serveur>/<datastore>` ; forme
+    // inconnue → 400 (pas de simulation muette).
+    let backupEl: { server: string; store: string } | null = null;
+    if (scenario === 'backup_failure') {
+      const parsedBackup = parseWhatIfElementId(elementId);
+      const parts = parsedBackup?.kind === 'backup' ? parsedBackup.id.split('/') : null;
+      if (parts == null || parts.length !== 2 || parts[0] === '' || parts[1] === '') {
+        return reply.code(400).send({ error: 'element-invalide', message: `élément PBS « ${elementId} » non reconnu (forme : backup:<serveur>/<datastore>)` });
+      }
+      backupEl = { server: parts[0]!, store: parts[1]! };
+    }
     const element: WhatIfElement =
-      scenario === 'physical_network' ? { kind: 'network', id: elementId, failure: physicalFailure ?? undefined } : parsed ?? { kind, id: elementId };
+      scenario === 'physical_network'
+        ? { kind: 'network', id: elementId, failure: physicalFailure ?? undefined }
+        : scenario === 'backup_failure' && backupEl != null
+          ? { kind: 'backup', id: backupEl.store, server: backupEl.server }
+          : parsed ?? { kind, id: elementId };
     const vlanRaw = q.vlan;
     const vlan = vlanRaw != null && vlanRaw !== '' && Number.isFinite(Number(vlanRaw)) ? Number(vlanRaw) : null;
     // WIF-E1 (plan 45) — verdict PRA de la panne de nœud : la demande du nœud
@@ -223,6 +295,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       replicatedVmids: built.topo.replicatedVmids,
       // WIF-E3 (plan 45) — topologie physique pour le scénario réseau physique.
       physical: built.topo.physical,
+      // WIF-D (plan 46) — données de backup pour le scénario panne PBS.
+      backup: scenario === 'backup_failure' ? await backupInputFor(endpointId, q.refresh === '1') : undefined,
       criticality: config.getConfig(),
     });
     reply.send({
@@ -255,6 +329,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     async function rankOne(epId: string) {
       const built = await topologyFor(epId, force);
       if (!built) return null;
+      // WIF-D (plan 46) — données de backup pour le classement panne PBS.
+      const backup = scenario === 'backup_failure' ? await backupInputFor(epId, force) : null;
       const results = rankWhatIfSpof(
         {
           scenario,
@@ -267,9 +343,10 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
           replicatedVmids: built.topo.replicatedVmids,
           // WIF-E3 (plan 45) — topologie physique (classement SPOF réseau physique).
           physical: built.topo.physical,
+          backup,
           criticality: config.getConfig(),
         },
-        candidates(built.topo, scenario),
+        candidates(built.topo, scenario, backup),
       );
       return { topo: built.topo, results: results.map((r) => stampResult(r, epId)) };
     }
@@ -318,7 +395,7 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     reply.send({
       endpointId,
       scenario,
-      elements: candidates(built.topo, scenario),
+      elements: candidates(built.topo, scenario, scenario === 'backup_failure' ? await backupInputFor(endpointId, q.refresh === '1') : null),
       /** VMs connues (compteur d'aide UI). */
       vmCount: built.topo.vms.length,
       haCount: built.topo.haSids.length,

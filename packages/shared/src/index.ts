@@ -376,6 +376,10 @@ export type {
   WhatIfInput,
   WhatIfSpofCandidate,
   WhatIfHaRule,
+  // WIF-D (plan 46) — perte de protection (panne PBS).
+  WhatIfRtoAfter,
+  WhatIfBackupInput,
+  BackupFailureSummary,
 } from './whatif.js';
 // WIF-C (plan 45) — RTO/RPO par VM + recommandations (lecture seule).
 export { buildResilienceRows, resilienceSiteSummary } from './resilience.js';

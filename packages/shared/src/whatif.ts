@@ -33,20 +33,33 @@
  * Poids RÉGLABLES via `outcomeWeights` dans whatif-criticality.json
  * (défauts = l'échelle ci-dessus ; fusion partielle avec les défauts).
  *
- * `node_failure` n'est PAS simulé ici : il est déjà couvert par le PRA N-1
- * existant (computePra). E5 généralise aux pannes storage / réseau / PBS.
+ * `node_failure` est simulé ici depuis WIF-E1 (plan 45) avec verdict PRA
+ * d'absorption ; `backup_failure` (WIF-D, plan 46) simule la PERTE DE
+ * PROTECTION (RPO/RTO) d'un datastore PBS. E5 généralise aux pannes
+ * storage / réseau / PBS.
  */
 
 // WIF-E3 (plan 45) — panne réseau PHYSIQUE : le moteur réutilise le modèle
 // d'impact de la topologie (`impactAnalysis`, TOP-A→L) via `input.physical`.
 import type { NetworkFailure, NetworkTopology } from './network.js';
 import { impactAnalysis } from './network.js';
+// WIF-D (plan 46) — scénario `backup_failure` : état de backup PVE par guest.
+import type { BackupGuestState } from './backups.js';
 
 // --- Types ------------------------------------------------------------------
 
-export type WhatIfScenario = 'storage_failure' | 'network_failure' | 'pbs_failure' | 'node_failure' | 'physical_network';
+export type WhatIfScenario =
+  | 'storage_failure'
+  | 'network_failure'
+  | 'pbs_failure'
+  | 'node_failure'
+  | 'physical_network'
+  // WIF-D (plan 46) — panne PBS = PERTE DE PROTECTION (RPO/RTO), réécriture
+  // annoncée par W2. `pbs_failure` LEGACY reste dormant (simulé comme datastore
+  // de disques → « aucun impact » permanent — conservé pour compatibilité API).
+  | 'backup_failure';
 
-export type WhatIfOutcomeKind = 'down' | 'degraded' | 'moved' | 'restarted' | 'unknown';
+export type WhatIfOutcomeKind = 'down' | 'degraded' | 'moved' | 'restarted' | 'unknown' | 'protection-lost';
 
 export type WhatIfAssertion = 'known' | 'calculated' | 'assumed';
 
@@ -88,7 +101,22 @@ export type WhatIfReasonCode =
   /** 2ᵉ carte réseau sur un autre réseau — perte partielle de connectivité. */
   | 'net-degraded'
   /** Carte réseau unique sur l'élément en panne — connectivité perdue. */
-  | 'net-down';
+  | 'net-down'
+  /**
+   * WIF-D (plan 46) — datastore PBS en panne : PLUS AUCUNE source de reprise
+   * (ni réplication fraîche, ni autre backup) → RPO ∞ + RTO `none`.
+   */
+  | 'backup-lost-no-source'
+  /**
+   * WIF-D (plan 46) — datastore PBS en panne : la RÉPLICATION fraîche reste
+   * (RPO après panne = âge de la réplication).
+   */
+  | 'backup-lost-replication'
+  /**
+   * WIF-D (plan 46) — datastore PBS en panne : un AUTRE backup (plus vieux)
+   * reste sur un autre datastore (RPO après panne = son âge).
+   */
+  | 'backup-lost-older';
 
 /** Carte réseau d'une VM (vue plate de ParsedVmNet — bridge + VLAN taguée). */
 export interface WhatIfNetIf {
@@ -141,8 +169,8 @@ export interface WhatIfStorage {
 
 /** Élément simulable (panne). */
 export interface WhatIfElement {
-  kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'network';
-  /** nom du datastore / du bridge / du nœud / clé réseau encodée (voir `networkFailureKey`). */
+  kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'network' | 'backup';
+  /** nom du datastore / du bridge / du nœud / clé réseau encodée (voir `networkFailureKey`) / datastore PBS. */
   id: string;
   /**
    * W3 (plan 29) — nœud d'un élément LOCAL (stockage non partagé ou `shared`
@@ -155,6 +183,11 @@ export interface WhatIfElement {
    * `physical_network` uniquement) ; absente pour les autres scénarios.
    */
   failure?: NetworkFailure;
+  /**
+   * WIF-D (plan 46) — id du serveur PBS propriétaire (scénario `backup_failure`
+   * uniquement) : disambiguë les homonymies de datastores entre serveurs.
+   */
+  server?: string;
 }
 
 /** Config de criticité (data/whatif-criticality.json, défauts intégrés). */
@@ -189,7 +222,7 @@ export interface WhatIfCriticalityConfig {
 export const WHATIF_DEFAULT_CRITICALITY: WhatIfCriticalityConfig = {
   tagWeights: { critical: 3, important: 2 },
   vms: {},
-  outcomeWeights: { down: 1, restarted: 0.3, degraded: 0.4, moved: 0.05, unknown: 0.8 },
+  outcomeWeights: { down: 1, restarted: 0.3, degraded: 0.4, moved: 0.05, unknown: 0.8, 'protection-lost': 0.6 },
 };
 
 /**
@@ -206,6 +239,9 @@ export const SPOF_WEIGHTS: Record<WhatIfOutcomeKind, number> = {
   degraded: 0.4,
   restarted: 0.3,
   unknown: 0.8,
+  // WIF-D (plan 46) — perte de protection SANS perte de disponibilité : entre
+  // `degraded` (0,4 — perte partielle) et `unknown` (0,8 — prudence).
+  'protection-lost': 0.6,
 };
 
 /** Outcome prédit pour une VM. */
@@ -226,6 +262,12 @@ export interface WhatIfOutcome {
    * et à la colonne cluster de la vue tous-clusters. Optionnel (D6).
    */
   endpointId?: string;
+  /**
+   * WIF-D (plan 46) — détail de la protection APRÈS la panne du datastore PBS
+   * (scénario `backup_failure` uniquement) : RPO fini restant (null = ∞) et
+   * catégorie de reprise. Optionnel (D6).
+   */
+  backup?: { rpoAfterHours: number | null; rtoAfter: WhatIfRtoAfter };
 }
 
 /** Résultat d'une simulation (un élément en panne). */
@@ -242,6 +284,60 @@ export interface WhatIfResult {
    * Optionnel (D6).
    */
   endpointId?: string;
+  /**
+   * WIF-D (plan 46) — verdict agrégé de la perte de protection (scénario
+   * `backup_failure` uniquement) — bandeau web. Optionnel (D6).
+   */
+  protection?: BackupFailureSummary | null;
+}
+
+/**
+ * WIF-D (plan 46) — catégorie de mécanisme de reprise APRÈS la perte d'un
+ * datastore PBS (D4) : `none` = AUCUNE source de reprise (RPO ∞). Union locale
+ * au simulateur — `ResilienceRtoCategory` (resilience.ts) conserve ses 4
+ * catégories (ses drapeaux couvrent déjà « sans source »).
+ */
+export type WhatIfRtoAfter = 'relocate' | 'restart' | 'restore' | 'none';
+
+/** Données de backup jointes au moteur (scénario `backup_failure` uniquement). */
+export interface WhatIfBackupInput {
+  /**
+   * TOUS les datastores PBS (tous serveurs) avec l'âge du dernier backup par
+   * guest — jointure `backupId` ↔ vmid. LIMITE documentée : PBS ne remonte ni
+   * nœud ni cluster → collision vmid inter-endpoints possible (config PBS en
+   * pratique rattachée à un cluster).
+   */
+  datastores: Array<{
+    /** id du serveur PBS (clusters.json). */
+    server: string;
+    /** nom du datastore. */
+    store: string;
+    /**
+     * WIF-D (plan 46) — nom AFFICHEUR du serveur (libellé des candidates web) ;
+     * le moteur l'ignore (affichage seul).
+     */
+    serverName?: string;
+    /** guests du datastore — âge du dernier backup (unix s, champ PBS `last-backup`). */
+    guests: Array<{ vmid: number; lastBackupAtSec: number }>;
+  }>;
+  /** État de backup PVE par guest (dernier fichier : volid + âge) — « autres sources ». */
+  states: BackupGuestState[];
+  /** Répliations FRAÎCHES (dernier résultat ok) avec âge en heures — repli RPO. */
+  replications: Array<{ vmid: number; lastEndAgeHours: number }>;
+}
+
+/** Verdict agrégé d'une panne de datastore PBS (bandeau web — D3). */
+export interface BackupFailureSummary {
+  /** VMs affectées (protection perdue — voir `outcomes`). */
+  affectedCount: number;
+  /** VMs SANS aucune source de reprise (RPO ∞ + RTO `none`). */
+  noSourceCount: number;
+  /** VMs avec repli sur la réplication fraîche. */
+  replicationCount: number;
+  /** VMs avec un autre backup (plus vieux) restant. */
+  olderCount: number;
+  /** RPO FINI maximal après panne (heures) — null si toutes les RPO sont ∞. */
+  maxRpoAfterHours: number | null;
 }
 
 /** Entrée du moteur (topologie complète, assemblée par le collecteur). */
@@ -276,6 +372,12 @@ export interface WhatIfInput {
    * /topology). null/absent = scénario indisponible (outcomes vides).
    */
   physical?: NetworkTopology | null;
+  /**
+   * WIF-D (plan 46) — données de backup (scénario `backup_failure`) : datastores
+   * PBS + états PVE + réplications fraîches. null/absent = scénario indisponible
+   * (outcomes vides — dégradation propre).
+   */
+  backup?: WhatIfBackupInput | null;
   criticality: WhatIfCriticalityConfig;
 }
 
@@ -416,6 +518,8 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
   const { scenario, element, vms, storages, replicatedVmids, criticality } = input;
   const replicated = new Set(replicatedVmids);
   const outcomes: WhatIfOutcome[] = [];
+  // WIF-D (plan 46) — verdict agrégé de la perte de protection (backup_failure).
+  let protection: BackupFailureSummary | null = null;
 
   const critOf = (vm: WhatIfVm) =>
     whatIfCriticality(vm.vmid, vm.tags, criticality, { endpointId: input.endpointId, pool: vm.pool });
@@ -556,6 +660,96 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
         push(byVmid.get(vm.vmid) ?? synth(vm.vmid, vm.name, vm.node), 'degraded', 'net-degraded', 'calculated');
       }
     }
+  } else if (scenario === 'backup_failure') {
+    // WIF-D (plan 46) — panne PBS = PERTE DE PROTECTION (RPO/RTO), pas la
+    // disponibilité. Règle : une VM est affectée ssi D détient un backup d'elle
+    // ET sa protection la plus fraîche N'est PAS ailleurs (dernier fichier PVE
+    // plus vieux que l'âge sur D + tolérance 1 h — le volid PVE porte l'ID du
+    // stockage PVE, pas le nom du datastore PBS, la comparaison d'ÂGES fait foi)
+    // ET aucun autre datastore PBS pas AUSSI FRAÎS (protection équivalente
+    // restante → perte réelle nulle). Après perte : RPO = min(âge réplication
+    // fraîche, âge autre backup restant) — null (∞) si rien ; RTO = relocate
+    // (HA + réplication) / restart (HA) / restore (source restante) / none.
+    const backup = input.backup ?? null;
+    const storeKey = element.server != null ? `${element.server}/${element.id}` : null;
+    const target =
+      backup != null && storeKey != null
+        ? (backup.datastores.find((d) => `${d.server}/${d.store}` === storeKey) ?? null)
+        : null;
+    if (backup != null && target != null) {
+      const ageByVmid = new Map(target.guests.map((g) => [g.vmid, g.lastBackupAtSec]));
+      // Autre source PBS : âge MAX par vmid sur les AUTRES datastores (le plus
+      // frais fait foi — même raisonnement que le RPO).
+      const otherPbsByVmid = new Map<number, number>();
+      for (const d of backup.datastores) {
+        if (`${d.server}/${d.store}` === `${target.server}/${target.store}`) continue;
+        for (const g of d.guests) {
+          const cur = otherPbsByVmid.get(g.vmid);
+          if (cur == null || g.lastBackupAtSec > cur) otherPbsByVmid.set(g.vmid, g.lastBackupAtSec);
+        }
+      }
+      const replByVmid = new Map(backup.replications.map((r) => [r.vmid, r.lastEndAgeHours]));
+      const haByVmid = new Map<number, WhatIfHaRule>();
+      for (const r of input.haRules ?? input.haSids.map((sid): WhatIfHaRule => ({ sid }))) {
+        if (r.state === 'disabled' || r.state === 'ignored') continue;
+        const m = /^(?:vm|ct):(\d+)$/.exec(r.sid);
+        if (m) haByVmid.set(Number(m[1]), r);
+      }
+      const byVmid = new Map(vms.map((v) => [v.vmid, v]));
+      const nowSec = Date.now() / 1000;
+      let noSourceCount = 0;
+      let replicationCount = 0;
+      let olderCount = 0;
+      let maxRpoAfterHours: number | null = null;
+      for (const s of backup.states) {
+        if (s.isTemplate) continue; // templates exclus (pas de workload)
+        const ageD = ageByVmid.get(s.vmid);
+        if (ageD == null) continue; // D ne détient pas de backup de cette VM
+        // La protection la plus fraîche est-elle ailleurs ? Dernier fichier PVE
+        // nettement plus récent que l'âge sur D (tolérance 1 h — écart ctime/PBS)
+        // OU autre datastore PBS AUSSI FRAÎS → pas de perte réelle → exclue.
+        if (s.lastBackupAtSec != null && s.lastBackupAtSec > ageD + 3600) continue;
+        const otherPbsAge = otherPbsByVmid.get(s.vmid) ?? null;
+        if (otherPbsAge != null && otherPbsAge >= ageD) continue;
+        // --- AFFECTÉE : RPO/RTO après perte ---
+        const replAge = replByVmid.get(s.vmid) ?? null; // heures
+        const otherPbsHours = otherPbsAge != null ? Math.max(0, (nowSec - otherPbsAge) / 3600) : null;
+        const restants = [replAge, otherPbsHours].filter((x): x is number => x != null);
+        const rpoAfterHours = restants.length > 0 ? Math.min(...restants) : null;
+        const ha = haByVmid.get(s.vmid) ?? null;
+        const rtoAfter: WhatIfRtoAfter =
+          ha != null ? (replAge != null ? 'relocate' : 'restart') : rpoAfterHours != null ? 'restore' : 'none';
+        const reason: WhatIfReasonCode =
+          rpoAfterHours == null ? 'backup-lost-no-source' : otherPbsHours != null ? 'backup-lost-older' : 'backup-lost-replication';
+        if (reason === 'backup-lost-no-source') noSourceCount += 1;
+        else if (reason === 'backup-lost-replication') replicationCount += 1;
+        else olderCount += 1;
+        if (rpoAfterHours != null && (maxRpoAfterHours == null || rpoAfterHours > maxRpoAfterHours)) {
+          maxRpoAfterHours = rpoAfterHours;
+        }
+        const vm = byVmid.get(s.vmid) ?? { vmid: s.vmid, name: s.name, node: s.node, diskStorages: [], nets: [] };
+        const c = critOf(vm);
+        outcomes.push({
+          vmid: s.vmid,
+          name: s.name,
+          node: s.node,
+          kind: 'protection-lost',
+          reason,
+          assertion: 'calculated',
+          criticality: c.factor,
+          criticalitySource: c.source,
+          backup: { rpoAfterHours, rtoAfter },
+        });
+      }
+      // Verdict agrégé (D3) — voyage dans le résultat (champ add-only).
+      protection = {
+        affectedCount: outcomes.length,
+        noSourceCount,
+        replicationCount,
+        olderCount,
+        maxRpoAfterHours,
+      };
+    }
   } else {
     // network_failure
     const tag = input.vlanTag ?? null;
@@ -592,12 +786,19 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
   });
 
   const spofScore = outcomes.reduce((acc, o) => acc + outcomeWeightOf(criticality, o.kind) * o.criticality, 0);
-  return { element, outcomes, spofScore: Math.round(spofScore * 100) / 100, affectedCount: outcomes.length };
+  return {
+    element,
+    outcomes,
+    spofScore: Math.round(spofScore * 100) / 100,
+    affectedCount: outcomes.length,
+    // WIF-D (plan 46) — verdict de perte de protection (scénario backup_failure).
+    ...(protection != null ? { protection } : {}),
+  };
 }
 
 /** Un élément candidate au classement SPOF (énuméré par le collecteur). */
 export interface WhatIfSpofCandidate {
-  kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'network';
+  kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'network' | 'backup';
   id: string;
   /** W3 (plan 29) — nœud d'un élément local (voir `WhatIfElement.node`). */
   node?: string;
@@ -608,6 +809,8 @@ export interface WhatIfSpofCandidate {
   failure?: NetworkFailure;
   label?: string;
   group?: string;
+  /** WIF-D (plan 46) — id du serveur PBS propriétaire (scénario `backup_failure`). */
+  server?: string;
 }
 
 /**
@@ -616,22 +819,27 @@ export interface WhatIfSpofCandidate {
  * `storage:shared-nfs` (élément global). Sert de valeur au sélecteur UI et au
  * paramètre `?element=` des routes.
  */
-export function whatIfElementId(el: { kind: string; id: string; node?: string }): string {
+export function whatIfElementId(el: { kind: string; id: string; node?: string; server?: string }): string {
   // WIF-E3 (plan 45) — élément réseau physique : `id` EST DÉJÀ la clé d'encodage
   // partagée avec /topology (`sw:`, `br:`, `bond:`, `nic:`) — pas de préfixe,
   // pour que les deep-links whatif ↔ topologie soient identiques des deux côtés.
   if (el.kind === 'network') return el.id;
+  // WIF-D (plan 46) — datastore PBS : `backup:<serveur>/<datastore>` (le serveur
+  // disambiguë les homonymies de datastores entre serveurs PBS).
+  if (el.kind === 'backup' && el.server != null) return `backup:${el.server}/${el.id}`;
   return el.node ? `${el.kind}:${el.id}@${el.node}` : `${el.kind}:${el.id}`;
 }
 
 /** Parse l'identifiant d'élément de l'API — null si forme inconnue (appelant → repli legacy). */
 export function parseWhatIfElementId(
   raw: string,
-): { kind: 'storage' | 'pbs' | 'bridge' | 'node'; id: string; node?: string } | null {
-  const m = /^(storage|pbs|bridge|node):([^@]+)(?:@(.+))?$/.exec(raw);
+): { kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'backup'; id: string; node?: string } | null {
+  // WIF-D (plan 46) — `backup:<serveur>/<datastore>` : l'id capturé contient
+  // `serveur/datastore` (le séparateur `/` ne casse pas le capture `[^@]+`).
+  const m = /^(storage|pbs|bridge|node|backup):([^@]+)(?:@(.+))?$/.exec(raw);
   if (m == null || m[2] === '' || m[3] === '') return null;
   return {
-    kind: m[1] as 'storage' | 'pbs' | 'bridge' | 'node',
+    kind: m[1] as 'storage' | 'pbs' | 'bridge' | 'node' | 'backup',
     id: m[2],
     ...(m[3] != null ? { node: m[3] } : {}),
   };
@@ -653,6 +861,9 @@ export function rankWhatIfSpof(input: Omit<WhatIfInput, 'element'>, candidates: 
           ...(c.node != null ? { node: c.node } : {}),
           // WIF-E3 (plan 45) — la défaillance physique voyage avec le candidate.
           ...(c.failure != null ? { failure: c.failure } : {}),
+          // WIF-D (plan 46) — le serveur PBS voyage avec le candidate (sans lui,
+          // le moteur ne résout pas `serveur/datastore`).
+          ...(c.server != null ? { server: c.server } : {}),
         },
       }),
     )
@@ -701,6 +912,10 @@ const WHY_STEPS: Record<WhatIfReasonCode, string[]> = {
   'config-unreadable': ['whatif.why.config-unreadable'],
   'net-degraded': ['whatif.why.nics-on-element', 'whatif.why.other-nic-survives'],
   'net-down': ['whatif.why.nics-on-element', 'whatif.why.no-other-nic'],
+  // WIF-D (plan 46) — perte de protection (datastore PBS).
+  'backup-lost-no-source': ['whatif.why.backup-on-element', 'whatif.why.no-other-source', 'whatif.why.rto-none'],
+  'backup-lost-replication': ['whatif.why.backup-on-element', 'whatif.why.replication-fallback'],
+  'backup-lost-older': ['whatif.why.backup-on-element', 'whatif.why.older-backup-remains'],
 };
 
 /** Étapes « pourquoi ce résultat » (clés i18n `whatif.why.*`, ordre du moteur). */

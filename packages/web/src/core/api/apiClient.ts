@@ -32,6 +32,7 @@ import type {
   WhatIfSpofCandidate,
   WhatIfCriticalityConfig,
   NodeAbsorptionResult,
+  BackupFailureSummary,
   ResilienceResponse,
 } from '@prox4u/shared';
 import type {
@@ -211,6 +212,8 @@ export interface WhatIfSimResponse {
   thresholds: { cpuPct: number | null; ramPct: number | null };
   /** WIF-E1 (plan 45) — verdict PRA de la panne de nœud (scénario node_failure uniquement). */
   absorption?: NodeAbsorptionResult | null;
+  /** WIF-D (plan 46) — verdict de perte de protection (scénario backup_failure uniquement). */
+  protection?: BackupFailureSummary | null;
   /** W8.4 (plan 10) — instant de la COLLECTE de topologie (stable en cache 5 min). */
   collectedAt?: number;
   fetchedAt: number;

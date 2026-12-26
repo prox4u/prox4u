@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { AppContext, EndpointBackups, Poller } from '../../core/poller.js';
 import type { DataSource } from '../../core/data-source.js';
-import type { BackupGuestState } from '@prox4u/shared';
+import type { BackupGuestState, PbsServerData } from '@prox4u/shared';
 import { WhatIfCriticalityStore } from '../../core/whatif-criticality.js';
 import { activeThresholds, buildWhatIfTopology, parseHaGroups, parseHaResources, parseHaSids, resetWhatIfTopologyCache } from './collect.js';
 import { registerWhatIf } from './routes.js';
@@ -138,7 +138,7 @@ function makeCtx(auditAppend: ReturnType<typeof vi.fn>, source: DataSource, site
   } as unknown as AppContext;
 }
 
-function mockPoller(replicatedVmids: number[] = [], backups: EndpointBackups | null = null, nodes: unknown[] = []): Poller {
+function mockPoller(replicatedVmids: number[] = [], backups: EndpointBackups | null = null, nodes: unknown[] = [], pbs: PbsServerData[] = []): Poller {
   return {
     // WIF-E1 (plan 45) — `nodes` : capacités du snapshot pour le verdict PRA
     // de la panne de nœud (NodeHealth casté — le harnais n'en construit que
@@ -147,6 +147,8 @@ function mockPoller(replicatedVmids: number[] = [], backups: EndpointBackups | n
     getEndpointReplications: async () => replicatedVmids.map((vmid) => ({ vmid, node: 'pve1', name: `vm${vmid}`, lastResult: 'ok', lastEndAgeHours: 1 })),
     // WIF-C (plan 45) — état de backup pour /api/whatif/resilience (null = indisponible).
     getEndpointBackups: async () => backups,
+    // WIF-D (plan 46) — serveurs PBS pour le scénario backup_failure.
+    getPbsServers: async () => pbs,
   } as unknown as Poller;
 }
 
@@ -155,7 +157,10 @@ function makeStore(): { store: WhatIfCriticalityStore; dir: string } {
   return { store: new WhatIfCriticalityStore(path.join(dir, 'whatif-criticality.json'), logger), dir };
 }
 
-async function buildApp(role: 'admin' | 'user' | undefined, opts: { source?: DataSource; replicated?: number[]; sites?: AppContext['endpoints'][number]['sites']; backups?: EndpointBackups | null; nodes?: unknown[] } = {}) {
+async function buildApp(
+  role: 'admin' | 'user' | undefined,
+  opts: { source?: DataSource; replicated?: number[]; sites?: AppContext['endpoints'][number]['sites']; backups?: EndpointBackups | null; nodes?: unknown[]; pbs?: PbsServerData[] } = {},
+) {
   const auditAppend = vi.fn();
   const app = Fastify();
   app.addHook('preHandler', (req, _reply, done) => {
@@ -163,7 +168,7 @@ async function buildApp(role: 'admin' | 'user' | undefined, opts: { source?: Dat
     done();
   });
   const { store, dir } = makeStore();
-  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource(), opts.sites ?? []), mockPoller(opts.replicated ?? [], opts.backups ?? null, opts.nodes ?? []), store);
+  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource(), opts.sites ?? []), mockPoller(opts.replicated ?? [], opts.backups ?? null, opts.nodes ?? [], opts.pbs ?? []), store);
   await app.ready();
   return { app, auditAppend, store, dir };
 }
@@ -374,6 +379,138 @@ describe('GET /api/whatif/spof + /elements', () => {
     const br0v = b.results.find((r) => r.element.id === 'vmbr0');
     expect(br0?.affectedCount).toBeGreaterThan(0);
     expect(br0v?.affectedCount).toBe(0);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+});
+
+// --- WIF-D (plan 46) — panne PBS = perte de protection -------------------------
+
+/** Serveur PBS factice : 1 datastore `ds1` avec 2 guests (101, 105 — 5 h). */
+function mockPbs(): PbsServerData[] {
+  const nowSec = Math.floor(Date.now() / 1000);
+  return [
+    {
+      id: 'srv1',
+      name: 'Serveur Un',
+      url: 'https://pbs:8007',
+      fetchedAtSec: nowSec,
+      datastores: [
+        {
+          name: 'ds1',
+          path: null,
+          comment: null,
+          gcSchedule: null,
+          maintenanceMode: null,
+          totalBytes: 1e9,
+          usedBytes: 5e8,
+          availBytes: 5e8,
+          guests: [
+            { backupType: 'vm', backupId: '101', lastBackupAtSec: nowSec - 5 * 3600, backupCount: 3, lastBackupSizeBytes: 2e9, comment: null },
+            { backupType: 'vm', backupId: '105', lastBackupAtSec: nowSec - 5 * 3600, backupCount: 2, lastBackupSizeBytes: 1e9, comment: null },
+          ],
+          snapshots: [],
+          error: null,
+        },
+      ],
+      jobs: [],
+      tasks: [],
+      forecasts: [],
+      error: null,
+    },
+  ];
+}
+
+describe('GET /api/whatif — backup_failure (WIF-D, plan 46)', () => {
+  function states5h(): BackupGuestState[] {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const g = (vmid: number, over: Partial<BackupGuestState> = {}): BackupGuestState => ({
+      vmid,
+      name: `vm${vmid}`,
+      node: 'pve1',
+      type: 'qemu',
+      isTemplate: false,
+      lastBackupAtSec: nowSec - 5 * 3600,
+      lastBackupSize: null,
+      lastBackupVolid: `pve-pbs:backup/vm/${vmid}/last`,
+      lastAttempt: null,
+      jobIds: [],
+      pbsRuns30d: null,
+      ...over,
+    });
+    return [g(101), g(105), g(300, { isTemplate: true, name: 'ct-lxc', type: 'lxc', lastBackupAtSec: nowSec - 3600 })];
+  }
+
+  it('panne datastore PBS : outcomes protection-lost + verdict (sans réplication → no-source)', async () => {
+    const { app, dir } = await buildApp('user', {
+      pbs: mockPbs(),
+      backups: { jobs: [], states: states5h(), storagesScanned: [], fetchedAt: Date.now() },
+    });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=backup_failure&element=backup%3Asrv1%2Fds1' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      outcomes: Array<{ vmid: number; kind: string; reason: string; backup: { rpoAfterHours: number | null; rtoAfter: string } }>;
+      protection: { affectedCount: number; noSourceCount: number } | null;
+    };
+    expect(body.outcomes.map((o) => o.vmid).sort()).toEqual([101, 105]);
+    // 101 : sans HA ni réplication → RTO `none` ; 105 : règle HA du mock (vm:105)
+    // mais sans réplication → RTO `restart` (RPO ∞ dans les deux cas).
+    const o101 = body.outcomes.find((o) => o.vmid === 101);
+    const o105 = body.outcomes.find((o) => o.vmid === 105);
+    expect(o101!.kind).toBe('protection-lost');
+    expect(o101!.reason).toBe('backup-lost-no-source');
+    expect(o101!.backup).toEqual({ rpoAfterHours: null, rtoAfter: 'none' });
+    expect(o105!.kind).toBe('protection-lost');
+    expect(o105!.reason).toBe('backup-lost-no-source');
+    expect(o105!.backup).toEqual({ rpoAfterHours: null, rtoAfter: 'restart' });
+    expect(body.protection).toMatchObject({ affectedCount: 2, noSourceCount: 2 });
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('réplication fraîche sur une VM → reason replication pour elle seule', async () => {
+    const { app, dir } = await buildApp('user', {
+      replicated: [105],
+      pbs: mockPbs(),
+      backups: { jobs: [], states: states5h(), storagesScanned: [], fetchedAt: Date.now() },
+    });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=backup_failure&element=backup%3Asrv1%2Fds1' });
+    const body = res.json() as { outcomes: Array<{ vmid: number; reason: string }> };
+    expect(body.outcomes.find((o) => o.vmid === 105)?.reason).toBe('backup-lost-replication');
+    expect(body.outcomes.find((o) => o.vmid === 101)?.reason).toBe('backup-lost-no-source');
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('élément invalide → 400', async () => {
+    const { app, dir } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=backup_failure&element=xyz' });
+    expect(res.statusCode).toBe(400);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('éléments candidates groupés par serveur (label + group)', async () => {
+    const { app, dir } = await buildApp('user', { pbs: mockPbs() });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif/elements?endpoint=e1&scenario=backup_failure' });
+    expect(res.statusCode).toBe(200);
+    const els = (res.json() as { elements: Array<{ kind: string; id: string; server?: string; label?: string; group?: string }> }).elements;
+    expect(els).toEqual([{ kind: 'backup', id: 'ds1', server: 'srv1', label: 'Serveur Un · ds1', group: 'Serveur Un' }]);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('classement SPOF panne PBS : score protection-lost > 0', async () => {
+    const { app, dir } = await buildApp('user', {
+      pbs: mockPbs(),
+      backups: { jobs: [], states: states5h(), storagesScanned: [], fetchedAt: Date.now() },
+    });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif/spof?endpoint=e1&scenario=backup_failure' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { results: Array<{ element: { id: string }; spofScore: number }> };
+    const ds = body.results.find((r) => r.element.id === 'ds1');
+    expect(ds).toBeDefined();
+    expect(ds!.spofScore).toBeGreaterThan(0);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });

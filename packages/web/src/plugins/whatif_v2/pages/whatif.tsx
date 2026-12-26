@@ -27,7 +27,7 @@ import { ResilienceSection } from './resilience-section';
 // W2 (plan 29) : le scénario PBS est RETIRÉ de la page (le moteur le simulait
 // comme un datastore de disques — « aucun impact » permanent) ; il sera réécrit
 // au chantier D (perte des sauvegardes). `pbs_failure` reste exploitable en API.
-const SCENARIOS: WhatIfScenario[] = ['storage_failure', 'network_failure', 'node_failure', 'physical_network'];
+const SCENARIOS: WhatIfScenario[] = ['storage_failure', 'network_failure', 'node_failure', 'physical_network', 'backup_failure'];
 
 // WIF-E3 (plan 45) — groupes du sélecteur d'élément réseau physique (même
 // ordre que le sélecteur d'incident de /topology).
@@ -42,6 +42,9 @@ const KIND_CLASS: Record<string, string> = {
   restarted: 'text-warn border-warn/40 bg-warn/10',
   moved: 'text-ok border-ok/40 bg-ok/10',
   unknown: 'text-muted-foreground border-border bg-muted/20',
+  // WIF-D (plan 46) — perte de protection : la VM tourne, la gravité porte sur
+  // le RPO/RTO (détail dans le bandeau verdict + la raison).
+  'protection-lost': 'text-warn border-warn/40 bg-warn/10',
 };
 
 const ASSERTION_CLASS: Record<string, string> = {
@@ -51,13 +54,20 @@ const ASSERTION_CLASS: Record<string, string> = {
 };
 
 /** Ordre d'impact des outcomes pour le tri (le plus grave d'abord). */
-const KIND_ORDER: Record<WhatIfOutcomeKind, number> = { down: 0, unknown: 1, degraded: 2, restarted: 3, moved: 4 };
+const KIND_ORDER: Record<WhatIfOutcomeKind, number> = {
+  down: 0,
+  unknown: 1,
+  'protection-lost': 2, // WIF-D (plan 46) — entre `unknown` et `degraded`.
+  degraded: 3,
+  restarted: 4,
+  moved: 5,
+};
 
 /** Top N du classement avant « voir tout » (W9.5). */
 const RANKING_TOP_N = 10;
 
 type WhatIfSortKey = 'vm' | 'node' | 'kind' | 'criticality';
-type RankingKind = '' | 'storage' | 'bridge' | 'network';
+type RankingKind = '' | 'storage' | 'bridge' | 'network' | 'backup';
 type RankingSort = 'score' | 'affected' | 'name';
 
 function fmtDateTime(tms: number | null | undefined): string {
@@ -83,7 +93,7 @@ function fmtDateTime(tms: number | null | undefined): string {
  * invalidé), date de collecte affichée (`collectedAt`).
  */
 export function WhatIfPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin';
   // useMulti() + useMemo : la dérivation `?? []` DOIT vivre hors du sélecteur
@@ -98,7 +108,10 @@ export function WhatIfPage() {
   const elementParam = sp.get('element') ?? '';
   const vlanParam = sp.get('vlan') ?? '';
   const scenario: WhatIfScenario =
-    scenarioParam === 'network_failure' || scenarioParam === 'node_failure' || scenarioParam === 'physical_network'
+    scenarioParam === 'network_failure' ||
+    scenarioParam === 'node_failure' ||
+    scenarioParam === 'physical_network' ||
+    scenarioParam === 'backup_failure'
       ? scenarioParam
       : 'storage_failure';
   const isAll = epParam === 'all';
@@ -218,6 +231,15 @@ export function WhatIfPage() {
     // envoie un signal de rafraîchissement (elle rechargera en `refresh=1`).
     setResRefreshKey((k) => k + 1);
   };
+
+  // WIF-D (plan 46) — groupes du sélecteur d'élément : familles connues (WIF-E3)
+  // d'abord, puis groupes inconnus (nom de serveur PBS) dans l'ordre d'apparition.
+  const elementGroups = useMemo(() => {
+    const present = [...new Set((elements?.elements ?? []).map((el) => el.group).filter((g): g is string => g != null))];
+    const known = ELEMENT_GROUPS.filter((g) => present.includes(g));
+    const extra = present.filter((g) => !(ELEMENT_GROUPS as readonly string[]).includes(g));
+    return [...known, ...extra];
+  }, [elements]);
 
   // --- Outcomes : filtres + tri (W9.3) -------------------------------------------
   const outcomes = sim?.outcomes ?? [];
@@ -374,10 +396,12 @@ export function WhatIfPage() {
               >
                 <option value="">—</option>
                 {(elements?.elements ?? []).length > 0 && (elements?.elements ?? []).some((el) => el.group != null) ? (
-                  // WIF-E3 (plan 45) — éléments réseau physiques GROUPÉS
-                  // (optgroup par famille, comme le sélecteur d'incident topologie).
-                  ELEMENT_GROUPS.filter((g) => (elements?.elements ?? []).some((el) => el.group === g)).map((g) => (
-                    <optgroup key={g} label={t(`whatif.elementGroup.${g}`)}>
+                  // WIF-E3 (plan 45) — éléments GROUPÉS (optgroup par famille, comme
+                  // le sélecteur d'incident topologie). WIF-D (plan 46) — groupes
+                  // généralisés : familles connues d'abord, puis groupes inconnus
+                  // (nom de serveur PBS) dans l'ordre d'apparition.
+                  elementGroups.map((g) => (
+                    <optgroup key={g} label={i18n.exists(`whatif.elementGroup.${g}`) ? t(`whatif.elementGroup.${g}`) : g}>
                       {(elements?.elements ?? [])
                         .filter((el) => el.group === g)
                         .map((el) => (
@@ -485,6 +509,39 @@ export function WhatIfPage() {
               <span className="text-muted-foreground">
                 {t('whatif.absorption.free', { cpu: sim.absorption.freeElsewhere.cpu, ram: formatBytes(sim.absorption.freeElsewhere.ramBytes) })}
               </span>
+            </div>
+          )}
+
+          {/* WIF-D (plan 46) — verdict de perte de protection (scénario
+              backup_failure) : VMs affectées, sans reprise possible, repli
+              réplication, backup plus vieux restant, RPO max après panne. */}
+          {sim?.protection != null && (
+            <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-3 py-2 text-xs">
+              <span className="font-semibold uppercase tracking-wide text-muted-foreground">{t('whatif.protection.title')}</span>
+              <Badge tone={sim.protection.affectedCount > 0 ? 'warn' : 'ok'}>
+                {t('whatif.protection.affected', { n: sim.protection.affectedCount })}
+              </Badge>
+              {sim.protection.noSourceCount > 0 && (
+                <Badge tone="crit">{t('whatif.protection.noSource', { n: sim.protection.noSourceCount })}</Badge>
+              )}
+              {sim.protection.replicationCount > 0 && (
+                <Badge tone="warn">{t('whatif.protection.replication', { n: sim.protection.replicationCount })}</Badge>
+              )}
+              {sim.protection.olderCount > 0 && (
+                <Badge tone="default">{t('whatif.protection.older', { n: sim.protection.olderCount })}</Badge>
+              )}
+              {sim.protection.maxRpoAfterHours != null && (
+                <span className="text-muted-foreground">
+                  {t('whatif.protection.maxRpo', {
+                    rpo:
+                      sim.protection.maxRpoAfterHours < 1
+                        ? `${Math.max(1, Math.round(sim.protection.maxRpoAfterHours * 60))} min`
+                        : sim.protection.maxRpoAfterHours < 48
+                          ? `${sim.protection.maxRpoAfterHours < 10 ? sim.protection.maxRpoAfterHours.toFixed(1) : Math.round(sim.protection.maxRpoAfterHours)} h`
+                          : `${(sim.protection.maxRpoAfterHours / 24).toFixed(1)} j`,
+                  })}
+                </span>
+              )}
             </div>
           )}
 
@@ -634,7 +691,7 @@ export function WhatIfPage() {
               {scenario === 'network_failure' && vlan != null && (
                 <span className="text-[10px] text-muted-foreground">{t('whatif.ranking.vlanHint', { vlan })}</span>
               )}
-              {(['', 'storage', 'bridge', 'network'] as RankingKind[]).map(
+              {(['', 'storage', 'bridge', 'network', 'backup'] as RankingKind[]).map(
                 (k) =>
                   (k === '' || spof.results.some((r) => r.element.kind === k)) && (
                     <button
