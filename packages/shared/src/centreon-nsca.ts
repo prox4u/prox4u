@@ -373,6 +373,14 @@ export interface AlarmRule {
   confirmSeconds: number;
   /** sévérité déclenchée (mappée vers return code NSCA 1/2/3). */
   severity: AlarmSeverity;
+  /**
+   * ALM-E (plan 47) — palier **WARN** d'une règle DEUX NIVEAUX : avec ce champ,
+   * `threshold` devient le palier CRIT et la valeur est évaluée en deux paliers
+   * (voir `twoTierSeverity` + machine d'états moteur). MÊME opérateur ; valide
+   * uniquement pour `>`/`<` (validation à l'écriture). `null`/absent = règle
+   * MONO-NIVEAU (sévérité figée `severity`, comportement historique INTACT).
+   */
+  warnThreshold?: number | null;
   /** id du poller Centreon cible (CentreonPoller.id). */
   pollerId: string;
   /** nom de l'hôte dans Centreon. */
@@ -664,9 +672,31 @@ export function escapeNscaField(value: string): string {
 /**
  * Construit la trame NSCA : `<host>\t<service>\t<code>\t<output>\n`.
  * Le nom d'hôte et le service sont échappés (injection `;` impossible).
+ *
+ * ALM-E (plan 47, D3) — `perfdata` (voir `nscaPerfdata`) : suffixe NAGIOS BRUT
+ * ajouté APRÈS l'output échappé (`...⇥output|'metric'=value;warn;crit;;\n`).
+ * Les `;` de la perfdata NE sont PAS échappées : c'est le format que le parser
+ * Centreon/Nagios lit pour alimenter les graphes. GATE labo validé sur le
+ * Centreon réel (sinon repli documenté — STATUS.md). Trames SERVICE uniquement.
  */
-export function buildNscaFrame(host: string, service: string, code: number, output: string): string {
-  return `${escapeNscaField(host)}\t${escapeNscaField(service)}\t${code}\t${escapeNscaField(output)}\n`;
+export function buildNscaFrame(host: string, service: string, code: number, output: string, perfdata?: string | null): string {
+  const pd = perfdata != null && perfdata !== '' ? `|${perfdata}` : '';
+  return `${escapeNscaField(host)}\t${escapeNscaField(service)}\t${code}\t${escapeNscaField(output)}${pd}\n`;
+}
+
+/**
+ * ALM-E (plan 47, D3) — perfdata Nagios d'une trame de service :
+ * `'metric'=value;warn;crit;;` (label entre apostrophes simples, valeur
+ * arrondie au centième, limites absentes = champ vide). Séparateurs `;` BRUTS
+ * (format attendu par le parser Centreon pour les graphes — voir
+ * `buildNscaFrame`). `value` null/NaN → chaîne vide (pas de perfdata).
+ */
+export function nscaPerfdata(label: string, value: number | null, warnThreshold: number | null, critThreshold: number | null): string {
+  if (value == null || !Number.isFinite(value)) return '';
+  const v = Math.round(value * 100) / 100;
+  const w = warnThreshold != null && Number.isFinite(warnThreshold) ? warnThreshold : '';
+  const c = critThreshold != null && Number.isFinite(critThreshold) ? critThreshold : '';
+  return `'${label}'=${v};${w};${c};;`;
 }
 
 /**
@@ -1096,6 +1126,26 @@ export function conditionMet(operator: AlarmOperator, threshold: number, value: 
     case '!=':
       return value !== threshold;
   }
+}
+
+/**
+ * ALM-E (plan 47) — palier atteint par une valeur sur une règle DEUX NIVEAUX
+ * (D1/D2) : `crit` si le seuil CRIT est franchi, sinon `warn` si le seuil WARN
+ * est franchi, sinon `null` (sous les deux paliers). Les opérateurs `=`/`!=`
+ * n'ont PAS de sémantique deux paliers (validation à l'écriture) — ici repli
+ * mono-palier CRIT défensif.
+ */
+export function twoTierSeverity(
+  operator: AlarmOperator,
+  critThreshold: number,
+  warnThreshold: number | null,
+  value: number,
+): 'crit' | 'warn' | null {
+  if (conditionMet(operator, critThreshold, value)) return 'crit';
+  if (operator !== '=' && operator !== '!=' && warnThreshold != null && conditionMet(operator, warnThreshold, value)) {
+    return 'warn';
+  }
+  return null;
 }
 
 export interface AlarmEvalResult {

@@ -9,6 +9,8 @@ import {
   clapiDeleteHostCommands,
   clapiProvisionCommands,
   conditionMet,
+  twoTierSeverity,
+  nscaPerfdata,
   defaultCenteronConfig,
   defaultServiceName,
   escapeNscaField,
@@ -719,5 +721,72 @@ describe('noDataReasonLabel (R4)', () => {
   });
   it('raison inconnue → texte brut (défensif)', () => {
     expect(noDataReasonLabel('autre-chose')).toBe('autre-chose');
+  });
+});
+
+// --- ALM-E (plan 47) — deux paliers WARN/CRIT + perfdata ------------------------
+
+describe('twoTierSeverity (ALM-E, plan 47)', () => {
+  it('op « > » : crit franchi → crit ; warn franchi seul → warn ; sous les deux → null', () => {
+    expect(twoTierSeverity('>', 90, 70, 95)).toBe('crit');
+    expect(twoTierSeverity('>', 90, 70, 91)).toBe('crit');
+    expect(twoTierSeverity('>', 90, 70, 90)).toBe('warn'); // == crit : crit NON franchi (>), warn oui
+    expect(twoTierSeverity('>', 90, 70, 75)).toBe('warn');
+    expect(twoTierSeverity('>', 90, 70, 70)).toBeNull(); // == warn : warn NON franchi
+    expect(twoTierSeverity('>', 90, 70, 65)).toBeNull();
+  });
+
+  it('op « < » : symétrique (crit < warn numériquement)', () => {
+    expect(twoTierSeverity('<', 20, 40, 10)).toBe('crit');
+    expect(twoTierSeverity('<', 20, 40, 30)).toBe('warn');
+    expect(twoTierSeverity('<', 20, 40, 50)).toBeNull();
+  });
+
+  it('warnThreshold null → mono-palier défensif (crit seul)', () => {
+    expect(twoTierSeverity('>', 90, null, 95)).toBe('crit');
+    expect(twoTierSeverity('>', 90, null, 75)).toBeNull();
+  });
+
+  it('op « = » / « != » : pas de sémantique deux paliers (warn ignoré)', () => {
+    expect(twoTierSeverity('=', 90, 70, 90)).toBe('crit');
+    expect(twoTierSeverity('=', 90, 70, 70)).toBeNull(); // warn ignoré même franchi
+    expect(twoTierSeverity('!=', 90, 70, 70)).toBe('crit'); // != crit franchi (70 ≠ 90)
+  });
+});
+
+describe('nscaPerfdata (ALM-E, plan 47, D3)', () => {
+  it('deux limites : format Nagios avec `;` BRUTS', () => {
+    expect(nscaPerfdata('cpu_pct', 95, 70, 90)).toBe(`'cpu_pct'=95;70;90;;`);
+  });
+
+  it('limites absentes = champ vide ; value null/NaN → chaîne vide', () => {
+    expect(nscaPerfdata('cpu_pct', 95, null, 90)).toBe(`'cpu_pct'=95;;90;;`);
+    expect(nscaPerfdata('cpu_pct', 95, 70, null)).toBe(`'cpu_pct'=95;70;;;`);
+    expect(nscaPerfdata('cpu_pct', null, 70, 90)).toBe('');
+    expect(nscaPerfdata('cpu_pct', Number.NaN, 70, 90)).toBe('');
+  });
+
+  it('valeur arrondie au centième', () => {
+    expect(nscaPerfdata('temp', 72.567, null, 80)).toBe(`'temp'=72.57;;80;;`);
+  });
+});
+
+describe('buildNscaFrame + perfdata (ALM-E, plan 47, D3)', () => {
+  it('sans perfdata : trame historique INTACTE', () => {
+    expect(buildNscaFrame('h', 's', 2, 'out')).toBe('h\ts\t2\tout\n');
+  });
+
+  it('avec perfdata : suffixe BRUT après l’output échappé (`;` non échappées)', () => {
+    const frame = buildNscaFrame('h', 's', 1, 'warn out', `'cpu_pct'=75;70;90;;`);
+    expect(frame).toBe(`h\ts\t1\twarn out|'cpu_pct'=75;70;90;;\n`);
+    // Les `;` de l'OUTPUT restent échappées (contrat ALM-A) ; celles de la
+    // perfdata (ajoutées après échappement) restent brutes.
+    const frame2 = buildNscaFrame('h', 's', 2, 'a;b', `'m'=1;;2;;`);
+    expect(frame2).toContain(`a\\;b|'m'=1;;2;;`);
+  });
+
+  it('perfdata vide/absente → pas de suffixe `|`', () => {
+    expect(buildNscaFrame('h', 's', 0, 'ok', '')).toBe('h\ts\t0\tok\n');
+    expect(buildNscaFrame('h', 's', 0, 'ok', null)).toBe('h\ts\t0\tok\n');
   });
 });

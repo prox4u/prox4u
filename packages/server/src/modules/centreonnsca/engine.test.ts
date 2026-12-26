@@ -2435,3 +2435,153 @@ describe('ALM-D — état vivant runtime + canal bus « alarms » (K5)', () => {
     expect(busPublishes).toHaveLength(0);
   });
 });
+
+// --- ALM-E (plan 47) — règles DEUX NIVEAUX (`warnThreshold`) ----------------------
+
+describe('AlarmEngine deux niveaux (ALM-E, plan 47)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let vm: VmSummary;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-engine-2tier-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    vm = { vmid: 100, name: 'vm-100', status: 'running', cpuPct: 10 } as unknown as VmSummary;
+    const multi = {
+      endpoints: [{ id: 'e1', snapshot: { vms: [vm], nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }],
+    } as unknown as MultiDashboardSnapshot;
+    const poller = { getMulti: () => multi } as unknown as Poller;
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createRule(over: Record<string, unknown> = {}) {
+    return store.createRule({
+      name: 'CPU deux niveaux',
+      target: { kind: 'vm', endpointId: 'e1', vmid: 100, label: 'vm-100' },
+      metric: 'cpu_pct',
+      operator: '>',
+      threshold: 90, // palier CRIT
+      warnThreshold: 70, // palier WARN (D1)
+      confirmSeconds: 0,
+      severity: 'crit',
+      pollerId: 'linux',
+      centreonHost: 'vm-100',
+      centreonService: 'Prox4u-Alarm-CPU',
+      messageTemplate: '{{vm}} CPU {{value}}%',
+      active: true,
+      // D2 : recoveryThreshold entre les deux paliers → dé-escalade possible.
+      recoveryThreshold: 80,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+      ...over,
+    });
+  }
+
+  async function tickWithCpu(v: number, advanceMs = 15_000) {
+    vm.cpuPct = v;
+    vi.advanceTimersByTime(advanceMs);
+    await engine.tick();
+  }
+
+  it('entrée WARN : valeur entre warn et crit → trame code 1 + état warn + perfdata', async () => {
+    const rule = createRule();
+    await tickWithCpu(75);
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('vm-100\tProx4u-Alarm-CPU\t1\t');
+    // D3 — perfdata brute sur la trame de service.
+    expect(framesSent()[0]).toContain(`|'cpu_pct'=75;70;90;;`);
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+  });
+
+  it('escalade warn→crit IMMÉDIATE (confirmSeconds non appliquée à l’escalade — D2)', async () => {
+    const rule = createRule({ confirmSeconds: 120 });
+    await tickWithCpu(75); // entrée warn (seul échantillon dans la fenêtre)
+    expect(framesSent()).toHaveLength(1);
+    await tickWithCpu(95); // condition crit tenue depuis 15 s < 120 s → escalade QUÔME IMÉDIATE
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t2\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('crit');
+  });
+
+  it('dé-escalade crit→warn puis warn→ok : recoveryThreshold = sortie du palier CRIT (D2)', async () => {
+    const rule = createRule();
+    await tickWithCpu(95); // crit
+    expect(framesSent()).toHaveLength(1);
+    await tickWithCpu(85); // 85 > 80 → pas de sortie crit → inchangé
+    expect(framesSent()).toHaveLength(1);
+    await tickWithCpu(75); // ≤ 80 → sortie crit ; 75 > 70 → DÉ-ESCALADE warn
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t1\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+    await tickWithCpu(65); // ≤ 70 → warn→ok
+    expect(framesSent()).toHaveLength(3);
+    expect(framesSent()[2]).toContain('\t0\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('entrée WARN soumise à confirmSeconds (persistance dans la fenêtre)', async () => {
+    const rule = createRule({ confirmSeconds: 120 });
+    await tickWithCpu(50, 0); // échantillon sous warn à T0
+    await tickWithCpu(75, 60_000); // fenêtre 120 s contient 50 → pas d'entrée
+    expect(framesSent()).toHaveLength(0);
+    await tickWithCpu(75, 60_000); // fenêtre [T0+60, …] = [75] → toujours 50 hors fenêtre ? non : T0+120-120 = T0 → 50 DEDANS
+    expect(framesSent()).toHaveLength(0);
+    await tickWithCpu(75, 60_000); // T0+180 : fenêtre [T0+60, …] → 50 sorti → entrée WARN
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t1\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+  });
+
+  it('règle MONO-NIVEAU (legacy) : chemin historique INTACT + sévérité figée + perfdata', async () => {
+    const rule = createRule({ warnThreshold: null, severity: 'warn' });
+    await tickWithCpu(95); // condition franchie → sévérité FIGÉE warn (code 1)
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t1\t');
+    expect(framesSent()[0]).toContain(`|'cpu_pct'=95;;90;;`); // mono-palier : warn vide
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+    await tickWithCpu(75); // ≤ 80 → récupération code 0
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('OK heartbeat deux niveaux : perfdata sur la trame OK périodique', async () => {
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 60, hostCheckSeconds: 0 });
+    createRule();
+    await tickWithCpu(65, 0); // saine (sous warn) → heartbeat OK immédiat (lastOkSendAt 0)
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t0\t');
+    expect(framesSent()[0]).toContain(`|'cpu_pct'=65;70;90;;`);
+  });
+
+  it('heartbeat d’état : renvoi périodique de la trame d’alarme AVEC perfdata', async () => {
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0, stateHeartbeatSeconds: 60 });
+    createRule();
+    await tickWithCpu(95, 0); // entrée crit
+    expect(framesSent()).toHaveLength(1);
+    await tickWithCpu(95, 60_000); // pas de transition → heartbeat d'état (code 2 + perfdata)
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t2\t');
+    expect(framesSent()[1]).toContain(`|'cpu_pct'=95;70;90;;`);
+  });
+});

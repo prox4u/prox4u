@@ -5774,6 +5774,33 @@ déploiement depuis /storage, chevron seul — tous ✓.
   proxmox : datastore réel Backup-FS-300go → 2 VMs protection-lost no-source — 105 HA →
   restart, 106 sans HA → none ; élément xyz → 400) ; capture.
 
+- **Phase 5 — ALM-E commit ① : règles DEUX NIVEAUX WARNING/CRIT + perfdata NSCA (2026-12-26)** :
+  plan 47 (décisions D1-D5 figées : D1 champ `warnThreshold?` OPTIONNEL sur `AlarmRule` —
+  add-only, MÊME opérateur, `threshold` devient le palier CRIT, 400 si incohérent ou op
+  `=`/`!=` ; D2 `recoveryThreshold` = sortie du palier CRIT, entrées ok→warn/ok→crit sous
+  `confirmSeconds` (hystérésis PAR palier), escalade warn→crit IMMÉDIATE, dé-escalade
+  crit→warn puis warn→ok ; D3 perfdata Nagios BRUTE `|'metric'=value;warn;crit;;` ajoutée
+  APRÈS l'output échappé — trames SERVICE uniquement : alarme + récupération + heartbeats,
+  GATE labo sur le Centreon réel ; D4 champ « Seuil WARNING » dans le formulaire + colonne
+  « warn→crit » (commit ②) ; D5 2 commits). Shared : `warnThreshold?`, `twoTierSeverity()`
+  (deux paliers, repli mono-CRIT défensif pour `=`/`!=`), `nscaPerfdata()` (`;` BRUTS, valeur
+  arrondie au centième, limites absentes = champ vide), `buildNscaFrame` += paramètre perfdata
+  (suffixe brut après échappement de l'output) ; +10 tests shared (103/103 centreon-nsca).
+  Moteur : machine d'états deux niveaux **ISOLÉE** (chaîne legacy INTACTE — `return` après ses
+  heartbeats ; no-data partagé avant la branche ; retour d'un état « pas de donnée » normalisé
+  st='ok' + condition `target !== currentState || wasNoData`) : entrée crit/warn avec
+  `confirmSeconds`, escalade immédiate, dé-escalade via `recoveryThreshold`, durée minimale de
+  firing conservée (anti-boucle) ; perfdata sur TOUTES les trames service (alarme,
+  récupération, heartbeat OK périodique, heartbeat d'état — `maybeStateHeartbeat` += paramètre) ;
+  `fanout` += sévérité DYNAMIQUE (`'warn'|'crit'|'unknown'` — récupérations → undefined) ;
+  +7 tests moteur (102/102). Routes : `warnThresholdError()` locale (valide uniquement `>`/`<`,
+  ordre strict warn<crit / warn>crit), validation create (champs manquants) + patch (valeurs
+  EFFECTIVES op/threshold/warn, null = dégagement, code `bad-warn-threshold`) ; +4 tests routes
+  (53/53). Recette : shared 1388/1388, server typecheck 0 + 1271/1271, web typecheck 0 +
+  34/34, builds shared OK ; hygiène MASTER faite (rayure INV-F3/F1/F4/F7 Phase 5 périmé,
+  WIF-C/D/E livrés tracés, ALM-E engagé). Commit ② (web rule-form/rules + i18n + docs FR/EN +
+  gates + déploiement + vérif live labo avec gate perfdata Centreon réel) à faire.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

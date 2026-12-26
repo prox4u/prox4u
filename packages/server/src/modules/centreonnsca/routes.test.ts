@@ -157,6 +157,43 @@ describe('registerAlarmRoutes', () => {
     expect(res.statusCode).toBe(409);
   });
 
+  // --- ALM-E (plan 47, D1) — palier WARNING (règle deux niveaux) ----------------
+
+  it('POST /api/alarms/rules → persiste warnThreshold', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule({ warnThreshold: 70 }) });
+    expect(res.statusCode).toBe(201);
+    expect(res.json().rule.warnThreshold).toBe(70);
+  });
+
+  it('POST /api/alarms/rules → 400 si warnThreshold ≥ threshold (op « > »)', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule({ warnThreshold: 95 }) });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().fields).toContain('warnThreshold');
+  });
+
+  it('POST /api/alarms/rules → 400 si warnThreshold avec op « = » (pas de deux paliers)', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule({ operator: '=', warnThreshold: 70 }) });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().fields).toContain('warnThreshold');
+  });
+
+  it('PATCH /api/alarms/rules/:id → pose / dégage warnThreshold ; 400 si incohérent (valeurs EFFECTIVES)', async () => {
+    const created = (await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() })).json();
+    const id = created.rule.id;
+    const set = await app.inject({ method: 'PATCH', url: `/api/alarms/rules/${id}`, payload: { warnThreshold: 70 } });
+    expect(set.statusCode).toBe(200);
+    expect(set.json().rule.warnThreshold).toBe(70);
+    const bad = await app.inject({ method: 'PATCH', url: `/api/alarms/rules/${id}`, payload: { warnThreshold: 90 } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().code).toBe('bad-warn-threshold');
+    // Cohérence contre le palier CRIT EFFECTIF : threshold baissé à 60 → warn 70 incohérent.
+    const badEff = await app.inject({ method: 'PATCH', url: `/api/alarms/rules/${id}`, payload: { threshold: 60 } });
+    expect(badEff.statusCode).toBe(400);
+    const clear = await app.inject({ method: 'PATCH', url: `/api/alarms/rules/${id}`, payload: { warnThreshold: null } });
+    expect(clear.statusCode).toBe(200);
+    expect(clear.json().rule.warnThreshold).toBeNull();
+  });
+
   it('PATCH /api/alarms/rules/:id → toggle actif', async () => {
     const created = (await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() })).json();
     const id = created.rule.id;

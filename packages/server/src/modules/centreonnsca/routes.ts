@@ -76,6 +76,21 @@ function recoveryThresholdError(operator: AlarmOperator, threshold: number, reco
 }
 
 /**
+ * ALM-E (plan 47, D1) — cohérence du palier WARNING d'une règle DEUX NIVEAUX :
+ * valable uniquement pour `>`/`<` (`=`/`!=` n'ont pas d'ordre de paliers) ;
+ * op `>` → warn STRICTEMENT inférieur au crit ; op `<` → STRICTEMENT supérieur.
+ * Retourne le message (null = valide) — même style que `recoveryThresholdError`.
+ */
+function warnThresholdError(operator: AlarmOperator, warnThreshold: number, threshold: number): string | null {
+  if (operator === '=' || operator === '!=') {
+    return `le seuil WARNING n'est pas supporté avec l'opérateur « ${operator} » (deux paliers : « > » ou « < »)`;
+  }
+  if (operator === '>' && warnThreshold >= threshold) return 'warnThreshold doit être < threshold (opérateur « > »)';
+  if (operator === '<' && warnThreshold <= threshold) return 'warnThreshold doit être > threshold (opérateur « < »)';
+  return null;
+}
+
+/**
  * Cohérence des règles capteurs (GitHub #4) : une métrique capteur exige
  * kind=node + le(s) champ(s) d'identifiant du capteur (device / chip+feature /
  * unit / pool). Retourne la liste des champs manquants (vide = valide).
@@ -314,6 +329,11 @@ export function registerAlarmRoutes(
     else if (recThreshold !== null && recoveryThresholdError(op, body.threshold ?? 0, recThreshold)) missing.push('recoveryThreshold');
     const suppressSeconds = body.suppressSeconds ?? 0;
     if (typeof suppressSeconds !== 'number' || !Number.isFinite(suppressSeconds) || suppressSeconds < 0) missing.push('suppressSeconds');
+    // ALM-E (plan 47, D1) — palier WARNING optionnel (règle deux niveaux) :
+    // numérique + cohérent avec le palier CRIT EFFECTIF.
+    const warnThreshold = body.warnThreshold ?? null;
+    if (warnThreshold !== null && (typeof warnThreshold !== 'number' || !Number.isFinite(warnThreshold))) missing.push('warnThreshold');
+    else if (warnThreshold !== null && warnThresholdError(op, warnThreshold, body.threshold ?? 0)) missing.push('warnThreshold');
     // Canaux webhook (piste A1) : liste d'ids optionnelle (vide = NSCA uniquement).
     if (body.notifyChannels !== undefined && (!Array.isArray(body.notifyChannels) || body.notifyChannels.some((x) => typeof x !== 'string'))) {
       missing.push('notifyChannels');
@@ -378,6 +398,8 @@ export function registerAlarmRoutes(
       messageTemplate: body.messageTemplate?.trim() || 'Alarme Prox4u — {{vm}} : {{metric}} = {{value}} (seuil {{threshold}})',
       active: body.active ?? true,
       recoveryThreshold: recThreshold,
+      // ALM-E (plan 47) — palier WARNING (null = mono-niveau, historique).
+      warnThreshold,
       suppressSeconds,
       acknowledgedAt: null,
       acknowledgedBy: null,
@@ -425,6 +447,15 @@ export function registerAlarmRoutes(
     const rec = body.recoveryThreshold !== undefined ? body.recoveryThreshold : existing.recoveryThreshold;
     if (rec !== null && rec !== undefined && recoveryThresholdError(op, threshold, rec)) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-recovery-threshold', message: recoveryThresholdError(op, threshold, rec) ?? '' });
+    }
+    // ALM-E (plan 47, D1) — palier WARNING : numérique ou null (dégagement de
+    // la règle deux niveaux), cohérent avec le palier CRIT EFFECTIF.
+    if (body.warnThreshold !== undefined && body.warnThreshold !== null && (typeof body.warnThreshold !== 'number' || !Number.isFinite(body.warnThreshold))) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-warn-threshold' });
+    }
+    const effWarn = body.warnThreshold !== undefined ? body.warnThreshold : (existing.warnThreshold ?? null);
+    if (effWarn !== null && warnThresholdError(op, effWarn, threshold)) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-warn-threshold', message: warnThresholdError(op, effWarn, threshold) ?? '' });
     }
     if (body.suppressSeconds !== undefined && (typeof body.suppressSeconds !== 'number' || !Number.isFinite(body.suppressSeconds) || body.suppressSeconds < 0)) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-suppress-seconds' });

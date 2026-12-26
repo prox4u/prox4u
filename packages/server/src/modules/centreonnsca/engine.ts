@@ -12,11 +12,13 @@ import {
   isAlarmMuted,
   isEventMetric,
   isSensorMetric,
+  nscaPerfdata,
   nscaReturnCode,
   noDataReasonLabel,
   renderOutput,
   resolveSensorThresholds,
   sensorMetricValue,
+  twoTierSeverity,
   replicationStaleValue,
   snapshotAgeValue,
   RestartTracker,
@@ -675,7 +677,7 @@ export class AlarmEngine {
       }
       // Un état « pas de donnée » persistant est re-annoncé par le heartbeat
       // d'état (R1) comme une alarme — le central Centreon reste juste.
-      if (wasNoData) this.maybeStateHeartbeat(rule, destination, cfg, rule.currentState, now, outbox);
+      if (wasNoData) this.maybeStateHeartbeat(rule, destination, cfg, rule.currentState, now, outbox, nscaPerfdata(rule.metric, rule.lastValue ?? null, rule.warnThreshold ?? null, threshold));
       return;
     }
     this.noDataSince.delete(rule.id);
@@ -697,6 +699,119 @@ export class AlarmEngine {
     let state: AlarmRule['currentState'] = rule.currentState;
     let lastOkSendAt = rule.lastOkSendAt ?? 0;
 
+    // ── ALM-E (plan 47) — RÈGLE DEUX NIVEAUX (`warnThreshold`) : machine
+    // d'états dédiée (D2). Les règles MONO-NIVEAUX (sans `warnThreshold`)
+    // gardent la chaîne historique ci-dessous INTACTE.
+    // Entrées ok→warn / ok→crit soumises à `confirmSeconds` (hystérésis PAR
+    // palier) ; escalade warn→crit IMMÉDIATE (condition brute) ; sortie du
+    // palier CRIT via `recoveryThreshold` (dé-escalade vers warn si la valeur
+    // reste au-dessus du warn) ; warn→ok en direct (durée minimale de firing
+    // conservée — anti-boucle). Retour d'un état « pas de donnée » : entrée
+    // évaluée comme depuis « ok ».
+    if (rule.warnThreshold != null) {
+      const warnT = rule.warnThreshold;
+      const warnH = evaluateAlarmHysteresis(rule.operator, warnT, null, rule.confirmSeconds, buf, now);
+      const st = wasNoData ? 'ok' : rule.currentState;
+      const hit = twoTierSeverity(rule.operator, threshold, warnT, latest);
+      let target: 'crit' | 'warn' | 'ok' | null = null;
+      if (st === 'ok') {
+        if (trigger) target = 'crit';
+        else if (warnH.trigger) target = 'warn';
+      } else if (st === 'warn') {
+        if (hit === 'crit') target = 'crit';
+        else if (warnH.recover && this.minFiringElapsed(rule, now)) target = 'ok';
+      } else if (st === 'crit') {
+        if (recover && this.minFiringElapsed(rule, now)) target = hit === 'warn' ? 'warn' : 'ok';
+      }
+      if (target != null && (target !== rule.currentState || wasNoData)) {
+        // Palier cible hors récupération (null = récupération) — typage fanout.
+        const nextTier: 'warn' | 'crit' | null = target === 'ok' ? null : target;
+        const isRecovery = nextTier == null;
+        const output = isRecovery
+          ? `Récupération — ${renderOutput(rule.messageTemplate, { vm: rule.target.label, metric: rule.metric, value: latest, threshold })}`
+          : renderOutput(rule.messageTemplate, { vm: rule.target.label, metric: rule.metric, value: latest, threshold });
+        // ALM-E D3 — perfdata BRUTE sur toute trame de service (gate labo).
+        const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(target), output, nscaPerfdata(rule.metric, latest, warnT, threshold));
+        const fromState = rule.currentState;
+        const nextState: AlarmRule['currentState'] = target;
+        this.store.updateRule(rule.id, {
+          currentState: nextState,
+          ...(isRecovery ? { lastOkSendAt: now, acknowledgedAt: null, acknowledgedBy: null } : { lastAlarmAt: now }),
+          lastOutput: output,
+          lastUnknownReason: null,
+          stateChangedAt: now,
+        });
+        state = nextState;
+        if (isRecovery) {
+          lastOkSendAt = now;
+          this.stateLastSend.delete(rule.id); // plus en alarme → plus de heartbeat d'état
+        } else {
+          this.stateLastSend.set(rule.id, now);
+        }
+        outbox.push({
+          ruleId: rule.id,
+          destination,
+          frame,
+          kind: 'transition',
+          onResult: (send) => {
+            this.store.updateRule(rule.id, {
+              lastSendState: send.ok ? 'ok' : 'error',
+              lastSendMessage: send.message,
+              lastSendAt: Date.now(),
+              pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
+            });
+            this.logger.info(
+              `alarm : ${isRecovery ? 'RÉCUP' : `PALIER ${target.toUpperCase()}`} « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`,
+            );
+            this.timeline?.append({
+              t: now,
+              kind: 'alarm',
+              ruleId: rule.id,
+              ruleName: rule.name,
+              metric: rule.metric,
+              targetKind: rule.target.kind,
+              endpointId: rule.target.endpointId,
+              ...(rule.target.vmid !== undefined ? { vmid: rule.target.vmid } : {}),
+              ...(rule.target.node ? { node: rule.target.node } : {}),
+              label: rule.target.label,
+              from: fromState,
+              to: target,
+              value: latest,
+              threshold,
+            });
+            // Sévérité DYNAMIQUE (palier évalué) — pas la sévérité figée.
+            // Récupération : sévérité absente (historique — le kind porte l'info).
+            this.fanout(rule, isRecovery ? 'recovery' : 'alarm', output, latest, threshold, now, nextTier ?? undefined);
+          },
+        });
+      }
+      // Heartbeats deux niveaux (perfdata) — même logique que ci-dessous.
+      const hb = cfg.okHeartbeatSeconds;
+      if (hb > 0 && state === 'ok' && now - lastOkSendAt >= hb * 1000) {
+        const output = `OK — ${rule.name} : ${rule.metric}=${latest} (seuil ${rule.operator}${threshold}) — heartbeat Prox4u`;
+        const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, 0, output, nscaPerfdata(rule.metric, latest, warnT, threshold));
+        outbox.push({
+          ruleId: rule.id,
+          destination,
+          frame,
+          kind: 'heartbeat-ok',
+          onResult: (send) => {
+            this.store.updateRule(rule.id, {
+              lastOkSendAt: now,
+              lastOutput: output,
+              lastSendState: send.ok ? 'ok' : 'error',
+              lastSendMessage: send.message,
+              lastSendAt: Date.now(),
+              pendingResend: send.ok ? null : { frame, attempts: 1, nextAt: now + resendDelayMs(1) },
+            });
+            this.logger.info(`alarm : OK heartbeat « ${rule.name} » → ${rule.centreonHost}/${rule.centreonService} (${send.ok ? 'envoyée' : 'ÉCHEC : ' + send.message})`);
+          },
+        });
+      }
+      this.maybeStateHeartbeat(rule, destination, cfg, state, now, outbox, nscaPerfdata(rule.metric, rule.lastValue ?? latest, warnT, threshold));
+      return;
+    }
+
     if (trigger && (rule.currentState === 'ok' || wasNoData)) {
       // --- ALARME : ok (ou retour d'un état « pas de donnée ») → firing ---
       const output = renderOutput(rule.messageTemplate, {
@@ -705,7 +820,14 @@ export class AlarmEngine {
         value: latest,
         threshold,
       });
-      const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(rule.severity), output);
+      const frame = buildNscaFrame(
+        rule.centreonHost,
+        rule.centreonService,
+        nscaReturnCode(rule.severity),
+        output,
+        // ALM-E (plan 47, D3) — perfdata brute (trame service).
+        nscaPerfdata(rule.metric, latest, rule.warnThreshold ?? null, threshold),
+      );
       // La transition est CONSOMMÉE immédiatement (état basculé avant l'envoi
       // — sémantique historique conservée, R2) : le store est mis à jour ici,
       // le statut d'envoi + le renvoi différé éventuel par l'onResult.
@@ -773,7 +895,13 @@ export class AlarmEngine {
         value: latest,
         threshold,
       })}${wasNoData ? ' (état « pas de donnée » levé — évaluation normale reprise)' : ''}`;
-      const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, 0, output);
+      const frame = buildNscaFrame(
+        rule.centreonHost,
+        rule.centreonService,
+        0,
+        output,
+        nscaPerfdata(rule.metric, latest, rule.warnThreshold ?? null, threshold),
+      );
       const fromState = rule.currentState;
       this.store.updateRule(rule.id, {
         currentState: 'ok',
@@ -832,7 +960,13 @@ export class AlarmEngine {
     const hb = cfg.okHeartbeatSeconds;
     if (hb > 0 && state === 'ok' && now - lastOkSendAt >= hb * 1000) {
       const output = `OK — ${rule.name} : ${rule.metric}=${latest} (seuil ${rule.operator}${threshold}) — heartbeat Prox4u`;
-      const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, 0, output);
+      const frame = buildNscaFrame(
+        rule.centreonHost,
+        rule.centreonService,
+        0,
+        output,
+        nscaPerfdata(rule.metric, latest, rule.warnThreshold ?? null, threshold),
+      );
       outbox.push({
         ruleId: rule.id,
         destination,
@@ -861,7 +995,7 @@ export class AlarmEngine {
     // renvoi différé est en attente (il porte la même trame — pas de doublon).
     // R4 (ALM-B.1) : la même mécanique re-annonce l'état « pas de donnée »
     // (code 3 / 2) — voir l'appel sur le chemin null plus haut.
-    this.maybeStateHeartbeat(rule, destination, cfg, state, now, outbox);
+    this.maybeStateHeartbeat(rule, destination, cfg, state, now, outbox, nscaPerfdata(rule.metric, latest, rule.warnThreshold ?? null, threshold));
   }
 
   /**
@@ -877,13 +1011,15 @@ export class AlarmEngine {
     state: AlarmRule['currentState'],
     now: number,
     outbox: OutboxFrame[],
+    // ALM-E (plan 47, D3) — perfdata brute re-ajoutée au renvoi d'état.
+    perfdata?: string | null,
   ): void {
     const shb = cfg.stateHeartbeatSeconds ?? cfg.okHeartbeatSeconds;
     if (shb <= 0 || state === 'ok' || rule.pendingResend) return;
     const last = this.stateLastSend.get(rule.id) ?? 0;
     if (now - last < shb * 1000) return;
     const output = rule.lastOutput || `${rule.name} : ${rule.metric} — heartbeat d'état Prox4u`;
-    const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(state), output);
+    const frame = buildNscaFrame(rule.centreonHost, rule.centreonService, nscaReturnCode(state), output, perfdata);
     this.stateLastSend.set(rule.id, now);
     outbox.push({
       ruleId: rule.id,
@@ -1017,7 +1153,17 @@ export class AlarmEngine {
    * JAMAIS d'exception). Sévérité 'ok' (dérive défensive) → 'unknown'.
    * R4 (ALM-B.1) : `value` peut être null (transition « pas de donnée »).
    */
-  private fanout(rule: AlarmRule, kind: 'alarm' | 'recovery', message: string, value: number | null, threshold: number | null, now: number): void {
+  private fanout(
+    rule: AlarmRule,
+    kind: 'alarm' | 'recovery',
+    message: string,
+    value: number | null,
+    threshold: number | null,
+    now: number,
+    // ALM-E (plan 47) — sévérité DYNAMIQUE (palier deux niveaux évalué) ; absent
+    // = sévérité figée de la règle (comportement historique — récupérations).
+    severity?: 'warn' | 'crit' | 'unknown',
+  ): void {
     if (!this.notifier) return;
     const ev: NotifyEvent = {
       kind,
@@ -1025,7 +1171,7 @@ export class AlarmEngine {
       ruleName: rule.name,
       targetLabel: rule.target.label,
       metric: rule.metric,
-      severity: rule.severity === 'ok' ? 'unknown' : rule.severity,
+      severity: severity ?? (rule.severity === 'ok' ? 'unknown' : rule.severity),
       value,
       threshold,
       message,

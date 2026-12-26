@@ -181,6 +181,8 @@ export {
   conditionMet,
   evaluateAlarm,
   evaluateAlarmHysteresis,
+  twoTierSeverity,
+  nscaPerfdata,
   nscaCfgContent,
   shellQuote,
   clapiProvisionCommands,
