@@ -5,7 +5,9 @@ import {
   ipInSubnet,
   internalNetworkSegments,
   matchAgentNetsByMac,
+  migrationNetworkGaps,
   networkFailureKey,
+  networkRedundancyGaps,
   networkSpofRanking,
   parseNetworkFailureKey,
   parseVmNets,
@@ -718,5 +720,177 @@ describe('networkFailureKey / parseNetworkFailureKey (WIF-E3, plan 45)', () => {
     expect(parseNetworkFailureKey('vlan:abc')).toBeNull();
     expect(parseNetworkFailureKey('storage:x:y')).toBeNull();
     expect(parseNetworkFailureKey('bond:n:')).toBeNull();
+  });
+});
+
+// --- TOP-F2 (plan 48) : symétrie de migration à chaud --------------------------------
+
+describe('migrationNetworkGaps (TOP-F2, spec 09 §F2)', () => {
+  it('pont absent d’un nœud cible → gap (segment nfs), vmbr0 partout → pas de gap', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({ node: 'n1', nics: [{ name: 'nic0', ip: null, subnet: null, comment: null, active: true }], bridges: [{ name: 'vmbr0', ip: '192.168.1.10/24', subnet: '192.168.1.0/24', gateway: null, ports: ['nic0'], comment: null }, { name: 'nfs', ip: null, subnet: null, gateway: null, ports: [], comment: null }] }),
+        node({ node: 'n2', nics: [{ name: 'nic0', ip: null, subnet: null, comment: null, active: true }], bridges: [{ name: 'vmbr0', ip: '192.168.1.11/24', subnet: '192.168.1.0/24', gateway: null, ports: ['nic0'], comment: null }] }),
+      ],
+      vms: [vm({ vmid: 100, node: 'n1', nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }, { iface: 'net1', bridge: 'nfs', ip: null, mac: null, tag: null }] }), vm({ vmid: 101, node: 'n2' })],
+    });
+    const gaps = migrationNetworkGaps(t);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({ bridge: 'nfs', vlan: null, fromNode: 'n1', missingOnNodes: ['n2'] });
+    expect(gaps[0].vms).toEqual([{ vmid: 100, name: 'vm-100' }]);
+  });
+
+  it('pont présent sur tous les nœuds à VMs → aucune asymétrie', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [node({ node: 'n1' }), node({ node: 'n2' })],
+      vms: [vm({ vmid: 100, node: 'n1' }), vm({ vmid: 101, node: 'n2' })],
+    });
+    expect(migrationNetworkGaps(t)).toEqual([]);
+  });
+
+  it('endpoint mono-nœud → aucune cible de migration → liste vide', () => {
+    const t = buildTopology({ endpointId: 'ep1', nodes: [node()], vms: [vm()] });
+    expect(migrationNetworkGaps(t)).toEqual([]);
+  });
+
+  it('net VM référençant un BOND : présent si le nœud cible porte le bond (bridges OU bonds)', () => {
+    const bondOnN2 = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({ node: 'n1', bonds: [{ name: 'bond0', slaves: ['nic0', 'nic1'], active: true }] }),
+        node({ node: 'n2', bonds: [{ name: 'bond0', slaves: ['nic0', 'nic1'], active: true }] }),
+      ],
+      vms: [vm({ vmid: 100, node: 'n1', nets: [{ iface: 'net0', bridge: 'bond0', ip: null, mac: null, tag: null }] }), vm({ vmid: 101, node: 'n2' })],
+    });
+    expect(migrationNetworkGaps(bondOnN2)).toEqual([]);
+    const bondMissingN2 = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({ node: 'n1', bonds: [{ name: 'bond0', slaves: ['nic0', 'nic1'], active: true }] }),
+        node({ node: 'n2' }),
+      ],
+      vms: [vm({ vmid: 100, node: 'n1', nets: [{ iface: 'net0', bridge: 'bond0', ip: null, mac: null, tag: null }] }), vm({ vmid: 101, node: 'n2' })],
+    });
+    const gaps = migrationNetworkGaps(bondMissingN2);
+    expect(gaps).toHaveLength(1);
+    expect(gaps[0]).toMatchObject({ bridge: 'bond0', fromNode: 'n1', missingOnNodes: ['n2'] });
+  });
+
+  it('VM multi-interfaces sur le MÊME segment → VM listée une seule fois ; tri déterministe', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({ node: 'n1', bridges: [{ name: 'vmbr0', ip: null, subnet: null, gateway: null, ports: [], comment: null }, { name: 'vmbr1', ip: null, subnet: null, gateway: null, ports: [], comment: null }, { name: 'nfs', ip: null, subnet: null, gateway: null, ports: [], comment: null }] }),
+        node({ node: 'n2', bridges: [{ name: 'vmbr0', ip: null, subnet: null, gateway: null, ports: [], comment: null }] }),
+      ],
+      vms: [
+        vm({ vmid: 100, node: 'n1', nets: [{ iface: 'net0', bridge: 'nfs', ip: null, mac: null, tag: null }, { iface: 'net1', bridge: 'nfs', ip: null, mac: null, tag: null }] }),
+        vm({ vmid: 101, node: 'n1', nets: [{ iface: 'net0', bridge: 'vmbr1', ip: null, mac: null, tag: null }] }),
+        vm({ vmid: 102, node: 'n2' }),
+      ],
+    });
+    const gaps = migrationNetworkGaps(t);
+    // nfs et vmbr1 absents de n2 → 2 gaps, triés par pont (nfs < vmbr1) ; VM 100 une seule fois.
+    expect(gaps.map((g) => g.bridge)).toEqual(['nfs', 'vmbr1']);
+    expect(gaps[0].vms).toEqual([{ vmid: 100, name: 'vm-100' }]);
+  });
+
+  it('VLAN tagué ≠ natif : segments distincts', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [node({ node: 'n1' }), node({ node: 'n2' })],
+      vms: [
+        vm({ vmid: 100, node: 'n1', nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: 100 }] }),
+        vm({ vmid: 101, node: 'n2' }),
+      ],
+    });
+    // vmbr0 existe sur n2 → PAS de gap même avec tag 100 (présence du pont seule, D1).
+    expect(migrationNetworkGaps(t)).toEqual([]);
+  });
+});
+
+// --- TOP-F3 (plan 48) : santé & redondance -------------------------------------------
+
+describe('networkRedundancyGaps (TOP-F3, spec 09 §F3)', () => {
+  it('bond à 2 esclaves actifs → pas signalé ; à 1 esclave → signalé (activeSlaves 1)', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({
+          node: 'n1',
+          nics: [{ name: 'nic0', ip: null, subnet: null, comment: null, active: true }, { name: 'nic1', ip: null, subnet: null, comment: null, active: true }],
+          bonds: [{ name: 'bond0', slaves: ['nic0', 'nic1'], active: true }, { name: 'bond1', slaves: ['nic0'], active: true }],
+        }),
+      ],
+      vms: [vm({ node: 'n1', nets: [{ iface: 'net0', bridge: 'bond0', ip: null, mac: null, tag: null }, { iface: 'net1', bridge: 'bond1', ip: null, mac: null, tag: null }] })],
+    });
+    const g = networkRedundancyGaps(t);
+    expect(g.bondsWithoutRedundancy).toEqual([{ node: 'n1', bond: 'bond1', activeSlaves: 1 }]);
+  });
+
+  it('esclave DOWN (active:false) décompte : 2 esclaves dont 1 DOWN → signalé (activeSlaves 1)', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({
+          node: 'n1',
+          nics: [{ name: 'nic0', ip: null, subnet: null, comment: null, active: true }, { name: 'nic1', ip: null, subnet: null, comment: null, active: false }],
+          bonds: [{ name: 'bond0', slaves: ['nic0', 'nic1'], active: true }],
+        }),
+      ],
+      vms: [vm({ node: 'n1', nets: [{ iface: 'net0', bridge: 'bond0', ip: null, mac: null, tag: null }, { iface: 'net1', bridge: 'vmbr0', ip: null, mac: null, tag: null }] })],
+    });
+    expect(networkRedundancyGaps(t).bondsWithoutRedundancy).toEqual([{ node: 'n1', bond: 'bond0', activeSlaves: 1 }]);
+  });
+
+  it('esclave inconnu (NIC absente de node.nics) → compte ACTIF (« inconnu ≠ DOWN »)', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [node({ node: 'n1', bonds: [{ name: 'bond0', slaves: ['nic0', 'nic-absent'], active: true }] })],
+      vms: [vm({ node: 'n1', nets: [{ iface: 'net0', bridge: 'bond0', ip: null, mac: null, tag: null }, { iface: 'net1', bridge: 'vmbr0', ip: null, mac: null, tag: null }] })],
+    });
+    expect(networkRedundancyGaps(t).bondsWithoutRedundancy).toEqual([]);
+  });
+
+  it('VM mono-NIC → singleNicVms ; VM multi-interfaces → absente', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [node()],
+      vms: [
+        vm({ vmid: 100, nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }] }),
+        vm({ vmid: 101, nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }, { iface: 'net1', bridge: 'nfs', ip: null, mac: null, tag: null }] }),
+      ],
+    });
+    expect(networkRedundancyGaps(t).singleNicVms).toEqual([{ vmid: 100, name: 'vm-100', node: 'n1' }]);
+  });
+
+  it('downElements : NIC/pont/bond active:false listés ; true/null/absent JAMAIS', () => {
+    const t = buildTopology({
+      endpointId: 'ep1',
+      nodes: [
+        node({
+          node: 'n1',
+          nics: [
+            { name: 'nic0', ip: null, subnet: null, comment: null, active: false },
+            { name: 'nic1', ip: null, subnet: null, comment: null, active: true },
+            { name: 'nic2', ip: null, subnet: null, comment: null },
+          ],
+          bridges: [
+            { name: 'vmbr0', ip: null, subnet: null, gateway: null, ports: [], comment: null, active: false },
+            { name: 'vmbr1', ip: null, subnet: null, gateway: null, ports: [], comment: null, active: null },
+          ],
+          bonds: [{ name: 'bond0', slaves: ['nic1'], active: false }],
+        }),
+      ],
+      vms: [vm({ node: 'n1', nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }, { iface: 'net1', bridge: 'vmbr1', ip: null, mac: null, tag: null }] })],
+    });
+    const g = networkRedundancyGaps(t);
+    expect(g.downElements).toEqual([
+      { kind: 'nic', node: 'n1', name: 'nic0' },
+      { kind: 'bridge', node: 'n1', name: 'vmbr0' },
+      { kind: 'bond', node: 'n1', name: 'bond0' },
+    ]);
   });
 });

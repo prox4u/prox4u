@@ -1,9 +1,9 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, Cable, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Cable, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
 import type { ImpactResult, NetworkFailure, NetworkTopology, NodeBridge, SitePra, SpofEntry, TopologyVm } from '@prox4u/shared';
-import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, networkFailureKey, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
+import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, migrationNetworkGaps, networkFailureKey, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
 import type { NetworkTopologyResponse } from '../../../core/api/types';
 import { Badge } from '../../../components/ui/badge';
@@ -458,6 +458,10 @@ export function TopologyPage() {
                 <SpofPanel topo={topo} entries={spof} whatifVisible={whatifVisible} onSimulate={(key) => setIncidentKey(key)} />
               )}
 
+              {/* TOP-F2 (plan 48) — encart « Symétrie migration » : ponts absents des
+                  nœuds cibles d'une migration à chaud (informatif — D2, pas d'alarme). */}
+              <MigrationPanel topo={topo} />
+
               {sel && <DetailPanel topo={topo} sel={sel} onSelect={setSel} />}
             </>
           )}
@@ -639,6 +643,48 @@ function SpofPanel({ topo, entries, whatifVisible, onSimulate }: { topo: Network
             {t('topo.spof.whatif')}
           </Link>
         </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Encart « Symétrie migration » (TOP-F2, plan 48 — spec 09 §F2) : ponts utilisés
+ * par des VMs d'un nœud mais ABSENTS d'un autre nœud à VMs du même endpoint —
+ * une migration à chaud de ces VMs vers le nœud manquant est risquée (le pont
+ * doit exister côté cible). INFORMATIF (D2) : aucun score, aucune alarme NSCA.
+ * Présence du pont seule (D1) — l'« autorisation VLAN » PVE n'est pas collectée.
+ */
+function MigrationPanel({ topo }: { topo: NetworkTopology }) {
+  const { t } = useTranslation();
+  const gaps = useMemo(() => migrationNetworkGaps(topo), [topo]);
+  return (
+    <div className="rounded-xl border bg-card p-3">
+      <div className="mb-1 flex items-center gap-2 text-xs font-semibold">
+        <ArrowLeftRight className="h-3.5 w-3.5 shrink-0 text-primary" />
+        <span>{t('topo.migration.title')}</span>
+        {gaps.length > 0 ? <Badge tone="warn">{gaps.length}</Badge> : <Badge tone="ok">✓</Badge>}
+      </div>
+      {gaps.length === 0 ? (
+        <p className="text-[11px] text-muted-foreground">{t('topo.migration.ok')}</p>
+      ) : (
+        <ul className="space-y-1">
+          {gaps.map((g) => (
+            <li key={`${g.fromNode}\u0000${segmentKey(g.bridge, g.vlan)}`} className="rounded-md border px-2 py-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={g.vlan === null ? 'default' : 'primary'}>
+                  {g.bridge}
+                  {g.vlan !== null ? `:${g.vlan}` : ''}
+                </Badge>
+                <span className="text-[11px] text-muted-foreground">{t('topo.migration.from', { node: g.fromNode })}</span>
+                <span className="font-medium text-warn">{t('topo.migration.missing', { nodes: g.missingOnNodes.join(', ') })}</span>
+              </div>
+              <div className="mt-0.5 text-[11px] text-muted-foreground">
+                {t('topo.migration.vms', { vms: g.vms.map((v) => v.name).join(', ') })}
+              </div>
+            </li>
+          ))}
+        </ul>
       )}
     </div>
   );

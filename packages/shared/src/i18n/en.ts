@@ -603,6 +603,14 @@ export const en: Record<string, string> = {
   'topo.spof.count': '{{running}} running VM(s) lost · {{degraded}} degraded',
   'topo.spof.simulate': 'Simulate this incident',
   'topo.spof.whatif': 'Full analysis in What-if / SPOF',
+  // TOP-F2 (plan 48) — live-migration symmetry (panel + inventory badge).
+  'topo.migration.title': 'Live-migration symmetry',
+  'topo.migration.ok': 'No asymmetry — every bridge used by VMs exists on all other VM-hosting nodes of the endpoint.',
+  'topo.migration.gap': 'asymmetry',
+  'topo.migration.gap.tip': 'Bridge missing on: {{nodes}} — live migration risky for: {{vms}}.',
+  'topo.migration.from': 'used by VMs of {{node}}',
+  'topo.migration.missing': 'missing on: {{nodes}}',
+  'topo.migration.vms': 'VMs concerned: {{vms}}',
 
   // Network → VM inventory (hypervision)
   'topo.inv.view.all': 'All servers',

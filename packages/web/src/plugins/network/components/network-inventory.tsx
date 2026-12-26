@@ -9,7 +9,10 @@ import {
   encodeNetSel,
   filterNetworkRows,
   csvCell,
+  migrationNetworkGaps,
+  segmentKey,
   vmLink,
+  type MigrationGap,
   type NetworkRowAll,
   type NetworkSeverity,
   type NetworkTopology,
@@ -94,6 +97,15 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
   const isAll = view === 'all';
 
   const allRows = useMemo(() => buildNetworkInventoryAll(topologies, endpointNames), [topologies, endpointNames]);
+  // TOP-F2 (plan 48) — symétrie de migration : gaps par endpoint, indexés par
+  // segmentKey (clé de ligne d'inventaire) — badge « asymétrie » sur la ligne.
+  const gapByKey = useMemo(() => {
+    const m = new Map<string, MigrationGap>();
+    for (const topo of topologies) {
+      for (const g of migrationNetworkGaps(topo)) m.set(`${topo.endpointId}\u0000${segmentKey(g.bridge, g.vlan)}`, g);
+    }
+    return m;
+  }, [topologies]);
   const scoped = useMemo<NetworkRowAll[]>(() => {
     if (isAll) return allRows;
     const topo = topologies.find((x) => x.endpointId === view);
@@ -276,6 +288,7 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
                   open={open}
                   onToggle={() => setExpandedKey(open ? null : r.key)}
                   impacted={impacted}
+                  gap={gapByKey.get(`${r.endpointId}\u0000${r.key}`)}
                 />
               );
             })}
@@ -286,7 +299,7 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
   );
 }
 
-function FragmentRow({ row, isAll, open, onToggle, impacted }: { row: NetworkRowAll; isAll: boolean; open: boolean; onToggle: () => void; impacted: number }) {
+function FragmentRow({ row, isAll, open, onToggle, impacted, gap }: { row: NetworkRowAll; isAll: boolean; open: boolean; onToggle: () => void; impacted: number; gap?: MigrationGap }) {
   const { t } = useTranslation();
   return (
     <>
@@ -311,6 +324,15 @@ function FragmentRow({ row, isAll, open, onToggle, impacted }: { row: NetworkRow
           <div className="flex items-center gap-2 text-xs font-medium">
             {row.bridge}
             <Badge tone={row.vlan === null ? 'default' : 'primary'}>{row.vlan === null ? t('topo.vlan.native') : row.vlan}</Badge>
+            {/* TOP-F2 (plan 48) — pont absent d'un nœud cible de migration à chaud. */}
+            {gap && (
+              <Badge
+                tone="warn"
+                title={t('topo.migration.gap.tip', { nodes: gap.missingOnNodes.join(', '), vms: gap.vms.map((v) => v.name).join(', ') })}
+              >
+                {t('topo.migration.gap')}
+              </Badge>
+            )}
           </div>
         </TableCell>
         <TableCell>

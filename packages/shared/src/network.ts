@@ -641,3 +641,110 @@ export function parseNetworkFailureKey(raw: string): NetworkFailure | null {
   }
   return null;
 }
+
+// --- TOP-F2 / TOP-F3 (spec 09 §F2/§F3, plan 48) -----------------------------------
+
+/**
+ * TOP-F2 — écart de symétrie de migration à chaud : le pont d'un segment utilisé
+ * par des VMs d'un nœud est ABSENT d'au moins un autre nœud à VMs du même
+ * endpoint. Présence du pont SEULE (D1) : l'« autorisation VLAN » du pont (PVE)
+ * n'est pas collectée — limite documentée. Un net VM référençant un BOND compte
+ * présent si le nœud porte le bond (`bonds[]`) OU le pont (`bridges[]`).
+ */
+export interface MigrationGap {
+  /** nom du pont du segment (ex. vmbr0) */
+  bridge: string;
+  /** VLAN tagué du segment — null = natif */
+  vlan: number | null;
+  /** nœud d'origine hébergeant les VMs utilisant ce segment */
+  fromNode: string;
+  /** autres nœuds à VMs (même endpoint) où le pont est absent (triés) */
+  missingOnNodes: string[];
+  /** VMs utilisant ce segment sur `fromNode` (dédoublonnées par vmid) */
+  vms: { vmid: number; name: string }[];
+}
+
+/**
+ * Symétrie inter-nœuds (TOP-F2) : pour chaque segment (pont+VLAN) utilisé par des
+ * VMs, liste les nœuds cibles d'une migration à chaud où le pont N'EXISTE PAS.
+ * Endpoint mono-nœud → aucune cible → liste vide. Tri déterministe.
+ */
+export function migrationNetworkGaps(topo: NetworkTopology): MigrationGap[] {
+  const vmNodes = [...new Set(topo.vms.map((v) => v.node))].sort();
+  if (vmNodes.length < 2) return [];
+  const holds = (nodeName: string, bridge: string): boolean => {
+    const n = topo.nodes.find((x) => x.node === nodeName);
+    if (!n) return false;
+    return (n.bridges ?? []).some((b) => b.name === bridge) || (n.bonds ?? []).some((b) => b.name === bridge);
+  };
+  // Segments (origine + pont + VLAN) → VMs utilisatrices (dédoublonnées).
+  const segs = new Map<string, { bridge: string; vlan: number | null; fromNode: string; vms: { vmid: number; name: string }[]; vmIds: Set<number> }>();
+  for (const v of topo.vms) {
+    for (const net of v.nets) {
+      const key = `${v.node}\u0000${segmentKey(net.bridge, net.tag)}`;
+      let s = segs.get(key);
+      if (!s) {
+        s = { bridge: net.bridge, vlan: net.tag, fromNode: v.node, vms: [], vmIds: new Set() };
+        segs.set(key, s);
+      }
+      if (!s.vmIds.has(v.vmid)) {
+        s.vmIds.add(v.vmid);
+        s.vms.push({ vmid: v.vmid, name: v.name });
+      }
+    }
+  }
+  const gaps: MigrationGap[] = [];
+  for (const s of segs.values()) {
+    const missingOnNodes = vmNodes.filter((n) => n !== s.fromNode && !holds(n, s.bridge));
+    if (missingOnNodes.length > 0) {
+      gaps.push({ bridge: s.bridge, vlan: s.vlan, fromNode: s.fromNode, missingOnNodes, vms: s.vms });
+    }
+  }
+  gaps.sort(
+    (a, b) =>
+      a.bridge.localeCompare(b.bridge) ||
+      (a.vlan ?? -1) - (b.vlan ?? -1) ||
+      a.fromNode.localeCompare(b.fromNode) ||
+      a.missingOnNodes.join(',').localeCompare(b.missingOnNodes.join(',')),
+  );
+  return gaps;
+}
+
+/** Signaux santé/redondance (TOP-F3) — AFFICHAGE SEUL (D3/D6 : pas d'escalade de sévérité, pas d'alarme NSCA). */
+export interface RedundancyGaps {
+  /** bonds à moins de 2 esclaves ACTIFS (« inconnu ≠ DOWN » — sémantique `slaveCountsActive`) */
+  bondsWithoutRedundancy: { node: string; bond: string; activeSlaves: number }[];
+  /** VMs à une seule interface réseau (pas de redondance réseau) */
+  singleNicVms: { vmid: number; name: string; node: string }[];
+  /** NICs/ponts/bonds confirmés DOWN (`active === false` ; null/absent = inconnu, JAMAIS DOWN) */
+  downElements: { kind: 'nic' | 'bridge' | 'bond'; node: string; name: string }[];
+}
+
+/**
+ * Santé & redondance (TOP-F3) : bonds sans redondance (< 2 esclaves actifs),
+ * VMs mono-NIC, éléments confirmés DOWN. « Inconnu ≠ DOWN » partout (le champ
+ * `active` PVE est souvent omis). Tri déterministe.
+ */
+export function networkRedundancyGaps(topo: NetworkTopology): RedundancyGaps {
+  const bondsWithoutRedundancy: RedundancyGaps['bondsWithoutRedundancy'] = [];
+  const downElements: RedundancyGaps['downElements'] = [];
+  for (const n of topo.nodes) {
+    for (const b of n.bonds ?? []) {
+      const activeSlaves = b.slaves.filter((s) => slaveCountsActive(n, s)).length;
+      if (activeSlaves < 2) bondsWithoutRedundancy.push({ node: n.node, bond: b.name, activeSlaves });
+      if (b.active === false) downElements.push({ kind: 'bond', node: n.node, name: b.name });
+    }
+    for (const br of n.bridges ?? []) {
+      if (br.active === false) downElements.push({ kind: 'bridge', node: n.node, name: br.name });
+    }
+    for (const nic of n.nics ?? []) {
+      if (nic.active === false) downElements.push({ kind: 'nic', node: n.node, name: nic.name });
+    }
+  }
+  const singleNicVms = topo.vms.filter((v) => v.nets.length === 1).map((v) => ({ vmid: v.vmid, name: v.name, node: v.node }));
+  bondsWithoutRedundancy.sort((a, b) => a.node.localeCompare(b.node) || a.bond.localeCompare(b.bond));
+  singleNicVms.sort((a, b) => a.vmid - b.vmid);
+  const kindOrder: Record<RedundancyGaps['downElements'][number]['kind'], number> = { nic: 0, bridge: 1, bond: 2 };
+  downElements.sort((a, b) => a.node.localeCompare(b.node) || kindOrder[a.kind] - kindOrder[b.kind] || a.name.localeCompare(b.name));
+  return { bondsWithoutRedundancy, singleNicVms, downElements };
+}

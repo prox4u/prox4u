@@ -604,6 +604,14 @@ export const fr: Record<string, string> = {
   'topo.spof.count': '{{running}} VM en marche perdue(s) · {{degraded}} dégradée(s)',
   'topo.spof.simulate': 'Simuler cet incident',
   'topo.spof.whatif': 'Analyse complète dans What-if / SPOF',
+  // TOP-F2 (plan 48) — symétrie de migration à chaud (encart + badge inventaire).
+  'topo.migration.title': 'Symétrie de migration à chaud',
+  'topo.migration.ok': 'Aucune asymétrie — chaque pont utilisé par des VMs existe sur tous les autres nœuds à VMs de l’endpoint.',
+  'topo.migration.gap': 'asymétrie',
+  'topo.migration.gap.tip': 'Pont absent de : {{nodes}} — migration à chaud risquée pour : {{vms}}.',
+  'topo.migration.from': 'utilisé par des VMs de {{node}}',
+  'topo.migration.missing': 'absent de : {{nodes}}',
+  'topo.migration.vms': 'VMs concernées : {{vms}}',
 
   // Inventaire réseaux → VMs (hypervision)
   'topo.inv.view.all': 'Tous les serveurs',

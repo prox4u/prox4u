@@ -5826,6 +5826,22 @@ déploiement depuis /storage, chevron seul — tous ✓.
   server tsc 0 + 1271/1271, web tsc 0 + 34/34 + build OK, i18n 2681=2681, dist server+web
   rebuildées + systemd relancé ; captures `.playwright-mcp/alm-e-*.png`.
 
+- **Phase 5 — TOP-F2 : symétrie de migration à chaud (2026-12-26)** :
+  plan 48, commit ①. Shared : NE fonction pure `migrationNetworkGaps(topo)` + type
+  `MigrationGap` (add-only) — par segment (pont+VLAN), les nœuds cibles d'une migration à
+  chaud (autres nœuds à VMs du même endpoint) où le pont N'EXISTE PAS ; net VM référençant un
+  bond compté présent si le nœud porte le bond ; endpoint mono-nœud → liste vide ; tri
+  déterministe ; +6 tests (1399/1399). Web : badge **« asymétrie »** (ton warn, infobulle =
+  nœuds manquants + VMs) sur les lignes d'inventaire concernées + encart **« Symétrie de
+  migration à chaud »** sur /topology (liste des gaps ou « Aucune asymétrie ») — calculés
+  CÔTÉ CLIENT via `/api/network-topology` : **aucune modif serveur** (donc pas de relance
+  systemd). i18n FR==EN (2688=2688, 7 clés `topo.migration.*`). Docs FR/EN : section dédiée +
+  limites (autorisations VLAN non collectées ; VMs arrêtées comptées ; informatif — pas
+  d'alarme). Recette : shared 1399/1399, server tsc 0 + 1271/1271, web tsc 0 + 34/34 + build
+  OK ; vérif live labo « de mes yeux » (Playwright : vue ClusterProxmox → encart « Aucune
+  asymétrie » — vmbr0 présent sur ProxSite1+ProxSite2, badge absent en conséquence) ; capture
+  `topo-f2-migration-ok.png`.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

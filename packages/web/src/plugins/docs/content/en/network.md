@@ -123,6 +123,22 @@ Counting rule: a slave NIC counts as **active** as long as its state is not conf
 
 ---
 
+## Live-migration symmetry (TOP-F2)
+
+A bridge/VLAN used by a VM on node A must **exist on node B** for a live migration of that
+VM from A → B to be safe. The **« Live-migration symmetry »** panel on /topology lists, for
+each segment (bridge + VLAN), the **VM-hosting nodes where the bridge is missing** —
+migration to those nodes is **risky** (the bridge must exist on the target side).
+
+- The inventory also carries an **« asymmetry »** badge (tooltip: missing nodes + VMs
+  concerned) on the concerned segment's rows.
+- **Informational only** (no score, no Centreon alarm): a migration-preparation aid, not an
+  incident.
+- A VM net referencing a **bond** counts as present if the node carries that bond.
+- Deterministic order (bridge, VLAN, origin node).
+
+---
+
 ## Configuration (summary)
 
 | Parameter | Where | Default |
@@ -151,6 +167,10 @@ Counting rule: a slave NIC counts as **active** as long as its state is not conf
   stays visible in the node panel and the incident selector).
 - **NIC state**: depends on Proxmox's `active` field — often absent, the state is then
   **unknown** (grey chip); Prox4u never infers a state.
+- **Migration symmetry (TOP-F2)**: only the bridge **presence** is checked — VLAN
+  "allowances" on the bridge (PVE) are not collected: a bridge that exists but does not
+  allow the VLAN is not flagged. **Stopped** VMs also count (their config remains migrable).
+  No Centreon alarm (informational).
 
 ---
 

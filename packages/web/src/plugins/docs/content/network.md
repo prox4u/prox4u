@@ -124,6 +124,22 @@ constaté `DOWN` — l'état inconnu n'est pas un DOWN (Proxmox omet souvent le 
 
 ---
 
+## Symétrie de migration à chaud (TOP-F2)
+
+Un pont/VLAN utilisé par une VM d'un nœud A doit **exister sur le nœud B** pour qu'une
+migration à chaud de cette VM de A → B soit sûre. L'encart **« Symétrie de migration à chaud »**
+de /topology liste, pour chaque segment (pont + VLAN), les **nœuds à VMs où le pont est
+absent** — la migration vers ces nœuds est **risquée** (le pont doit exister côté cible).
+
+- L'inventaire porte aussi un badge **« asymétrie »** (infobulle : nœuds manquants + VMs
+  concernées) sur les lignes du segment concerné.
+- **Informatif uniquement** (aucun score, aucune alarme Centreon) : c'est une aide à la
+  préparation de migration, pas un incident.
+- Un net VM référençant un **bond** compte présent si le nœud porte le bond.
+- Ordre déterministe (pont, VLAN, nœud d'origine).
+
+---
+
 ## Configuration (récap)
 
 | Paramètre | Où | Défaut |
@@ -153,6 +169,10 @@ constaté `DOWN` — l'état inconnu n'est pas un DOWN (Proxmox omet souvent le 
   schéma (il reste visible dans le panneau du nœud et le sélecteur d'incident).
 - **État des NICs** : dépend du champ `active` de Proxmox — souvent absent, l'état est alors
   **inconnu** (chip grise) ; Prox4u ne déduit jamais un état.
+- **Symétrie de migration (TOP-F2)** : seule la **présence** du pont est vérifiée — les
+  « autorisations VLAN » du pont (PVE) ne sont pas collectées : un pont existant mais qui
+  n'autorise pas le VLAN ne sera pas signalé. Les VM **arrêtées** comptent aussi (leur
+  config reste migrable). Pas d'alarme Centreon (informatif).
 
 ---
 
