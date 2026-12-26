@@ -612,6 +612,17 @@ export const fr: Record<string, string> = {
   'topo.migration.from': 'utilisé par des VMs de {{node}}',
   'topo.migration.missing': 'absent de : {{nodes}}',
   'topo.migration.vms': 'VMs concernées : {{vms}}',
+  // TOP-F3 (plan 48) — santé & redondance (encart + marqueurs graphe/inventaire/détail).
+  'topo.health.title': 'Santé & redondance',
+  'topo.health.ok': 'Aucun élément DOWN, tous les bonds ont au moins 2 esclaves actifs et toutes les VMs ont au moins 2 interfaces.',
+  'topo.health.kind.nic': 'NIC',
+  'topo.health.kind.bridge': 'Pont',
+  'topo.health.kind.bond': 'Bond',
+  'topo.health.bondNoRedundancy': 'sans redondance',
+  'topo.health.bondNoRedundancy.tip': 'Moins de 2 esclaves actifs — la perte d’un esclave actif coupe le bond (« inconnu ≠ DOWN »).',
+  'topo.health.singleNic': 'mono-NIC',
+  'topo.health.singleNic.tip': 'Une seule interface réseau — pas de redondance réseau pour cette VM.',
+  'topo.health.slavesCount': '{{n}} esclave(s) actif(s)',
 
   // Inventaire réseaux → VMs (hypervision)
   'topo.inv.view.all': 'Tous les serveurs',

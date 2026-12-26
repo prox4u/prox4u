@@ -5842,6 +5842,23 @@ déploiement depuis /storage, chevron seul — tous ✓.
   asymétrie » — vmbr0 présent sur ProxSite1+ProxSite2, badge absent en conséquence) ; capture
   `topo-f2-migration-ok.png`.
 
+- **Phase 5 — TOP-F3 : santé & redondance (2026-12-26)** :
+  plan 48, commit ② (la part shared `networkRedundancyGaps` + types + 5 tests avait été
+  commitée avec ① — add-only, câblée ici). Shared (rappel) : bonds < 2 esclaves **actifs**
+  (« inconnu ≠ DOWN »), VMs mono-NIC, éléments DOWN confirmés (`active === false`). Web :
+  `topology-flow.tsx` — pastille d'état UP/DOWN/inconnu sur les **ponts** (bordure rouge si
+  DOWN ; les bonds l'avaient déjà via TOP-A) + marqueur « sans redondance » sur les nœuds
+  bond ; `network-inventory.tsx` — badge « mono-NIC » sur les puces VM dépliées ;
+  `topology.tsx` — encart **« Santé & redondance »** (DOWN + bonds sans redondance + VMs
+  mono-NIC, liens VM ; ✓ si sain) + marqueur dans le détail du nœud (bond < 2 esclaves
+  actifs). i18n FR==EN (2698=2698, 10 clés `topo.health.*`). Docs FR/EN : section dédiée +
+  limites (affichage seul — pas d'alarme ; champ `active` souvent absent ; mono-NIC = config).
+  Recette : shared 1399/1399, server tsc 0 + 1271/1271, web tsc 0 + 34/34 + build OK ;
+  vérif live labo « de mes yeux » (Playwright : vue ClusterProxmox → encart « Santé &
+  redondance » badge 2 = mono-NIC debian13 #100 + debian-test #2101 ; badge « mono-NIC » sur
+  la puce VM dépliée vmbr0 ; ponts/bonds du labo sains → pas de DOWN, conforme) ; captures
+  `topo-f2-migration-ok.png` + `topo-f3-health.png`.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

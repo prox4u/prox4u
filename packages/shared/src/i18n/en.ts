@@ -611,6 +611,17 @@ export const en: Record<string, string> = {
   'topo.migration.from': 'used by VMs of {{node}}',
   'topo.migration.missing': 'missing on: {{nodes}}',
   'topo.migration.vms': 'VMs concerned: {{vms}}',
+  // TOP-F3 (plan 48) — health & redundancy (panel + graph/inventory/detail markers).
+  'topo.health.title': 'Health & redundancy',
+  'topo.health.ok': 'No DOWN element, every bond has at least 2 active slaves and every VM has at least 2 interfaces.',
+  'topo.health.kind.nic': 'NIC',
+  'topo.health.kind.bridge': 'Bridge',
+  'topo.health.kind.bond': 'Bond',
+  'topo.health.bondNoRedundancy': 'no redundancy',
+  'topo.health.bondNoRedundancy.tip': 'Fewer than 2 active slaves — losing an active slave kills the bond ("unknown is not DOWN").',
+  'topo.health.singleNic': 'single-NIC',
+  'topo.health.singleNic.tip': 'Only one network interface — no network redundancy for this VM.',
+  'topo.health.slavesCount': '{{n}} active slave(s)',
 
   // Network → VM inventory (hypervision)
   'topo.inv.view.all': 'All servers',

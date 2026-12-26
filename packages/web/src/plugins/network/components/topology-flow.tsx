@@ -798,14 +798,26 @@ function BridgeNode({ data }: NodeProps) {
   const { t } = useTranslation();
   const d = data as { bridge: NodeBridge; color?: string; management?: boolean };
   const b = d.bridge;
+  // TOP-F3 (plan 48) — état UP/DOWN/inconnu du pont (même principe que les NICs :
+  // « inconnu ≠ DOWN » — pastille grise si le champ PVE est absent).
+  const down = b.active === false;
   return (
-    <div className="w-[165px] rounded-lg border bg-secondary px-2.5 py-1.5">
+    <div
+      className={cn('w-[165px] rounded-lg border bg-secondary px-2.5 py-1.5', down && 'border-crit/70')}
+      title={down ? `${b.name} — ${t('topo.bond.down')}` : undefined}
+    >
       <FlowHandles />
       <div className="flex items-center gap-1.5 text-[11px] font-semibold">
         {d.color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: d.color }} />}
         <Waypoints className="h-3 w-3 shrink-0 text-primary" />
         <span className="truncate">{b.name}</span>
         {d.management && <Shield className="h-3 w-3 shrink-0 text-primary" aria-label="réseau interne Proxmox (sans NIC physique)" />}
+        <span
+          className={cn(
+            'ml-auto h-1.5 w-1.5 shrink-0 rounded-full',
+            b.active === true ? 'bg-ok' : down ? 'bg-crit' : 'bg-muted-foreground/50',
+          )}
+        />
       </div>
       <div className="mt-0.5 truncate text-[10px] text-muted-foreground">
         {/* TOP-F D4 — pont interne : « Interne Proxmox » (cohérent inventaire) au lieu de « sans IP ». */}
@@ -823,16 +835,29 @@ function BridgeNode({ data }: NodeProps) {
  * (étiquettes d'arête) — elles sont rendues DANS la boîte du bond.
  */
 function BondNode({ data }: NodeProps) {
+  const { t } = useTranslation();
   const d = data as { node: string; bond: NodeBond; nics: NodeNic[] };
   const bd = d.bond;
   const dot = (active: boolean | null | undefined) =>
     active === true ? 'bg-ok' : active === false ? 'bg-crit' : 'bg-muted-foreground/50';
+  // TOP-F3 (plan 48, D3) — bond à moins de 2 esclaves ACTIFS (« inconnu ≠ DOWN ») :
+  // marqueur « sans redondance » (affichage seul, pas d'alarme — D6).
+  const activeSlaves = bd.slaves.filter((s) => d.nics.find((x) => x.name === s)?.active !== false).length;
+  const noRedundancy = bd.slaves.length > 0 && activeSlaves < 2;
   return (
     <div className="w-[150px] rounded-lg border bg-secondary px-2.5 py-1.5">
       <FlowHandles />
       <div className="flex items-center gap-1.5 text-[11px] font-semibold">
         <Cable className="h-3 w-3 shrink-0 text-primary" />
         <span className="truncate">{bd.name}</span>
+        {noRedundancy && (
+          <span
+            className="shrink-0 rounded bg-warn/15 px-1 py-px text-[9px] font-medium text-warn"
+            title={t('topo.health.bondNoRedundancy.tip')}
+          >
+            {t('topo.health.bondNoRedundancy')}
+          </span>
+        )}
         <span className={cn('ml-auto h-1.5 w-1.5 shrink-0 rounded-full', dot(bd.active))} />
       </div>
       {bd.slaves.length > 0 && (

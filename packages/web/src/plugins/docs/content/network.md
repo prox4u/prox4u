@@ -140,6 +140,23 @@ absent** — la migration vers ces nœuds est **risquée** (le pont doit exister
 
 ---
 
+## Santé & redondance (TOP-F3)
+
+L'encart **« Santé & redondance »** de /topology agrège trois signaux d'**affichage seul**
+(aucune escalade de sévérité, aucune alarme Centreon) :
+
+- **éléments DOWN confirmés** — NIC, pont ou bond avec `active === false` (badge DOWN + nœud +
+  nom). Côté graphe : pastille d'état sur ponts et bonds, bordure rouge sur un pont DOWN ;
+- **bonds sans redondance** — moins de 2 esclaves **actifs** (un état inconnu n'est pas un
+  DOWN) : marqueur sur le nœud bond du graphe + détail du nœud + encart ;
+- **VMs mono-NIC** — VMs à une seule interface réseau (pas de redondance réseau) : badge sur la
+  puce VM dépliée de l'inventaire + encart (lien vers la VM).
+
+L'état « sain » (✓) signifie : aucun DOWN, tous les bonds ont ≥ 2 esclaves actifs, toutes les
+VMs ont ≥ 2 interfaces.
+
+---
+
 ## Configuration (récap)
 
 | Paramètre | Où | Défaut |
@@ -173,6 +190,10 @@ absent** — la migration vers ces nœuds est **risquée** (le pont doit exister
   « autorisations VLAN » du pont (PVE) ne sont pas collectées : un pont existant mais qui
   n'autorise pas le VLAN ne sera pas signalé. Les VM **arrêtées** comptent aussi (leur
   config reste migrable). Pas d'alarme Centreon (informatif).
+- **Santé & redondance (TOP-F3)** : signaux d'**affichage seul** — aucune alarme Centreon
+  (choix assumé) ; dépend du champ `active` de Proxmox (souvent absent → « inconnu », jamais
+  signalé DOWN) ; « mono-NIC » = une seule interface **telle que configurée** (le guest agent
+  n'y change rien).
 
 ---
 

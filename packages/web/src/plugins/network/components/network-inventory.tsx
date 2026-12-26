@@ -10,6 +10,7 @@ import {
   filterNetworkRows,
   csvCell,
   migrationNetworkGaps,
+  networkRedundancyGaps,
   segmentKey,
   vmLink,
   type MigrationGap,
@@ -104,6 +105,12 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
     for (const topo of topologies) {
       for (const g of migrationNetworkGaps(topo)) m.set(`${topo.endpointId}\u0000${segmentKey(g.bridge, g.vlan)}`, g);
     }
+    return m;
+  }, [topologies]);
+  // TOP-F3 (plan 48) — VMs mono-NIC par endpoint (badge sur la puce VM dépliée).
+  const singleNicByEp = useMemo(() => {
+    const m = new Map<string, Set<number>>();
+    for (const topo of topologies) m.set(topo.endpointId, new Set(networkRedundancyGaps(topo).singleNicVms.map((v) => v.vmid)));
     return m;
   }, [topologies]);
   const scoped = useMemo<NetworkRowAll[]>(() => {
@@ -289,6 +296,7 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
                   onToggle={() => setExpandedKey(open ? null : r.key)}
                   impacted={impacted}
                   gap={gapByKey.get(`${r.endpointId}\u0000${r.key}`)}
+                  singleNic={singleNicByEp.get(r.endpointId)}
                 />
               );
             })}
@@ -299,7 +307,7 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
   );
 }
 
-function FragmentRow({ row, isAll, open, onToggle, impacted, gap }: { row: NetworkRowAll; isAll: boolean; open: boolean; onToggle: () => void; impacted: number; gap?: MigrationGap }) {
+function FragmentRow({ row, isAll, open, onToggle, impacted, gap, singleNic }: { row: NetworkRowAll; isAll: boolean; open: boolean; onToggle: () => void; impacted: number; gap?: MigrationGap; singleNic?: Set<number> }) {
   const { t } = useTranslation();
   return (
     <>
@@ -400,6 +408,13 @@ function FragmentRow({ row, isAll, open, onToggle, impacted, gap }: { row: Netwo
                           <ExternalLink className="h-3 w-3 shrink-0 text-muted-foreground" />
                         </Link>
                         <span className="ml-1 text-[10px] text-muted-foreground">{v.vmid}</span>
+                        {/* TOP-F3 (plan 48, D3) — VM à une seule interface : pas de
+                            redondance réseau (affichage seul, pas d'alarme). */}
+                        {singleNic?.has(v.vmid) && (
+                          <Badge tone="warn" title={t('topo.health.singleNic.tip')} className="ml-1">
+                            {t('topo.health.singleNic')}
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell className="font-mono text-[11px]">{v.ip ?? (v.ipMode ? t(`common.ip.${v.ipMode}`) : '—')}</TableCell>
                       <TableCell className="font-mono text-[10px] text-muted-foreground">{v.mac ?? '—'}</TableCell>

@@ -139,6 +139,23 @@ migration to those nodes is **risky** (the bridge must exist on the target side)
 
 ---
 
+## Health & redundancy (TOP-F3)
+
+The **« Health & redundancy »** panel on /topology aggregates three **display-only** signals
+(no severity escalation, no Centreon alarm):
+
+- **confirmed DOWN elements** — NIC, bridge or bond with `active === false` (DOWN badge + node +
+  name). On the graph: state dot on bridges and bonds, red border on a DOWN bridge;
+- **bonds without redundancy** — fewer than 2 **active** slaves (an unknown state is not a
+  DOWN): marker on the bond node of the graph + node detail + panel;
+- **single-NIC VMs** — VMs with a single network interface (no network redundancy): badge on the
+  expanded VM chip of the inventory + panel (link to the VM).
+
+The "healthy" state (✓) means: no DOWN, every bond has ≥ 2 active slaves, every VM has ≥ 2
+interfaces.
+
+---
+
 ## Configuration (summary)
 
 | Parameter | Where | Default |
@@ -171,6 +188,9 @@ migration to those nodes is **risky** (the bridge must exist on the target side)
   "allowances" on the bridge (PVE) are not collected: a bridge that exists but does not
   allow the VLAN is not flagged. **Stopped** VMs also count (their config remains migrable).
   No Centreon alarm (informational).
+- **Health & redundancy (TOP-F3)**: **display-only** signals — no Centreon alarm (assumed
+  choice); depends on Proxmox's `active` field (often absent → "unknown", never reported as
+  DOWN); "single-NIC" = a single interface **as configured** (the guest agent changes nothing).
 
 ---
 

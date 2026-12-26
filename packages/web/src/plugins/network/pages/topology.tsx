@@ -1,9 +1,9 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowLeftRight, Cable, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Activity, Cable, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
 import type { ImpactResult, NetworkFailure, NetworkTopology, NodeBridge, SitePra, SpofEntry, TopologyVm } from '@prox4u/shared';
-import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, migrationNetworkGaps, networkFailureKey, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
+import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, migrationNetworkGaps, networkFailureKey, networkRedundancyGaps, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
 import type { NetworkTopologyResponse } from '../../../core/api/types';
 import { Badge } from '../../../components/ui/badge';
@@ -462,6 +462,10 @@ export function TopologyPage() {
                   nœuds cibles d'une migration à chaud (informatif — D2, pas d'alarme). */}
               <MigrationPanel topo={topo} />
 
+              {/* TOP-F3 (plan 48) — encart « Santé & redondance » : éléments DOWN,
+                  bonds sans redondance, VMs mono-NIC (affichage seul — D3/D6). */}
+              <HealthPanel topo={topo} />
+
               {sel && <DetailPanel topo={topo} sel={sel} onSelect={setSel} />}
             </>
           )}
@@ -690,6 +694,72 @@ function MigrationPanel({ topo }: { topo: NetworkTopology }) {
   );
 }
 
+/**
+ * Encart « Santé & redondance » (TOP-F3, plan 48 — spec 09 §F3) : éléments
+ * confirmés DOWN (NIC/pont/bond), bonds à moins de 2 esclaves ACTIFS, VMs
+ * mono-NIC. AFFICHAGE SEUL (D3/D6 : aucune escalade de sévérité, aucune alarme
+ * NSCA). « Inconnu ≠ DOWN » : le champ `active` PVE souvent absent n'est jamais
+ * signalé comme DOWN (pastille grise / non listé).
+ */
+function HealthPanel({ topo }: { topo: NetworkTopology }) {
+  const { t } = useTranslation();
+  const gaps = useMemo(() => networkRedundancyGaps(topo), [topo]);
+  const total = gaps.downElements.length + gaps.bondsWithoutRedundancy.length + gaps.singleNicVms.length;
+  return (
+    <div className="rounded-xl border bg-card p-3">
+      <div className="mb-1 flex items-center gap-2 text-xs font-semibold">
+        <Activity className="h-3.5 w-3.5 shrink-0 text-primary" />
+        <span>{t('topo.health.title')}</span>
+        {total > 0 ? <Badge tone="warn">{total}</Badge> : <Badge tone="ok">✓</Badge>}
+      </div>
+      {total === 0 ? (
+        <p className="text-[11px] text-muted-foreground">{t('topo.health.ok')}</p>
+      ) : (
+        <ul className="space-y-1">
+          {gaps.downElements.map((e) => (
+            <li key={`d-${e.kind}-${e.node}-${e.name}`} className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-xs">
+              <Badge tone="crit">{t('topo.bond.down')}</Badge>
+              <span className="text-muted-foreground">{t(`topo.health.kind.${e.kind}`)}</span>
+              <span className="font-medium">
+                {e.node} · {e.name}
+              </span>
+            </li>
+          ))}
+          {gaps.bondsWithoutRedundancy.map((b) => (
+            <li
+              key={`b-${b.node}-${b.bond}`}
+              className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-xs"
+              title={t('topo.health.bondNoRedundancy.tip')}
+            >
+              <Badge tone="warn">{t('topo.health.bondNoRedundancy')}</Badge>
+              <span className="font-medium">
+                {b.node} · {b.bond}
+              </span>
+              <span className="text-[11px] text-muted-foreground">{t('topo.health.slavesCount', { n: b.activeSlaves })}</span>
+            </li>
+          ))}
+          {gaps.singleNicVms.map((v) => (
+            <li
+              key={`v-${v.vmid}`}
+              className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-xs"
+              title={t('topo.health.singleNic.tip')}
+            >
+              <Badge tone="warn">{t('topo.health.singleNic')}</Badge>
+              <Link
+                to={vmLink({ endpointId: topo.endpointId, vmid: v.vmid })}
+                className="font-medium hover:text-primary hover:underline"
+              >
+                {v.name} (#<span className="font-mono">{v.vmid}</span>)
+              </Link>
+              <span className="text-[11px] text-muted-foreground">{v.node}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 // --- Panneau de détails (clic sur un élément) --------------------------------------
 
 function Row({ label, value }: { label: string; value: ReactNode }) {
@@ -782,6 +852,21 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
               : '—'
           }
         />
+        {/* TOP-F3 (plan 48, D3) — bond à moins de 2 esclaves ACTIFS (« inconnu ≠ DOWN ») :
+            marqueur « sans redondance » + comptage (affichage seul, pas d'alarme). */}
+        {bond.slaves.length > 0 &&
+          bond.slaves.filter((s) => n.nics.find((x) => x.name === s)?.active !== false).length < 2 && (
+            <Row
+              label={t('topo.health.bondNoRedundancy')}
+              value={
+                <span className="text-warn">
+                  {t('topo.health.slavesCount', {
+                    n: bond.slaves.filter((s) => n.nics.find((x) => x.name === s)?.active !== false).length,
+                  })}
+                </span>
+              }
+            />
+          )}
         <Row label={t('topo.detail.bond.bridges')} value={users.map((b) => b.name).join(', ') || '—'} />
         <Row label={t('topo.legend.vm')} value={vms.map((v) => v.name).join(', ') || '—'} />
         <Row label={t('topo.detail.impact')} value={impactLabel(topo, { kind: 'bond', node: n.node, bond: bond.name })} />
