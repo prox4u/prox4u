@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, Cable, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
 import type { ImpactResult, NetworkFailure, NetworkTopology, NodeBridge, SitePra, SpofEntry, TopologyVm } from '@prox4u/shared';
-import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
+import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, networkFailureKey, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
 import type { NetworkTopologyResponse } from '../../../core/api/types';
 import { Badge } from '../../../components/ui/badge';
@@ -336,6 +336,17 @@ export function TopologyPage() {
                     ))}
                   </select>
                 </label>
+                {/* WIF-E3 (plan 45) — cross-link whatif ↔ topologie (D3) :
+                    l'incident sélectionné OUVERT dans le simulateur réseau
+                    physique (même clé d'encodage des deux côtés). */}
+                {incidentKey && whatifVisible && (
+                  <Link
+                    to={`/whatif?ep=${encodeURIComponent(topo.endpointId)}&scenario=physical_network&element=${encodeURIComponent(incidentKey)}`}
+                    className="rounded-md border px-2 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    {t('topo.openInWhatif')}
+                  </Link>
+                )}
 
                 <label className="flex items-center gap-2 text-xs text-muted-foreground">
                   {t('topo.sim.title')}
@@ -590,11 +601,12 @@ function failureKey(f: NetworkFailure): string {
 function SpofPanel({ topo, entries, whatifVisible, onSimulate }: { topo: NetworkTopology; entries: SpofEntry[]; whatifVisible: boolean; onSimulate: (key: string) => void }) {
   const { t } = useTranslation();
   const ep = encodeURIComponent(topo.endpointId);
-  const firstBridge = entries.find((e) => e.failure.kind === 'bridge');
-  const whatifHref =
-    firstBridge && firstBridge.failure.kind === 'bridge'
-      ? `/whatif?ep=${ep}&scenario=network_failure&element=${encodeURIComponent(firstBridge.failure.bridge)}`
-      : `/whatif?ep=${ep}&scenario=network_failure`;
+  // WIF-E3 (plan 45) — le cross-link mène au scénario PHYSIQUE avec la clé
+  // d'encodage partagée (même élément pré-sélectionné des deux côtés — D3).
+  const first = entries[0];
+  const whatifHref = first
+    ? `/whatif?ep=${ep}&scenario=physical_network&element=${encodeURIComponent(networkFailureKey(first.failure))}`
+    : `/whatif?ep=${ep}&scenario=physical_network`;
   return (
     <div className="rounded-xl border bg-card p-3">
       <div className="mb-1 flex items-center gap-2 text-xs font-semibold">

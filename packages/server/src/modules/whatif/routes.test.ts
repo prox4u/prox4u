@@ -83,6 +83,24 @@ function mockSource(over: Partial<DataSource> = {}): DataSource {
       { storage: 'shared-nfs', type: 'nfs', content: ['images'], shared: true },
       { storage: 'pbs-backup', type: 'pbs', content: ['backup'] },
     ],
+    // WIF-E3 (plan 45) — réseau physique minimal : 1 nœud, bond LACP 2 esclaves,
+    // pont vmbr0 portant le bond (→ switch interne : aucun switch inféré).
+    getNetwork: async () => [
+      {
+        node: 'pve1',
+        online: true,
+        ip: null,
+        nics: [
+          { name: 'eno1', ip: null, subnet: null, comment: null },
+          { name: 'eno2', ip: null, subnet: null, comment: null },
+        ],
+        bonds: [{ name: 'bond0', slaves: ['eno1', 'eno2'] }],
+        bridges: [{ name: 'vmbr0', ip: null, subnet: '192.168.1.0/24', gateway: null, ports: ['bond0'], comment: null }],
+      },
+    ],
+    getResources: async () => VMS.map((v) => ({ ...v, template: v.vmid === 300 ? 1 : 0 })),
+    getVmAgentNets: async () => [],
+    getLxcInterfaces: async () => [],
     getPveJson: async (p: string) => (p === '/cluster/ha/resources' ? [{ sid: 'vm:105' }, { sid: 'ct:300' }] : null),
     getVmConfig: async (_node: string, vmid: number) => ({
       cpuAlloc: 2,
@@ -356,6 +374,55 @@ describe('GET /api/whatif/spof + /elements', () => {
     const br0v = b.results.find((r) => r.element.id === 'vmbr0');
     expect(br0?.affectedCount).toBeGreaterThan(0);
     expect(br0v?.affectedCount).toBe(0);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+});
+
+describe('GET /api/whatif — physical_network (WIF-E3, plan 45)', () => {
+  it('bond coupé : vm101 down (carte unique), vm105 dégradée (autre carte)', async () => {
+    const { app, dir } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=physical_network&element=bond:pve1:bond0' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { outcomes: Array<{ vmid: number; kind: string; reason: string }>; element: { kind: string; id: string } };
+    expect(body.element).toMatchObject({ kind: 'network', id: 'bond:pve1:bond0' });
+    const o101 = body.outcomes.find((o) => o.vmid === 101);
+    const o105 = body.outcomes.find((o) => o.vmid === 105);
+    expect(o101).toMatchObject({ kind: 'down', reason: 'net-down' });
+    expect(o105).toMatchObject({ kind: 'degraded', reason: 'net-degraded' });
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('élément inconnu → 400 ; éléments candidates groupés (iswitch/bond/nic)', async () => {
+    const { app, dir } = await buildApp('user');
+    const bad = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=physical_network&element=xyz' });
+    expect(bad.statusCode).toBe(400);
+    const el = await app.inject({ method: 'GET', url: '/api/whatif/elements?endpoint=e1&scenario=physical_network' });
+    expect(el.statusCode).toBe(200);
+    const els = (el.json() as { elements: Array<{ kind: string; id: string; group?: string; label?: string }> }).elements;
+    // vmbr0 porte un switch inféré (groupe « sw ») ; pas de switch interne ici ;
+    // bond + 2 NICs.
+    expect(els.map((e) => e.id)).toContain('bond:pve1:bond0');
+    expect(els.map((e) => e.id)).toContain('nic:pve1:eno1');
+    expect(els.map((e) => e.id)).toContain('nic:pve1:eno2');
+    const sw = els.find((e) => e.group === 'sw');
+    expect(sw).toBeDefined();
+    expect(sw!.id.startsWith('sw:')).toBe(true);
+    expect(els.map((e) => e.id)).not.toContain('br:pve1:vmbr0'); // pont porteur d'un switch
+    expect(els.every((e) => e.kind === 'network' && e.label != null)).toBe(true);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('classement SPOF réseau physique : scores par élément', async () => {
+    const { app, dir } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/whatif/spof?endpoint=e1&scenario=physical_network' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { results: Array<{ element: { kind: string; id: string }; spofScore: number }> };
+    const bond = body.results.find((r) => r.element.id === 'bond:pve1:bond0');
+    expect(bond).toBeDefined();
+    expect(bond!.spofScore).toBeGreaterThan(0); // vm101 down (running) → score > 0
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });

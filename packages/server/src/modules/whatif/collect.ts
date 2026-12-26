@@ -1,5 +1,6 @@
 import type {
   AbsorptionNodeCapacity,
+  NetworkTopology,
   PveStorage,
   PveVmResource,
   VmSummary,
@@ -46,6 +47,12 @@ export interface WhatIfTopology {
    * SURestimée (verdict conservatif, documenté).
    */
   vmAllocs: Array<{ node: string; cpu: number; ramBytes: number }>;
+  /**
+   * WIF-E3 (plan 45) — topologie réseau PHYSIQUE (jointure `computeTopology`,
+   * cache 5 min ici + caches PVE chauds) ; null si la collecte réseau a échoué
+   * (scénario `physical_network` alors sans outcomes — dégradation propre).
+   */
+  physical: NetworkTopology | null;
   /**
    * Lowest threshold of ACTIVE alarm rules (CPU/RAM) — used as "alert
    * threshold" context for the simulation (null if no rule).
@@ -154,9 +161,11 @@ export async function buildWhatIfTopology(args: {
   vms: VmSummary[];
   /** WIF-E1 (plan 45) — nœuds du cluster (capacités) pour le verdict PRA. */
   nodes?: AbsorptionNodeCapacity[];
+  /** WIF-E3 (plan 45) — topologie réseau physique (scénario physical_network). */
+  physical?: NetworkTopology | null;
   force?: boolean;
 }): Promise<WhatIfTopology> {
-  const { endpointId, source, collected, nsca, vms, nodes, force } = args;
+  const { endpointId, source, collected, nsca, vms, nodes, physical, force } = args;
   if (!force) {
     const cached = cache.get(endpointId);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
@@ -229,6 +238,8 @@ export async function buildWhatIfTopology(args: {
     // conservativement surestimée (documenté dans WhatIfTopology).
     nodes: nodes ?? [],
     vmAllocs: vms.map((v) => ({ node: v.node, cpu: v.cpuAllocCores ?? 0, ramBytes: v.maxmemBytes ?? 0 })),
+    // WIF-E3 (plan 45) — topologie physique jointe par la route (cache 5 min).
+    physical: physical ?? null,
     thresholds: activeThresholds(nsca?.listRules() ?? []),
     collectedAt: Date.now(),
   };

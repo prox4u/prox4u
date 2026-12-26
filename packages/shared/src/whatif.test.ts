@@ -553,3 +553,78 @@ describe('simulateWhatIf — node_failure (WIF-E1, plan 45)', () => {
     expect(r.outcomes[0].vmid).toBe(101);
   });
 });
+
+describe('simulateWhatIf — physical_network (WIF-E3, plan 45)', () => {
+  // Topologie physique minimale : 1 switch inféré (vmbr0/192.168.1.0/24), 1 nœud
+  // avec bond LACP 2 esclaves ; vm101 mono-carte sur vmbr0, vm102 double carte
+  // (vmbr0 + vmbr9 interne).
+  const PHYS = {
+    endpointId: 'e1',
+    switches: [{ id: 'sw-core', name: 'Core', inferred: true, subnet: '192.168.1.0/24', bridgeName: 'vmbr0' }],
+    nodes: [
+      {
+        node: 'pve1',
+        online: true,
+        ip: null,
+        nics: [
+          { name: 'eno1', ip: null, subnet: null, comment: null },
+          { name: 'eno2', ip: null, subnet: null, comment: null },
+        ],
+        bonds: [{ name: 'bond0', slaves: ['eno1', 'eno2'] }],
+        bridges: [{ name: 'vmbr0', ip: null, subnet: '192.168.1.0/24', gateway: null, ports: ['bond0'], comment: null }],
+      },
+    ],
+    vms: [
+      { vmid: 101, name: 'vm101', type: 'qemu', status: 'running', node: 'pve1', nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }], netInBps: null, netOutBps: null },
+      { vmid: 102, name: 'vm102', type: 'qemu', status: 'running', node: 'pve1', nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }, { iface: 'net1', bridge: 'vmbr9', ip: null, mac: null, tag: null }], netInBps: null, netOutBps: null },
+    ],
+    vlans: [],
+  } as never;
+
+  const physInput = (over: Partial<WhatIfInput> = {}): WhatIfInput =>
+    baseInput({
+      scenario: 'physical_network',
+      element: { kind: 'network', id: 'bond:pve1:bond0', failure: { kind: 'bond', node: 'pve1', bond: 'bond0' } },
+      physical: PHYS,
+      // join criticité : vm101 taguée critical.
+      vms: [vm({ vmid: 101, tags: ['critical'] })],
+      ...over,
+    });
+
+  it('bond coupé (port unique du pont) : vm101 down, vm102 dégradée (autre carte)', () => {
+    const r = simulateWhatIf(physInput());
+    const d101 = r.outcomes.find((o) => o.vmid === 101);
+    const d102 = r.outcomes.find((o) => o.vmid === 102);
+    expect(d101).toMatchObject({ kind: 'down', reason: 'net-down', assertion: 'calculated', criticality: 3 });
+    expect(d102).toMatchObject({ kind: 'degraded', reason: 'net-degraded' });
+  });
+
+  it('esclave de bond perdu (LACP tient) : pont DÉGRADÉ → vm101 dégradée, pas down', () => {
+    const r = simulateWhatIf(
+      physInput({ element: { kind: 'network', id: 'nic:pve1:eno1', failure: { kind: 'nic', node: 'pve1', nic: 'eno1' } } }),
+    );
+    expect(r.outcomes.find((o) => o.vmid === 101)).toMatchObject({ kind: 'degraded', reason: 'net-degraded' });
+    expect(r.outcomes.find((o) => o.vmid === 102)).toMatchObject({ kind: 'degraded', reason: 'net-degraded' });
+  });
+
+  it('switch inféré tombé : vm101 down (pont porteur), vm102 dégradée', () => {
+    const r = simulateWhatIf(
+      physInput({ element: { kind: 'network', id: 'sw:sw-core', failure: { kind: 'switch', id: 'sw-core' } } }),
+    );
+    expect(r.outcomes.find((o) => o.vmid === 101)).toMatchObject({ kind: 'down', reason: 'net-down' });
+    expect(r.outcomes.find((o) => o.vmid === 102)).toMatchObject({ kind: 'degraded', reason: 'net-degraded' });
+  });
+
+  it('pont interne (vmbr9, sans switch) : seule vm102 dégradée', () => {
+    const r = simulateWhatIf(
+      physInput({ element: { kind: 'network', id: 'br:pve1:vmbr9', failure: { kind: 'bridge', node: 'pve1', bridge: 'vmbr9' } } }),
+    );
+    expect(r.outcomes).toHaveLength(1);
+    expect(r.outcomes[0]).toMatchObject({ vmid: 102, kind: 'degraded', reason: 'net-degraded' });
+  });
+
+  it('topologie physique absente ou défaillance non résolue → outcomes vides', () => {
+    expect(simulateWhatIf(physInput({ physical: null })).outcomes).toHaveLength(0);
+    expect(simulateWhatIf(physInput({ element: { kind: 'network', id: 'sw:x' } })).outcomes).toHaveLength(0);
+  });
+});

@@ -5720,6 +5720,32 @@ déploiement depuis /storage, chevron seul — tous ✓.
   labo « de mes yeux » (clusterproxmox : verdict « Absorbé — 66,7 % », outcome debian-test
   basculée ha-shared-moved ; proxmox mono-nœud : verdict `na`) ; captures.
 
+- **Phase 5 — WIF-E3 : panne réseau physique + liens croisés topologie (2026-12-26)** :
+  commit 3 (final) du plan 45. Scénario `physical_network` dans /whatif (whatif_v2) :
+  toutes les VMs dont la connectivité PHYSIQUE est touchée (switchs externes inférés,
+  switchs internes Proxmox, bonds LACP, NICs). **Réutilisation du modèle partagé** :
+  le moteur réemploie `impactAnalysis` (TOP-A→L — bonds LACP, switchs internes, VLANs)
+  avec les outcomes EXISTANTS `net-down`/`net-degraded` (affirmation `calculated`) ;
+  criticité jointe depuis la collecte whatif par vmid, synthèse minimale sinon.
+  **Shared add-only** : NE fonction pures `networkFailureKey`/`parseNetworkFailureKey`
+  (contrat d'ENCODAGE partagé avec le sélecteur d'incident /topology — `sw:`/`br:`/
+  `bond:`/`nic:`, round-trip testé) ; élément kind `network` + champ `failure` résolu ;
+  `whatIfElementId` retourne la clé BRUTE pour kind `network` (pas de préfixe —
+  deep-links identiques des deux côtés, D3) ; `rankWhatIfSpof` porte la défaillance.
+  Serveur : `computeTopology` (supervision) EXPORTÉE (caches PVE chauds — aucun appel
+  neuf), collect whatif += `physical`, candidates groupés (sw/iswitch/bond/nic +
+  label), route sim élément physique + **400 `element-invalide`** (jamais de simulation
+  muette), rankOne passe `physical`. Web : 4ᵉ bouton scénario, sélecteur `<optgroup>`
+  par famille, lien « Voir dans la topologie » (`?view=&incident=`), classement +=
+  réseau ; côté /topology : bouton **« Ouvrir dans what-if »** (hors du label, a11y)
+  + SpofPanel redirigé vers `physical_network` avec `networkFailureKey(first.failure)`.
+  **Bug rattrapé par tsc** : dérivation `scenario` de la page ne reconnaissait pas
+  `physical_network` (même piège que WIF-E1 — corrigée). Docs FR/EN (§1 + limites).
+  Recette : shared 1368/1368, server typecheck 0 + 1255/1255, web typecheck 0 + 34/34,
+  i18n 2658=2658, builds OK, dist server+web rebuildées + systemd relancé ; vérif live
+  labo « de mes yeux » (clusterproxmox : 1 switch inféré + 4 NICs, sw → 2 VMs down,
+  élément xyz → 400, liens croisés dans les DEUX sens présents) ; captures.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

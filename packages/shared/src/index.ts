@@ -118,7 +118,7 @@ export type {
   AuditAllResponse,
   AuditWeightsResponse,
 } from './audit.js';
-export { subnetOf, parseVmNets, buildTopology, segmentKey, impactAnalysis, networkSpofRanking, ipInSubnet, internalNetworkSegments, matchAgentNetsByMac, primaryAgentIp } from './network.js';
+export { subnetOf, parseVmNets, buildTopology, segmentKey, impactAnalysis, networkSpofRanking, ipInSubnet, internalNetworkSegments, matchAgentNetsByMac, primaryAgentIp, networkFailureKey, parseNetworkFailureKey } from './network.js';
 export type { NetworkKind } from './network.js';
 export { segmentImpact, buildNetworkInventory, buildNetworkInventoryAll, filterNetworkRows, encodeNetSel, decodeNetSel } from './network-inventory.js';
 export type { NetworkRow, NetworkRowAll, NetworkVmRef, NetworkSeverity, InventoryFilter } from './network-inventory.js';

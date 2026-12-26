@@ -37,9 +37,14 @@
  * existant (computePra). E5 généralise aux pannes storage / réseau / PBS.
  */
 
+// WIF-E3 (plan 45) — panne réseau PHYSIQUE : le moteur réutilise le modèle
+// d'impact de la topologie (`impactAnalysis`, TOP-A→L) via `input.physical`.
+import type { NetworkFailure, NetworkTopology } from './network.js';
+import { impactAnalysis } from './network.js';
+
 // --- Types ------------------------------------------------------------------
 
-export type WhatIfScenario = 'storage_failure' | 'network_failure' | 'pbs_failure' | 'node_failure';
+export type WhatIfScenario = 'storage_failure' | 'network_failure' | 'pbs_failure' | 'node_failure' | 'physical_network';
 
 export type WhatIfOutcomeKind = 'down' | 'degraded' | 'moved' | 'restarted' | 'unknown';
 
@@ -136,8 +141,8 @@ export interface WhatIfStorage {
 
 /** Élément simulable (panne). */
 export interface WhatIfElement {
-  kind: 'storage' | 'pbs' | 'bridge' | 'node';
-  /** nom du datastore / du bridge. */
+  kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'network';
+  /** nom du datastore / du bridge / du nœud / clé réseau encodée (voir `networkFailureKey`). */
   id: string;
   /**
    * W3 (plan 29) — nœud d'un élément LOCAL (stockage non partagé ou `shared`
@@ -145,6 +150,11 @@ export interface WhatIfElement {
    * élément global (stockage partagé — limité aux nœuds le portant).
    */
   node?: string;
+  /**
+   * WIF-E3 (plan 45) — défaillance réseau physique résolue (scénario
+   * `physical_network` uniquement) ; absente pour les autres scénarios.
+   */
+  failure?: NetworkFailure;
 }
 
 /** Config de criticité (data/whatif-criticality.json, défauts intégrés). */
@@ -260,6 +270,12 @@ export interface WhatIfInput {
   haRules?: WhatIfHaRule[];
   /** VMIDs avec job de réplication frais (dernier résultat ok) — `moved`. */
   replicatedVmids: number[];
+  /**
+   * WIF-E3 (plan 45) — topologie réseau PHYSIQUE (scénario `physical_network`) :
+   * le moteur résout la défaillance via `impactAnalysis` (même modèle que
+   * /topology). null/absent = scénario indisponible (outcomes vides).
+   */
+  physical?: NetworkTopology | null;
   criticality: WhatIfCriticalityConfig;
 }
 
@@ -520,6 +536,26 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
         push(vm, 'down', 'ha-no-storage', 'known');
       }
     }
+  } else if (scenario === 'physical_network') {
+    // WIF-E3 (plan 45) — panne réseau PHYSIQUE : résolution via `impactAnalysis`
+    // (modèle TOP-A→L partagé avec /topology — bonds LACP, switchs internes,
+    // NICs, VLANs) puis mapping des VMs impactées/dégradées vers les outcomes
+    // EXISTANTS (`net-down` / `net-degraded`). La criticité est jointe depuis la
+    // collecte whatif (tags/pool) quand la VM y figure ; VM absente de la
+    // collecte (join impossible) → synthèse minimale (criticité ×1).
+    const physical = input.physical ?? null;
+    const failure = element.failure ?? null;
+    if (physical != null && failure != null) {
+      const impact = impactAnalysis(physical, failure);
+      const byVmid = new Map(vms.map((v) => [v.vmid, v]));
+      const synth = (vmid: number, name: string, node: string): WhatIfVm => ({ vmid, name, node, diskStorages: [], nets: [] });
+      for (const vm of impact.impactedVms) {
+        push(byVmid.get(vm.vmid) ?? synth(vm.vmid, vm.name, vm.node), 'down', 'net-down', 'calculated');
+      }
+      for (const vm of impact.degradedVms) {
+        push(byVmid.get(vm.vmid) ?? synth(vm.vmid, vm.name, vm.node), 'degraded', 'net-degraded', 'calculated');
+      }
+    }
   } else {
     // network_failure
     const tag = input.vlanTag ?? null;
@@ -561,10 +597,17 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
 
 /** Un élément candidate au classement SPOF (énuméré par le collecteur). */
 export interface WhatIfSpofCandidate {
-  kind: 'storage' | 'pbs' | 'bridge' | 'node';
+  kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'network';
   id: string;
   /** W3 (plan 29) — nœud d'un élément local (voir `WhatIfElement.node`). */
   node?: string;
+  /**
+   * WIF-E3 (plan 45) — éléments réseau physiques : défaillance résolue +
+   * libellé d'affichage + groupe de sélecteur (`sw`/`iswitch`/`bond`/`nic`).
+   */
+  failure?: NetworkFailure;
+  label?: string;
+  group?: string;
 }
 
 /**
@@ -574,6 +617,10 @@ export interface WhatIfSpofCandidate {
  * paramètre `?element=` des routes.
  */
 export function whatIfElementId(el: { kind: string; id: string; node?: string }): string {
+  // WIF-E3 (plan 45) — élément réseau physique : `id` EST DÉJÀ la clé d'encodage
+  // partagée avec /topology (`sw:`, `br:`, `bond:`, `nic:`) — pas de préfixe,
+  // pour que les deep-links whatif ↔ topologie soient identiques des deux côtés.
+  if (el.kind === 'network') return el.id;
   return el.node ? `${el.kind}:${el.id}@${el.node}` : `${el.kind}:${el.id}`;
 }
 
@@ -597,7 +644,18 @@ export function parseWhatIfElementId(
  */
 export function rankWhatIfSpof(input: Omit<WhatIfInput, 'element'>, candidates: WhatIfSpofCandidate[]): WhatIfResult[] {
   return candidates
-    .map((c) => simulateWhatIf({ ...input, element: { kind: c.kind, id: c.id, ...(c.node != null ? { node: c.node } : {}) } }))
+    .map((c) =>
+      simulateWhatIf({
+        ...input,
+        element: {
+          kind: c.kind,
+          id: c.id,
+          ...(c.node != null ? { node: c.node } : {}),
+          // WIF-E3 (plan 45) — la défaillance physique voyage avec le candidate.
+          ...(c.failure != null ? { failure: c.failure } : {}),
+        },
+      }),
+    )
     .sort((a, b) => b.spofScore - a.spofScore || whatIfElementId(a.element).localeCompare(whatIfElementId(b.element)));
 }
 // --- « Pourquoi ce résultat » (W9.4, plan 10) ----------------------------------

@@ -5,11 +5,14 @@ import {
   ipInSubnet,
   internalNetworkSegments,
   matchAgentNetsByMac,
+  networkFailureKey,
   networkSpofRanking,
+  parseNetworkFailureKey,
   parseVmNets,
   primaryAgentIp,
   segmentKey,
   subnetOf,
+  type NetworkFailure,
   type ParsedVmNet,
   type TopologyNode,
   type TopologyVm,
@@ -683,5 +686,37 @@ describe('networkSpofRanking — bonds (TOP-A)', () => {
     expect(nicEntry).toMatchObject({ runningImpacted: 0, runningDegraded: 1 });
     const bondEntry = ranking.find((e) => e.kind === 'bond');
     expect(bondEntry).toMatchObject({ runningImpacted: 1 });
+  });
+});
+
+describe('networkFailureKey / parseNetworkFailureKey (WIF-E3, plan 45)', () => {
+  it('encodages exacts — contrat deep-link partagé avec /topology', () => {
+    expect(networkFailureKey({ kind: 'switch', id: 's1' })).toBe('sw:s1');
+    expect(networkFailureKey({ kind: 'vlan', vlan: 7 })).toBe('vlan:7');
+    expect(networkFailureKey({ kind: 'bridge', node: 'n', bridge: 'b' })).toBe('br:n:b');
+    expect(networkFailureKey({ kind: 'nic', node: 'n', nic: 'x' })).toBe('nic:n:x');
+    expect(networkFailureKey({ kind: 'bond', node: 'n', bond: 'y' })).toBe('bond:n:y');
+    expect(networkFailureKey({ kind: 'node', node: 'n' })).toBe('nd:n');
+  });
+
+  it('round-trip des six formes', () => {
+    const failures: NetworkFailure[] = [
+      { kind: 'switch', id: 'sw-core' },
+      { kind: 'vlan', vlan: 42 },
+      { kind: 'bridge', node: 'pve1', bridge: 'vmbr0' },
+      { kind: 'nic', node: 'pve1', nic: 'eno1' },
+      { kind: 'bond', node: 'pve2', bond: 'bond0' },
+      { kind: 'node', node: 'pve3' },
+    ];
+    for (const f of failures) expect(parseNetworkFailureKey(networkFailureKey(f))).toEqual(f);
+  });
+
+  it('formes inconnues → null (jamais d’exception)', () => {
+    expect(parseNetworkFailureKey('')).toBeNull();
+    expect(parseNetworkFailureKey('br:only-node')).toBeNull();
+    expect(parseNetworkFailureKey('sw:')).toBeNull();
+    expect(parseNetworkFailureKey('vlan:abc')).toBeNull();
+    expect(parseNetworkFailureKey('storage:x:y')).toBeNull();
+    expect(parseNetworkFailureKey('bond:n:')).toBeNull();
   });
 });

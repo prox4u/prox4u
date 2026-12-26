@@ -4,6 +4,7 @@ import {
   buildResilienceRows,
   migrateWhatIfVmsKeys,
   nodeFailureAbsorption,
+  parseNetworkFailureKey,
   parseWhatIfElementId,
   rankWhatIfSpof,
   resilienceSiteSummary,
@@ -17,10 +18,14 @@ import {
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 import type { WhatIfCriticalityStore } from '../../core/whatif-criticality.js';
+// WIF-E3 (plan 45) — topologie physique exportée par supervision (caches PVE chauds).
+import { computeTopology } from '../supervision/routes.js';
 import { buildWhatIfTopology, type WhatIfTopology } from './collect.js';
 
 function parseScenario(raw: unknown): WhatIfScenario {
-  return raw === 'network_failure' || raw === 'pbs_failure' || raw === 'node_failure' ? raw : 'storage_failure';
+  return raw === 'network_failure' || raw === 'pbs_failure' || raw === 'node_failure' || raw === 'physical_network'
+    ? raw
+    : 'storage_failure';
 }
 
 /** W1 (plan 29) — kinds d'outcome acceptés dans `outcomeWeights` (contrat closed). */
@@ -57,6 +62,9 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     const multi = collected.getMulti();
     const snap = multi?.endpoints.find((e) => e.id === endpointId)?.snapshot ?? null;
     const vms = snap?.vms ?? [];
+    // WIF-E3 (plan 45) — topologie réseau physique (caches PVE chauds + cache
+    // 5 min interne supervision) ; échec → null (scénario physique sans outcomes).
+    const physical = await computeTopology(ep).catch(() => null);
     const topo = await buildWhatIfTopology({
       endpointId,
       source: ep.source,
@@ -65,6 +73,7 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       vms,
       // WIF-E1 (plan 45) — capacités des nœuds (verdict PRA panne de nœud).
       nodes: (snap?.nodes ?? []).map((n) => ({ node: n.node, cpus: n.cpus, memTotal: n.memTotalBytes })),
+      physical,
       // W8.4 (plan 10) — `?refresh=1` : force la collecte (sinon cache 5 min).
       force,
     });
@@ -85,10 +94,41 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
    * (`{ id, node }`) ; un stockage partagé reste un élément unique (le moteur le
    * limite aux nœuds de `PveStorage.nodes`).
    */
-  function candidates(topo: WhatIfTopology, scenario: WhatIfScenario): Array<{ kind: 'storage' | 'pbs' | 'bridge' | 'node'; id: string; node?: string }> {
+  function candidates(topo: WhatIfTopology, scenario: WhatIfScenario): Array<{ kind: 'storage' | 'pbs' | 'bridge' | 'node' | 'network'; id: string; node?: string; label?: string; group?: string; failure?: WhatIfElement['failure'] }> {
     if (scenario === 'node_failure') {
       // WIF-E1 (plan 45) — un élément candidate PAR NŒUD du cluster.
       return topo.nodes.map((n) => ({ kind: 'node' as const, id: n.node }));
+    }
+    if (scenario === 'physical_network') {
+      // WIF-E3 (plan 45) — éléments PHYSIQUES groupés comme le sélecteur
+      // d'incident de /topology : switchs inférés, switchs internes (ponts sans
+      // switch), bonds, NICs. Clés = MÊME encodage que /topology (`sw:`, `br:`,
+      // `bond:`, `nic:`) pour les deep-links croisés (D3).
+      const phys = topo.physical;
+      if (phys == null) return [];
+      const hasSwitch = (bridgeName: string, subnet: string | null) =>
+        phys.switches.some((s) => s.bridgeName === bridgeName && s.subnet === subnet);
+      const out: Array<{ kind: 'network'; id: string; label: string; group: string; failure: WhatIfElement['failure'] }> = [];
+      for (const s of phys.switches) {
+        out.push({ kind: 'network', id: `sw:${s.id}`, label: s.name, group: 'sw', failure: { kind: 'switch', id: s.id } });
+      }
+      for (const n of phys.nodes) {
+        for (const b of n.bridges) {
+          if (hasSwitch(b.name, b.subnet)) continue; // switch externe — déjà listé
+          out.push({ kind: 'network', id: `br:${n.node}:${b.name}`, label: `${n.node} · ${b.name}`, group: 'iswitch', failure: { kind: 'bridge', node: n.node, bridge: b.name } });
+        }
+      }
+      for (const n of phys.nodes) {
+        for (const x of n.bonds ?? []) {
+          out.push({ kind: 'network', id: `bond:${n.node}:${x.name}`, label: `${n.node} · ${x.name}`, group: 'bond', failure: { kind: 'bond', node: n.node, bond: x.name } });
+        }
+      }
+      for (const n of phys.nodes) {
+        for (const x of n.nics) {
+          out.push({ kind: 'network', id: `nic:${n.node}:${x.name}`, label: `${n.node} · ${x.name}`, group: 'nic', failure: { kind: 'nic', node: n.node, nic: x.name } });
+        }
+      }
+      return out;
     }
     if (scenario === 'network_failure') {
       const bridges = new Map<string, { id: string; node: string }>();
@@ -145,8 +185,17 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
           ? ('pbs' as const)
           : scenario === 'node_failure'
             ? ('node' as const)
-            : ('storage' as const);
-    const element: WhatIfElement = parsed ?? { kind, id: elementId };
+            : scenario === 'physical_network'
+              ? ('network' as const)
+              : ('storage' as const);
+    // WIF-E3 (plan 45) — élément réseau physique : `element` = la clé d'encodage
+    // partagée avec /topology ; forme inconnue → 400 (pas de simulation muette).
+    const physicalFailure = scenario === 'physical_network' ? parseNetworkFailureKey(elementId) : null;
+    if (scenario === 'physical_network' && physicalFailure == null) {
+      return reply.code(400).send({ error: 'element-invalide', message: `élément réseau « ${elementId} » non reconnu (formes : sw:/br:/bond:/nic:)` });
+    }
+    const element: WhatIfElement =
+      scenario === 'physical_network' ? { kind: 'network', id: elementId, failure: physicalFailure ?? undefined } : parsed ?? { kind, id: elementId };
     const vlanRaw = q.vlan;
     const vlan = vlanRaw != null && vlanRaw !== '' && Number.isFinite(Number(vlanRaw)) ? Number(vlanRaw) : null;
     // WIF-E1 (plan 45) — verdict PRA de la panne de nœud : la demande du nœud
@@ -172,6 +221,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       haSids: built.topo.haSids,
       haRules: built.topo.haRules,
       replicatedVmids: built.topo.replicatedVmids,
+      // WIF-E3 (plan 45) — topologie physique pour le scénario réseau physique.
+      physical: built.topo.physical,
       criticality: config.getConfig(),
     });
     reply.send({
@@ -214,6 +265,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
           haSids: built.topo.haSids,
           haRules: built.topo.haRules,
           replicatedVmids: built.topo.replicatedVmids,
+          // WIF-E3 (plan 45) — topologie physique (classement SPOF réseau physique).
+          physical: built.topo.physical,
           criticality: config.getConfig(),
         },
         candidates(built.topo, scenario),

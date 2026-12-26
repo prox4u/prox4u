@@ -15,7 +15,8 @@ Open **What-if / SPOF** in the menu. Select the endpoint (or « All clusters »)
 
 - **Datastore failure**: every VM with a disk on the datastore;
 - **Network failure**: every VM with a NIC on the bridge (optional VLAN tag to target a segment); "other connectivity" (W7) = a NIC whose `(bridge, tag)` pair is **outside** the failure scope;
-- **Node failure** (WIF-E1): every VM of the failed node — outcome per protection (fresh replication -> failover; HA + shared disks -> failover; HA + local disks only -> down; restricted HA group -> down; no HA -> down); a **PRA verdict banner** states whether the OTHER nodes can absorb the demand (D3 engine, `health.json` thresholds: absorbed / partial / no / not applicable single node).
+- **Node failure** (WIF-E1): every VM of the failed node — outcome per protection (fresh replication -> failover; HA + shared disks -> failover; HA + local disks only -> down; restricted HA group -> down; no HA -> down); a **PRA verdict banner** states whether the OTHER nodes can absorb the demand (D3 engine, `health.json` thresholds: absorbed / partial / no / not applicable single node);
+- **Physical network failure** (WIF-E3): every VM whose PHYSICAL connectivity is hit (inferred external switches, internal Proxmox switches, LACP bonds, NICs) — resolution **shared with /topology** via `impactAnalysis` (same TOP-A→L model, same failure key encoding): full cut -> "down", partial loss / broken redundancy -> "degraded". Selector grouped like the topology; **cross-links**: the topology incident selector and the SPOF panel open the element in what-if ("Open in what-if"), the simulation header links back to the topology (`?incident=`).
 
 > The **PBS** scenario was **removed from the page** (W2 — the engine could not derive a reliable impact from it); a **real PBS failure** (backup loss, RPO, sync) is planned for Phase 5. The API keeps the `pbs_failure` scenario.
 

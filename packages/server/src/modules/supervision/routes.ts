@@ -435,7 +435,11 @@ export function enrichVmAgentIps(
 }
 
 /** Assemble la topologie d'un endpoint depuis sa source (réseau nœuds + ressources VMs). */
-async function computeTopology(ep: EndpointRuntime): Promise<NetworkTopology> {
+// WIF-E3 (plan 45) — exportée pour réutilisation par le collect whatif
+// (join de la topologie physique dans le scénario panne réseau physique).
+// Les appels PVE sous-jacents sont déjà mis en cache (getNetwork poller,
+// config VM 1 h, agent 60 s) + cache 5 min interne à la route.
+export async function computeTopology(ep: EndpointRuntime): Promise<NetworkTopology> {
   const [nodeNets, resources] = await Promise.all([ep.source.getNetwork(), ep.source.getResources()]);
 
   // Interfaces VM depuis la config (cache 1 h côté client — déjà chaud via le poller).

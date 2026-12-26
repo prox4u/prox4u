@@ -595,3 +595,49 @@ export function networkSpofRanking(topo: NetworkTopology): SpofEntry[] {
   );
   return entries;
 }
+
+// --- Encodage de défaillance réseau (WIF-E3, plan 45) ---------------------------
+
+/**
+ * Clé d'encodage d'une défaillance réseau — MÊME format que le sélecteur
+ * d'incident de /topology et ses deep-links (`?incident=`) : `sw:<id>`,
+ * `vlan:<n>`, `br:<nœud>:<pont>`, `nic:<nœud>:<nic>`, `bond:<nœud>:<bond>`,
+ * `nd:<nœud>`. Sert de contrat d'interopérabilité whatif ↔ topologie (D3) :
+ * le même clic ouvre le même élément des deux côtés.
+ */
+export function networkFailureKey(f: NetworkFailure): string {
+  switch (f.kind) {
+    case 'switch':
+      return `sw:${f.id}`;
+    case 'vlan':
+      return `vlan:${f.vlan}`;
+    case 'bridge':
+      return `br:${f.node}:${f.bridge}`;
+    case 'nic':
+      return `nic:${f.node}:${f.nic}`;
+    case 'bond':
+      return `bond:${f.node}:${f.bond}`;
+    case 'node':
+      return `nd:${f.node}`;
+  }
+}
+
+/**
+ * Décode une clé `networkFailureKey` — null si forme inconnue (appelant →
+ * erreur 400 côté routes / repli côté UI). Les noms PVE (ponts, NICs, bonds,
+ * nœuds) ne contiennent pas `:` — split sur les 2 ou 3 segments.
+ */
+export function parseNetworkFailureKey(raw: string): NetworkFailure | null {
+  const parts = raw.split(':');
+  const [head, ...rest] = parts;
+  if (head === 'sw' && rest.length === 1 && rest[0] !== '') return { kind: 'switch', id: rest[0] };
+  if (head === 'vlan' && rest.length === 1 && Number.isFinite(Number(rest[0]))) return { kind: 'vlan', vlan: Number(rest[0]) };
+  if (head === 'nd' && rest.length === 1 && rest[0] !== '') return { kind: 'node', node: rest[0] };
+  if ((head === 'br' || head === 'nic' || head === 'bond') && rest.length === 2 && rest[0] !== '' && rest[1] !== '') {
+    const [node, name] = rest;
+    if (head === 'br') return { kind: 'bridge', node, bridge: name };
+    if (head === 'nic') return { kind: 'nic', node, nic: name };
+    return { kind: 'bond', node, bond: name };
+  }
+  return null;
+}

@@ -27,7 +27,11 @@ import { ResilienceSection } from './resilience-section';
 // W2 (plan 29) : le scénario PBS est RETIRÉ de la page (le moteur le simulait
 // comme un datastore de disques — « aucun impact » permanent) ; il sera réécrit
 // au chantier D (perte des sauvegardes). `pbs_failure` reste exploitable en API.
-const SCENARIOS: WhatIfScenario[] = ['storage_failure', 'network_failure', 'node_failure'];
+const SCENARIOS: WhatIfScenario[] = ['storage_failure', 'network_failure', 'node_failure', 'physical_network'];
+
+// WIF-E3 (plan 45) — groupes du sélecteur d'élément réseau physique (même
+// ordre que le sélecteur d'incident de /topology).
+const ELEMENT_GROUPS = ['sw', 'iswitch', 'bond', 'nic'] as const;
 
 /** WIF-E1 (plan 45) — teinte du badge de verdict PRA (panne de nœud). */
 const ABSORPTION_TONE = { absorbed: 'ok', partial: 'warn', no: 'crit', na: 'default' } as const;
@@ -53,7 +57,7 @@ const KIND_ORDER: Record<WhatIfOutcomeKind, number> = { down: 0, unknown: 1, deg
 const RANKING_TOP_N = 10;
 
 type WhatIfSortKey = 'vm' | 'node' | 'kind' | 'criticality';
-type RankingKind = '' | 'storage' | 'bridge';
+type RankingKind = '' | 'storage' | 'bridge' | 'network';
 type RankingSort = 'score' | 'affected' | 'name';
 
 function fmtDateTime(tms: number | null | undefined): string {
@@ -94,7 +98,9 @@ export function WhatIfPage() {
   const elementParam = sp.get('element') ?? '';
   const vlanParam = sp.get('vlan') ?? '';
   const scenario: WhatIfScenario =
-    scenarioParam === 'network_failure' || scenarioParam === 'node_failure' ? scenarioParam : 'storage_failure';
+    scenarioParam === 'network_failure' || scenarioParam === 'node_failure' || scenarioParam === 'physical_network'
+      ? scenarioParam
+      : 'storage_failure';
   const isAll = epParam === 'all';
   const target = isAll || endpoints.some((e) => e.id === epParam) ? epParam : endpoints[0]?.id ?? '';
   const vlan = vlanParam !== '' && Number.isFinite(Number(vlanParam)) ? Number(vlanParam) : null;
@@ -367,12 +373,28 @@ export function WhatIfPage() {
                 aria-label={t('whatif.element')}
               >
                 <option value="">—</option>
-                {(elements?.elements ?? []).map((el) => (
-                  <option key={whatIfElementId(el)} value={whatIfElementId(el)}>
-                    {t(`whatif.elementKind.${el.kind}`)} · {el.id}
-                    {el.node ? `@${el.node}` : ''}
-                  </option>
-                ))}
+                {(elements?.elements ?? []).length > 0 && (elements?.elements ?? []).some((el) => el.group != null) ? (
+                  // WIF-E3 (plan 45) — éléments réseau physiques GROUPÉS
+                  // (optgroup par famille, comme le sélecteur d'incident topologie).
+                  ELEMENT_GROUPS.filter((g) => (elements?.elements ?? []).some((el) => el.group === g)).map((g) => (
+                    <optgroup key={g} label={t(`whatif.elementGroup.${g}`)}>
+                      {(elements?.elements ?? [])
+                        .filter((el) => el.group === g)
+                        .map((el) => (
+                          <option key={whatIfElementId(el)} value={whatIfElementId(el)}>
+                            {el.label ?? el.id}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))
+                ) : (
+                  (elements?.elements ?? []).map((el) => (
+                    <option key={whatIfElementId(el)} value={whatIfElementId(el)}>
+                      {t(`whatif.elementKind.${el.kind}`)} · {el.id}
+                      {el.node ? `@${el.node}` : ''}
+                    </option>
+                  ))
+                )}
               </Select>
             </div>
           )}
@@ -434,6 +456,16 @@ export function WhatIfPage() {
               <span className="text-xs text-muted-foreground">
                 {t('whatif.score', { score: sim.spofScore, n: sim.affectedCount })}
               </span>
+            )}
+            {/* WIF-E3 (plan 45) — lien croisé vers la topologie (D3) : la clé
+                d'élément EST la clé d'incident de /topology (?incident=). */}
+            {scenario === 'physical_network' && elementParam !== '' && (
+              <a
+                href={`/topology?view=${encodeURIComponent(target)}&incident=${encodeURIComponent(elementParam)}`}
+                className="text-xs text-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              >
+                {t('whatif.sim.openInTopology')}
+              </a>
             )}
           </div>
 
@@ -602,7 +634,7 @@ export function WhatIfPage() {
               {scenario === 'network_failure' && vlan != null && (
                 <span className="text-[10px] text-muted-foreground">{t('whatif.ranking.vlanHint', { vlan })}</span>
               )}
-              {(['', 'storage', 'bridge'] as RankingKind[]).map(
+              {(['', 'storage', 'bridge', 'network'] as RankingKind[]).map(
                 (k) =>
                   (k === '' || spof.results.some((r) => r.element.kind === k)) && (
                     <button
