@@ -36,7 +36,7 @@
 
 import type { AuditReplication } from './audit.js';
 import { BACKUP_STALE_HOURS, type BackupGuestState } from './backups.js';
-import type { Site } from './types.js';
+import type { NodeHealth, Site } from './types.js';
 import type { WhatIfHaRule, WhatIfVm } from './whatif.js';
 
 /** Catégorie de mécanisme de reprise (RTO) — voir l'en-tête du module. */
@@ -206,4 +206,81 @@ export function resilienceSiteSummary(rows: VmResilienceRow[]): ResilienceSiteRo
     return a.site.localeCompare(b.site);
   });
   return out;
+}
+// --- OVW-D (plan 49) — verdict capacitaire N+1 (« cluster-n1 ») -----------------------
+
+/**
+ * Verdict « survit-on à la perte du plus gros nœud ? » (capacitaire, par
+ * ALLOCATION — pas l'usage live) pour la carte « Résilience » de la Vue
+ * d'ensemble. Calculé côté client depuis le snapshot WS (`NodeHealth`) —
+ * zéro API.
+ *
+ * Règles (D2 plan 49) :
+ * - nœuds EN LIGNE uniquement (un nœud mort n'héberge rien et ne peut pas
+ *   « être perdu » une seconde fois) ; moins de 2 nœuds en ligne → `na` ;
+ * - nœud « plus gros » = plus de vCPU alloués (`cpuAllocCores`), départage
+ *   RAM allouée puis nom ;
+ * - CPU absorbable : Σ cœurs alloués du nœud perdu ≤ Σ capacités LIBRES
+ *   (capacité − allocation, plancher 0 par nœud — un nœud sur-alloué ne
+ *   contribue pas négativement) des autres nœuds en ligne ; idem RAM ;
+ * - capacité (`cpus` / `memTotalBytes`) inconnue (null) sur un nœud concerné
+ *   → `na` (jamais inventer) ;
+ * - verdict BINAIRE `ok` / `crit` (pas de `warn` — honnêteté binaire).
+ */
+export interface NodeLossCapacityCheck {
+  verdict: 'ok' | 'crit' | 'na';
+  /** nom du nœud « plus gros » en ligne — null si `na`. */
+  lostNode: string | null;
+  /** cœurs alloués du nœud perdu — null si `na`. */
+  lostCores: number | null;
+  /** RAM allouée du nœud perdu (octets) — null si `na`. */
+  lostMemBytes: number | null;
+  /** cœurs libres (capacité − allocation) des AUTRES nœuds en ligne — null si `na`. */
+  freeCoresOther: number | null;
+  /** RAM libre des autres nœuds en ligne (octets) — null si `na`. */
+  freeMemOther: number | null;
+  /** lostCores / freeCoresOther — null si libre nul (non calculable). */
+  cpuRatio: number | null;
+  /** lostMemBytes / freeMemOther — null si libre nul (non calculable). */
+  memRatio: number | null;
+}
+
+/** Verdict N+1 capacitaire d'un cluster depuis ses nœuds (fonction PURE, testée). */
+export function nodeLossCapacityCheck(nodes: NodeHealth[]): NodeLossCapacityCheck {
+  const na: NodeLossCapacityCheck = {
+    verdict: 'na',
+    lostNode: null,
+    lostCores: null,
+    lostMemBytes: null,
+    freeCoresOther: null,
+    freeMemOther: null,
+    cpuRatio: null,
+    memRatio: null,
+  };
+  const online = nodes.filter((n) => n.online);
+  if (online.length < 2) return na;
+  // Nœud « plus gros » : plus de vCPU alloués, départage RAM allouée puis nom.
+  const lost = [...online].sort(
+    (a, b) => b.cpuAllocCores - a.cpuAllocCores || b.ramAllocBytes - a.ramAllocBytes || a.node.localeCompare(b.node),
+  )[0]!;
+  const others = online.filter((n) => n.node !== lost.node);
+  // Capacité connue partout (nœud perdu + autres) — sinon na (jamais inventer).
+  if (lost.cpus == null || lost.memTotalBytes == null) return na;
+  for (const n of others) {
+    if (n.cpus == null || n.memTotalBytes == null) return na;
+  }
+  const lostCores = lost.cpuAllocCores;
+  const lostMemBytes = lost.ramAllocBytes;
+  const freeCoresOther = others.reduce((s, n) => s + Math.max(0, (n.cpus ?? 0) - n.cpuAllocCores), 0);
+  const freeMemOther = others.reduce((s, n) => s + Math.max(0, (n.memTotalBytes ?? 0) - n.ramAllocBytes), 0);
+  return {
+    verdict: lostCores <= freeCoresOther && lostMemBytes <= freeMemOther ? 'ok' : 'crit',
+    lostNode: lost.node,
+    lostCores,
+    lostMemBytes,
+    freeCoresOther,
+    freeMemOther,
+    cpuRatio: freeCoresOther > 0 ? lostCores / freeCoresOther : null,
+    memRatio: freeMemOther > 0 ? lostMemBytes / freeMemOther : null,
+  };
 }

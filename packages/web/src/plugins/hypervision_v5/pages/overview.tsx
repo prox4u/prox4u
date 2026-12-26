@@ -31,6 +31,7 @@ import {
   buildEndpointTableModel,
   matchNodeRef,
   mergePageConfig,
+  nodeLossCapacityCheck,
   overcommitTone,
   pbsDatastoreRows,
   parseScopeParam,
@@ -53,6 +54,8 @@ import { TempNodesBody } from '../components/temp-nodes-card';
 import { CveNodesBody } from '../components/cve-nodes-card';
 import { PraPanelBody } from '../components/pra-panel';
 import { SitesMapBody, sitesMapSummary } from '../components/sites-map-card';
+// OVW-D (plan 49) — carte « Résilience » (fusion cluster-n1 + whatif-spof + RTO/RPO WIF-C).
+import { ResilienceCard } from '../components/resilience-card';
 import { PhysicalMapBody } from '../components/physical-map-card';
 import { TopologyTreeBody } from '../components/topology-tree';
 import { VmsByTagBody } from '../components/vms-by-tag-card';
@@ -941,6 +944,25 @@ export function OverviewPage() {
         return <Badge tone="ok">{t('overview.sitesMap.allOk')}</Badge>;
       },
       render: () => <SitesMapBody eps={scopedEps} meta={multi?.endpointMeta} pra={multi?.globalPra} />,
+    });
+    // OVW-D (plan 49) — carte « Résilience » : N+1 capacitaire par cluster
+    // (snapshot WS), top SPOF node_failure + résumé RTO/RPO (API what-if,
+    // caches serveur). Bibliothèque par défaut (D1) — la carte ne fetch que si
+    // l'utilisateur l'ajoute. extra = pire verdict N+1 du périmètre.
+    parts.set('resilience', {
+      extra: () => {
+        let crit = 0;
+        let ok = 0;
+        for (const ep of scopedEps) {
+          const v = nodeLossCapacityCheck(ep.snapshot?.nodes ?? []).verdict;
+          if (v === 'crit') crit += 1;
+          else if (v === 'ok') ok += 1;
+        }
+        if (crit > 0) return <Badge tone="crit">N+1 ✗ {crit}</Badge>;
+        if (ok > 0) return <Badge tone="ok">N+1 ✓ {ok}</Badge>;
+        return null;
+      },
+      render: () => <ResilienceCard endpoints={scopedEps} />,
     });
     // InfluxDB 3 Core (santé de la base de métriques) : live multi.influx (WS)
     // + mini-graphe 24 h (file + abandons). Clic → page /influxdb.

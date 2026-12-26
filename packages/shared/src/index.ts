@@ -384,7 +384,8 @@ export type {
   BackupFailureSummary,
 } from './whatif.js';
 // WIF-C (plan 45) — RTO/RPO par VM + recommandations (lecture seule).
-export { buildResilienceRows, resilienceSiteSummary } from './resilience.js';
+// OVW-D (plan 49) — + verdict capacitaire N+1 `nodeLossCapacityCheck` (carte Résilience).
+export { buildResilienceRows, resilienceSiteSummary, nodeLossCapacityCheck } from './resilience.js';
 export type {
   ResilienceRtoCategory,
   ResilienceRpoSource,
@@ -392,6 +393,7 @@ export type {
   VmResilienceRow,
   ResilienceSiteRow,
   ResilienceResponse,
+  NodeLossCapacityCheck,
 } from './resilience.js';
 export type {
   AlarmSeverity,

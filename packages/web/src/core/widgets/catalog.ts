@@ -103,6 +103,13 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   // pour ne pas interférer avec l'insertion `ep-<id>` (entre influxdb et
   // recent-tasks — invariant du catalogue historique).
   { id: 'influx-freshness', titleKey: 'influxdb.freshness.widgetTitle', subtitleKey: 'influxdb.freshness.widgetHint', family: 'modules', defaultInLibrary: true, default: { w: 6, h: 4 }, minW: 4, minH: 3 },
+  // OVW-D (plan 49) — carte « Résilience » : fusion cluster-n1 (verdict N+1
+  // capacitaire, snapshot WS) + whatif-spof (top SPOF node_failure) + résumé
+  // RTO/RPO par site (/api/whatif/resilience). Widget NOUVEAU add-only ;
+  // bibliothèque par défaut (D1 — n'altère pas la grille par défaut) ; famille
+  // 'pra' (à côté de pra-global/sites-map). En FIN de tableau (invariant
+  // insertion `ep-<id>`).
+  { id: 'resilience', titleKey: 'overview.resilience.title', subtitleKey: 'overview.resilience.hint', family: 'pra', defaultInLibrary: true, default: { w: 12, h: 5 }, minW: 6, minH: 3 },
 ];
 
 /** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */

@@ -5859,6 +5859,27 @@ déploiement depuis /storage, chevron seul — tous ✓.
   la puce VM dépliée vmbr0 ; ponts/bonds du labo sains → pas de DOWN, conforme) ; captures
   `topo-f2-migration-ok.png` + `topo-f3-health.png`.
 
+- **Phase 5 — OVW-D commit ① : carte « Résilience » (2026-12-26)** :
+  plan 49, commit ①. Shared : NE fonction pure `nodeLossCapacityCheck(nodes)` + type
+  `NodeLossCapacityCheck` (add-only dans `resilience.ts`) — verdict N+1 capacitaire par
+  cluster (perte du plus gros nœud EN LIGNE : vCPU/RAM alloués vs capacité libre des autres
+  nœuds en ligne, plancher 0 par nœud, capacité null → `na`, verdict binaire ok/crit) ; +8
+  tests (1407/1407). Web : NOUVEAU widget `resilience` (catalogue unique — famille « pra »,
+  `defaultInLibrary` D1, défaut 12×5, test catalogue 27→28) + composant
+  `resilience-card.tsx` : une ligne par cluster du périmètre = verdict N+1 (snapshot WS,
+  ZÉRO API) + top SPOF scénario `node_failure` (`/api/whatif/spof`, cache serveur 5 min) +
+  résumé RTO/RPO par site (`/api/whatif/resilience`, cache 15 min — modèle WIF-C ;
+  `fmtRpo`/`RTO_TONE` exportés add-only de `resilience-section.tsx`) + lien What-if ;
+  échecs silencieux par cluster (« — », jamais de chiffre inventé). i18n FR==EN (2713=2713,
+  15 clés `overview.resilience.*`). Docs FR/EN : section 12 « Carte Résilience » + limites
+  (allocation pas usage live ; SPOF = node_failure ; RTO = catégorie). Recette : shared
+  1407/1407, server tsc 0 + 1271/1271, web tsc 0 + 34/34 + build OK ; vérif live labo « de
+  mes yeux » (Playwright : carte ajoutée depuis la bibliothèque famille PRA → Proxmox
+  « données insuffisantes » (mono-nœud) + SPOF proxmox 9 VM + RPO max 13.9 j ; ClusterProxmox
+  « ✓ survit à la perte de ProxSite2 » + SPOF ProxSite1 + sites SITE_A/SITE_B) ; capture
+  `ovw-d-resilience-card.png`. Carte LAISSÉE ajoutée au layout test-admin (vérifiable
+  immédiatement ; retrait = bouton × de la carte).
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildResilienceRows, resilienceSiteSummary } from './resilience.js';
+import { buildResilienceRows, nodeLossCapacityCheck, resilienceSiteSummary } from './resilience.js';
 import type { BackupGuestState } from './backups.js';
 import type { AuditReplication } from './audit.js';
 import type { Site } from './types.js';
@@ -231,5 +231,112 @@ describe('resilienceSiteSummary', () => {
     expect(s[0].site).toBe('Site B'); // tri alphabétique
     expect(s[1].site).toBeNull(); // « sans site » en dernier
     expect(s[0].maxRpoHours).toBeNull();
+  });
+});
+// --- OVW-D (plan 49) — verdict capacitaire N+1 `nodeLossCapacityCheck` ----------------
+
+const GB = 1024 * 1024 * 1024;
+
+function nodeH(over: Partial<import('./types.js').NodeHealth> = {}): import('./types.js').NodeHealth {
+  return {
+    node: 'pve1',
+    online: true,
+    siteId: null,
+    cpuPct: 10,
+    ramPct: 10,
+    diskPct: 10,
+    uptimeSec: 1000,
+    severity: 'ok',
+    cpus: 16,
+    memUsedBytes: 8 * GB,
+    memTotalBytes: 64 * GB,
+    rootfsUsedBytes: 10 * GB,
+    rootfsTotalBytes: 100 * GB,
+    loadavg: [1, 1, 1],
+    cpuAllocCores: 4,
+    ramAllocBytes: 16 * GB,
+    ...over,
+  };
+}
+
+describe('nodeLossCapacityCheck (OVW-D, plan 49 D2)', () => {
+  it('perte du plus gros nœud absorbée (CPU+RAM) → ok + ratios', () => {
+    const r = nodeLossCapacityCheck([
+      nodeH({ node: 'pve1', cpus: 16, cpuAllocCores: 8, memTotalBytes: 64 * GB, ramAllocBytes: 32 * GB }),
+      nodeH({ node: 'pve2', cpus: 16, cpuAllocCores: 0, memTotalBytes: 64 * GB, ramAllocBytes: 0 }),
+    ]);
+    expect(r.verdict).toBe('ok');
+    expect(r.lostNode).toBe('pve1'); // plus de cœurs alloués (8 vs 0)
+    expect(r.lostCores).toBe(8);
+    expect(r.freeCoresOther).toBe(16);
+    expect(r.cpuRatio).toBeCloseTo(0.5);
+    expect(r.memRatio).toBeCloseTo(0.5);
+  });
+
+  it('CPU seul insuffisant (cœurs perdus > libres ailleurs) → crit', () => {
+    const r = nodeLossCapacityCheck([
+      nodeH({ node: 'pve1', cpus: 32, cpuAllocCores: 30, memTotalBytes: 64 * GB, ramAllocBytes: 1 * GB }),
+      nodeH({ node: 'pve2', cpus: 16, cpuAllocCores: 12, memTotalBytes: 64 * GB, ramAllocBytes: 0 }),
+    ]);
+    expect(r.verdict).toBe('crit'); // 30 perdus > 4 libres
+    expect(r.cpuRatio).toBeCloseTo(7.5);
+  });
+
+  it('RAM seule insuffisante → crit', () => {
+    const r = nodeLossCapacityCheck([
+      nodeH({ node: 'pve1', cpus: 16, cpuAllocCores: 1, memTotalBytes: 64 * GB, ramAllocBytes: 60 * GB }),
+      nodeH({ node: 'pve2', cpus: 16, cpuAllocCores: 1, memTotalBytes: 64 * GB, ramAllocBytes: 60 * GB }),
+    ]);
+    expect(r.verdict).toBe('crit'); // 60 Go perdus > 4 Go libres
+  });
+
+  it('moins de 2 nœuds EN LIGNE → na (nœud hors ligne ignoré)', () => {
+    const r = nodeLossCapacityCheck([
+      nodeH({ node: 'pve1' }),
+      nodeH({ node: 'pve2', online: false }),
+    ]);
+    expect(r.verdict).toBe('na');
+    expect(r.lostNode).toBeNull();
+  });
+
+  it('capacité inconnue (cpus null) sur un nœud concerné → na (jamais inventer)', () => {
+    const r = nodeLossCapacityCheck([
+      nodeH({ node: 'pve1' }),
+      nodeH({ node: 'pve2', cpus: null }),
+    ]);
+    expect(r.verdict).toBe('na');
+  });
+
+  it('nœud HORS LIGNE plus gros : ni candidat perdu, ni capacité libre comptée', () => {
+    const r = nodeLossCapacityCheck([
+      nodeH({ node: 'pve1', cpus: 16, cpuAllocCores: 2, memTotalBytes: 64 * GB, ramAllocBytes: 4 * GB }),
+      nodeH({ node: 'pve2', cpus: 16, cpuAllocCores: 2, memTotalBytes: 64 * GB, ramAllocBytes: 4 * GB }),
+      nodeH({ node: 'pve3', online: false, cpus: 64, cpuAllocCores: 60, memTotalBytes: 256 * GB, ramAllocBytes: 200 * GB }),
+    ]);
+    expect(r.verdict).toBe('ok');
+    expect(r.lostNode).toBe('pve1'); // départage nom (cœurs/RAM égales) — pve3 hors ligne
+    expect(r.freeCoresOther).toBe(14); // pve2 seulement (pve3 ignoré)
+  });
+
+  it('départage : cœurs égaux → RAM allouée la plus grande ; puis nom', () => {
+    const r = nodeLossCapacityCheck([
+      nodeH({ node: 'a', cpus: 16, cpuAllocCores: 8, memTotalBytes: 64 * GB, ramAllocBytes: 8 * GB }),
+      nodeH({ node: 'b', cpus: 16, cpuAllocCores: 8, memTotalBytes: 64 * GB, ramAllocBytes: 32 * GB }),
+      nodeH({ node: 'c', cpus: 16, cpuAllocCores: 0, memTotalBytes: 64 * GB, ramAllocBytes: 0 }),
+    ]);
+    expect(r.lostNode).toBe('b'); // cœurs égales (8) à 'a' mais RAM 32 > 8 Go
+  });
+
+  it('autre nœud sur-alloué : capacité libre PLANCHER 0 (jamais négative) + ratio null', () => {
+    const r = nodeLossCapacityCheck([
+      nodeH({ node: 'pve1', cpus: 16, cpuAllocCores: 14, memTotalBytes: 64 * GB, ramAllocBytes: 4 * GB }),
+      nodeH({ node: 'pve2', cpus: 8, cpuAllocCores: 12, memTotalBytes: 16 * GB, ramAllocBytes: 20 * GB }),
+    ]);
+    expect(r.lostNode).toBe('pve1'); // 14 cœurs alloués > 12
+    expect(r.freeCoresOther).toBe(0); // pve2 : max(0, 8−12) = 0 — PAS −4
+    expect(r.freeMemOther).toBe(0);
+    expect(r.verdict).toBe('crit'); // 14 perdus > 0 libre
+    expect(r.cpuRatio).toBeNull(); // libre nul → ratio non calculable
+    expect(r.memRatio).toBeNull();
   });
 });

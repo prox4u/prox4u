@@ -149,6 +149,34 @@ The overview has a **Backup wing** — 4 cards, all movable / removable / rememb
 
 ---
 
+### 12. Resilience card (OVW-D)
+
+The **Resilience** card (overview, library — "PRA" family) aggregates, **per cluster in
+scope**, three resilience signals:
+
+1. **N+1 capacity** — "does the cluster survive the loss of its largest node?" ✓/✗ verdict
+   computed by **allocation** (allocated vCPU / RAM vs free capacity of the other online
+   nodes). Computed from the real-time snapshot (**zero API calls**). Card header badge =
+   worst verdict in scope.
+2. **Top SPOF — node failure** — worst element of the What-if ranking (node + running VMs
+   lost + score). Source: `/api/whatif/spof` (server cache 5 min).
+3. **RTO/RPO per site** — max RPO, VMs at risk / without RPO, RTO category badges
+   (relocate / restart / manual restore) — same model as the What-if page "RTO/RPO
+   Resilience" section. Source: `/api/whatif/resilience` (cache 15 min).
+
+The "Analyze in What-if" link leads to the What-if page (node failure scenario).
+
+**Add the card from the library** ("PRA" family) — it is not in the default grid. Its data
+loads **only once the card is added** (refreshed every 5 min, suspended when the tab is
+hidden). On failure: "—" per block (no invented numbers).
+
+**Limits**: N+1 is **allocation**-based (not live usage — a node at 10 % CPU but
+over-allocated can still be ✗); offline nodes are excluded (they host nothing); SPOF =
+node failure scenario only (other scenarios: What-if page); RTO is a **category** (no
+invented minutes); fewer than 2 online nodes or unknown capacity → "insufficient data".
+
+---
+
 ## What happens in the background
 
 - **Real-time (WebSocket)** : the server pushes a fleet snapshot **every 5 s** — KPIs, node status, VMs, alerts, Health Score, quorum, Qdevice, audit score, Global PRA, InfluxDB health. No manual refresh.

@@ -205,6 +205,37 @@ scopé par cluster (serveurs indépendants de Proxmox).
 
 ---
 
+### 12. Carte Résilience (OVW-D)
+
+La carte **Résilience** (vue d'ensemble, bibliothèque — famille « PRA ») agrège, **par
+cluster du périmètre**, trois signaux de résilience :
+
+1. **N+1 capacitaire** — « le cluster survit-il à la perte de son plus gros nœud ? »
+   verdict ✓/✗ calculé par **allocation** (vCPU / RAM alloués vs capacité libre des
+   autres nœuds en ligne). Calculé depuis le snapshot temps réel (**zéro appel API**).
+   Badge en en-tête de carte = pire verdict du périmètre.
+2. **Top SPOF — panne de nœud** — pire élément du classement What-if (nœud + VMs en
+   marche perdues + score). Source : `/api/whatif/spof` (cache serveur 5 min).
+3. **RTO/RPO par site** — RPO max, VMs à risque / sans RPO, badges de catégorie RTO
+   (bascule / redémarrage / reprise manuelle) — même modèle que la section
+   « Résilience RTO/RPO » de la page What-if. Source : `/api/whatif/resilience`
+   (cache 15 min).
+
+Le lien « Analyser dans What-if » mène vers la page What-if (scénario panne de nœud).
+
+**Ajoutez la carte depuis la bibliothèque** (famille « PRA ») — elle n'est pas dans la
+grille par défaut. Ses données ne se chargent **que si la carte est ajoutée** (rafraîchi
+toutes les 5 min, suspendu onglet caché). En cas d'échec : « — » par bloc (jamais de
+chiffre inventé).
+
+**Limites** : le N+1 est capacitaire par **allocation** (pas l'usage live — un nœud à
+10 % de CPU mais sur-alloué peut comunque être ✗) ; les nœuds hors ligne sont exclus
+(ils n'hébergent rien) ; le SPOF = scénario panne de nœud uniquement (autres scénarios :
+page What-if) ; le RTO est une **catégorie** (pas de minutes inventées) ; moins de 2
+nœuds en ligne ou capacité inconnue → « données insuffisantes ».
+
+---
+
 ## Ce qui se passe en fond
 
 - **Temps réel (WebSocket)** : le serveur pousse un snapshot du parc **toutes les 5 s** — KPIs, état des nœuds, VMs, alertes, Health Score, quorum, Qdevice, score d'audit, PRA global, santé InfluxDB. Aucun rafraîchissement manuel.

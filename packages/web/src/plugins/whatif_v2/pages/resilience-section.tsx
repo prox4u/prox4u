@@ -24,15 +24,18 @@ type ResSortKey = 'vm' | 'node' | 'site' | 'rpo' | 'rto' | 'flags';
 
 /** Ordre de gravité des catégories RTO (pour le tri). */
 const RTO_ORDER: Record<ResilienceRtoCategory, number> = { relocate: 0, restart: 1, restore: 2, unknown: 3 };
-const RTO_TONE: Record<ResilienceRtoCategory, 'ok' | 'warn' | 'crit' | 'default'> = {
+/** Exporté (OVW-D plan 49) : réutilisé par la carte « Résilience » (même tonalité). */
+export const RTO_TONE: Record<ResilienceRtoCategory, 'ok' | 'warn' | 'crit' | 'default'> = {
   relocate: 'ok',
   restart: 'warn',
   restore: 'crit',
   unknown: 'default',
 };
 
-/** Formatage lisible d'un RPO en heures (null = sentinelle ∞ « jamais »). */
-function fmtRpo(h: number | null, t: (k: string) => string): string {
+/** Formatage lisible d'un RPO en heures (null = sentinelle ∞ « jamais »).
+ *  Exporté (OVW-D plan 49) : réutilisé par la carte « Résilience » de la Vue
+ *  d'ensemble — même formatage que la section What-if (source unique). */
+export function fmtRpo(h: number | null, t: (k: string) => string): string {
   if (h == null) return t('whatif.resilience.rpoNever');
   if (h < 1) return `${Math.max(1, Math.round(h * 60))} min`;
   if (h < 48) return `${h < 10 ? h.toFixed(1) : Math.round(h)} h`;

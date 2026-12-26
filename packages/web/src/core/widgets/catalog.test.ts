@@ -14,10 +14,10 @@ const EPS_2 = [
 ];
 
 describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
-  it('26 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27', () => {
-    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(27);
+  it('28 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27/33/49', () => {
+    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(28);
     const ids = OVERVIEW_WIDGET_SPECS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(27);
+    expect(new Set(ids).size).toBe(28);
     expect(ids).toEqual([
       'res-cpu',
       'res-ram',
@@ -52,6 +52,8 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
       'backup-night',
       // INF-B/B4 (plan 33) — fraîcheur des sources par nœud (add-only, magasin).
       'influx-freshness',
+      // OVW-D (plan 49) — carte « Résilience » (add-only, magasin, famille 'pra').
+      'resilience',
     ]);
   });
 
@@ -107,12 +109,12 @@ describe('overviewDynamicSpecs / overviewSpecs (S6.4)', () => {
 
   it('overviewSpecs : ep-<id> insérés après influxdb (ordre du catalogue historique)', () => {
     const ids = overviewSpecs(EPS_2).map((s) => s.id);
-    expect(ids).toHaveLength(29); // 27 statiques + 2 ep-<id>
+    expect(ids).toHaveLength(30); // 28 statiques + 2 ep-<id>
     expect(ids.indexOf('ep-e1')).toBe(ids.indexOf('influxdb') + 1);
     expect(ids.indexOf('recent-tasks')).toBe(ids.indexOf('ep-e2') + 1);
   });
 
-  it('overviewSpecs sans endpoints : 27 specs statiques', () => {
-    expect(overviewSpecs([])).toHaveLength(27);
+  it('overviewSpecs sans endpoints : 28 specs statiques', () => {
+    expect(overviewSpecs([])).toHaveLength(28);
   });
 });
