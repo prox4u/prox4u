@@ -5896,7 +5896,11 @@ déploiement depuis /storage, chevron seul — tous ✓.
   `rows.find` par ligne. Recette : shared 1407/1407, server tsc 0 + 1274/1274, web tsc 0 +
   34/34 + build OK ; dist serveur rebuildé — REDÉMARRAGE `prox4u.service` demandé à
   l'utilisateur (sudo) pour activer la route groupée ; avant redémarrage le repli web
-  garantit le comportement inchangé.
+  garantit le comportement inchangé. **Redémarrage exécuté 18:50:35** ; vérif live
+  post-restart : route groupée `?endpoints=proxmox,clusterproxmox` → 200 `{ results }`
+  (2 endpoints, 2 ms, caches serveur) + legacy `?endpoint=` inchangé (objet risque
+  direct, 404 id inconnu) + erreurs console = 401 pré-login (attendu, pas de
+  régression). Session navigateur invalidée par le redémarrage (relogin test-admin).
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
