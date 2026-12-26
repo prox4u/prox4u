@@ -377,6 +377,16 @@ export type {
   WhatIfSpofCandidate,
   WhatIfHaRule,
 } from './whatif.js';
+// WIF-C (plan 45) — RTO/RPO par VM + recommandations (lecture seule).
+export { buildResilienceRows, resilienceSiteSummary } from './resilience.js';
+export type {
+  ResilienceRtoCategory,
+  ResilienceRpoSource,
+  ResilienceFlag,
+  VmResilienceRow,
+  ResilienceSiteRow,
+  ResilienceResponse,
+} from './resilience.js';
 export type {
   AlarmSeverity,
   AlarmOperator,

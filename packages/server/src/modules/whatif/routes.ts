@@ -1,11 +1,14 @@
 import type { FastifyInstance } from 'fastify';
 import {
   WHATIF_DEFAULT_CRITICALITY,
+  buildResilienceRows,
   migrateWhatIfVmsKeys,
   parseWhatIfElementId,
   rankWhatIfSpof,
+  resilienceSiteSummary,
   simulateWhatIf,
   whatIfElementId,
+  type ResilienceResponse,
   type WhatIfElement,
   type WhatIfResult,
   type WhatIfScenario,
@@ -246,6 +249,43 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       collectedAt: built.topo.collectedAt,
       fetchedAt: Date.now(),
     });
+  });
+
+  /**
+   * WIF-C (plan 45) — RTO/RPO par VM + recommandations (LECTURE SEULE).
+   * Joint : état de backup (cache poller 15 min), collecte whatif (HA +
+   * interfaces + mapping, cache 5 min), réplications (cache poller), sites de
+   * l'endpoint (config). ZÉRO nouvel appel PVE — toutes les données sont
+   * déjà collectées ; `?refresh=1` force la collecte whatif (comme /elements).
+   */
+  app.get('/api/whatif/resilience', async (req, reply) => {
+    const q = req.query as { endpoint?: string; refresh?: string } | undefined;
+    const endpointId = typeof q?.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
+    if (!endpointId) return reply.code(400).send({ error: 'endpoint requis' });
+    const force = q?.refresh === '1';
+    const built = await topologyFor(endpointId, force);
+    if (!built) return reply.code(404).send({ error: 'endpoint-inconnu', message: `endpoint « ${endpointId} » inconnu` });
+    const [backups, replications] = await Promise.all([
+      collected.getEndpointBackups(endpointId, force).catch(() => null),
+      collected.getEndpointReplications(endpointId).catch(() => []),
+    ]);
+    if (!backups) return reply.code(503).send({ error: 'backups-indisponibles' });
+    const rows = buildResilienceRows({
+      states: backups.states,
+      whatIfVms: built.topo.vms,
+      haRules: built.topo.haRules,
+      replications,
+      sites: built.ep.sites,
+      nowSec: Math.floor(Date.now() / 1000),
+    });
+    const body: ResilienceResponse = {
+      endpointId,
+      collectedAt: built.topo.collectedAt,
+      fetchedAt: Date.now(),
+      rows,
+      sites: resilienceSiteSummary(rows),
+    };
+    reply.send(body);
   });
 
   app.get('/api/admin/whatif-criticality', async (req, reply) => {

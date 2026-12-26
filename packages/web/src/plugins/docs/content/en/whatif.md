@@ -49,6 +49,18 @@ Every prediction is **labeled** — Proxmox never oversells its certainty:
 - **Calculated**: deduced from mappings (disks on the datastore, NICs, fresh replication job);
 - **Assumed**: declared assumption (e.g. "no HA rule nor replication → the VM will stay down") — to confirm as admin.
 
+### 5. RTO/RPO resilience (per VM)
+
+The collapsible section **"RTO/RPO resilience"** (bottom of the page, hidden in the all-clusters view) answers a question distinct from failure simulation: **"if this VM (or site) goes down, how much data could be lost (RPO) and how fast would it be back (RTO)?"** — read-only, joined server-side (backup state + HA + replication + sites — no new PVE calls):
+
+- **per-site banner**: VMs, max finite RPO, VMs **without a finite RPO** (no backup nor fresh replication), at-risk VMs (at least one flag), counts per RTO category;
+- **per-VM sortable table**:
+  - **RPO** (maximum data loss, hours) = age of the **freshest** protection — fresh replication (last result `ok`) or last backup; neither -> **∞ — never**;
+  - **RTO** = **category** of the recovery mechanism (no invented minutes): "Failover (HA + replication)" (automatic), "Restart (HA)", "Manual recovery (backup or replica)", "Unknown (config unreadable)";
+  - **Missing protections** (flags): "Never backed up", "No HA", "No replication", "Single NIC" (only if the config is readable), "Backup > 48 h".
+
+Templates are excluded. Tested pure shared model (`resilience.ts`); route `GET /api/whatif/resilience?endpoint=` (caches: backup 15 min, whatif collect 5 min).
+
 ---
 
 ## The model (documented)
@@ -91,7 +103,7 @@ Every prediction is **labeled** — Proxmox never oversells its certainty:
 
 - **No node failure**: covered by the N-1 PRA (overview), not duplicated here.
 - **Target node capacity not checked**: the simulation predicts the intent (HA/replication), not whether surviving nodes have enough CPU/RAM — cross-check with the PRA.
-- **Replication = binary freshness**: only the last ok result counts (no timestamped RPO in the prediction).
+- **Replication = binary freshness** (simulation): only the last ok result counts in failure predictions; the RTO/RPO resilience section uses the AGE of the last successful replication (real loss window).
 - **Bridges discovered via VMs**: a bridge with no VM attached does not appear in the ranking (no impact = score 0 anyway).
 - **Declared assumptions**: "down without HA" assumes no external mechanism (script, manual restore from backup) will intervene.
 

@@ -3,8 +3,9 @@ import Fastify from 'fastify';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import type { AppContext, Poller } from '../../core/poller.js';
+import type { AppContext, EndpointBackups, Poller } from '../../core/poller.js';
 import type { DataSource } from '../../core/data-source.js';
+import type { BackupGuestState } from '@prox4u/shared';
 import { WhatIfCriticalityStore } from '../../core/whatif-criticality.js';
 import { activeThresholds, buildWhatIfTopology, parseHaGroups, parseHaResources, parseHaSids, resetWhatIfTopologyCache } from './collect.js';
 import { registerWhatIf } from './routes.js';
@@ -102,10 +103,10 @@ const VMS = [
   { vmid: 300, name: 'ct-lxc', node: 'pve2', type: 'lxc', status: 'running', cpuPct: 1, memBytes: 1e9, maxmemBytes: 2e9, pressure: null, diskBytes: null, maxdiskBytes: null, cpuAllocCores: 1, os: 'LXC', uptimeSec: 100, netInBps: null, netOutBps: null, diskReadBps: null, diskWriteBps: null, ipAddresses: [], agentActive: null },
 ];
 
-function makeCtx(auditAppend: ReturnType<typeof vi.fn>, source: DataSource): AppContext {
+function makeCtx(auditAppend: ReturnType<typeof vi.fn>, source: DataSource, sites: AppContext['endpoints'][number]['sites'] = []): AppContext {
   return {
     config: { mock: true } as AppContext['config'],
-    endpoints: [{ id: 'e1', name: 'E1', url: 'https://pve:8006', source, sites: [] }],
+    endpoints: [{ id: 'e1', name: 'E1', url: 'https://pve:8006', source, sites }],
     logger,
     influx: { enabled: false } as AppContext['influx'],
     auth: {
@@ -119,10 +120,12 @@ function makeCtx(auditAppend: ReturnType<typeof vi.fn>, source: DataSource): App
   } as unknown as AppContext;
 }
 
-function mockPoller(replicatedVmids: number[] = []): Poller {
+function mockPoller(replicatedVmids: number[] = [], backups: EndpointBackups | null = null): Poller {
   return {
     getMulti: () => ({ endpoints: [{ id: 'e1', name: 'E1', snapshot: { vms: VMS, nodes: [] } }] }),
     getEndpointReplications: async () => replicatedVmids.map((vmid) => ({ vmid, node: 'pve1', name: `vm${vmid}`, lastResult: 'ok', lastEndAgeHours: 1 })),
+    // WIF-C (plan 45) — état de backup pour /api/whatif/resilience (null = indisponible).
+    getEndpointBackups: async () => backups,
   } as unknown as Poller;
 }
 
@@ -131,7 +134,7 @@ function makeStore(): { store: WhatIfCriticalityStore; dir: string } {
   return { store: new WhatIfCriticalityStore(path.join(dir, 'whatif-criticality.json'), logger), dir };
 }
 
-async function buildApp(role: 'admin' | 'user' | undefined, opts: { source?: DataSource; replicated?: number[] } = {}) {
+async function buildApp(role: 'admin' | 'user' | undefined, opts: { source?: DataSource; replicated?: number[]; sites?: AppContext['endpoints'][number]['sites']; backups?: EndpointBackups | null } = {}) {
   const auditAppend = vi.fn();
   const app = Fastify();
   app.addHook('preHandler', (req, _reply, done) => {
@@ -139,7 +142,7 @@ async function buildApp(role: 'admin' | 'user' | undefined, opts: { source?: Dat
     done();
   });
   const { store, dir } = makeStore();
-  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource()), mockPoller(opts.replicated ?? []), store);
+  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource(), opts.sites ?? []), mockPoller(opts.replicated ?? [], opts.backups ?? null), store);
   await app.ready();
   return { app, auditAppend, store, dir };
 }
@@ -350,6 +353,91 @@ describe('GET /api/whatif/spof + /elements', () => {
     const br0v = b.results.find((r) => r.element.id === 'vmbr0');
     expect(br0?.affectedCount).toBeGreaterThan(0);
     expect(br0v?.affectedCount).toBe(0);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+});
+
+describe('GET /api/whatif/resilience (WIF-C, plan 45)', () => {
+  const NOW_SEC = Math.floor(Date.now() / 1000);
+  const SITES = [{ id: 's1', name: 'Site Labo', nodes: ['pve1'] }];
+
+  function states(): BackupGuestState[] {
+    return [
+      // 101 : backup il y a 5 h, PAS de HA (le mock n'a que vm:105/ct:300),
+      // carte réseau UNIQUE (net0) → restore + drapeaux no-ha/no-replication/single-nic.
+      { vmid: 101, name: 'srv-web', node: 'pve1', type: 'qemu', isTemplate: false, lastBackupAtSec: NOW_SEC - 5 * 3600, lastBackupSize: null, lastBackupVolid: null, lastAttempt: null, jobIds: [], pbsRuns30d: null },
+      // 105 : JAMAIS backupé, mais HA (vm:105) + réplication fraîche (1 h) →
+      // relocate, RPO 1 h (source réplication), drapeau no-backup seul.
+      { vmid: 105, name: 'srv-app', node: 'pve1', type: 'qemu', isTemplate: false, lastBackupAtSec: null, lastBackupSize: null, lastBackupVolid: null, lastAttempt: null, jobIds: [], pbsRuns30d: null },
+      // 106 : AUCUNE protection (ni backup, ni HA, ni réplication) ET absente de
+      // la collecte whatif (interfaces inconnues → PAS de drapeau single-nic).
+      { vmid: 106, name: 'vm-orphan', node: 'pve1', type: 'qemu', isTemplate: false, lastBackupAtSec: null, lastBackupSize: null, lastBackupVolid: null, lastAttempt: null, jobIds: [], pbsRuns30d: null },
+      // 300 : TEMPLATE → exclu du calcul.
+      { vmid: 300, name: 'ct-lxc', node: 'pve2', type: 'lxc', isTemplate: true, lastBackupAtSec: NOW_SEC - 3600, lastBackupSize: null, lastBackupVolid: null, lastAttempt: null, jobIds: [], pbsRuns30d: null },
+    ];
+  }
+
+  it('400 sans endpoint ; 404 endpoint inconnu', async () => {
+    const { app, dir } = await buildApp('user');
+    const noEp = await app.inject({ method: 'GET', url: '/api/whatif/resilience' });
+    expect(noEp.statusCode).toBe(400);
+    const unk = await app.inject({ method: 'GET', url: '/api/whatif/resilience?endpoint=nope' });
+    expect(unk.statusCode).toBe(404);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('503 si les backups sont indisponibles', async () => {
+    const { app, dir } = await buildApp('user', { backups: null });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif/resilience?endpoint=e1' });
+    expect(res.statusCode).toBe(503);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('joint backup + HA + réplication + sites : RPO/RTO/drapeaux par VM, template exclu, agrégat site', async () => {
+    const { app, dir } = await buildApp('user', {
+      replicated: [105],
+      backups: { jobs: [], states: states(), storagesScanned: ['shared-nfs'], fetchedAt: Date.now() },
+      sites: SITES,
+    });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif/resilience?endpoint=e1' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      rows: Array<{ vmid: number; rpoHours: number | null; rpoSource: string; rto: string; flags: string[]; site: string | null }>;
+      sites: Array<{ site: string | null; vmCount: number; maxRpoHours: number | null; noRpoCount: number; rtoCounts: Record<string, number>; atRiskCount: number }>;
+    };
+    // Template 300 exclu → 3 lignes (101, 105, 106).
+    expect(body.rows).toHaveLength(3);
+    const r101 = body.rows.find((r) => r.vmid === 101);
+    expect(r101).toBeDefined();
+    expect(r101!.rpoSource).toBe('backup');
+    expect(r101!.rpoHours).toBeCloseTo(5, 1);
+    expect(r101!.rto).toBe('restore'); // pas de HA (vm:101 absent du mock)
+    expect(r101!.flags).toEqual(['no-ha', 'no-replication', 'single-nic']);
+    expect(r101!.site).toBe('Site Labo');
+    const r105 = body.rows.find((r) => r.vmid === 105);
+    expect(r105).toBeDefined();
+    expect(r105!.rpoSource).toBe('replication');
+    expect(r105!.rpoHours).toBe(1);
+    expect(r105!.rto).toBe('relocate'); // HA vm:105 + réplication fraîche
+    expect(r105!.flags).toEqual(['no-backup']);
+    const r106 = body.rows.find((r) => r.vmid === 106);
+    expect(r106).toBeDefined();
+    expect(r106!.rpoHours).toBeNull(); // aucune protection → sentinelle ∞
+    expect(r106!.rpoSource).toBe('none');
+    expect(r106!.rto).toBe('restore');
+    // Absente de la collecte whatif → interfaces inconnues → PAS de single-nic.
+    expect(r106!.flags).toEqual(['no-backup', 'no-ha', 'no-replication']);
+    // Agrégat site : 3 VMs, RPO fini max ≈ 5 h, 1 sans RPO finie, 3 à risque.
+    expect(body.sites).toHaveLength(1);
+    expect(body.sites[0].site).toBe('Site Labo');
+    expect(body.sites[0].vmCount).toBe(3);
+    expect(body.sites[0].maxRpoHours).toBeCloseTo(5, 1);
+    expect(body.sites[0].noRpoCount).toBe(1);
+    expect(body.sites[0].atRiskCount).toBe(3);
+    expect(body.sites[0].rtoCounts).toEqual({ relocate: 1, restart: 0, restore: 2, unknown: 0 });
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });

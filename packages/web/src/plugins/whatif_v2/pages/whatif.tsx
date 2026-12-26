@@ -21,6 +21,7 @@ import { SortableHead, toggleSort, type SortState } from '../../../components/ui
 import { VersionBadge } from '../../../components/ui/version-badge';
 import { AlertTriangle, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { vmLink, whatIfElementId, whatIfWhySteps, type WhatIfOutcome, type WhatIfOutcomeKind, type WhatIfScenario } from '@prox4u/shared';
+import { ResilienceSection } from './resilience-section';
 
 // W2 (plan 29) : le scénario PBS est RETIRÉ de la page (le moteur le simulait
 // comme un datastore de disques — « aucun impact » permanent) ; il sera réécrit
@@ -106,6 +107,9 @@ export function WhatIfPage() {
   const [q, setQ] = useState('');
   const [kindFilter, setKindFilter] = useState<WhatIfOutcomeKind | ''>('');
   const [sort, setSort] = useState<SortState<WhatIfSortKey> | null>(null);
+  // WIF-C (plan 45) — signal de rafraîchissement de la section Résilience
+  // (incémenté par `refreshAll` ; la section rechargera en refresh=1).
+  const [resRefreshKey, setResRefreshKey] = useState(0);
   const [rankingKind, setRankingKind] = useState<RankingKind>('');
   const [rankingSort, setRankingSort] = useState<RankingSort>('score');
   const [showAllRanking, setShowAllRanking] = useState(false);
@@ -199,6 +203,9 @@ export function WhatIfPage() {
     void loadElements(true);
     void loadSpof(true);
     void loadSim(true);
+    // WIF-C (plan 45) — la section Résilience a son propre fetch : on lui
+    // envoie un signal de rafraîchissement (elle rechargera en `refresh=1`).
+    setResRefreshKey((k) => k + 1);
   };
 
   // --- Outcomes : filtres + tri (W9.3) -------------------------------------------
@@ -637,6 +644,14 @@ export function WhatIfPage() {
       {elements != null && elements.elements.length === 0 && !isAll && (
         <div className="rounded-xl border border-dashed p-4 text-center text-xs text-muted-foreground">{t('whatif.noElements')}</div>
       )}
+
+      {/* WIF-C (plan 45) — RTO/RPO par VM + recommandations (section autonome,
+          fetch propre ; masquée en vue tous-clusters comme les éléments). */}
+      <ResilienceSection
+        endpoint={isAll ? null : target}
+        refreshSignal={resRefreshKey}
+        labels={{ expand: t('whatif.resilience.collapse.expand'), collapse: t('whatif.resilience.collapse.collapse') }}
+      />
     </div>
   );
 }

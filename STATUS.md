@@ -5675,6 +5675,30 @@ déploiement depuis /storage, chevron seul — tous ✓.
   datastore 300 Go, 3 snapshots — verdict capped, cadence estimée 1.00/j, courbe + plateau)
   ; captures.
 
+- **Phase 5 — WIF-C : résilience RTO/RPO par VM + recommandations (2026-12-26)** :
+  chantier 2 de l'ordre du plan 42 (plan 45, décisions D1-D5 figées 2026-12-26 :
+  scénarios dans /whatif, table outcomes réutilisée, liens croisés bidirectionnels,
+  RTO/RPO par VM + agrégat site, 3 commits sérialisés). NE section repliable
+  **« Résilience RTO/RPO »** sur /whatif (whatif_v2) : bandeau AGRÉGAT PAR SITE
+  (VMs, RPO fini max, VMs sans RPO finie, à risque, comptages RTO) + table PAR VM
+  triable (RPO + source, catégorie RTO, drapeaux). **Shared add-only** : NEUF
+  `resilience.ts` — `buildResilienceRows` (joint backup/HA/réplication/sites : RPO =
+  min(âge réplication ok, âge backup), sentinelle ∞ si aucune protection ; RTO =
+  CATEGORIE de mécanisme relocate/restart/restore/unknown — pas de minutes inventées ;
+  drapeaux no-backup/no-ha/no-replication/single-nic/stale-backup ; templates exclus ;
+  single-nic uniquement si la collecte whatif voit la VM — pas de faux positif) +
+  `resilienceSiteSummary` + 18 tests. Serveur : NE route `GET /api/whatif/resilience?endpoint=`
+  (joint `getEndpointBackups` cache 15 min + collecte whatif cache 5 min + réplications +
+  sites — ZÉRO nouvel appel PVE) + 3 tests routes. Web : `resilience-section.tsx`
+  (CollapsibleSection + SortableHead + Badge, signal de refresh pour `refreshAll`),
+  apiClient `fetchWhatIfResilience`, i18n `whatif.resilience.*` FR==EN (2640). Docs FR/EN
+  notice whatif (§5 + limite « réplication » actualisée). Recette : shared 1346/1346,
+  server typecheck 0 + 1250/1250, web typecheck 0 + 34/34, i18n 2640=2640, build web OK,
+  rebuild dist server+web + relance systemd ; vérif live labo « de mes yeux » (endpoint
+  proxmox : 9 VMs — 7 sans RPO finie, RPO max 13,6 j (stale), 2 avec HA ; clusterproxmox :
+  2 sites SITE_A/SITE_B) ; captures. Piège : dist serveur OUBLIÉ au premier redéploiement
+  (route 404) → rebuild `@prox4u/server` systématique avant relance.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

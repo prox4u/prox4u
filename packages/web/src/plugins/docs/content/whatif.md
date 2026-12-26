@@ -49,6 +49,18 @@ Chaque prédiction est **étiquetée** — Proxmox ne survend jamais sa certitud
 - **Calculée** : déduite des mappings (disques sur le datastore, cartes réseau, job de réplication frais) ;
 - **Hypothèse** : hypothèse déclarée (ex. « pas de règle HA ni réplication → la VM restera éteinte ») — à confirmer par l'admin.
 
+### 5. Résilience RTO/RPO (par VM)
+
+La section repliable **« Résilience RTO/RPO »** (en bas de page, masquée en vue tous-clusters) répond à une question distincte de la simulation de panne : **« si cette VM (ou ce site) tombe, combien de données pourrait-on perdre (RPO) et en combien de temps serait-elle revenue (RTO) ? »** — lecture seule, joints côté serveur (état de backup + HA + réplication + sites — aucun appel PVE neuf) :
+
+- **bandeau par site** : VMs, RPO fini maximal, VMs **sans RPO finie** (ni backup ni réplication fraîche), VMs à risque (au moins un drapeau), comptages par catégorie RTO ;
+- **table par VM triable** :
+  - **RPO** (perte de données maximale, en heures) = âge de la protection la plus **fraîche** — réplication fraîche (dernier résultat `ok`) ou dernier backup ; aucune des deux → **∞ — jamais** ;
+  - **RTO** = **catégorie** de mécanisme de reprise (pas de minutes inventées) : « Bascule (HA + réplication) » (bascule automatique), « Redémarrage (HA) », « Reprise manuelle (backup ou réplique) », « Inconnu (config illisible) » ;
+  - **Protections manquantes** (drapeaux) : « Jamais backupé », « Sans HA », « Sans réplication », « Carte réseau unique » (uniquement si la config est lisible), « Backup > 48 h ».
+
+Les templates sont exclus. Modèle pur shared testé (`resilience.ts`) ; route `GET /api/whatif/resilience?endpoint=` (caches : backup 15 min, collecte whatif 5 min).
+
 ---
 
 ## Le modèle (documenté)
@@ -91,7 +103,7 @@ Chaque prédiction est **étiquetée** — Proxmox ne survend jamais sa certitud
 
 - **Pas de panne de nœud** : couverte par le PRA N-1 (vue d'ensemble), pas dupliquée ici.
 - **Capacité des nœuds cibles non vérifiée** : la simulation prédit l'intention (HA/réplication), pas si les nœuds survivants ont assez de CPU/RAM — croisez avec le PRA.
-- **Réplication = fraîcheur binaire** : seul le dernier résultat ok compte (pas de RPO horodaté dans la prédiction).
+- **Réplication = fraîcheur binaire** (simulation) : seul le dernier résultat ok compte dans les prédictions de panne ; la section Résilience RTO/RPO, elle, exploite l'ÂGE de la dernière réplication réussie (fenêtre de perte réelle).
 - **Bridges discovered via les VM** : un bridge sans aucune VM branchée n'apparaît pas au classement (sans impact = score 0 de toute façon).
 - **Hypothèses déclarées** : « down sans HA » suppose qu'aucun mécanisme externe (script, sauvegarde restaurée à la main) n'interviendra pas.
 

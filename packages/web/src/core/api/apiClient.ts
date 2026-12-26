@@ -31,6 +31,7 @@ import type {
   WhatIfResult,
   WhatIfSpofCandidate,
   WhatIfCriticalityConfig,
+  ResilienceResponse,
 } from '@prox4u/shared';
 import type {
   ApiLatencyResponse,
@@ -276,6 +277,12 @@ export function fetchWhatIfSpof(
 export function fetchWhatIfElements(endpoint: string, scenario: WhatIfScenario, refresh = false): Promise<WhatIfElementsResponse> {
   const refreshQ = refresh ? '&refresh=1' : '';
   return getJson<WhatIfElementsResponse>(`/api/whatif/elements?endpoint=${encodeURIComponent(endpoint)}&scenario=${encodeURIComponent(scenario)}${refreshQ}`);
+}
+
+/** WIF-C (plan 45) — RTO/RPO par VM + recommandations (joint backup/HA/réplication/sites). */
+export function fetchWhatIfResilience(endpoint: string, refresh = false): Promise<ResilienceResponse> {
+  const refreshQ = refresh ? '&refresh=1' : '';
+  return getJson<ResilienceResponse>(`/api/whatif/resilience?endpoint=${encodeURIComponent(endpoint)}${refreshQ}`);
 }
 
 export function fetchWhatIfCriticalityAdmin(): Promise<WhatIfCriticalityAdminResponse> {
