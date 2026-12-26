@@ -1,4 +1,4 @@
-import type { EndpointSnapshot, NodeHealth, Severity } from './types.js';
+import type { EndpointSnapshot, NodeHealth, Severity, VmSummary } from './types.js';
 
 /**
  * Matrice des nœuds (plan 23 — OVW-C C2) : modèle PUR de la table « Nœuds —
@@ -136,9 +136,18 @@ export function buildNodeMatrixModel(eps: EndpointSnapshot[], opts: NodeMatrixOp
 
     const onlineNodes = nodes.filter((n) => n.online);
     const vms = snap.vms ?? [];
+    // OVW-D (plan 49, spec 02 §D.1) — pré-indexation des VMs par nœud (UNE passe
+    // Map) au lieu de `vms.filter` par nœud (O(nœuds × VMs) → O(nœuds + VMs)).
+    // COMPORTEMENT IDENTIQUE (même contenu par nœud, ordre d'entrée conservé).
+    const vmsByNode = new Map<string, VmSummary[]>();
+    for (const v of vms) {
+      const list = vmsByNode.get(v.node);
+      if (list) list.push(v);
+      else vmsByNode.set(v.node, [v]);
+    }
 
     let rows: NodeMatrixRow[] = nodes.map((node) => {
-      const nodeVms = vms.filter((v) => v.node === node.node);
+      const nodeVms = vmsByNode.get(node.node) ?? [];
       return {
         node,
         vmsRunning: nodeVms.filter((v) => v.status === 'running').length,

@@ -74,7 +74,9 @@ export function ResilienceCard({ endpoints, refreshSignal = 0 }: { endpoints: En
     void load();
   }, [load]);
 
-  // Signal de refresh (coordinateur 5 min — OVW-D commit ②) → refresh forcé.
+  // Signal de refresh (coordinateur 5 min de la page — OVW-D commit ②) →
+  // rechargement refresh=1. PAS d'intervalle interne ici : le coordinateur de
+  // overview.tsx porte le minuteur unique (spec 02 §D.3) + suspension onglet caché.
   const prevSignal = useRef(refreshSignal);
   useEffect(() => {
     if (prevSignal.current !== refreshSignal) {
@@ -82,12 +84,6 @@ export function ResilienceCard({ endpoints, refreshSignal = 0 }: { endpoints: En
       void load(true);
     }
   }, [refreshSignal, load]);
-
-  // Intervalle 5 min propre (sera remplacé par le coordinateur au commit ②).
-  useEffect(() => {
-    const id = setInterval(() => void load(), 5 * 60 * 1000);
-    return () => clearInterval(id);
-  }, [load]);
 
   const rows = useMemo(() => endpoints.map((ep) => ({ ep, data: byEp[ep.id] ?? null })), [endpoints, byEp]);
 

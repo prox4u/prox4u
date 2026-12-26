@@ -93,31 +93,37 @@ function BackupCell({ cov }: { cov: BackupNodeCoverage | undefined }) {
   return <span className="text-ok">0</span>;
 }
 
-export function NodeMatrixBody({ eps, backupNodes }: { eps: EndpointSnapshot[]; backupNodes?: BackupNodeMap | null }) {
+export function NodeMatrixBody({ eps, backupNodes, refreshSignal = 0 }: { eps: EndpointSnapshot[]; backupNodes?: BackupNodeMap | null; refreshSignal?: number }) {
   const { t } = useTranslation();
   const config = useOvercommitConfig();
 
-  // #63 — tendances 7 j (CPU/RAM par nœud) : montage + refresh 5 min, repli
-  // silencieux (offline → « — », jamais de blocage de la carte).
+  // #63 — tendances 7 j (CPU/RAM par nœud) : montage + repli silencieux
+  // (offline → « — », jamais de blocage de la carte).
+  // OVW-D (plan 49, spec 02 §D.3) : le rafraîchissement 5 min est porté par le
+  // coordinateur unique de la page (`refreshSignal`) — plus d'intervalle interne.
   const [trends, setTrends] = useState<NodeTrendsResponse | null>(null);
   useEffect(() => {
     let alive = true;
-    const load = () => {
-      fetchNodeTrends()
-        .then((r) => {
-          if (alive) setTrends(r);
-        })
-        .catch(() => {
-          if (alive) setTrends(null);
-        });
-    };
-    load();
-    const id = setInterval(load, 5 * 60 * 1000);
+    fetchNodeTrends()
+      .then((r) => {
+        if (alive) setTrends(r);
+      })
+      .catch(() => {
+        if (alive) setTrends(null);
+      });
     return () => {
       alive = false;
-      clearInterval(id);
     };
-  }, []);
+  }, [refreshSignal]);
+
+  // OVW-D (plan 49, spec 02 §D.1) — tendances indexées par `endpoint\u0000nœud`
+  // (UNE passe Map) au lieu de `trends.rows.find` PAR ligne de la matrice
+  // (O(lignes × tendances) → O(lignes + tendances)). Comportement identique.
+  const trendByKey = useMemo(() => {
+    const m = new Map<string, NodeTrendRow>();
+    for (const r of trends?.rows ?? []) m.set(`${r.endpoint}\u0000${r.node}`, r);
+    return m;
+  }, [trends]);
 
   // C2 — réglages PERSISTÉS par carte (G1). Défauts = rendu nominal (tri par
   // nom, pas de filtre, tout déplié) → add-only : rien n'est masqué par défaut.
@@ -298,7 +304,7 @@ export function NodeMatrixBody({ eps, backupNodes }: { eps: EndpointSnapshot[]; 
                           )}
                           <TableCell>
                             {node.online ? (
-                              <TrendCell row={trends?.rows.find((r) => r.endpoint === group.endpointId && r.node === node.node)} />
+                              <TrendCell row={trendByKey.get(`${group.endpointId}\u0000${node.node}`)} />
                             ) : (
                               dash
                             )}

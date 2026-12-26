@@ -5880,6 +5880,24 @@ déploiement depuis /storage, chevron seul — tous ✓.
   `ovw-d-resilience-card.png`. Carte LAISSÉE ajoutée au layout test-admin (vérifiable
   immédiatement ; retrait = bouton × de la carte).
 
+- **Phase 5 — OVW-D commit ② : perf parc volumineux (2026-12-26)** :
+  plan 49, commit ② (items 1+3 spec 02 §D ; items 2+4 reportés « perf V2 »). SERVEUR
+  (add-only) : `/api/overcommit-risk` += paramètre OPTIONNEL `endpoints=a,b,c` → un seul
+  appel pour tout le parc (`{ results: { endpointId, risk }[] }`, ids inconnus → `risk: null`,
+  doublons dédupliqués) ; mode legacy `endpoint=` INCHANGÉ octet pour octet ; +3 tests
+  (1274/1274). WEB : `fetchOvercommitRisks(ids)` avec REPLI par endpoint (garde shape legacy
+  avant redémarrage du service — jamais de risque vide) + store `loadRisks(ids)` add-only ;
+  COORDINATEUR 5 min unique sur / (risque groupé + backups/PBS + signal de refresh carte
+  Résilience + matrice) remplaçant les minuteurs séparés, ticks SAUTÉS onglet caché
+  (`document.hidden`) ; `useBackupsOverview` refactoré (intervalle interne supprimé, `reload`
+  exposé) ; `NodeMatrixBody` + `ResilienceCard` pilotés par `refreshSignal`. PERF :
+  `buildNodeMatrixModel` pré-indexe les VMs par nœud (Map — O(nœuds×VMs) → O(nœuds+VMs),
+  comportement identique) ; matrice : tendances indexées par `endpoint\u0000nœud` au lieu de
+  `rows.find` par ligne. Recette : shared 1407/1407, server tsc 0 + 1274/1274, web tsc 0 +
+  34/34 + build OK ; dist serveur rebuildé — REDÉMARRAGE `prox4u.service` demandé à
+  l'utilisateur (sudo) pour activer la route groupée ; avant redémarrage le repli web
+  garantit le comportement inchangé.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

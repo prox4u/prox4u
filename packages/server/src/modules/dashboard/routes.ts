@@ -811,7 +811,32 @@ export function registerDashboard(app: FastifyInstance, ctx: AppContext, poller:
    * p95 depuis raw.vm_metrics (quantile_cont) ; sans historique → insufficientData (na).
    */
   app.get('/api/overcommit-risk', async (req, reply) => {
-    const ep = resolveEndpoint(ctx, (req.query as { endpoint?: string }).endpoint, reply);
+    const q = req.query as { endpoint?: string; endpoints?: string };
+    // OVW-D (plan 49 D6, spec 02 §D.3) — mode GROUPÉ : `endpoints=a,b,c` (optionnel) →
+    // UN seul appel pour tout le parc (nb d'appels/5 min constant quel que soit le
+    // nombre de clusters). Ids inconnus → `risk: null` (pas de 404 en mode groupé).
+    // Le mode legacy `endpoint=` est INCHANGÉ (réponse octet pour octet).
+    if (typeof q.endpoints === 'string' && q.endpoints.trim().length > 0) {
+      const ids = [...new Set(q.endpoints.split(',').map((s) => s.trim()).filter((s) => s.length > 0))];
+      const results: { endpointId: string; risk: OvercommitRiskResponse | null }[] = [];
+      for (const id of ids) {
+        const ep = ctx.endpoints.find((e) => e.id === id);
+        if (!ep) {
+          results.push({ endpointId: id, risk: null });
+          continue;
+        }
+        const cached = riskCache.get(ep.id);
+        if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
+          results.push({ endpointId: ep.id, risk: cached.value });
+          continue;
+        }
+        const value = await computeOvercommitRisk(ctx, poller, ep);
+        riskCache.set(ep.id, { at: Date.now(), value });
+        results.push({ endpointId: ep.id, risk: value });
+      }
+      return { results };
+    }
+    const ep = resolveEndpoint(ctx, q.endpoint, reply);
     if (!ep) return;
     const cached = riskCache.get(ep.id);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;

@@ -90,6 +90,41 @@ export function fetchOvercommitRisk(endpoint?: string): Promise<OvercommitRiskRe
   return getJson<OvercommitRiskResponse>(withEndpoint('/api/overcommit-risk', endpoint));
 }
 
+/** OVW-D (plan 49 D6) — réponse du mode groupé `?endpoints=` (un appel pour tout le parc). */
+export interface OvercommitRiskMultiResponse {
+  results: { endpointId: string; risk: OvercommitRiskResponse | null }[];
+}
+
+/**
+ * OVW-D (plan 49 D6, spec 02 §D.3) — risque de surallocation de TOUT le parc en
+ * UN appel (`?endpoints=a,b,c`) : le nb d'appels/5 min est constant quel que soit
+ * le nombre de clusters. REPLI : en cas d'échec (ex. service pas encore relancé
+ * avec la route groupée), appels par endpoint (allSettled — échecs silencieux).
+ */
+export async function fetchOvercommitRisks(ids: string[]): Promise<Record<string, OvercommitRiskResponse>> {
+  try {
+    const res = await getJson<OvercommitRiskMultiResponse>(
+      `/api/overcommit-risk?endpoints=${encodeURIComponent(ids.join(','))}`,
+    );
+    // Garde AVANT redémarrage du service : l'ancien dist ignore `endpoints=` et
+    // renvoie la shape LEGACY (objet risque, pas `results`) → on traite comme un
+    // échec et on replie sur les appels par endpoint (jamais de risque vide).
+    if (!Array.isArray(res?.results)) throw new Error('mode groupé indisponible (shape legacy)');
+    const out: Record<string, OvercommitRiskResponse> = {};
+    for (const r of res.results) {
+      if (r.risk) out[r.endpointId] = r.risk;
+    }
+    return out;
+  } catch {
+    const settled = await Promise.allSettled(ids.map((id) => fetchOvercommitRisk(id)));
+    const out: Record<string, OvercommitRiskResponse> = {};
+    settled.forEach((s, i) => {
+      if (s.status === 'fulfilled') out[ids[i]!] = s.value;
+    });
+    return out;
+  }
+}
+
 /** Topologie réseau de tous les endpoints (cache serveur 5 min). */
 export function fetchNetworkTopology(): Promise<NetworkTopologyResponse> {
   return getJson<NetworkTopologyResponse>('/api/network-topology');

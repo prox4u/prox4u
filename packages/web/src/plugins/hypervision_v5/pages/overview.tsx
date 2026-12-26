@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowRight, Info, Loader2 } from 'lucide-react';
@@ -641,47 +641,49 @@ function useInventory(): { data: ProxmoxInventoryResponse | null } {
 }
 
 /**
- * Volet Backup (plan 27 OVW-B) — GET /api/backups + GET /api/pbs au montage
- * puis toutes les 5 min (pattern `useTasks` ; caches serveur 15 min), ÉCHECS
- * SILENCIEUX (cartes « — » + message — jamais de chiffre inventé). Aucune
- * modification serveur (décision source : les deux routes existent déjà).
- * PBS n'est PAS scopé par cluster (serveurs indépendants de PVE).
+ * Volet Backup (plan 27 OVW-B) — GET /api/backups + GET /api/pbs au montage,
+ * caches serveur 15 min, ÉCHECS SILENCIEUX (cartes « — » + message — jamais de
+ * chiffre inventé). Aucune modification serveur (décision source : les deux
+ * routes existent déjà). PBS n'est PAS scopé par cluster (serveurs indépendants
+ * de PVE).
+ *
+ * OVW-D (plan 49, spec 02 §D.3) : l'intervalle 5 min interne a DISPARU — le
+ * rafraîchissement périodique est porté par le coordinateur unique de la page
+ * (`reload` exposé ici) ; le hook ne charge qu'au montage.
  */
-function useBackupsOverview(): { backups: BackupsResponse | null; pbs: PbsResponse | null; loading: boolean } {
+function useBackupsOverview(): { backups: BackupsResponse | null; pbs: PbsResponse | null; loading: boolean; reload: () => void } {
   const [backups, setBackups] = useState<BackupsResponse | null>(null);
   const [pbs, setPbs] = useState<PbsResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    let cancelled = false;
-    const load = () => {
-      fetchBackups()
-        .then((r) => {
-          if (!cancelled) setBackups(r);
-        })
-        .catch((err) => {
-          console.warn('chargement backups en échec', err);
-          if (!cancelled) setBackups(null);
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
-      fetchPbs()
-        .then((r) => {
-          if (!cancelled) setPbs(r);
-        })
-        .catch((err) => {
-          console.warn('chargement PBS en échec', err);
-          if (!cancelled) setPbs(null);
-        });
-    };
-    load();
-    const id = setInterval(load, 5 * 60 * 1000);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
+  const alive = useRef(true);
+  useEffect(() => () => {
+    alive.current = false;
   }, []);
-  return { backups, pbs, loading };
+  const reload = useCallback(() => {
+    fetchBackups()
+      .then((r) => {
+        if (alive.current) setBackups(r);
+      })
+      .catch((err) => {
+        console.warn('chargement backups en échec', err);
+        if (alive.current) setBackups(null);
+      })
+      .finally(() => {
+        if (alive.current) setLoading(false);
+      });
+    fetchPbs()
+      .then((r) => {
+        if (alive.current) setPbs(r);
+      })
+      .catch((err) => {
+        console.warn('chargement PBS en échec', err);
+        if (alive.current) setPbs(null);
+      });
+  }, []);
+  useEffect(() => {
+    reload();
+  }, [reload]);
+  return { backups, pbs, loading, reload };
 }
 
 export function OverviewPage() {
@@ -692,7 +694,7 @@ export function OverviewPage() {
   const { data: sensorsData, loading: sensorsLoading } = useNodeSensors();
   const { data: tasksData, loading: tasksLoading } = useTasks();
   // Plan 27 (OVW-B) — volet Backup : /api/backups + /api/pbs (5 min, silencieux).
-  const { backups: backupsData, pbs: pbsData, loading: backupsLoading } = useBackupsOverview();
+  const { backups: backupsData, pbs: pbsData, loading: backupsLoading, reload: reloadBackups } = useBackupsOverview();
   const config = useOvercommitConfig();
 
   // Personnalisation par utilisateur : config stockée (null = jamais personnalisé)
@@ -883,7 +885,7 @@ export function OverviewPage() {
     // v4 : matrice nœuds tous clusters (snapshot WS — zéro API supplémentaire).
     // Plan 27 (D4) : colonne « Sans backup » par nœud (masquable G1, lue par
     // le corps) — modèle shared `backupByNode`.
-    parts.set('nodes-matrix', { render: () => <NodeMatrixBody eps={scopedEps} backupNodes={backupNodeMap} /> });
+    parts.set('nodes-matrix', { render: () => <NodeMatrixBody eps={scopedEps} backupNodes={backupNodeMap} refreshSignal={refreshSignal} /> });
     // Plan 24 (OVW-C C3) : carte de chaleur des nœuds — widget NOUVEAU add-only
     // (la matrice et les cartes ep-<id> gardent leur comportement actuel).
     parts.set('nodes-heatmap', { render: () => <NodesHeatmapBody eps={scopedEps} /> });
@@ -962,7 +964,7 @@ export function OverviewPage() {
         if (ok > 0) return <Badge tone="ok">N+1 ✓ {ok}</Badge>;
         return null;
       },
-      render: () => <ResilienceCard endpoints={scopedEps} />,
+      render: () => <ResilienceCard endpoints={scopedEps} refreshSignal={refreshSignal} />,
     });
     // InfluxDB 3 Core (santé de la base de métriques) : live multi.influx (WS)
     // + mini-graphe 24 h (file + abandons). Clic → page /influxdb.
@@ -1059,17 +1061,30 @@ export function OverviewPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   );
 
-  // risque dynamique par endpoint (colonne de la table) : au montage puis toutes les 5 min
-  const loadRisk = useDashboard((s) => s.loadRisk);
+  // OVW-D (plan 49, spec 02 §D.3) — COORDINATEUR 5 min unique : risque groupé
+  // (UN appel `?endpoints=`), backups/PBS, signal de refresh de la carte
+  // Résilience. Les ticks sont SAUTÉS quand l'onglet est caché
+  // (`document.hidden`) — aucun appel inutile en arrière-plan. (Avant : un
+  // minuteur par flux + un appel risque PAR endpoint.)
+  const loadRisks = useDashboard((s) => s.loadRisks);
+  const [refreshSignal, setRefreshSignal] = useState(0);
   useEffect(() => {
     if (!epIdsKey) return;
     const ids = epIdsKey.split(',');
-    for (const id of ids) void loadRisk(id);
-    const timer = setInterval(() => {
-      for (const id of ids) void loadRisk(id);
-    }, 5 * 60 * 1000);
+    let first = true;
+    const tick = () => {
+      if (document.hidden) return; // suspension onglet caché
+      void loadRisks(ids);
+      if (!first) {
+        reloadBackups();
+        setRefreshSignal((n) => n + 1);
+      }
+      first = false;
+    };
+    tick();
+    const timer = setInterval(tick, 5 * 60 * 1000);
     return () => clearInterval(timer);
-  }, [epIdsKey, loadRisk]);
+  }, [epIdsKey, loadRisks, reloadBackups]);
 
   const onLayoutChange = (layout: WidgetItem[]) => {
     // Garde : RGL rappelle onLayoutChange sur les compactations parent-driven

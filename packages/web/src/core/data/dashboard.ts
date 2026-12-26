@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { MultiDashboardSnapshot, OvercommitRiskResponse } from '@prox4u/shared';
-import { fetchCapacity, fetchOvercommitRisk, fetchTrends } from '../api/apiClient';
+import { fetchCapacity, fetchOvercommitRisk, fetchOvercommitRisks, fetchTrends } from '../api/apiClient';
 import type { CapacityResponse, TrendsResponse } from '../api/types';
 
 /** Échantillon de sparkline (1 point par snapshot WS ≈ 5 s, 60 pts = 5 min). */
@@ -32,6 +32,8 @@ interface DashboardState {
   setWsConnected: (v: boolean) => void;
   loadHeavy: (endpointId: string) => Promise<void>;
   loadRisk: (endpointId: string) => Promise<void>;
+  /** OVW-D (plan 49 D6) — risque groupé TOUT PARC (un seul appel `?endpoints=`). */
+  loadRisks: (endpointIds: string[]) => Promise<void>;
 }
 
 export const useDashboard = create<DashboardState>((set, get) => ({
@@ -78,6 +80,16 @@ export const useDashboard = create<DashboardState>((set, get) => ({
       set((s) => ({ risk: { ...s.risk, [endpointId]: risk } }));
     } catch (err) {
       console.warn('chargement overcommit-risk en échec', err);
+    }
+  },
+  // OVW-D (plan 49 D6) — mode groupé : UN appel pour tout le parc (le repli
+  // par endpoint est dans fetchOvercommitRisks).
+  loadRisks: async (endpointIds) => {
+    try {
+      const risks = await fetchOvercommitRisks(endpointIds);
+      set((s) => ({ risk: { ...s.risk, ...risks } }));
+    } catch (err) {
+      console.warn('chargement overcommit-risk (groupé) en échec', err);
     }
   },
 }));

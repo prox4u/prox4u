@@ -165,3 +165,76 @@ describe('nodeDailyFromRrd', () => {
     expect(days[0].diskPct).toBe(0); // pas de rootfsTotal → ignoré → 0
   });
 });
+
+// --- OVW-D (plan 49 D6) — GET /api/overcommit-risk : mode groupé `endpoints=` ------------
+
+import Fastify from 'fastify';
+import { DEFAULT_OVERCOMMIT_CONFIG } from '@prox4u/shared';
+import type { AppContext, Poller } from '../../core/poller.js';
+import { registerDashboard } from './routes.js';
+
+const riskLogger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+function makeRiskCtx(): AppContext {
+  const source = {
+    getNodes: async () => ({ nodes: [] }),
+    getResources: async () => [],
+  };
+  return {
+    config: { mock: true, overcommit: DEFAULT_OVERCOMMIT_CONFIG, defaultEndpointId: 'e1' } as AppContext['config'],
+    endpoints: [
+      { id: 'e1', name: 'E1', url: 'https://pve1:8006', source, sites: [] },
+      { id: 'e2', name: 'E2', url: 'https://pve2:8006', source, sites: [] },
+    ],
+    logger: riskLogger,
+    influx: { enabled: false } as AppContext['influx'],
+  } as unknown as AppContext;
+}
+
+function mockRiskPoller(): Poller {
+  return { getMulti: () => ({ endpoints: [{ id: 'e1', snapshot: null }, { id: 'e2', snapshot: null }] }) } as unknown as Poller;
+}
+
+async function buildRiskApp() {
+  const app = Fastify();
+  registerDashboard(app, makeRiskCtx(), mockRiskPoller());
+  await app.ready();
+  return app;
+}
+
+describe('GET /api/overcommit-risk — mode groupé (OVW-D, plan 49 D6)', () => {
+  it('?endpoints=e1,e2 → UN appel, results { endpointId, risk } par endpoint', async () => {
+    const app = await buildRiskApp();
+    const res = await app.inject({ method: 'GET', url: '/api/overcommit-risk?endpoints=e1,e2' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { results: Array<{ endpointId: string; risk: { insufficientData: boolean; vms: unknown[] } | null }> };
+    expect(body.results).toHaveLength(2);
+    expect(body.results.map((r) => r.endpointId)).toEqual(['e1', 'e2']);
+    expect(body.results[0]!.risk).toMatchObject({ insufficientData: false });
+    expect(Array.isArray(body.results[0]!.risk?.vms)).toBe(true);
+    await app.close();
+  });
+
+  it('id inconnu → risk null (pas de 404 en mode groupé) ; doublons dédupliqués', async () => {
+    const app = await buildRiskApp();
+    const res = await app.inject({ method: 'GET', url: '/api/overcommit-risk?endpoints=e1,nope,e1' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { results: Array<{ endpointId: string; risk: unknown }> };
+    expect(body.results).toHaveLength(2);
+    expect(body.results[0]).toMatchObject({ endpointId: 'e1' });
+    expect(body.results[1]).toEqual({ endpointId: 'nope', risk: null });
+    await app.close();
+  });
+
+  it('mode legacy ?endpoint= inchangé (objet risque direct, pas results) ; 404 endpoint inconnu', async () => {
+    const app = await buildRiskApp();
+    const res = await app.inject({ method: 'GET', url: '/api/overcommit-risk?endpoint=e1' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { cpu: unknown; results?: unknown };
+    expect(body.results).toBeUndefined();
+    expect(body.cpu).toBeDefined();
+    const unk = await app.inject({ method: 'GET', url: '/api/overcommit-risk?endpoint=nope' });
+    expect(unk.statusCode).toBe(404);
+    await app.close();
+  });
+});
