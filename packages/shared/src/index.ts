@@ -28,8 +28,8 @@ export { vmKey, parseVmRef, vmLink } from './vm-ref.js';
 export type { VmRef } from './vm-ref.js';
 export { nodeKey, parseNodeRef, matchNodeRef } from './node-ref.js';
 export type { NodeRef } from './node-ref.js';
-export { nodeAllocations, freeCapacityElsewhere } from './placement.js';
-export type { NodeAllocation, FreeCapacity } from './placement.js';
+export { nodeAllocations, freeCapacityElsewhere, nodeFailureAbsorption } from './placement.js';
+export type { NodeAllocation, FreeCapacity, AbsorptionNodeCapacity, NodeAbsorptionResult } from './placement.js';
 export { buildSitesMap, buildSitesMapAligned } from './sites-map.js';
 // Plan 23 — OVW-C C2 : matrice des nœuds (groupes repliables par cluster).
 export { buildNodeMatrixModel } from './node-matrix.js';

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { freeCapacityElsewhere, nodeAllocations } from './placement.js';
+import { freeCapacityElsewhere, nodeAllocations, nodeFailureAbsorption } from './placement.js';
 import type { PveNodeStatus, PveVmResource } from './types.js';
 
 function vm(vmid: number, node: string, cpuAlloc?: number, maxmem?: number): PveVmResource {
@@ -60,5 +60,61 @@ describe('freeCapacityElsewhere (D3 — S3.3)', () => {
   it('champs nœud absents (cpus/memTotal undefined) → 0', () => {
     const free = freeCapacityElsewhere([node('pveX', undefined as never, undefined as never)], nodeAllocations([]), new Set());
     expect(free).toEqual({ cpu: 0, ramBytes: 0 });
+  });
+});
+describe('nodeFailureAbsorption (WIF-E1, plan 45)', () => {
+  const NODES = [node('pve1', 8, 32 * 2 ** 30), node('pve2', 8, 32 * 2 ** 30)];
+  const alloc = (node_: string, cpu: number, ramGB: number) => ({ node: node_, cpu, ramBytes: ramGB * 2 ** 30 });
+
+  it('mono-nœud → na (nulle part où basculer), absorptionPct null', () => {
+    const r = nodeFailureAbsorption({ nodes: [node('pve1', 8, 32 * 2 ** 30)], failedNode: 'pve1', allocs: [alloc('pve1', 4, 8)] });
+    expect(r.verdict).toBe('na');
+    expect(r.absorptionPct).toBeNull();
+  });
+
+  it('absorbed : demande faible vs capacité libre ailleurs (≤ praWarn 70 %)', () => {
+    // pve1 en panne (4 cœurs / 8 Gio) ; pve2 entièrement libre (8 cœurs / 32 Gio)
+    // → ratio CPU 4/8 = 50 % ≤ praWarn 70 → absorbed.
+    const r = nodeFailureAbsorption({ nodes: NODES, failedNode: 'pve1', allocs: [alloc('pve1', 4, 8)] });
+    expect(r.verdict).toBe('absorbed');
+    expect(r.absorptionPct).toBe(50);
+  });
+
+  it('partial : entre praWarn et praCrit (70 < x ≤ 100)', () => {
+    // pve1 en panne (7 cœurs) ; pve2 entièrement libre (8 cœurs) → 7/8 = 87,5 %.
+    const r = nodeFailureAbsorption({ nodes: NODES, failedNode: 'pve1', allocs: [alloc('pve1', 7, 4)] });
+    expect(r.verdict).toBe('partial');
+    expect(r.absorptionPct).toBe(87.5);
+  });
+
+  it('no : demande > capacité libre (> praCrit 100 %)', () => {
+    // pve1 en panne (8 cœurs) ; pve2 : 4 cœurs alloués → libre 4 → 8/4 = 200 %.
+    const r = nodeFailureAbsorption({ nodes: NODES, failedNode: 'pve1', allocs: [alloc('pve1', 8, 8), alloc('pve2', 4, 16)] });
+    expect(r.verdict).toBe('no');
+    expect(r.absorptionPct).toBe(200);
+  });
+
+  it('capacité libre nulle + demande > 0 → sentinel 999 (Infinity non sérialisable)', () => {
+    const r = nodeFailureAbsorption({ nodes: NODES, failedNode: 'pve1', allocs: [alloc('pve1', 4, 8), alloc('pve2', 8, 32)] });
+    expect(r.verdict).toBe('no');
+    expect(r.absorptionPct).toBe(999);
+  });
+
+  it('nœud vide (demande 0) → absorbed, pct 0', () => {
+    const r = nodeFailureAbsorption({ nodes: NODES, failedNode: 'pve3-inconnu', allocs: [alloc('pve1', 4, 8)] });
+    expect(r.verdict).toBe('absorbed');
+    expect(r.absorptionPct).toBe(0);
+    expect(r.demand).toEqual({ cpu: 0, ramBytes: 0 });
+  });
+
+  it('seuils personnalisés respectés', () => {
+    const r = nodeFailureAbsorption({
+      nodes: NODES,
+      failedNode: 'pve1',
+      allocs: [alloc('pve1', 4, 8), alloc('pve2', 0, 0)],
+      thresholds: { praWarn: 40, praCrit: 60 },
+    });
+    expect(r.absorptionPct).toBe(50);
+    expect(r.verdict).toBe('partial'); // 40 ≤ 50 ≤ 60
   });
 });

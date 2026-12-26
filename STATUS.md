@@ -5699,6 +5699,27 @@ déploiement depuis /storage, chevron seul — tous ✓.
   2 sites SITE_A/SITE_B) ; captures. Piège : dist serveur OUBLIÉ au premier redéploiement
   (route 404) → rebuild `@prox4u/server` systématique avant relance.
 
+- **Phase 5 — WIF-E1 : scénario panne de nœud + verdict PRA (2026-12-26)** :
+  commit 2 du plan 45. Scénario `node_failure` dans /whatif (whatif_v2) : toutes les VMs du
+  nœud en panne, outcome selon la protection avec les codes de raison EXISTANTS
+  (réplication fraîche → bascule ; HA + disques partagés → bascule ; HA + disques locaux
+  seuls → down ; groupe HA restreint → down ; sans HA → down ; config illisible → unknown).
+  **Shared add-only** : union `WhatIfScenario`/`WhatIfElement.kind` étendues (+ parsing
+  `node:`), branche moteur dédiée (sémantique « élément local » du storage, sans filtre
+  disques) ; NE fonction pure `nodeFailureAbsorption` (placement.ts — sémantique D3 :
+  demande du nœud vs capacité libre AILLEURS, plancher 0/nœud, seuils `health.json`
+  praWarn/praCrit → absorbé/partiel/non/na, sentinel 999) + 14 tests (7 moteur + 7
+  absorption). Serveur : `WhatIfTopology` += `nodes`/`vmAllocs` (snap), `candidates()`
+  node_failure, champ `absorption` dans la réponse sim (add-only). Web : 3ᵉ bouton
+  scénario, **bandeau verdict PRA** (badge + demande/libre ailleurs), colonne Nœud = lien
+  croisé page nœud (D3), i18n FR==EN (2650). **Bug attrapé en live** : la dérivation
+  `scenario` de la page ne reconnaissait que `network_failure` (node_failure tombait en
+  storage_failure → éléments/URL incohérents) — corrigée. Docs FR/EN (§1 + limites).
+  Recette : shared 1360/1360, server typecheck 0 + 1252/1252, web typecheck 0 + 34/34,
+  i18n 2650=2650, builds OK, dist server+web rebuildées + systemd relancé ; vérif live
+  labo « de mes yeux » (clusterproxmox : verdict « Absorbé — 66,7 % », outcome debian-test
+  basculée ha-shared-moved ; proxmox mono-nœud : verdict `na`) ; captures.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

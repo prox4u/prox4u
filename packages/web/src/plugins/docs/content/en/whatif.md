@@ -14,7 +14,8 @@ Proxmox's **failure simulator**: pick an infrastructure element (datastore, netw
 Open **What-if / SPOF** in the menu. Select the endpoint (or « All clusters »), the **scenario** and the **failed element**:
 
 - **Datastore failure**: every VM with a disk on the datastore;
-- **Network failure**: every VM with a NIC on the bridge (optional VLAN tag to target a segment); "other connectivity" (W7) = a NIC whose `(bridge, tag)` pair is **outside** the failure scope.
+- **Network failure**: every VM with a NIC on the bridge (optional VLAN tag to target a segment); "other connectivity" (W7) = a NIC whose `(bridge, tag)` pair is **outside** the failure scope;
+- **Node failure** (WIF-E1): every VM of the failed node — outcome per protection (fresh replication -> failover; HA + shared disks -> failover; HA + local disks only -> down; restricted HA group -> down; no HA -> down); a **PRA verdict banner** states whether the OTHER nodes can absorb the demand (D3 engine, `health.json` thresholds: absorbed / partial / no / not applicable single node).
 
 > The **PBS** scenario was **removed from the page** (W2 — the engine could not derive a reliable impact from it); a **real PBS failure** (backup loss, RPO, sync) is planned for Phase 5. The API keeps the `pbs_failure` scenario.
 
@@ -101,7 +102,7 @@ Templates are excluded. Tested pure shared model (`resilience.ts`); route `GET /
 
 ## Known limits
 
-- **No node failure**: covered by the N-1 PRA (overview), not duplicated here.
+- **Node failure**: simulated in What-if (WIF-E1) with a per-node PRA verdict; the per-SITE N-1 PRA (overview) remains the "building down" view — the two complement each other.
 - **Target node capacity not checked**: the simulation predicts the intent (HA/replication), not whether surviving nodes have enough CPU/RAM — cross-check with the PRA.
 - **Replication = binary freshness** (simulation): only the last ok result counts in failure predictions; the RTO/RPO resilience section uses the AGE of the last successful replication (real loss window).
 - **Bridges discovered via VMs**: a bridge with no VM attached does not appear in the ranking (no impact = score 0 anyway).

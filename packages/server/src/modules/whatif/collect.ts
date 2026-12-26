@@ -1,4 +1,5 @@
 import type {
+  AbsorptionNodeCapacity,
   PveStorage,
   PveVmResource,
   VmSummary,
@@ -33,6 +34,18 @@ export interface WhatIfTopology {
   /** W5 (plan 29) — règles HA détaillées (état + groupe + nœuds du groupe). */
   haRules: WhatIfHaRule[];
   replicatedVmids: number[];
+  /**
+   * WIF-E1 (plan 45) — nœuds du cluster (capacités CPU/RAM) pour le verdict
+   * PRA de la panne de nœud ; `[]` si le snapshot est indisponible.
+   */
+  nodes: AbsorptionNodeCapacity[];
+  /**
+   * WIF-E1 (plan 45) — allocations PAR VM (nœud + cœurs + RAM max) = demande
+   * pour `nodeFailureAbsorption`. Vision prudente héritée du PRA ; les
+   * templates ne sont PAS distingués dans `VmSummary` → demande légèrement
+   * SURestimée (verdict conservatif, documenté).
+   */
+  vmAllocs: Array<{ node: string; cpu: number; ramBytes: number }>;
   /**
    * Lowest threshold of ACTIVE alarm rules (CPU/RAM) — used as "alert
    * threshold" context for the simulation (null if no rule).
@@ -139,9 +152,11 @@ export async function buildWhatIfTopology(args: {
   collected: CollectedData;
   nsca?: NscaStore;
   vms: VmSummary[];
+  /** WIF-E1 (plan 45) — nœuds du cluster (capacités) pour le verdict PRA. */
+  nodes?: AbsorptionNodeCapacity[];
   force?: boolean;
 }): Promise<WhatIfTopology> {
-  const { endpointId, source, collected, nsca, vms, force } = args;
+  const { endpointId, source, collected, nsca, vms, nodes, force } = args;
   if (!force) {
     const cached = cache.get(endpointId);
     if (cached && Date.now() - cached.at < CACHE_TTL_MS) return cached.value;
@@ -209,6 +224,11 @@ export async function buildWhatIfTopology(args: {
     haSids: parseHaSids(haRaw),
     haRules,
     replicatedVmids,
+    // WIF-E1 (plan 45) — capacités des nœuds + allocations par VM (verdict PRA
+    // de la panne de nœud). Templates non distingués dans VmSummary → demande
+    // conservativement surestimée (documenté dans WhatIfTopology).
+    nodes: nodes ?? [],
+    vmAllocs: vms.map((v) => ({ node: v.node, cpu: v.cpuAllocCores ?? 0, ramBytes: v.maxmemBytes ?? 0 })),
     thresholds: activeThresholds(nsca?.listRules() ?? []),
     collectedAt: Date.now(),
   };

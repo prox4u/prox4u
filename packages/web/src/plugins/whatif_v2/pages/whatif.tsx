@@ -20,13 +20,17 @@ import { Input, Select } from '../../../components/ui/input';
 import { SortableHead, toggleSort, type SortState } from '../../../components/ui/sortable-head';
 import { VersionBadge } from '../../../components/ui/version-badge';
 import { AlertTriangle, RefreshCw, Search, ShieldAlert } from 'lucide-react';
-import { vmLink, whatIfElementId, whatIfWhySteps, type WhatIfOutcome, type WhatIfOutcomeKind, type WhatIfScenario } from '@prox4u/shared';
+import { vmLink, nodeLink, whatIfElementId, whatIfWhySteps, type WhatIfOutcome, type WhatIfOutcomeKind, type WhatIfScenario } from '@prox4u/shared';
+import { formatBytes } from '../../../lib/utils';
 import { ResilienceSection } from './resilience-section';
 
 // W2 (plan 29) : le scénario PBS est RETIRÉ de la page (le moteur le simulait
 // comme un datastore de disques — « aucun impact » permanent) ; il sera réécrit
 // au chantier D (perte des sauvegardes). `pbs_failure` reste exploitable en API.
-const SCENARIOS: WhatIfScenario[] = ['storage_failure', 'network_failure'];
+const SCENARIOS: WhatIfScenario[] = ['storage_failure', 'network_failure', 'node_failure'];
+
+/** WIF-E1 (plan 45) — teinte du badge de verdict PRA (panne de nœud). */
+const ABSORPTION_TONE = { absorbed: 'ok', partial: 'warn', no: 'crit', na: 'default' } as const;
 
 const KIND_CLASS: Record<string, string> = {
   down: 'text-crit border-crit/40 bg-crit/10',
@@ -89,7 +93,8 @@ export function WhatIfPage() {
   const scenarioParam = sp.get('scenario') ?? '';
   const elementParam = sp.get('element') ?? '';
   const vlanParam = sp.get('vlan') ?? '';
-  const scenario: WhatIfScenario = scenarioParam === 'network_failure' ? 'network_failure' : 'storage_failure';
+  const scenario: WhatIfScenario =
+    scenarioParam === 'network_failure' || scenarioParam === 'node_failure' ? scenarioParam : 'storage_failure';
   const isAll = epParam === 'all';
   const target = isAll || endpoints.some((e) => e.id === epParam) ? epParam : endpoints[0]?.id ?? '';
   const vlan = vlanParam !== '' && Number.isFinite(Number(vlanParam)) ? Number(vlanParam) : null;
@@ -432,6 +437,25 @@ export function WhatIfPage() {
             )}
           </div>
 
+          {/* WIF-E1 (plan 45) — verdict PRA de la panne de nœud (scénario
+              node_failure uniquement) : la demande du nœud face à la capacité
+              libre des AUTRES nœuds (moteur D3, seuils health.json). */}
+          {sim?.absorption != null && (
+            <div className="flex flex-wrap items-center gap-2 border-b bg-muted/20 px-3 py-2 text-xs">
+              <span className="font-semibold uppercase tracking-wide text-muted-foreground">{t('whatif.absorption.title')}</span>
+              <Badge tone={ABSORPTION_TONE[sim.absorption.verdict]}>
+                {t(`whatif.absorption.verdict.${sim.absorption.verdict}`)}
+                {sim.absorption.absorptionPct != null ? ` — ${t('whatif.absorption.pct', { pct: sim.absorption.absorptionPct })}` : ''}
+              </Badge>
+              <span className="text-muted-foreground">
+                {t('whatif.absorption.demand', { cpu: sim.absorption.demand.cpu, ram: formatBytes(sim.absorption.demand.ramBytes) })}
+              </span>
+              <span className="text-muted-foreground">
+                {t('whatif.absorption.free', { cpu: sim.absorption.freeElsewhere.cpu, ram: formatBytes(sim.absorption.freeElsewhere.ramBytes) })}
+              </span>
+            </div>
+          )}
+
           {/* Filtres outcome + recherche (W9.3). */}
           <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
             <div className="relative">
@@ -497,7 +521,15 @@ export function WhatIfPage() {
                       {o.name} <span className="text-muted-foreground">({o.vmid})</span>
                     </a>
                   </td>
-                  <td className="px-3 py-1.5 text-muted-foreground">{o.node}</td>
+                  <td className="px-3 py-1.5">
+                    {/* WIF-E1 (plan 45) — lien croisé vers la page nœud (D3). */}
+                    <a
+                      href={nodeLink(target, o.node)}
+                      className="text-muted-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                    >
+                      {o.node}
+                    </a>
+                  </td>
                   <td className="px-3 py-1.5">
                     <span className={`inline-flex items-center rounded border px-1.5 py-0.5 text-[10px] ${KIND_CLASS[o.kind] ?? KIND_CLASS.unknown}`}>
                       {t(`whatif.kind.${o.kind}`)}

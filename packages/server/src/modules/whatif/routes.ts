@@ -3,6 +3,7 @@ import {
   WHATIF_DEFAULT_CRITICALITY,
   buildResilienceRows,
   migrateWhatIfVmsKeys,
+  nodeFailureAbsorption,
   parseWhatIfElementId,
   rankWhatIfSpof,
   resilienceSiteSummary,
@@ -19,7 +20,7 @@ import type { WhatIfCriticalityStore } from '../../core/whatif-criticality.js';
 import { buildWhatIfTopology, type WhatIfTopology } from './collect.js';
 
 function parseScenario(raw: unknown): WhatIfScenario {
-  return raw === 'network_failure' || raw === 'pbs_failure' ? raw : 'storage_failure';
+  return raw === 'network_failure' || raw === 'pbs_failure' || raw === 'node_failure' ? raw : 'storage_failure';
 }
 
 /** W1 (plan 29) — kinds d'outcome acceptés dans `outcomeWeights` (contrat closed). */
@@ -62,6 +63,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       collected,
       nsca: ctx.nsca,
       vms,
+      // WIF-E1 (plan 45) — capacités des nœuds (verdict PRA panne de nœud).
+      nodes: (snap?.nodes ?? []).map((n) => ({ node: n.node, cpus: n.cpus, memTotal: n.memTotalBytes })),
       // W8.4 (plan 10) — `?refresh=1` : force la collecte (sinon cache 5 min).
       force,
     });
@@ -82,7 +85,11 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
    * (`{ id, node }`) ; un stockage partagé reste un élément unique (le moteur le
    * limite aux nœuds de `PveStorage.nodes`).
    */
-  function candidates(topo: WhatIfTopology, scenario: WhatIfScenario): Array<{ kind: 'storage' | 'pbs' | 'bridge'; id: string; node?: string }> {
+  function candidates(topo: WhatIfTopology, scenario: WhatIfScenario): Array<{ kind: 'storage' | 'pbs' | 'bridge' | 'node'; id: string; node?: string }> {
+    if (scenario === 'node_failure') {
+      // WIF-E1 (plan 45) — un élément candidate PAR NŒUD du cluster.
+      return topo.nodes.map((n) => ({ kind: 'node' as const, id: n.node }));
+    }
     if (scenario === 'network_failure') {
       const bridges = new Map<string, { id: string; node: string }>();
       for (const vm of topo.vms) {
@@ -131,10 +138,28 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     // W3.3 (plan 29) — identifiant composé `kind:id@node` (éléments locaux par
     // nœud) ; forme legacy (`element=local-lvm`) → repli sans nœud.
     const parsed = parseWhatIfElementId(elementId);
-    const kind = scenario === 'network_failure' ? ('bridge' as const) : scenario === 'pbs_failure' ? ('pbs' as const) : ('storage' as const);
+    const kind =
+      scenario === 'network_failure'
+        ? ('bridge' as const)
+        : scenario === 'pbs_failure'
+          ? ('pbs' as const)
+          : scenario === 'node_failure'
+            ? ('node' as const)
+            : ('storage' as const);
     const element: WhatIfElement = parsed ?? { kind, id: elementId };
     const vlanRaw = q.vlan;
     const vlan = vlanRaw != null && vlanRaw !== '' && Number.isFinite(Number(vlanRaw)) ? Number(vlanRaw) : null;
+    // WIF-E1 (plan 45) — verdict PRA de la panne de nœud : la demande du nœud
+    // face à la capacité libre des AUTRES nœuds (moteur D3, seuils health.json).
+    const absorption =
+      scenario === 'node_failure'
+        ? nodeFailureAbsorption({
+            nodes: built.topo.nodes,
+            failedNode: element.id,
+            allocs: built.topo.vmAllocs,
+            thresholds: ctx.config.health?.thresholds,
+          })
+        : null;
     const result = simulateWhatIf({
       scenario,
       element,
@@ -154,6 +179,8 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       scenario,
       ...result,
       thresholds: built.topo.thresholds,
+      // WIF-E1 (plan 45) — verdict PRA (scénario panne de nœud uniquement).
+      absorption,
       // W8.4 (plan 10) — instant de la COLLECTE (stable en cache) + requête.
       collectedAt: built.topo.collectedAt,
       fetchedAt: Date.now(),

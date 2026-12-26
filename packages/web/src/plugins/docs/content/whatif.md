@@ -14,7 +14,8 @@ Le **simulateur de panne** de Proxmox : choisissez un élément d'infrastructure
 Ouvrez **What-if / SPOF** dans le menu. Sélectionnez l'endpoint (ou **« Tous les clusters »**), le **scénario** et l'**élément en panne** :
 
 - **Panne datastore** : toutes les VM dont un disque repose sur le datastore ;
-- **Panne réseau** : toutes les VM dont une carte est sur le bridge (tag VLAN optionnel pour cibler un segment) ; « autre connectivité » (W7) = carte dont le couple `(bridge, tag)` est **hors** du périmètre de la panne.
+- **Panne réseau** : toutes les VM dont une carte est sur le bridge (tag VLAN optionnel pour cibler un segment) ; « autre connectivité » (W7) = carte dont le couple `(bridge, tag)` est **hors** du périmètre de la panne ;
+- **Panne de nœud** (WIF-E1) : toutes les VMs du nœud en panne — outcome selon la protection (réplication fraîche → bascule ; HA + disques partagés → bascule ; HA + disques locaux seuls → down ; groupe HA restreint → down ; sans HA → down) ; un **bandeau verdict PRA** indique si les AUTRES nœuds peuvent absorber la demande (moteur D3, seuils `health.json` : absorbé / partiel / non / non applicable mono-nœud).
 
 > Le scénario **PBS** a été **retiré de la page** (W2 — le moteur n'en pouvait pas tirer d'impact fiable) ; une **vraie panne PBS** (perte des sauvegardes, RPO, sync) est prévue en Phase 5. L'API conserve le scénario `pbs_failure`.
 
@@ -101,7 +102,7 @@ Les templates sont exclus. Modèle pur shared testé (`resilience.ts`) ; route `
 
 ## Limites connues
 
-- **Pas de panne de nœud** : couverte par le PRA N-1 (vue d'ensemble), pas dupliquée ici.
+- **Panne de nœud** : simulée dans What-if (WIF-E1) avec verdict PRA par nœud ; le PRA N-1 par SITE (vue d'ensemble) reste la vue « bâtiment tombé » — les deux se complètent.
 - **Capacité des nœuds cibles non vérifiée** : la simulation prédit l'intention (HA/réplication), pas si les nœuds survivants ont assez de CPU/RAM — croisez avec le PRA.
 - **Réplication = fraîcheur binaire** (simulation) : seul le dernier résultat ok compte dans les prédictions de panne ; la section Résilience RTO/RPO, elle, exploite l'ÂGE de la dernière réplication réussie (fenêtre de perte réelle).
 - **Bridges discovered via les VM** : un bridge sans aucune VM branchée n'apparaît pas au classement (sans impact = score 0 de toute façon).

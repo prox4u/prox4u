@@ -39,7 +39,7 @@
 
 // --- Types ------------------------------------------------------------------
 
-export type WhatIfScenario = 'storage_failure' | 'network_failure' | 'pbs_failure';
+export type WhatIfScenario = 'storage_failure' | 'network_failure' | 'pbs_failure' | 'node_failure';
 
 export type WhatIfOutcomeKind = 'down' | 'degraded' | 'moved' | 'restarted' | 'unknown';
 
@@ -136,7 +136,7 @@ export interface WhatIfStorage {
 
 /** Élément simulable (panne). */
 export interface WhatIfElement {
-  kind: 'storage' | 'pbs' | 'bridge';
+  kind: 'storage' | 'pbs' | 'bridge' | 'node';
   /** nom du datastore / du bridge. */
   id: string;
   /**
@@ -418,7 +418,48 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
     });
   };
 
-  if (scenario === 'storage_failure' || scenario === 'pbs_failure') {
+  if (scenario === 'node_failure') {
+    // WIF-E1 (plan 45) — panne de NŒUD : TOUTES les VMs du nœud en panne.
+    // Sémantique identique au chemin « élément local » de la branche storage,
+    // SANS le filtre par stockage (la panne du nœud emporte SES disques) :
+    // réplication fraîche → bascule ; groupe HA restreint → down ; HA + disques
+    // partagés → bascule ; HA + disques locaux seuls → down (disques perdus) ;
+    // sans HA → down. `ha-shared-down` inapplicable (l'élément panne n'est pas
+    // un stockage partagé).
+    const haByVmid = new Map<number, WhatIfHaRule>();
+    for (const r of input.haRules ?? input.haSids.map((sid): WhatIfHaRule => ({ sid }))) {
+      if (r.state === 'disabled' || r.state === 'ignored') continue;
+      const m = /^(?:vm|ct):(\d+)$/.exec(r.sid);
+      if (m) haByVmid.set(Number(m[1]), r);
+    }
+    for (const vm of vms) {
+      if (vm.node !== element.id) continue;
+      if (vm.mappingUnknown) {
+        push(vm, 'unknown', 'config-unreadable', 'assumed');
+        continue;
+      }
+      if (replicated.has(vm.vmid)) {
+        // Réplication fraîche → la copie cible est joignable après la panne.
+        push(vm, 'moved', 'ha-replicated', 'calculated');
+        continue;
+      }
+      const ha = haByVmid.get(vm.vmid) ?? null;
+      if (ha == null) {
+        push(vm, 'down', 'no-ha-down', 'assumed');
+      } else if (ha.groupNodes != null && ha.groupNodes.length > 0 && ha.groupNodes.every((n) => n === element.id)) {
+        // W5.4 — groupe HA restreint au seul nœud en panne → pas de bascule.
+        push(vm, 'down', 'ha-no-failover', 'known');
+      } else if (vm.diskStorages.some((d) => storages.find((s) => s.storage === d)?.shared === true)) {
+        // Disques sur stockage partagé : la HA relance la VM ailleurs, disques
+        // accessibles → bascule.
+        push(vm, 'moved', 'ha-shared-moved', 'known');
+      } else {
+        // HA mais disques sur le stockage LOCAL du nœud en panne : la HA
+        // relancera la VM mais ses disques sont perdus.
+        push(vm, 'down', 'ha-no-storage', 'known');
+      }
+    }
+  } else if (scenario === 'storage_failure' || scenario === 'pbs_failure') {
     const st = storages.find((s) => s.storage === element.id);
     const shared = st?.shared === true;
     // W5.1 (plan 29) — règles HA PAR VMID : `disabled`/`ignored` = PAS de HA.
@@ -520,7 +561,7 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
 
 /** Un élément candidate au classement SPOF (énuméré par le collecteur). */
 export interface WhatIfSpofCandidate {
-  kind: 'storage' | 'pbs' | 'bridge';
+  kind: 'storage' | 'pbs' | 'bridge' | 'node';
   id: string;
   /** W3 (plan 29) — nœud d'un élément local (voir `WhatIfElement.node`). */
   node?: string;
@@ -539,11 +580,11 @@ export function whatIfElementId(el: { kind: string; id: string; node?: string })
 /** Parse l'identifiant d'élément de l'API — null si forme inconnue (appelant → repli legacy). */
 export function parseWhatIfElementId(
   raw: string,
-): { kind: 'storage' | 'pbs' | 'bridge'; id: string; node?: string } | null {
-  const m = /^(storage|pbs|bridge):([^@]+)(?:@(.+))?$/.exec(raw);
+): { kind: 'storage' | 'pbs' | 'bridge' | 'node'; id: string; node?: string } | null {
+  const m = /^(storage|pbs|bridge|node):([^@]+)(?:@(.+))?$/.exec(raw);
   if (m == null || m[2] === '' || m[3] === '') return null;
   return {
-    kind: m[1] as 'storage' | 'pbs' | 'bridge',
+    kind: m[1] as 'storage' | 'pbs' | 'bridge' | 'node',
     id: m[2],
     ...(m[3] != null ? { node: m[3] } : {}),
   };

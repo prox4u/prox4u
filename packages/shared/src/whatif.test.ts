@@ -501,3 +501,55 @@ describe('whatIfWhySteps (W9.4, plan 10)', () => {
     expect(whatIfWhySteps('inconnu' as never)).toEqual([]);
   });
 });
+
+describe('simulateWhatIf — node_failure (WIF-E1, plan 45)', () => {
+  const SHARED = [{ storage: 'local-lvm', type: 'lvmthin', shared: false }, { storage: 'nfs-data', type: 'nfs', shared: true }];
+  const nodeInput = (over: Partial<WhatIfInput> = {}): WhatIfInput =>
+    baseInput({ scenario: 'node_failure', element: { kind: 'node', id: 'pve1' }, storages: SHARED, ...over });
+
+  it('réplication fraîche → moved (ha-replicated)', () => {
+    const r = simulateWhatIf(nodeInput({ vms: [vm({ vmid: 101, diskStorages: ['local-lvm'] })], replicatedVmids: [101] }));
+    expect(r.outcomes).toHaveLength(1);
+    expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'moved', reason: 'ha-replicated' });
+  });
+
+  it('HA + disques partagés → moved (ha-shared-moved)', () => {
+    const r = simulateWhatIf(nodeInput({ vms: [vm({ vmid: 101, diskStorages: ['nfs-data'] })], haSids: ['vm:101'] }));
+    expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'moved', reason: 'ha-shared-moved', assertion: 'known' });
+  });
+
+  it('HA + disques locaux seuls → down (ha-no-storage — disques perdus)', () => {
+    const r = simulateWhatIf(nodeInput({ vms: [vm({ vmid: 101, diskStorages: ['local-lvm'] })], haSids: ['vm:101'] }));
+    expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'down', reason: 'ha-no-storage' });
+  });
+
+  it('groupe HA restreint au nœud en panne → down (ha-no-failover)', () => {
+    const r = simulateWhatIf(
+      nodeInput({
+        vms: [vm({ vmid: 101, diskStorages: ['nfs-data'] })],
+        haRules: [{ sid: 'vm:101', groupNodes: ['pve1'] }],
+      }),
+    );
+    expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'down', reason: 'ha-no-failover' });
+  });
+
+  it('sans HA → down (no-ha-down) ; HA disabled → idem', () => {
+    const noHa = simulateWhatIf(nodeInput({ vms: [vm({ vmid: 101, diskStorages: ['nfs-data'] })] }));
+    expect(noHa.outcomes[0]).toMatchObject({ kind: 'down', reason: 'no-ha-down' });
+    const disabled = simulateWhatIf(nodeInput({ vms: [vm({ vmid: 101, diskStorages: ['nfs-data'] })], haRules: [{ sid: 'vm:101', state: 'disabled' }] }));
+    expect(disabled.outcomes[0]).toMatchObject({ kind: 'down', reason: 'no-ha-down' });
+  });
+
+  it('config illisible → unknown (config-unreadable)', () => {
+    const r = simulateWhatIf(nodeInput({ vms: [vm({ vmid: 101, mappingUnknown: true })] }));
+    expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'unknown', reason: 'config-unreadable' });
+  });
+
+  it("seules les VMs du nœud en panne sont touchées", () => {
+    const r = simulateWhatIf(
+      nodeInput({ vms: [vm({ vmid: 101, node: 'pve1', diskStorages: ['local-lvm'] }), vm({ vmid: 102, node: 'pve2', diskStorages: ['local-lvm'] })] }),
+    );
+    expect(r.outcomes).toHaveLength(1);
+    expect(r.outcomes[0].vmid).toBe(101);
+  });
+});

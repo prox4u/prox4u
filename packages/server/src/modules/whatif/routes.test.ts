@@ -120,9 +120,12 @@ function makeCtx(auditAppend: ReturnType<typeof vi.fn>, source: DataSource, site
   } as unknown as AppContext;
 }
 
-function mockPoller(replicatedVmids: number[] = [], backups: EndpointBackups | null = null): Poller {
+function mockPoller(replicatedVmids: number[] = [], backups: EndpointBackups | null = null, nodes: unknown[] = []): Poller {
   return {
-    getMulti: () => ({ endpoints: [{ id: 'e1', name: 'E1', snapshot: { vms: VMS, nodes: [] } }] }),
+    // WIF-E1 (plan 45) — `nodes` : capacités du snapshot pour le verdict PRA
+    // de la panne de nœud (NodeHealth casté — le harnais n'en construit que
+    // les champs lus par topologyFor).
+    getMulti: () => ({ endpoints: [{ id: 'e1', name: 'E1', snapshot: { vms: VMS, nodes: nodes as never } }] }),
     getEndpointReplications: async () => replicatedVmids.map((vmid) => ({ vmid, node: 'pve1', name: `vm${vmid}`, lastResult: 'ok', lastEndAgeHours: 1 })),
     // WIF-C (plan 45) — état de backup pour /api/whatif/resilience (null = indisponible).
     getEndpointBackups: async () => backups,
@@ -134,7 +137,7 @@ function makeStore(): { store: WhatIfCriticalityStore; dir: string } {
   return { store: new WhatIfCriticalityStore(path.join(dir, 'whatif-criticality.json'), logger), dir };
 }
 
-async function buildApp(role: 'admin' | 'user' | undefined, opts: { source?: DataSource; replicated?: number[]; sites?: AppContext['endpoints'][number]['sites']; backups?: EndpointBackups | null } = {}) {
+async function buildApp(role: 'admin' | 'user' | undefined, opts: { source?: DataSource; replicated?: number[]; sites?: AppContext['endpoints'][number]['sites']; backups?: EndpointBackups | null; nodes?: unknown[] } = {}) {
   const auditAppend = vi.fn();
   const app = Fastify();
   app.addHook('preHandler', (req, _reply, done) => {
@@ -142,7 +145,7 @@ async function buildApp(role: 'admin' | 'user' | undefined, opts: { source?: Dat
     done();
   });
   const { store, dir } = makeStore();
-  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource(), opts.sites ?? []), mockPoller(opts.replicated ?? [], opts.backups ?? null), store);
+  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource(), opts.sites ?? []), mockPoller(opts.replicated ?? [], opts.backups ?? null, opts.nodes ?? []), store);
   await app.ready();
   return { app, auditAppend, store, dir };
 }
@@ -353,6 +356,51 @@ describe('GET /api/whatif/spof + /elements', () => {
     const br0v = b.results.find((r) => r.element.id === 'vmbr0');
     expect(br0?.affectedCount).toBeGreaterThan(0);
     expect(br0v?.affectedCount).toBe(0);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+});
+
+describe('GET /api/whatif — node_failure + verdict PRA (WIF-E1, plan 45)', () => {
+  const NODES = [
+    { node: 'pve1', cpus: 8, memTotalBytes: 32e9 },
+    { node: 'pve2', cpus: 8, memTotalBytes: 32e9 },
+  ];
+
+  it('panne de nœud : outcomes par protection + champ absorption (PRA)', async () => {
+    const { app, dir } = await buildApp('user', { nodes: NODES });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=node_failure&element=pve1' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      outcomes: Array<{ vmid: number; kind: string; reason: string }>;
+      absorption: { verdict: string; absorptionPct: number | null; demand: { cpu: number }; freeElsewhere: { cpu: number } } | null;
+    };
+    // pve1 en panne → VMs 101 (sans HA → down) + 105 (HA + disque partagé → moved) ;
+    // 300 (pve2) non touchée.
+    expect(body.outcomes).toHaveLength(2);
+    const o101 = body.outcomes.find((o) => o.vmid === 101);
+    const o105 = body.outcomes.find((o) => o.vmid === 105);
+    expect(o101).toMatchObject({ kind: 'down', reason: 'no-ha-down' });
+    expect(o105).toMatchObject({ kind: 'moved', reason: 'ha-shared-moved' });
+    // Verdict PRA : demande pve1 = 4 cœurs (2+2) ; libre pve2 = 7 cœurs → 57,1 % ≤ 70.
+    expect(body.absorption).not.toBeNull();
+    expect(body.absorption!.verdict).toBe('absorbed');
+    expect(body.absorption!.absorptionPct).toBeCloseTo(57.1, 1);
+    expect(body.absorption!.demand.cpu).toBe(4);
+    expect(body.absorption!.freeElsewhere.cpu).toBe(7);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('mono-nœud → verdict na ; éléments candidates = un par nœud', async () => {
+    const { app, dir } = await buildApp('user', { nodes: [NODES[0]] });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&scenario=node_failure&element=pve1' });
+    expect((res.json() as { absorption: { verdict: string } }).absorption.verdict).toBe('na');
+    const el = await app.inject({ method: 'GET', url: '/api/whatif/elements?endpoint=e1&scenario=node_failure' });
+    expect(el.statusCode).toBe(200);
+    const els = (el.json() as { elements: Array<{ kind: string; id: string }> }).elements;
+    // Mono-nœud → un seul élément candidate.
+    expect(els).toEqual([{ kind: 'node', id: 'pve1' }]);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });

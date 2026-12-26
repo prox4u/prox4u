@@ -31,6 +31,7 @@ import type {
   WhatIfResult,
   WhatIfSpofCandidate,
   WhatIfCriticalityConfig,
+  NodeAbsorptionResult,
   ResilienceResponse,
 } from '@prox4u/shared';
 import type {
@@ -208,6 +209,8 @@ export interface WhatIfSimResponse {
   spofScore: number;
   affectedCount: number;
   thresholds: { cpuPct: number | null; ramPct: number | null };
+  /** WIF-E1 (plan 45) — verdict PRA de la panne de nœud (scénario node_failure uniquement). */
+  absorption?: NodeAbsorptionResult | null;
   /** W8.4 (plan 10) — instant de la COLLECTE de topologie (stable en cache 5 min). */
   collectedAt?: number;
   fetchedAt: number;
