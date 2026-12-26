@@ -1213,6 +1213,10 @@ export const en: Record<string, string> = {
   'alarm.col.target': 'Target',
   'alarm.col.metric': 'Metric',
   'alarm.col.threshold': 'Threshold',
+  // ALM-E (plan 47) — two-tier rules: "warn→crit" column.
+  'alarm.col.warn': 'warn→crit',
+  'alarm.col.warn.hint': 'Two-tier rule: WARNING from {{warn}}, CRITICAL from {{crit}}.',
+  'alarm.col.warn.none': 'single-tier',
   'alarm.col.poller': 'Poller',
   'alarm.col.host': 'Centreon host',
   'alarm.col.service': 'Centreon service',
@@ -1289,6 +1293,10 @@ export const en: Record<string, string> = {
   'alarm.form.metric': 'Watched metric',
   'alarm.form.operator': 'Operator',
   'alarm.form.threshold': 'Threshold',
+  // ALM-E (plan 47) — WARNING tier of a TWO-TIER rule.
+  'alarm.form.warnThreshold': 'WARNING threshold',
+  'alarm.form.warnThreshold.hint': 'Optional. When set, the rule becomes TWO-TIER: the threshold above is the CRIT tier, this one the WARNING tier (entry under confirmSeconds, escalation to CRIT immediate). Empty = single-tier. Only for the « > » and « < » operators.',
+  'alarm.form.threshold.critHint': 'CRIT tier (the rule is two-tier — see « WARNING threshold »).',
   'alarm.form.recoveryThreshold': 'Recovery threshold (hysteresis)',
   'alarm.form.recoveryThreshold.hint': 'Optional. The rule only recovers once the value goes back beyond this (e.g. trigger >90, recover ≤80). Empty = same threshold as trigger.',
   'alarm.form.confirm': 'Confirmation duration',

@@ -33,6 +33,12 @@ export interface RuleFormValues {
   pool: string;
   operator: AlarmOperator;
   threshold: string;
+  /**
+   * ALM-E (plan 47, D1/D4) — palier **WARNING** d'une règle DEUX NIVEAUX :
+   * avec ce seuil, `threshold` devient le palier CRIT. '' = mono-niveau
+   * (comportement historique). Valide uniquement pour les opérateurs `>`/`<`.
+   */
+  warnThreshold: string;
   /** Seuil de récupération (hystérésis) — '' = même seuil que le déclenchement. */
   recoveryThreshold: string;
   confirmMinutes: string;
@@ -100,6 +106,7 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           pool: initial.target.pool ?? '',
           operator: initial.operator,
           threshold: String(initial.threshold),
+          warnThreshold: initial.warnThreshold != null ? String(initial.warnThreshold) : '',
           recoveryThreshold: initial.recoveryThreshold != null ? String(initial.recoveryThreshold) : '',
           confirmMinutes: String(Math.round(initial.confirmSeconds / 60)),
           suppressMinutes: String(Math.round((initial.suppressSeconds ?? 0) / 60)),
@@ -127,6 +134,7 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           pool: '',
           operator: '>',
           threshold: '90',
+          warnThreshold: '',
           recoveryThreshold: '',
           confirmMinutes: '5',
           suppressMinutes: '0',
@@ -252,6 +260,10 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
   }
 
   const set = <K extends keyof RuleFormValues>(key: K, val: RuleFormValues[K]) => setValues((v) => ({ ...v, [key]: val }));
+
+  // ALM-E (plan 47) — règle DEUX NIVEAUX : le palier WARNING est renseigné →
+  // le seuil ci-dessus devient le palier CRIT (indication dynamique).
+  const twoTier = values.warnThreshold.trim() !== '';
 
   return (
     <div className="space-y-4">
@@ -400,8 +412,25 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
             {values.metric === 'sensor_temp_c' && (
               <span className="font-normal text-muted-foreground">{t('alarm.form.effectiveThreshold.hint')}</span>
             )}
+            {twoTier && (
+              <span className="font-normal text-muted-foreground">{t('alarm.form.threshold.critHint')}</span>
+            )}
           </label>
         </div>
+        {/* ALM-E (plan 47, D4) — palier WARNING d'une règle DEUX NIVEAUX : vide =
+            mono-niveau (comportement historique). Valide uniquement pour `>`/`<`
+            (les opérateurs `=`/`!=` n'ont pas d'ordre de paliers — serveur 400). */}
+        <label className="flex flex-col gap-1 text-xs font-medium">
+          {t('alarm.form.warnThreshold')}
+          <Input
+            type="number"
+            value={values.warnThreshold}
+            onChange={(e) => set('warnThreshold', e.target.value)}
+            placeholder="—"
+            disabled={values.operator === '=' || values.operator === '!='}
+          />
+          <span className="font-normal text-muted-foreground">{t('alarm.form.warnThreshold.hint')}</span>
+        </label>
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1 text-xs font-medium">
             {t('alarm.form.recoveryThreshold')}

@@ -55,10 +55,13 @@ export function CreateRulePage() {
     const threshold = Number(values.threshold);
     const confirmSeconds = Math.round(Number(values.confirmMinutes) * 60);
     const recoveryThreshold = values.recoveryThreshold.trim() === '' ? null : Number(values.recoveryThreshold);
+    // ALM-E (plan 47) — palier WARNING (null = mono-niveau, historique).
+    const warnThreshold = values.warnThreshold.trim() === '' ? null : Number(values.warnThreshold);
     const suppressSeconds = Math.round(Number(values.suppressMinutes) * 60);
     if (!values.name.trim()) throw new Error('name');
     if (Number.isNaN(threshold)) throw new Error('threshold');
     if (recoveryThreshold !== null && Number.isNaN(recoveryThreshold)) throw new Error('recoveryThreshold');
+    if (warnThreshold !== null && Number.isNaN(warnThreshold)) throw new Error('warnThreshold');
     if (Number.isNaN(suppressSeconds) || suppressSeconds < 0) throw new Error('suppressSeconds');
     const payload = {
       name: values.name.trim(),
@@ -70,6 +73,8 @@ export function CreateRulePage() {
       metric: values.metric as MetricId,
       operator: values.operator,
       threshold,
+      // ALM-E (plan 47) — palier WARNING (null = mono-niveau).
+      warnThreshold,
       recoveryThreshold,
       confirmSeconds,
       suppressSeconds,

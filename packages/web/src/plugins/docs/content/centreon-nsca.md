@@ -31,6 +31,7 @@ Transforme des **règles de surveillance** sur vos VMs, nœuds et clusters Proxm
    - la **cible** : une VM, un nœud (y compris les **capteurs** du nœud — voir ci-dessous), ou un cluster (quorum / Qdevice) ;
    - la **métrique** : CPU, RAM, disque, statut VM, IP joignable, uptime, réseau, en ligne nœud, quorum, **ou une métrique capteur** (température SMART, santé SMART, température capteur, unité systemd, état pool ZFS) ;
    - la **condition** : seuil (ex. CPU > 90 %), sens (supérieur / inférieur), sévérité (WARNING / CRITICAL) ;
+   - le **« Seuil WARNING » (optionnel)** : renseigné, la règle devient **DEUX NIVEAUX** — le seuil ci-dessus est le palier **CRITICAL**, celui-ci le palier **WARNING** (sémantique complète : section « Règles deux niveaux » plus bas) ;
    - la **fenêtre de confirmation** : la condition doit tenir sur toute la fenêtre avant d'alerter (évite les à-coups) ;
    - le **« pas de donnée »** : au-delà de ce délai **sans mesure** (10 min par défaut, 0 = désactivé), la règle bascule en état **Inconnu (signalé)** — trame Centreon code 3 avec la **raison** (cible absente, endpoint injoignable, VM arrêtée, agent invité absent…) — ou **« Conserver l'état »** (silencieux, comportement historique) ou **« Critique »**. Pour le métrique **« Espace disque (%) » d'une VM**, un encart vous prévient : les VM QEMU **sans agent invité** n'ont pas de % disque fiable (elles resteront en « pas de donnée »).
 3. Enregistrez : Prox4u **provisionne le service Centreon** (service passif), puis enregistre la règle.
@@ -67,7 +68,7 @@ En tête de la page **Alarmes & Centreon**, une **rangée de KPIs** donne l'éta
 
 Depuis **ALM-D** (plan 32), la page **Alarmes & Centreon** sert le **tableau v2** (l'ancienne version reste accessible en comparaison : `?v=centreon-nsca`) :
 
-- **Colonnes riches masquables** (bouton **Colonnes** — choix mémorisé par navigateur) : **valeur actuelle + unité**, seuils (déclenchement / récupération), état + **depuis quand**, **dernier envoi** (OK / échec + message), dernière alarme, poller par **nom**, cluster par **nom**, hôte / service Centreon, provisioning, actif. La colonne « Nom » n'est jamais masquable.
+- **Colonnes riches masquables** (bouton **Colonnes** — choix mémorisé par navigateur) : **valeur actuelle + unité**, seuils (déclenchement / récupération), **warn→crit** (règles DEUX NIVEAUX — badge `70 → 90`), état + **depuis quand**, **dernier envoi** (OK / échec + message), dernière alarme, poller par **nom**, cluster par **nom**, hôte / service Centreon, provisioning, actif. La colonne « Nom » n'est jamais masquable.
 - **Cible cliquable** : une VM ouvre sa **fiche** (Vue VM), un nœud ouvre sa **page nœud**.
 - **Filtres dans l'URL** (vue partageable) : cluster, état d'alarme (OK / WARNING / CRITICAL / inconnu / **acquitté** / **en maintenance** / **envoi en échec**), type de cible, métrique, provisioning, actif/désactif + recherche + tri par colonne + **pagination** (50 / 100 / 250 lignes).
 - **Mise à jour en direct** : état et valeur suivent le moteur **sans rechargement** (badge « Direct » en en-tête). Sans WebSocket, repli : rafraîchissement toutes les 30 s, **suspendu si l'onglet est caché** (badge « Repli 30 s »).
@@ -76,6 +77,40 @@ Depuis **ALM-D** (plan 32), la page **Alarmes & Centreon** sert le **tableau v2*
 - **Suppression** : boîte de **confirmation intégrée** à la page (plus de fenêtre navigateur) — annonce la suppression du **service Centreon** et de l'**hôte orphelin** le cas échéant.
 - **Panneau détail** (clic sur une ligne ou icône Œil) : définition complète, état courant vivant, dernière trame envoyée, renvoi différé éventuel et **dernières transitions** (7 derniers jours, store timeline). Le **graphique de la valeur** arrivera avec l'historique par règle (chantier G1).
 - **Exports CSV / JSON** de la vue filtrée.
+
+---
+
+## Règles deux niveaux : palier WARNING + palier CRITICAL (ALM-E)
+
+Depuis **ALM-E** (plan 47), une règle peut porter **deux seuils** au lieu d'un :
+
+- **Seuil (déclenchement)** = palier **CRITICAL** ;
+- **Seuil WARNING** (champ optionnel du formulaire) = palier **WARNING**.
+
+Renseigné, la règle devient **DEUX NIVEAUX** ; vide, elle reste **mono-niveau** (sévérité figée — comportement historique intact). Le palier WARNING n'est valable que pour les opérateurs **`>`** et **`<`** (avec `=` / `!=` le serveur refuse — pas d'ordre de paliers) et doit être **cohérent** avec le seuil CRIT (`warn < crit` pour `>`, `warn > crit` pour `<`).
+
+**Sémantique des transitions** (moteur) :
+
+| Transition | Condition |
+|---|---|
+| **ok → WARNING** | le palier WARNING est franchi et **tient sur la fenêtre de confirmation** (`confirmSeconds`) |
+| **ok → CRITICAL** | le palier CRIT est franchi et tient sur la fenêtre de confirmation |
+| **WARNING → CRITICAL** (escalade) | **IMMÉDIATE** — dès que le palier CRIT est franchi (pas de fenêtre) |
+| **CRITICAL → WARNING** (dé-escalade) | la valeur **sort du palier CRIT** (seuil de récupération) tout en restant au-dessus du palier WARNING |
+| **CRITICAL → ok** | la valeur sort du palier CRIT **et** repasse sous le palier WARNING |
+| **WARNING → ok** | la valeur repasse sous le palier WARNING |
+
+La **durée minimale de firing** (suppression anti-flapping) et la **zone morte** (seuil de récupération) continuent de s'appliquer. Le tableau v2 affiche les règles deux niveaux dans une colonne **« warn→crit »** (badge `70 → 90`, masquable comme les autres colonnes).
+
+### Perfdata Nagios (trames de service)
+
+Chaque **trame de service** envoyée à Centreon embarque désormais une **perfdata** Nagios — la valeur mesurée et les deux seuils :
+
+```
+'metric'=valeur;seuil_warn;seuil_crit;;
+```
+
+ex. `'cpu_pct'=95;70;90;;`. Elle est **ajoutée après l'output** (les `;` de la perfdata ne sont **pas** échappées — c'est le format que le parser Centreon/Nagios lit pour **alimenter les graphiques** de performance). Les trames **hôte** (check hôte) n'en portent pas. Si la valeur est absente (règle mono-niveau sans seuil WARNING, ou pas de donnée), les limites manquantes restent de simples champs vides.
 
 ---
 
@@ -120,6 +155,7 @@ Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue le
 - Le **check hôte** sort l'hôte Centreon de `Pending` **sans commande de check active** (l'état est déduit de Proxmox).
 - `okHeartbeatSeconds` / `stateHeartbeatSeconds` / `hostCheckSeconds` = **0** → désactivé.
 - **Cycle de vie v2 (tick 15 s)** : chaque règle a une **hystérésis** (seuil de récupération distinct → **zone morte** anti-flapping), une **durée minimale de firing** (suppression), un **ack** optionnel (marqueur, ne coupe pas la trame) et l'**auto-résolution** (la récupération retire l'ack). Les règles en **fenêtre de maintenance** n'émettent pas d'alerte.
+- **Perfdata Nagios** : toute trame de **service** (alarme, récupération, heartbeats) embarque la valeur mesurée et les seuils (`'metric'=valeur;warn;crit;;`) — Centreon en alimente les **graphiques de performance** (voir « Règles deux niveaux »). Les transitions « pas de donnée » (valeur absente) n'en portent pas.
 - **Fiabilité** : une trame dont l'envoi échoue est **renvoyée automatiquement** (délais croissants : 15 s → 5 min max) jusqu'au succès — aucune alarme perdue si le central est momentanément injoignable. Si une destination Centreon échoue 3 fois de suite, elle est **mise en pause 60 s** (les trames attendent puis repartent) ; un succès la réactive immédiatement. Les trames d'un même passage sont envoyées **en parallèle borné** (une par invocation `send_nsca` — le client NSCA du labo refuse le multi-trames par processus).
 - **Note NOC** : avec le heartbeat d'état, un service en alerte émet sa trame **toutes les 5 minutes par défaut** (au lieu d'une seule à la transition) — c'est voulu, pour que l'état survive aux redémarrages.
 
@@ -141,6 +177,7 @@ Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue le
 | `hostCheckSeconds` | Admin → Centreon (NSCA) | 60 (0 = off) |
 | Mapping VM → hôte | Admin → Centreon (NSCA) | auto-suggestion (hostname → VM) |
 | Fenêtre de confirmation | formulaire de règle | à définir par règle |
+| Seuil WARNING (règle deux niveaux) | formulaire de règle | vide (mono-niveau) |
 | Délai « pas de donnée » + comportement | formulaire de règle | 10 min, « Inconnu (signalé) » (0 = désactivé) |
 
 ---

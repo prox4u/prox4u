@@ -31,6 +31,7 @@ Turns **monitoring rules** on your Proxmox VMs, nodes and clusters into **alarms
    - the **target** : a VM, a node (including the node's **sensors** — see below), or a cluster (quorum / Qdevice) ;
    - the **metric** : CPU, RAM, disk, VM status, IP reachable, uptime, network, node online, quorum, **or a sensor metric** (SMART temperature, SMART health, sensor temperature, systemd unit, ZFS pool state) ;
    - the **condition** : threshold (e.g. CPU > 90 %), direction (above / below), severity (WARNING / CRITICAL) ;
+   - the **"WARNING threshold" (optional)** : when set, the rule becomes **TWO-TIER** — the threshold above is the **CRITICAL** tier, this one the **WARNING** tier (full semantics : see the "Two-tier rules" section below) ;
    - the **confirmation window** : the condition must hold for the whole window before alerting (avoids spikes) ;
    - the **"no data"** setting : beyond this delay **without a sample** (10 min by default, 0 = disabled), the rule switches to **Unknown (reported)** state — Centreon frame code 3 with its **reason** (target missing, endpoint unreachable, VM stopped, guest agent absent…) — or **"Keep state"** (silent, historical behaviour) or **"Critical"**. For a VM's **"Disk space (%)"** metric, a notice warns you : QEMU VMs **without a guest agent** have no reliable disk % (they will stay in "no data").
 3. Save : Prox4u **provisions the Centreon service** (passive service), then saves the rule.
@@ -67,7 +68,7 @@ At the top of the **Alarms & Centreon** page, a **KPI row** gives the current st
 
 Since **ALM-D** (plan 32), the **Alarms & Centreon** page serves the **v2 table** (the old version stays available for comparison: `?v=centreon-nsca`):
 
-- **Rich hideable columns** (**Columns** button — choice remembered per browser): **current value + unit**, thresholds (trigger / recovery), state + **since when**, **last send** (OK / error + message), last alarm, poller by **name**, cluster by **name**, Centreon host / service, provisioning, active. The "Name" column can never be hidden.
+- **Rich hideable columns** (**Columns** button — choice remembered per browser): **current value + unit**, thresholds (trigger / recovery), **warn→crit** (TWO-TIER rules — `70 → 90` badge), state + **since when**, **last send** (OK / error + message), last alarm, poller by **name**, cluster by **name**, Centreon host / service, provisioning, active. The "Name" column can never be hidden.
 - **Clickable target**: a VM opens its **detail page** (VM view), a node opens its **node page**.
 - **Filters in the URL** (shareable view): cluster, alarm state (OK / WARNING / CRITICAL / unknown / **acked** / **in maintenance** / **send error**), target kind, metric, provisioning, active/inactive + search + per-column sorting + **pagination** (50 / 100 / 250 rows).
 - **Live updates**: state and value follow the engine **without reloading** ("Live" badge in the header). Without WebSocket, fallback: refresh every 30 s, **suspended when the tab is hidden** ("30 s fallback" badge).
@@ -76,6 +77,40 @@ Since **ALM-D** (plan 32), the **Alarms & Centreon** page serves the **v2 table*
 - **Deletion**: **built-in confirmation dialog** in the page (no more browser window) — announces the **Centreon service** and **orphan host** deletion when applicable.
 - **Detail panel** (row click or Eye icon): full definition, live current state, last sent frame, pending resend if any, and **recent transitions** (last 7 days, timeline store). The **value chart** will arrive with the per-rule history (work item G1).
 - **CSV / JSON exports** of the filtered view.
+
+---
+
+## Two-tier rules : WARNING tier + CRITICAL tier (ALM-E)
+
+Since **ALM-E** (plan 47), a rule can carry **two thresholds** instead of one :
+
+- **Threshold (trigger)** = **CRITICAL** tier ;
+- **WARNING threshold** (optional form field) = **WARNING** tier.
+
+When set, the rule becomes **TWO-TIER** ; when empty, it stays **single-tier** (fixed severity — historical behaviour intact). The WARNING tier is only valid for the **`>`** and **`<`** operators (with `=` / `!=` the server refuses — no tier ordering) and must be **consistent** with the CRIT threshold (`warn < crit` for `>`, `warn > crit` for `<`).
+
+**Transition semantics** (engine) :
+
+| Transition | Condition |
+|---|---|
+| **ok → WARNING** | the WARNING tier is crossed and **holds for the confirmation window** (`confirmSeconds`) |
+| **ok → CRITICAL** | the CRIT tier is crossed and holds for the confirmation window |
+| **WARNING → CRITICAL** (escalation) | **IMMEDIATE** — as soon as the CRIT tier is crossed (no window) |
+| **CRITICAL → WARNING** (de-escalation) | the value **leaves the CRIT tier** (recovery threshold) while still above the WARNING tier |
+| **CRITICAL → ok** | the value leaves the CRIT tier **and** drops back below the WARNING tier |
+| **WARNING → ok** | the value drops back below the WARNING tier |
+
+The **minimum firing duration** (anti-flapping suppression) and the **dead zone** (recovery threshold) still apply. The v2 table shows two-tier rules in a **"warn→crit"** column (`70 → 90` badge, hideable like the other columns).
+
+### Nagios perfdata (service frames)
+
+Every **service frame** sent to Centreon now carries a **Nagios perfdata** — the measured value and the two thresholds :
+
+```
+'metric'=value;warn_threshold;crit_threshold;;
+```
+
+e.g. `'cpu_pct'=95;70;90;;`. It is **appended after the output** (the perfdata `;` are **not** escaped — this is the format the Centreon/Nagios parser reads to **feed the performance graphs**). **Host** frames (host check) do not carry it. If the value is absent (single-tier rule without a WARNING threshold, or no data), the missing limits stay as empty fields.
 
 ---
 
@@ -120,6 +155,7 @@ Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active
 - The **host check** pulls the Centreon host out of `Pending` **without an active check command** (the state is inferred from Proxmox).
 - `okHeartbeatSeconds` / `stateHeartbeatSeconds` / `hostCheckSeconds` = **0** → disabled.
 - **v2 lifecycle (15 s tick)**: each rule has **hysteresis** (a distinct recovery threshold → **dead zone** against flapping), a **minimum firing duration** (suppression), an optional **ack** (marker, does not cut the frame) and **auto-resolution** (recovery removes the ack). Rules in a **maintenance window** emit no alert.
+- **Nagios perfdata**: every **service** frame (alert, recovery, heartbeats) carries the measured value and the thresholds (`'metric'=value;warn;crit;;`) — Centreon feeds its **performance graphs** with it (see "Two-tier rules"). "No data" transitions (no value) do not carry it.
 - **Reliability** : a frame whose delivery failed is **resent automatically** (growing delays : 15 s → 5 min max) until it succeeds — no alert is lost when the central is momentarily unreachable. If a Centreon destination fails 3 times in a row it is **paused for 60 s** (frames wait then go out) ; a single success reactivates it immediately. Frames of the same pass are sent with **bounded parallelism** (one per `send_nsca` invocation — the lab NSCA client rejects multi-frame batches per process).
 - **NOC note** : with the state heartbeat, a service in alert emits its frame **every 5 minutes by default** (instead of once at the transition) — this is intended, so the state survives restarts.
 
@@ -141,6 +177,7 @@ Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active
 | `hostCheckSeconds` | Admin → Centreon (NSCA) | 60 (0 = off) |
 | VM → host mapping | Admin → Centreon (NSCA) | auto-suggestion (hostname → VM) |
 | Confirmation window | rule form | to be set per rule |
+| WARNING threshold (two-tier rule) | rule form | empty (single-tier) |
 | "No data" delay + behaviour | rule form | 10 min, "Unknown (reported)" (0 = disabled) |
 
 ---

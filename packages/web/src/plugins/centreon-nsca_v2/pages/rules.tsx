@@ -74,6 +74,9 @@ export const ALARM_COLUMNS = [
   { key: 'metric', labelKey: 'alarm.col.metric' },
   { key: 'value', labelKey: 'alarm.col.value' },
   { key: 'threshold', labelKey: 'alarm.col.threshold' },
+  // ALM-E (plan 47, D4) — palier WARNING des règles DEUX NIVEAUX (badge
+  // « warn → crit »). Masquable comme les autres colonnes (G1) ; hors défaut.
+  { key: 'warn', labelKey: 'alarm.col.warn' },
   { key: 'alarm', labelKey: 'alarm.col.alarm' },
   { key: 'since', labelKey: 'alarm.col.since' },
   { key: 'send', labelKey: 'alarm.col.send' },
@@ -130,8 +133,8 @@ function saveAlarmColumns(keys: AlarmColumnKey[]): void {
 
 // --- Filtres URL (validation STRICTE — pattern drift_v2 / whatif_v2) ---
 
-type SortKey = 'name' | 'target' | 'cluster' | 'metric' | 'value' | 'threshold' | 'alarm' | 'since' | 'send' | 'lastAlarm' | 'poller' | 'host' | 'service' | 'prov' | 'active';
-const SORT_KEYS: ReadonlySet<string> = new Set<string>(['name', 'target', 'cluster', 'metric', 'value', 'threshold', 'alarm', 'since', 'send', 'lastAlarm', 'poller', 'host', 'service', 'prov', 'active']);
+type SortKey = 'name' | 'target' | 'cluster' | 'metric' | 'value' | 'threshold' | 'warn' | 'alarm' | 'since' | 'send' | 'lastAlarm' | 'poller' | 'host' | 'service' | 'prov' | 'active';
+const SORT_KEYS: ReadonlySet<string> = new Set<string>(['name', 'target', 'cluster', 'metric', 'value', 'threshold', 'warn', 'alarm', 'since', 'send', 'lastAlarm', 'poller', 'host', 'service', 'prov', 'active']);
 const STATE_FILTERS = new Set(['all', 'active', 'inactive']);
 const ALARM_FILTERS = new Set(['all', 'ok', 'warn', 'crit', 'unknown', 'acked', 'maintenance', 'sendError']);
 const KIND_FILTERS = new Set(['vm', 'node', 'cluster']);
@@ -327,6 +330,7 @@ export function RulesPage() {
         case 'metric': return row.r.metric;
         case 'value': return row.value;
         case 'threshold': return row.r.threshold;
+        case 'warn': return row.r.warnThreshold ?? null; // null (mono-niveau) → toujours en dernier
         case 'alarm': return { ok: 0, warn: 1, crit: 2, unknown: 3 }[row.state];
         case 'since': return row.stateChangedAt;
         case 'send': return row.lastSendAt;
@@ -517,7 +521,7 @@ export function RulesPage() {
   function exportCsv(): void {
     const header = [
       t('alarm.col.name'), t('alarm.col.target'), t('alarm.col.cluster'), t('alarm.col.metric'),
-      t('alarm.col.value'), t('alarm.col.alarm'), t('alarm.col.threshold'), t('alarm.col.since'),
+      t('alarm.col.value'), t('alarm.col.alarm'), t('alarm.col.threshold'), t('alarm.col.warn'), t('alarm.col.since'),
       t('alarm.col.send'), t('alarm.col.poller'), t('alarm.col.host'), t('alarm.col.service'),
       t('alarm.col.provision'), t('alarm.col.state'),
     ];
@@ -531,6 +535,8 @@ export function RulesPage() {
         value != null ? `${value}${metricUnit(r.metric)}` : '',
         state,
         `${r.operator} ${r.threshold}${r.recoveryThreshold != null ? ` / récup ${r.recoveryThreshold}` : ''}`,
+        // ALM-E (plan 47) — palier WARNING (« warn → crit », vide si mono-niveau).
+        r.warnThreshold != null ? `${r.warnThreshold} → ${r.threshold}` : '',
         stateChangedAt != null ? new Date(stateChangedAt).toISOString() : '',
         lastSendAt != null ? `${new Date(lastSendAt).toISOString()} (${lastSendState ?? '—'})` : '',
         pollerNames.get(r.pollerId) ?? r.pollerId,
@@ -679,6 +685,18 @@ export function RulesPage() {
             {row.r.operator} {row.r.threshold}
             {row.r.recoveryThreshold != null && <span className="text-muted-foreground"> · {t('alarm.col.recovery')} {row.r.recoveryThreshold}</span>}
           </span>
+        );
+      case 'warn':
+        // ALM-E (plan 47, D4) — règle DEUX NIVEAUX : badge « warn → crit ».
+        return row.r.warnThreshold != null ? (
+          <span
+            className="whitespace-nowrap rounded-full bg-warn/15 px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-warn"
+            title={t('alarm.col.warn.hint', { warn: row.r.warnThreshold, crit: row.r.threshold })}
+          >
+            {row.r.warnThreshold} → {row.r.threshold}
+          </span>
+        ) : (
+          <span className="text-muted-foreground" title={t('alarm.col.warn.none')}>—</span>
         );
       case 'alarm':
         return alarmCell(row);
@@ -1106,6 +1124,8 @@ export function RulesPage() {
             <div className="flex gap-1"><dt className="text-muted-foreground">{t('alarm.form.endpoint')} :</dt><dd>{epNames.get(detailRow.r.target.endpointId) ?? detailRow.r.target.endpointId}</dd></div>
             <div className="flex gap-1"><dt className="text-muted-foreground">{t('alarm.col.metric')} :</dt><dd>{t(`alarm.metric.${detailRow.r.metric}`)}</dd></div>
             <div className="flex gap-1"><dt className="text-muted-foreground">{t('alarm.col.threshold')} :</dt><dd className="tabular-nums">{detailRow.r.operator} {detailRow.r.threshold}{detailRow.r.recoveryThreshold != null ? ` · ${t('alarm.col.recovery')} ${detailRow.r.recoveryThreshold}` : ''}</dd></div>
+            {/* ALM-E (plan 47, D4) — règle DEUX NIVEAUX : paliers warn → crit. */}
+            <div className="flex gap-1"><dt className="text-muted-foreground">{t('alarm.col.warn')} :</dt><dd className="tabular-nums">{detailRow.r.warnThreshold != null ? `${detailRow.r.warnThreshold} → ${detailRow.r.threshold}` : t('alarm.col.warn.none')}</dd></div>
             <div className="flex gap-1"><dt className="text-muted-foreground">{t('alarm.form.confirm')} :</dt><dd className="tabular-nums">{detailRow.r.confirmSeconds} s</dd></div>
             <div className="flex gap-1"><dt className="text-muted-foreground">{t('alarm.form.suppress')} :</dt><dd className="tabular-nums">{detailRow.r.suppressSeconds} s</dd></div>
             <div className="flex gap-1"><dt className="text-muted-foreground">{t('alarm.form.severity')} :</dt><dd>{t(`alarm.sev.${detailRow.r.severity}`)}</dd></div>

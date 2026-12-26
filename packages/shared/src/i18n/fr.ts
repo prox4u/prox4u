@@ -1214,6 +1214,10 @@ export const fr: Record<string, string> = {
   'alarm.col.target': 'Cible',
   'alarm.col.metric': 'Métrique',
   'alarm.col.threshold': 'Seuil',
+  // ALM-E (plan 47) — règles DEUX NIVEAUX : colonne « warn→crit ».
+  'alarm.col.warn': 'warn→crit',
+  'alarm.col.warn.hint': 'Règle deux niveaux : WARNING à partir de {{warn}}, CRITICAL à partir de {{crit}}.',
+  'alarm.col.warn.none': 'mono-niveau',
   'alarm.col.poller': 'Poller',
   'alarm.col.host': 'Hôte Centreon',
   'alarm.col.service': 'Service Centreon',
@@ -1290,6 +1294,10 @@ export const fr: Record<string, string> = {
   'alarm.form.metric': 'Métrique surveillée',
   'alarm.form.operator': 'Opérateur',
   'alarm.form.threshold': 'Seuil',
+  // ALM-E (plan 47) — palier WARNING d'une règle DEUX NIVEAUX.
+  'alarm.form.warnThreshold': 'Seuil WARNING',
+  'alarm.form.warnThreshold.hint': 'Optionnel. Renseigné, la règle devient DEUX NIVEAUX : le seuil ci-dessus est le palier CRIT, celui-ci le palier WARNING (entrée sous confirmSeconds, escalade vers CRIT immédiate). Vide = mono-niveau. Uniquement pour les opérateurs « > » et « < ».',
+  'alarm.form.threshold.critHint': 'Palier CRIT (la règle est deux niveaux — voir « Seuil WARNING »).',
   'alarm.form.recoveryThreshold': 'Seuil de récupération (hystérésis)',
   'alarm.form.recoveryThreshold.hint': 'Optionnel. La règle ne récupère que si la valeur repasse de ce côté (ex. déclenche >90, récupère ≤80). Vide = même seuil que le déclenchement.',
   'alarm.form.confirm': 'Durée de confirmation',

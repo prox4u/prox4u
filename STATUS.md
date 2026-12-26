@@ -5801,6 +5801,31 @@ déploiement depuis /storage, chevron seul — tous ✓.
   WIF-C/D/E livrés tracés, ALM-E engagé). Commit ② (web rule-form/rules + i18n + docs FR/EN +
   gates + déploiement + vérif live labo avec gate perfdata Centreon réel) à faire.
 
+- **Phase 5 — ALM-E commit ② : règles DEUX NIVEAUX côté web + perfdata validées Centreon réel (2026-12-26)** :
+  plan 47, commit ② (web + i18n + docs). Web : `rule-form.tsx` — champ **« Seuil WARNING »**
+  (optionnel ; vide = mono-niveau ; **désactivé pour `=`/`!=`** ; hint « Palier CRIT » dynamique
+  sous le seuil quand renseigné ; init depuis `initial.warnThreshold`) + parsing create/edit
+  (null = mono-niveau / dégagement) ; `rules.tsx` — colonne **« warn→crit »** NEUVE (badge
+  `50 → 65` + tooltip, `—` mono-niveau ; masquable G1, **hors défauts** ; triable nulls en
+  dernier ; export CSV += colonne ; panneau détail += ligne « warn→crit »). i18n FR==EN
+  (**2681=2681**, 6 clés nouvelles). Docs FR/EN : section dédiée « Règles deux niveaux »
+  (table des transitions + perfdata), encart formulaire, colonne v2, bullet perfdata dans
+  « Ce qui se passe en fond », ligne récap config. **GATE D3 VALIDÉ sur le Centreon réel** :
+  `GET /api/latest/monitoring/hosts/27/services/48/metrics` → metric `ram_pct`,
+  `current_value` 60.3, `warning_high_threshold` 62, `critical_high_threshold` 65 — la
+  perfdata BRUTE est parsée par Centreon (valeurs + deux seuils dans le store performance) →
+  **aucun repli échappé nécessaire**. Vérif live labo « de mes yeux » (Playwright) : champ +
+  disabled + hints ; création règle deux niveaux (AMD-IA #103, `ram_pct`, crit 65 / warn 50 /
+  récup 45) → provisioning réel (REST /api/latest) → **entrée WARN (code 1)** à 60.3 % →
+  badge `50 → 65` + panneau détail → **escalade CRIT immédiate (code 2)** (crit 58) →
+  **dé-escalade WARN (code 1)** (crit 65 + récup 62) → **WARN→OK (code 0)** (warn 62) —
+  toutes trames « acceptées » ; règles mono-niveau inchangées (`—`) ; **nettoyage** :
+  suppression règle → « service et hôte Centreon supprimés (orphelin) » (Centreon : service
+  + hôte amd-ia = total 0). Piège : token `.env` **entouré de guillemets** (dotenv les strip,
+  un cut naïf non → 401 API Centreon pendant le sondage). Recette : shared 1388/1388,
+  server tsc 0 + 1271/1271, web tsc 0 + 34/34 + build OK, i18n 2681=2681, dist server+web
+  rebuildées + systemd relancé ; captures `.playwright-mcp/alm-e-*.png`.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.
