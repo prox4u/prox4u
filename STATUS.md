@@ -6165,6 +6165,40 @@ déploiement depuis /storage, chevron seul — tous ✓.
   apostrophes typographiques ’ en i18n).
 - Gates : shared build OK · **1476 tests** (1466 + 10) · i18n **2882=2882**.
 
+### Commit ② — server archiveur : `restoreBackup` étendu (cibles/tables/plage/dry-run)
+
+- **`core/influx-archiver.ts`** : `restoreBackup(file, opts)` enrichi (opts
+  **ADD-ONLY** D8 — sans eux comportement + réponses identiques à 20.2) :
+  - `target` : `original` (append base d'origine — défaut) / `new-db`
+    (`targetDb` — **erreur si la base existe déjà**, pas d'écrasement silencieux) /
+    `replace` (**destructif** : sauvegarde de sécurité `backupDatabase` AVANT
+    `dropTable` des tables sélectionnées, `force: true` exigé hors dry-run) ;
+  - `tables` : sous-ensemble du manifeste (dédoublonné, **liste blanche** — nom
+    hors manifeste → erreur) ; absent = toutes ;
+  - `from`/`to` : plage `[from, to)` epoch **secondes** (lignes hors plage →
+    raison `out-of-range`) ;
+  - `dryRun` : essai à blanc — **aucune écriture** (ni base, ni table, ni ligne),
+    rapport seul ; validation du schéma **par rapport à la base cible** (champs
+    cibles absents du backup → avertissement « deviendront NULL », spec 07 §D.3) ;
+  - rapport **SUPERSET** `RestoreReport` (shared) : par table `valid`/`written`/
+    `skipped` (legacy = somme des raisons) + raisons typées D5 (`no-timestamp`,
+    `no-fields`, `out-of-range`, `rejected`), `emptyTagOmitted` (informatif —
+    ligne écrite), `schemaOk` (en-tête CSV ⊇ manifeste), `subSecondRows`
+    (D6 — seconde conservée, simple signal) + `warnings` globaux ;
+  - lot refusé par `writeLp` → lignes comptées `rejected` + avertissement, le
+    **reste continue** (un lot invalide ne perd pas la restauration entière) ;
+  - `onTable(done, total, table)` : progression par table (branchée aux tâches
+    au commit ③) ; validations défensives (targetDb regex, force replace) —
+    l'archiver reste sûr appelé directement.
+- **Tests** : 6 assertions `toEqual` → `toMatchObject` (rapport = superset,
+  champs legacy vérifiés à l'identique) + **13 nouveaux tests INF-D** (new-db,
+  new-db existant → erreur, replace sans force, replace force + sauvegarde de
+  sécurité + drop, sélection tables, table hors manifeste, plage out-of-range,
+  dry-run sans écriture, dry-run replace sans force, raisons no-fields/
+  emptyTagOmitted, subSecondRows, onTable, rejected).
+- Gates : tsc server OK · **1324 tests** (1311 + 13) · archiver 50/50.
+
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

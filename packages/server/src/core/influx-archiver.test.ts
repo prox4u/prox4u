@@ -465,7 +465,7 @@ describe('InfluxArchiver', () => {
     );
     const res = await archiver2.restoreBackup(r.file);
     expect(res.db).toBe('raw');
-    expect(res.tables).toEqual([{ table: 'cpu', rows: 2, written: 2, skipped: 0 }]);
+    expect(res.tables).toMatchObject([{ table: 'cpu', rows: 2, written: 2, skipped: 0 }]);
     expect(calls.createDb).toEqual(['raw']);
     expect(calls.createTable).toEqual([
       ['raw', 'cpu', ['node'], [{ name: 'usage', type: 'float64' }, { name: 'label', type: 'utf8' }]],
@@ -505,7 +505,7 @@ describe('InfluxArchiver', () => {
       ),
     );
     const res = await archiver.restoreBackup(file);
-    expect(res.tables).toEqual([{ table: 't1', rows: 2, written: 1, skipped: 1 }]);
+    expect(res.tables).toMatchObject([{ table: 't1', rows: 2, written: 1, skipped: 1 }]);
     expect(lp[0]).toEqual([`t1 f=42 ${1767225601}`]);
   });
 
@@ -558,7 +558,7 @@ describe('InfluxArchiver', () => {
     );
     const res = await archiver.restoreBackup(file);
     expect(res.db).toBe('raw');
-    expect(res.tables).toEqual([{ table: 'cpu', rows: 2, written: 2, skipped: 0 }]);
+    expect(res.tables).toMatchObject([{ table: 'cpu', rows: 2, written: 2, skipped: 0 }]);
     expect(lp.flat()).toEqual([
       `cpu,node=n1 usage=1.5,label="a,b" ${t0}`,
       `cpu,node=n1 usage=2.5 ${t0 + 300}`,
@@ -615,7 +615,7 @@ describe('InfluxArchiver', () => {
       ),
     );
     const res = await archiver2.restoreBackup(r.file);
-    expect(res.tables).toEqual([{ table: 't1', rows: 3, written: 3, skipped: 0 }]);
+    expect(res.tables).toMatchObject([{ table: 't1', rows: 3, written: 3, skipped: 0 }]);
     // Valeurs reconstruites à l'identique : le round-trip CSV (cités, "" échappés,
     // newlines) restitue exactement la valeur d'origine, re-échappée par
     // escapeFieldString (règles d'échappement testées dans influx.test.ts — ici
@@ -723,12 +723,396 @@ describe('InfluxArchiver', () => {
       ),
     );
     const res = await archiver.restoreBackup(file);
-    expect(res.tables).toEqual([{ table: 'vm_metrics', rows: 3, written: 3, skipped: 0 }]);
+    expect(res.tables).toMatchObject([{ table: 'vm_metrics', rows: 3, written: 3, skipped: 0 }]);
     expect(lp.flat()).toEqual([
       `vm_metrics,node=proxmox cpu_pct=1.5 ${1767225600}`, // cluster absent du CSV → omis
       `vm_metrics,node=pve2 cpu_pct=2.5 ${1767225601}`,
       `vm_metrics cpu_pct=3.5 ${1767225602}`, // node vide → omis ; 1 champ suffisant
     ]);
+  });
+
+  // ---- INF-D (plan 53) — restauration maîtrisée : cibles / tables / plage /
+  //      essai à blanc / raisons typées / sous-seconde / progression / rejet. ----
+
+  /** Construit un ZIP de sauvegarde (entrées CSV + manifeste en DERNIÈRE entrée). */
+  function makeRestoreZip(
+    backupDir: string,
+    file: string,
+    manifest: Record<string, unknown>,
+    csvs: Record<string, string>,
+  ): void {
+    mkdirSync(backupDir, { recursive: true });
+    const zip: Record<string, Uint8Array> = {};
+    for (const [name, content] of Object.entries(csvs)) zip[name] = strToU8(content);
+    zip['manifest.json'] = strToU8(JSON.stringify(manifest)); // P4 : manifeste en dernier
+    writeFileSync(path.join(backupDir, file), Buffer.from(zipSync(zip)));
+  }
+
+  interface MockTableSchema {
+    time: string;
+    tags: string[];
+    fields: Array<{ name: string; type: string }>;
+  }
+
+  /** Mock InfluxClient qui ENREGISTRE tous les appels (sauvegarde + restauration). */
+  function makeRestoreMock(opts?: {
+    existingDbs?: string[];
+    schemaFor?: Record<string, MockTableSchema>;
+    overrides?: Record<string, unknown>;
+  }): {
+    calls: {
+      createDatabase: string[];
+      createTable: Array<[string, string]>;
+      writeLp: Array<{ db: string; lines: string[] }>;
+      dropTable: Array<[string, string]>;
+      listDatabases: number;
+      tableSchema: Array<[string, string]>;
+    };
+    influx: Record<string, unknown>;
+  } {
+    const calls = {
+      createDatabase: [] as string[],
+      createTable: [] as Array<[string, string]>,
+      writeLp: [] as Array<{ db: string; lines: string[] }>,
+      dropTable: [] as Array<[string, string]>,
+      listDatabases: 0,
+      tableSchema: [] as Array<[string, string]>,
+    };
+    const existing = new Set(opts?.existingDbs ?? []);
+    const influx: Record<string, unknown> = {
+      enabled: true,
+      aggDb: 'consolidated',
+      querySqlChunked: async () => [],
+      listTables: async () => [],
+      tableSchema: async (db: string, table: string) => {
+        calls.tableSchema.push([db, table]);
+        return opts?.schemaFor?.[table] ?? null;
+      },
+      querySql: async () => [{ min: null, max: null }],
+      forEachSqlChunk: async () => 0,
+      createDatabase: async (db: string) => {
+        calls.createDatabase.push(db);
+        existing.add(db);
+      },
+      createTable: async (db: string, table: string) => {
+        calls.createTable.push([db, table]);
+      },
+      writeLp: async (db: string, lines: string[]) => {
+        calls.writeLp.push({ db, lines: [...lines] });
+      },
+      dropTable: async (db: string, table: string) => {
+        calls.dropTable.push([db, table]);
+      },
+      listDatabases: async () => {
+        calls.listDatabases++;
+        return [...existing].map((name) => ({ name, retention: null }));
+      },
+      ...opts?.overrides,
+    };
+    return { calls, influx };
+  }
+
+  const isoOf = (ts: number): string => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+
+  it('INF-D new-db : restaure vers targetDb (createDatabase + writeLp sur la nouvelle base)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 2, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    const csv = 'time,f\n2026-01-01T00:00:00Z,1\n2026-01-01T00:00:01Z,2\n';
+    makeRestoreZip(backupDir, 'backup-raw-2026-01-01-000000.zip', manifest, { 't1.csv': csv });
+    const { calls, influx } = makeRestoreMock({ existingDbs: ['raw'] }); // 'restore_x' n'existe pas
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-2026-01-01-000000.zip', { target: 'new-db', targetDb: 'restore_x' });
+    expect(res.db).toBe('restore_x');
+    expect(res.target).toBe('new-db');
+    expect(res.dryRun).toBe(false);
+    expect(calls.createDatabase).toContain('restore_x');
+    expect(calls.createTable).toContainEqual(['restore_x', 't1']);
+    expect(calls.writeLp.every((w) => w.db === 'restore_x')).toBe(true);
+    expect(calls.writeLp[0].lines).toHaveLength(2);
+    expect(res.tables).toMatchObject([{ table: 't1', rows: 2, written: 2, valid: 2, skipped: 0, schemaOk: true }]);
+  });
+
+  it('INF-D new-db : targetDb déjà existant → erreur « database already exists » (pas d’écrasement silencieux)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 1, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': 'time,f\n2026-01-01T00:00:00Z,1\n' });
+    const { calls, influx } = makeRestoreMock({ existingDbs: ['restore_x'] }); // targetDb existe
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    await expect(
+      archiver.restoreBackup('backup-raw-x.zip', { target: 'new-db', targetDb: 'restore_x' }),
+    ).rejects.toThrow(/database already exists/);
+    expect(calls.writeLp).toHaveLength(0); // aucune écriture
+  });
+
+  it('INF-D replace : sans force → erreur (destructif — garde-fou INF-C)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 1, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': 'time,f\n2026-01-01T00:00:00Z,1\n' });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    await expect(archiver.restoreBackup('backup-raw-x.zip', { target: 'replace' })).rejects.toThrow(/force/);
+    expect(calls.dropTable).toHaveLength(0); // aucun drop sans force
+  });
+
+  it('INF-D replace : force → sauvegarde de sécurité AVANT drop des tables, puis restauration vers la base d’origine', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const t0 = 1767225600;
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 2, time: 'time', tags: ['node'], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    const csv = 'time,node,f\n2026-01-01T00:00:00Z,n1,1\n2026-01-01T00:00:01Z,n2,2\n';
+    makeRestoreZip(backupDir, 'backup-raw-2026-01-01-000000.zip', manifest, { 't1.csv': csv });
+    const { calls, influx } = makeRestoreMock({
+      existingDbs: ['raw'],
+      overrides: {
+        // Mocks de la sauvegarde de sécurité (backupDatabase('raw')) :
+        listTables: async () => ['t1'],
+        tableSchema: async () => ({ time: 'time', tags: ['node'], fields: [{ name: 'f', type: 'float64' }] }),
+        querySql: async (_db: string, sql: string) =>
+          sql.includes('"t1"') ? [{ min: isoOf(t0), max: isoOf(t0 + 1) }] : [{ min: null, max: null }],
+        forEachSqlChunk: async (
+          _db: string,
+          buildSql: (f: string, t: string) => string,
+          from: number,
+          to: number,
+          onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+        ) => {
+          const data = buildSql('x', 'y').includes('"t1"')
+            ? [{ time: isoOf(t0), node: 'n1', f: 1 }, { time: isoOf(t0 + 1), node: 'n2', f: 2 }]
+            : [];
+          if (data.length > 0) await onChunk(data, from, to);
+          return data.length;
+        },
+      },
+    });
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-2026-01-01-000000.zip', { target: 'replace', force: true });
+    // Drop des tables sélectionnées (avant la restauration).
+    expect(calls.dropTable).toContainEqual(['raw', 't1']);
+    // Restauration vers la base d'origine.
+    expect(res.db).toBe('raw');
+    expect(res.target).toBe('replace');
+    expect(calls.writeLp.every((w) => w.db === 'raw')).toBe(true);
+    expect(res.tables).toMatchObject([{ table: 't1', written: 2, valid: 2 }]);
+    // Sauvegarde de sécurité : avertissement + ZIP créé à côté de la source.
+    expect(res.warnings.some((w) => /sauvegarde de sécurité/.test(w))).toBe(true);
+    const zips = readdirSync(backupDir).filter((f) => f.endsWith('.zip'));
+    expect(zips.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('INF-D tables : sous-ensemble du manifeste → seules les tables sélectionnées sont créées/écrites', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [
+        { name: 't1', rows: 1, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] },
+        { name: 't2', rows: 1, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] },
+      ],
+    };
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, {
+      't1.csv': 'time,f\n2026-01-01T00:00:00Z,1\n',
+      't2.csv': 'time,f\n2026-01-01T00:00:00Z,2\n',
+    });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip', { tables: ['t2'] });
+    expect(calls.createTable.map(([, t]) => t)).toEqual(['t2']); // seule t2 créée
+    expect(res.tables).toHaveLength(1);
+    expect(res.tables[0].table).toBe('t2');
+    expect(calls.writeLp[0].lines).toEqual([`t2 f=2 ${1767225600}`]);
+  });
+
+  it('INF-D tables : nom hors manifeste → erreur (liste blanche D2)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 1, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': 'time,f\n2026-01-01T00:00:00Z,1\n' });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    await expect(archiver.restoreBackup('backup-raw-x.zip', { tables: ['inconnue'] })).rejects.toThrow(/table hors manifeste/);
+    expect(calls.writeLp).toHaveLength(0);
+  });
+
+  it('INF-D plage [from, to) : lignes hors plage ignorées (raison out-of-range)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const t0 = 1767225600;
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 3, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    // 3 lignes : t0, t0+100, t0+200. Plage [t0+50, t0+150) → seule t0+100.
+    const csv = `time,f\n${isoOf(t0)},1\n${isoOf(t0 + 100)},2\n${isoOf(t0 + 200)},3\n`;
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': csv });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip', { from: t0 + 50, to: t0 + 150 });
+    expect(res.tables[0].written).toBe(1);
+    expect(res.tables[0].valid).toBe(1);
+    expect(res.tables[0].ignored['out-of-range']).toBe(2);
+    expect(res.tables[0].skipped).toBe(2);
+    expect(calls.writeLp[0].lines).toEqual([`t1 f=2 ${t0 + 100}`]);
+  });
+
+  it('INF-D dryRun : aucune écriture (ni createDatabase, ni writeLp), rapport valid/ignored', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const t0 = 1767225600;
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 2, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    // Ligne 1 valide ; ligne 2 sans horodatage (time vide) → no-timestamp.
+    const csv = `time,f\n${isoOf(t0)},1\n,2\n`;
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': csv });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip', { dryRun: true });
+    // AUCUNE écriture.
+    expect(calls.createDatabase).toHaveLength(0);
+    expect(calls.createTable).toHaveLength(0);
+    expect(calls.writeLp).toHaveLength(0);
+    expect(res.dryRun).toBe(true);
+    expect(res.tables[0].written).toBe(0); // dry-run : jamais d'écriture
+    expect(res.tables[0].valid).toBe(1); // écrirait 1
+    expect(res.tables[0].ignored['no-timestamp']).toBe(1);
+    expect(res.tables[0].schemaOk).toBe(true);
+  });
+
+  it('INF-D dryRun replace : force NON exigé (n’écrit rien)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 1, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': 'time,f\n2026-01-01T00:00:00Z,1\n' });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip', { target: 'replace', dryRun: true });
+    expect(res.dryRun).toBe(true);
+    expect(calls.dropTable).toHaveLength(0); // pas de drop en essai à blanc
+    expect(calls.writeLp).toHaveLength(0);
+  });
+
+  it('INF-D raisons : no-fields (ligne ignorée) + emptyTagOmitted (ligne écrite, tag vide omis)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 3, time: 'time', tags: ['node'], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    // L1 : node=n1, f=1 → écrite. L2 : node vide, f=2 → écrite + emptyTagOmitted.
+    // L3 : node=n3, f vide → no-fields (ignorée).
+    const csv = 'time,node,f\n2026-01-01T00:00:00Z,n1,1\n2026-01-01T00:00:01Z,,2\n2026-01-01T00:00:02Z,n3,\n';
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': csv });
+    const { influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip');
+    expect(res.tables[0].written).toBe(2);
+    expect(res.tables[0].emptyTagOmitted).toBe(1);
+    expect(res.tables[0].ignored['no-fields']).toBe(1);
+    expect(res.tables[0].skipped).toBe(1);
+  });
+
+  it('INF-D subSecondRows : horodatage sous-seconde signalé (seconde conservée — D6)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const t0 = 1767225600;
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 2, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    // L1 : fraction sous-seconde ; L2 : seconde entière.
+    const csv = `time,f\n2026-01-01T00:00:00.123Z,1\n${isoOf(t0 + 1)},2\n`;
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': csv });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip');
+    expect(res.tables[0].subSecondRows).toBe(1);
+    // Écriture en SECONDE (floor) : la fraction est perdue (signal seulement).
+    expect(calls.writeLp[0].lines).toEqual([`t1 f=1 ${t0}`, `t1 f=2 ${t0 + 1}`]);
+  });
+
+  it('INF-D onTable : progression par table (done/total/table)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [
+        { name: 't1', rows: 1, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] },
+        { name: 't2', rows: 1, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] },
+      ],
+    };
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, {
+      't1.csv': 'time,f\n2026-01-01T00:00:00Z,1\n',
+      't2.csv': 'time,f\n2026-01-01T00:00:00Z,2\n',
+    });
+    const { influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const progress: Array<[number, number, string]> = [];
+    await archiver.restoreBackup('backup-raw-x.zip', {
+      onTable: (done, total, table) => progress.push([done, total, table]),
+    });
+    expect(progress).toHaveLength(2);
+    expect(progress.every(([, total]) => total === 2)).toBe(true);
+    expect(progress.map(([, , t]) => t).sort()).toEqual(['t1', 't2']);
+    expect(progress.map(([done]) => done).sort()).toEqual([1, 2]);
+  });
+
+  it('INF-D rejected : lot refusé par writeLp → lignes comptées rejected + avertissement (le reste continue)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const t0 = 1767225600;
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 2, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    const csv = `time,f\n${isoOf(t0)},1\n${isoOf(t0 + 1)},2\n`;
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': csv });
+    const { influx } = makeRestoreMock({
+      overrides: {
+        writeLp: async () => {
+          throw new Error('InfluxDB write → HTTP 400: bad row');
+        },
+      },
+    });
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip');
+    expect(res.tables[0].ignored.rejected).toBe(2);
+    expect(res.tables[0].written).toBe(0); // les 2 lignes du lot refusé
+    expect(res.warnings.some((w) => /lot refusé/.test(w))).toBe(true);
   });
 
   it('backupDatabase : en-tête = SCHÉMA (IOx omet les clés NULL des lignes JSON)', async () => {
@@ -844,7 +1228,7 @@ describe('InfluxArchiver', () => {
         ),
       );
       const res = await archiver2.restoreBackup(r.file);
-      expect(res.tables).toEqual([{ table: 'cpu', rows: N, written: N, skipped: 0 }]);
+      expect(res.tables).toMatchObject([{ table: 'cpu', rows: N, written: N, skipped: 0 }]);
       // Export : chemin couvert (volume négligeable — zipSync en mémoire = cible 20.3).
       await archiver.buildTablesZip(['cpu'], t0, t0 + 86_400);
     } finally {

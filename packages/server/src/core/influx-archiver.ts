@@ -2,9 +2,22 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSyn
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Unzip, UnzipInflate, Zip, ZipDeflate, strFromU8, strToU8, unzipSync } from 'fflate';
+import { RESTORE_TARGET_DB_RE, type RestoreReport, type RestoreTarget } from '@prox4u/shared';
 import { escapeFieldString, escapeTag, influxTsToUnix, type InfluxClient, type InfluxFieldType, type SqlRow } from './influx.js';
 import { shardClientsWithIds } from './influx-shards.js';
 import type { AppContext } from './poller.js';
+
+/**
+ * INF-D (plan 53, D6) — true si l'horodatage BRUT a une précision
+ * sous-seconde (fraction décimale en ISO, epoch en ms ou non entier). La
+ * restauration conserve la précision SECONDE (`influxTsToUnix`) ; ce signal
+ * est purement informatif (rapport `subSecondRows`).
+ */
+function hasSubSecondPrecision(raw: string | number | null): boolean {
+  if (raw === null || raw === undefined) return false;
+  if (typeof raw === 'number') return !Number.isInteger(raw) || raw > 1e12; // epoch ms ou fraction
+  return /\.\d/.test(String(raw)); // parties décimales en ISO (les dates utilisent « - »)
+}
 
 /**
  * Archivage InfluxDB 3 Core (P5, plan-limites-influxdb3.md).
@@ -1110,18 +1123,70 @@ export class InfluxArchiver {
    * (Unzip incrémental), chaque CSV parsé ligne par ligne (parseur
    * incrémental), réinjection line-protocol par lots de 1000 (writeLp,
    * précision seconde). Mémoire bornée à un morceau décompressé + un lot lp.
-   * Cible = base d'origine du manifeste ; table existante → append
-   * (doublons possibles). Conversion ligne → lp STRICTEMENT identique à la
-   * v1. `signal` optionnel (annulation coopérative, branchée aux tâches en
+   *
+   * INF-D (plan 53 — spec 07 §D/I5) — opts ADD-ONLY (D8 : sans eux,
+   * comportement + réponses IDENTIQUES à 20.2 ; le rapport est un SUPERSET —
+   * champs legacy conservés, nouveaux ajoutés) :
+   * - `target` : `original` (append base d'origine — défaut) | `new-db`
+   *   (restaure vers `targetDb`, qui NE DOIT PAS exister déjà → erreur, pas
+   *   d'écrasement silencieux) | `replace` (destructif : sauvegarde de
+   *   sécurité de la base d'origine → drop des tables sélectionnées →
+   *   restauration ; `force: true` exigé hors essai à blanc) ;
+   * - `tables` : sous-ensemble du manifeste (null/absent = TOUTES ; nom hors
+   *   manifeste → erreur — liste blanche D2) ;
+   * - `from`/`to` : plage de dates [from, to) en epoch SECONDES (D3, globale
+   *   à toutes les tables ; les lignes hors plage sont ignorées, raison
+   *   typée `out-of-range`) ;
+   * - `dryRun` : essai à blanc (D4) — lit le ZIP, compte les lignes par
+   *   raison, valide le schéma, N'ÉCRIT RIEN (ni base, ni table, ni ligne) ;
+   * - `onTable(done, total, table)` : progression par table (task runner).
+   *
+   * Rapport enrichi (D5/D6) : par table `valid`/`written`/`skipped` (legacy =
+   * somme des raisons) + raisons typées (`no-timestamp`, `no-fields`,
+   * `out-of-range`, `rejected` — lot refusé par InfluxDB, compté et continué),
+   * `emptyTagOmitted` (informatif — la ligne EST écrite), `schemaOk`,
+   * `subSecondRows` (seconde conservée — simple signal).
+   *
+   * `signal` optionnel (annulation coopérative, branchée aux tâches en
    * 20.4) : vérifié entre les morceaux et avant chaque lot.
    * Lève si le fichier est absent, le manifeste illisible ou l'annulation.
    */
   async restoreBackup(
     file: string,
-    opts?: { signal?: AbortSignal },
-  ): Promise<{ db: string; tables: Array<{ table: string; rows: number; written: number; skipped: number }> }> {
+    opts?: {
+      signal?: AbortSignal;
+      /** INF-D — cible de restauration (défaut `original` = comportement 20.2). */
+      target?: RestoreTarget;
+      /** INF-D — requis si `target='new-db'` (regex validée ; défense en profondeur). */
+      targetDb?: string;
+      /** INF-D — sous-ensemble du manifeste (null/absent = toutes les tables). */
+      tables?: string[] | null;
+      /** INF-D — epoch secondes, borne basse INCLUSIVE. */
+      from?: number | null;
+      /** INF-D — epoch secondes, borne haute EXCLUSIVE. */
+      to?: number | null;
+      /** INF-D — essai à blanc : aucune écriture, rapport seul. */
+      dryRun?: boolean;
+      /** INF-D — exigé pour `replace` hors essai à blanc (garde-fou INF-C). */
+      force?: boolean;
+      /** INF-D — progression par table (task runner K3). */
+      onTable?: (done: number, total: number, table: string) => void;
+    },
+  ): Promise<RestoreReport> {
     const influx = this.ctx.influx;
     const signal = opts?.signal;
+    const target: RestoreTarget = opts?.target ?? 'original';
+    const dryRun = opts?.dryRun ?? false;
+    // Validations défensives (la route normalise via normalizeRestoreOptions —
+    // D1/D8 : l'archiver reste sûr même appelé directement par un handler).
+    if (target === 'new-db' && (!opts?.targetDb || !RESTORE_TARGET_DB_RE.test(opts.targetDb))) {
+      throw new Error('paramètres invalides : targetDb requis pour target=new-db');
+    }
+    if (target === 'replace' && !dryRun && opts?.force !== true) {
+      throw new Error('target=replace exige force: true (destructif — sauvegarde de sécurité + drop des tables)');
+    }
+    const from = opts?.from ?? null;
+    const to = opts?.to ?? null;
     const full = path.join(this.ctx.config.influx.backupDir, file);
     if (!existsSync(full)) throw new Error(`backup not found: ${file}`);
     // (1) Manifeste AVANT les CSV (P4 : il est en DERNIÈRE entrée du ZIP) :
@@ -1140,28 +1205,110 @@ export class InfluxArchiver {
     if (!manifest) manifest = await this.extractManifestStreamed(full, signal);
     if (!manifest) throw new Error(`backup sans manifeste: ${file}`);
     const m = manifest; // const (narrowing capturé par les closures)
-    // (2) TOUTES les tables du manifeste créées AVANT le flux (P5 : les lignes
-    //     lp sont auto-porteuses → vidange de lots table-agnostique possible).
-    await influx.createDatabase(m.db);
-    for (const t of m.tables) {
-      await influx.createTable(m.db, t.name, t.tags, t.fields);
+    // (2) Tables sélectionnées (D2) : null/absent = TOUTES ; sinon liste
+    //     blanche contre le manifeste (dédoublonnée — nom hors manifeste → erreur).
+    let selected: BackupTableManifest[];
+    if (opts?.tables == null) {
+      selected = m.tables;
+    } else {
+      const byName = new Map(m.tables.map((t) => [t.name, t] as [string, BackupTableManifest]));
+      selected = [];
+      for (const name of new Set(opts.tables)) {
+        const t = byName.get(name);
+        if (!t) throw new Error(`table hors manifeste: ${name}`);
+        selected.push(t);
+      }
     }
-    // (3) File line-protocol + vidange table-agnostique (P2 : ondata est
+    const targetDb = target === 'new-db' ? (opts?.targetDb as string) : m.db;
+    const warnings: string[] = [];
+    // (3) new-db (D1) : la cible NE DOIT PAS exister déjà (pas d'écrasement
+    //     silencieux — l'admin choisit `replace`). Défense en profondeur : la
+    //     route pré-checke aussi (409 avant soumission de la tâche).
+    if (target === 'new-db') {
+      const dbs = await influx.listDatabases();
+      if (dbs.some((d) => d.name === targetDb)) {
+        throw new Error(`database already exists: ${targetDb}`);
+      }
+    }
+    // (4) replace (D1, destructif) : sauvegarde de sécurité COMPLÈTE de la
+    //     base d'origine (pattern INF-C), PUIS drop des tables sélectionnées —
+    //     avant toute écriture. L'essai à blanc n'écrit rien → ignoré.
+    if (target === 'replace' && !dryRun) {
+      const bk = await this.backupDatabase(m.db, { signal });
+      warnings.push(`sauvegarde de sécurité créée : ${bk.file}`);
+      for (const t of selected) {
+        await influx.dropTable(m.db, t.name);
+      }
+    }
+    // (5) Base + tables sélectionnées créées AVANT le flux (P5 : les lignes
+    //     lp sont auto-porteuses → vidange de lots table-agnostique possible).
+    //     Essai à blanc : AUCUNE écriture (D4).
+    if (!dryRun) {
+      await influx.createDatabase(targetDb);
+      for (const t of selected) {
+        await influx.createTable(targetDb, t.name, t.tags, t.fields);
+      }
+    }
+    // (6) Essai à blanc (D4, spec 07 §D.3) : validation du schéma PAR RAPPORT
+    //     À LA BASE CIBLE — champs présents dans la cible mais absents du
+    //     backup → avertissement informatif (deviendront NULL), jamais bloquant.
+    if (dryRun && target !== 'new-db' && typeof influx.tableSchema === 'function') {
+      for (const t of selected) {
+        try {
+          const existing = await influx.tableSchema(targetDb, t.name);
+          if (!existing) continue; // table absente de la cible → rien à comparer
+          const backupFields = new Set(t.fields.map((f) => f.name));
+          const missing = existing.fields.filter((f) => !backupFields.has(f.name));
+          if (missing.length > 0) {
+            warnings.push(`table « ${t.name} » : ${missing.length} champ(s) de la base cible absent(s) du backup (deviendront NULL)`);
+          }
+        } catch {
+          // cible injoignable / table absente → comparaison sautée
+        }
+      }
+    }
+    // (7) File line-protocol + vidange table-agnostique (P2 : ondata est
     //     SYNCHRONE, writeLp est ASYNCHRONE → la vidange se fait dans
-    //     awaitCredit, après chaque morceau poussé à l'Unzip).
-    const queue: string[] = [];
-    const counters = new Map<string, { written: number; skipped: number }>();
+    //     awaitCredit, après chaque morceau poussé à l'Unzip). Chaque entrée
+    //     porte sa table (comptage `rejected` par table si le lot est refusé).
+    const queue: Array<{ table: string; lp: string }> = [];
+    interface TableCounters {
+      written: number;
+      valid: number;
+      skipped: number;
+      ignored: { 'no-timestamp': number; 'no-fields': number; 'out-of-range': number; rejected: number };
+      emptyTagOmitted: number;
+      subSecondRows: number;
+      schemaOk: boolean;
+    }
+    const counters = new Map<string, TableCounters>();
     const drain = async (): Promise<void> => {
       while (queue.length > 0) {
         if (signal?.aborted) throw new Error('restore cancelled'); // annulation entre les lots
         const batch = queue.splice(0, 1000);
-        await influx.writeLp(m.db, batch);
+        try {
+          await influx.writeLp(targetDb, batch.map((b) => b.lp));
+        } catch (err) {
+          // Lot refusé par InfluxDB (D5 `rejected`) : lignes comptées (écrites
+          // → rejetées) + avertissement porteur du message ; le RESTE continue
+          // (un lot invalide ne doit pas perdre une restauration entière).
+          for (const b of batch) {
+            const c = counters.get(b.table);
+            if (c) {
+              c.written = Math.max(0, c.written - 1);
+              c.ignored.rejected += 1;
+              c.skipped += 1;
+            }
+          }
+          warnings.push(`lot refusé par InfluxDB (${batch.length} ligne(s) : ${String(err).slice(0, 200)})`);
+        }
       }
     };
-    // (4) Passe 2 : CSV de chaque table, parsés ligne par ligne en flux.
+    // (8) Passe 2 : CSV de chaque table SÉLECTIONNÉE, parsés ligne par ligne en flux.
     const schemaByTable = new Map<string, BackupTableManifest>(
-      m.tables.map((t) => [t.name, t] as [string, BackupTableManifest]),
+      selected.map((t) => [t.name, t] as [string, BackupTableManifest]),
     );
+    let doneTables = 0;
     await this.streamZipEntries(
       full,
       (name, subscribe) => {
@@ -1172,7 +1319,7 @@ export class InfluxArchiver {
         const tableName = name.endsWith('.csv') ? name.slice(0, -'.csv'.length) : null;
         const t = tableName != null ? schemaByTable.get(tableName) : undefined;
         if (tableName == null || !t) {
-          subscribe(() => undefined); // entrée inconnue → coule
+          subscribe(() => undefined); // entrée inconnue / table non sélectionnée → coule
           return;
         }
         const parser = createCsvRowParser();
@@ -1182,7 +1329,12 @@ export class InfluxArchiver {
         let tagIdxs: number[] = [];
         let fieldIdxs: Array<{ f: { name: string; type: InfluxFieldType }; idx: number }> = [];
         let written = 0;
+        let valid = 0;
         let skipped = 0;
+        let emptyTagOmitted = 0;
+        let subSecondRows = 0;
+        let schemaOk = true;
+        const ignored: TableCounters['ignored'] = { 'no-timestamp': 0, 'no-fields': 0, 'out-of-range': 0, rejected: 0 };
         subscribe((chunk, final) => {
           const rows = parser.push(decoder.decode(chunk, { stream: !final }));
           if (final) rows.push(...parser.flush());
@@ -1193,10 +1345,25 @@ export class InfluxArchiver {
               timeIdx = t.time ? h.indexOf(t.time) : -1;
               tagIdxs = t.tags.map((tag) => h.indexOf(tag));
               fieldIdxs = t.fields.map((f) => ({ f, idx: h.indexOf(f.name) }));
+              // D4 schemaOk : TOUTES les colonnes du manifeste présentes dans
+              // l'en-tête CSV (time déclaré, tags, champs).
+              schemaOk =
+                (t.time ? timeIdx >= 0 : true) &&
+                tagIdxs.every((i) => i >= 0) &&
+                fieldIdxs.every(({ idx }) => idx >= 0);
               continue;
             }
-            const ts = timeIdx >= 0 ? influxTsToUnix(row[timeIdx] ?? null) : 0;
+            const rawTime = timeIdx >= 0 ? row[timeIdx] ?? null : null;
+            const ts = influxTsToUnix(rawTime);
             if (!ts) {
+              ignored['no-timestamp'] += 1;
+              skipped++;
+              continue;
+            }
+            if (hasSubSecondPrecision(rawTime)) subSecondRows++;
+            // D3 plage [from, to) — epoch secondes, globale à toutes les tables.
+            if ((from !== null && ts < from) || (to !== null && ts >= to)) {
+              ignored['out-of-range'] += 1;
               skipped++;
               continue;
             }
@@ -1205,13 +1372,19 @@ export class InfluxArchiver {
             // tag OMITTED : un point sans ce tag est stocké NULL, à l'identique
             // de la ligne source. Une valeur de tag VIDE serait invalide en
             // line-protocol (IOx 400 « Expected tag value » — bug mesuré en
-            // live 20.2 sur vm_metrics/cluster).
+            // live 20.2 sur vm_metrics/cluster). Compté `emptyTagOmitted`
+            // (informatif — la ligne EST écrite, D5).
             const tagParts: string[] = [];
+            let hadEmptyTag = false;
             for (let i = 0; i < t.tags.length; i++) {
               const v = row[tagIdxs[i]];
-              if (v === null || v === undefined || v === '') continue;
+              if (v === null || v === undefined || v === '') {
+                hadEmptyTag = true;
+                continue;
+              }
               tagParts.push(`${t.tags[i]}=${escapeTag(v)}`);
             }
+            if (hadEmptyTag) emptyTagOmitted++;
             const tagPart = tagParts.join(',');
             const fieldParts: string[] = [];
             for (const { f, idx } of fieldIdxs) {
@@ -1222,26 +1395,46 @@ export class InfluxArchiver {
               );
             }
             if (fieldParts.length === 0) {
-              skipped++; // line-protocol exige ≥ 1 champ
+              ignored['no-fields'] += 1; // line-protocol exige ≥ 1 champ
+              skipped++;
               continue;
             }
-            queue.push([t.name, tagPart].filter(Boolean).join(',') + ` ${fieldParts.join(',')} ${ts}`);
-            written++;
+            const lp = [t.name, tagPart].filter(Boolean).join(',') + ` ${fieldParts.join(',')} ${ts}`;
+            valid++; // D4 : essai à blanc = « écrirait » ; sinon = écrit
+            if (!dryRun) {
+              queue.push({ table: t.name, lp });
+              written++;
+            }
           }
-          if (final) counters.set(t.name, { written, skipped });
+          if (final) {
+            counters.set(t.name, { written, valid, skipped, ignored, emptyTagOmitted, subSecondRows, schemaOk });
+            doneTables++;
+            opts?.onTable?.(doneTables, selected.length, t.name);
+          }
         });
       },
       { signal, awaitCredit: drain },
     );
     await drain(); // résiduel (dernier lot < 1000)
     return {
-      db: m.db,
-      tables: m.tables.map((t) => ({
-        table: t.name,
-        rows: t.rows,
-        written: counters.get(t.name)?.written ?? 0,
-        skipped: counters.get(t.name)?.skipped ?? 0,
-      })),
+      db: targetDb,
+      target,
+      dryRun,
+      tables: selected.map((t) => {
+        const c = counters.get(t.name);
+        return {
+          table: t.name,
+          rows: t.rows,
+          written: c?.written ?? 0,
+          skipped: c?.skipped ?? 0,
+          valid: c?.valid ?? 0,
+          ignored: c?.ignored ?? { 'no-timestamp': 0, 'no-fields': 0, 'out-of-range': 0, rejected: 0 },
+          emptyTagOmitted: c?.emptyTagOmitted ?? 0,
+          schemaOk: c?.schemaOk ?? false,
+          subSecondRows: c?.subSecondRows ?? 0,
+        };
+      }),
+      warnings,
     };
   }
 
