@@ -11,6 +11,22 @@ export type { InfluxCounterSample, InfluxLossWindow, InfluxLossWindowKey, Influx
 // INF-B/B6 — ressources du serveur InfluxDB (/metrics Prometheus : pool DataFusion, cache Parquet, écritures).
 export { parseInfluxResources, buildInfluxResources } from './influx-resources.js';
 export type { InfluxResourcesSnapshot, InfluxResourcesResponse } from './influx-resources.js';
+// INF-D (plan 53) — restauration maîtrisée : types + normalisation d'options (purs).
+export {
+  RESTORE_TARGETS,
+  RESTORE_IGNORED_REASONS,
+  RESTORE_TARGET_DB_RE,
+  normalizeRestoreOptions,
+} from './influx-restore.js';
+export type {
+  RestoreTarget,
+  RestoreIgnoredReason,
+  RestoreTableReport,
+  RestoreReport,
+  RestoreOptionsInput,
+  NormalizedRestoreOptions,
+  RestoreOptionsResult,
+} from './influx-restore.js';
 export { deriveQuorumState, deriveQdeviceState, qdeviceStateFromCorosync } from './quorum.js';
 export { extractNodeHaStates, extractHaProbe, isNodeInMaintenance, resolveNodeHa, HA_PROBE_UNAVAILABLE } from './node-ha.js';
 export { computePra, sitesFromTopology } from './pra.js';

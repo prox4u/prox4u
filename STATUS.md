@@ -6138,6 +6138,33 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## 🚧 En cours — Plan 53 INF-D : restauration maîtrisée InfluxDB (démarré 2026-12-27)
+
+> Spec `07-influxdb-ameliorations.md` §D/I5 — dernier gros bloc Phase 5 avant INF-E/F.
+> Plan figé : `~/.opencode/plan/plan/53-inf-d-restauration-maitrisee-detail.md`
+> (« go » utilisateur : seconde + signal subSecondRows · plage globale · replace in
+> scope · 4 commits). Périmètre IN : cible (original/new-db/replace) · tables ·
+> plage [from,to) epoch secondes · essai à blanc · raisons typées · progression.
+> OUT (reporté) : instance cible shard (§D.6 → INF-F) · politique/rétention/copie/
+> import (INF-E) · préservation ns (V2) · plage par table (V2).
+
+### Commit ① — shared : types + normalisation d'options (purs) + i18n
+
+- **`packages/shared/src/influx-restore.ts` (NOUVEAU)** : types `RestoreTarget` /
+  `RestoreIgnoredReason` / `RestoreTableReport` / `RestoreReport` (SUPERSET add-only
+  du legacy `{db, tables[].written/skipped}` — D8) + `RestoreOptionsInput` /
+  `NormalizedRestoreOptions` / `RestoreOptionsResult` + constantes `RESTORE_TARGETS`
+  / `RESTORE_IGNORED_REASONS` / `RESTORE_TARGET_DB_RE` + **`normalizeRestoreOptions`**
+  (pur, défauts + validations D1-D3 : target ∈ 3 cibles, new-db → targetDb regex
+  `[a-z0-9][a-z0-9_-]{0,63}`, replace hors dry-run → force exigé, tables liste non
+  vide dédoublonnée, plage epoch secondes `to > from`).
+- **`influx-restore.test.ts`** : 10 tests (défauts/corps absent, cibles, targetDb
+  borné, force replace, dryRun/force booléens, tables, plage, regex, raisons).
+- **Exports `index.ts`** + **clés i18n `influxdb.restore.*`** FR/EN (25 clés :
+  cible/targetDb/tables/plage/essai à blanc/rapport/4 raisons/confirm replace —
+  apostrophes typographiques ’ en i18n).
+- Gates : shared build OK · **1476 tests** (1466 + 10) · i18n **2882=2882**.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.
