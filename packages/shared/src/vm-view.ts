@@ -1,4 +1,5 @@
-import type { VmSummary } from './types';
+import type { VmPressure, VmSummary } from './types';
+import { csvCell } from './chargeback.js';
 
 /**
  * Vue des VMs (plugin vm-view) — groupement/filtrage/tri purs,
@@ -19,7 +20,11 @@ export interface VmViewFilter {
 
 export const DEFAULT_VM_FILTER: VmViewFilter = { node: 'all', status: 'all', type: 'all', cluster: 'all' };
 
-export type VmSortKey = 'name' | 'vmid' | 'node' | 'type' | 'status' | 'cpuPct' | 'memBytes' | 'diskBytes' | 'agentActive';
+export type VmSortKey =
+  | 'name' | 'vmid' | 'node' | 'type' | 'status' | 'cpuPct' | 'memBytes' | 'diskBytes' | 'agentActive'
+  // VMS-D1 (plan 51) — nouvelles colonnes triables (données DÉJÀ collectées du
+  // snapshot : IP, tags, pool, OS, uptime, plus vieux snapshot, PSI pire, cœurs).
+  | 'ip' | 'tags' | 'pool' | 'os' | 'uptimeSec' | 'oldestSnapshot' | 'psiWorst' | 'cpuAllocCores';
 export type VmSortDir = 'asc' | 'desc';
 
 /**
@@ -164,6 +169,39 @@ function cmpVm(a: VmSummary, b: VmSummary, key: VmSortKey, dir: VmSortDir): numb
       const cmp = (rank(a.agentActive!) - rank(b.agentActive!)) * sign;
       return cmp !== 0 ? cmp : a.vmid - b.vmid;
     }
+    // VMS-D1 (plan 51) — clés NUMÉRIQUES nulls-last : uptimeSec (null si arrêtée),
+    // oldestSnapshot (null/absent si pas de snapshot), psiWorst (null sans PSI).
+    // Le « nulls last » s'applique APRÈS le sens du tri (même contrat que diskBytes).
+    if (key === 'uptimeSec' || key === 'oldestSnapshot' || key === 'psiWorst') {
+      const av = key === 'uptimeSec' ? a.uptimeSec : key === 'oldestSnapshot' ? a.oldestSnapshotAgeDays : psiWorstOf(a.pressure);
+      const bv = key === 'uptimeSec' ? b.uptimeSec : key === 'oldestSnapshot' ? b.oldestSnapshotAgeDays : psiWorstOf(b.pressure);
+      const an = av == null;
+      const bn = bv == null;
+      if (an !== bn) return an ? 1 : -1;
+      if (an && bn) return a.vmid - b.vmid;
+      const cmp = (av! - bv!) * sign;
+      return cmp !== 0 ? cmp : a.vmid - b.vmid;
+    }
+    // VMS-D1 — clés TEXTUELLES « vides en dernier » : ip (1ʳᵉ adresse), tags (joint),
+    // pool, os (null si config indisponible). Chaîne vide = inconnu → en fin de liste.
+    if (key === 'ip' || key === 'tags' || key === 'pool' || key === 'os') {
+      const txt = (v: VmSummary) =>
+        key === 'ip'
+          ? v.ipAddresses[0] ?? ''
+          : key === 'tags'
+            ? (v.tags ?? []).join(',')
+            : key === 'pool'
+              ? v.pool ?? ''
+              : v.os ?? '';
+      const av = txt(a);
+      const bv = txt(b);
+      const an = av === '';
+      const bn = bv === '';
+      if (an !== bn) return an ? 1 : -1;
+      if (an && bn) return a.vmid - b.vmid;
+      const cmp = av.localeCompare(bv) * sign;
+      return cmp !== 0 ? cmp : a.vmid - b.vmid;
+    }
     let cmp: number;
     switch (key) {
       case 'name':
@@ -187,6 +225,9 @@ function cmpVm(a: VmSummary, b: VmSummary, key: VmSortKey, dir: VmSortDir): numb
       case 'memBytes':
         cmp = a.memBytes - b.memBytes;
         break;
+      case 'cpuAllocCores': // VMS-D1 — 0 = inconnu (tri numérique brut, documenté).
+        cmp = a.cpuAllocCores - b.cpuAllocCores;
+        break;
     }
     if (cmp === 0) cmp = a.vmid - b.vmid; // dédoublonnage déterministe
     return cmp * sign;
@@ -203,6 +244,209 @@ export function sortVmRows(vms: VmSummary[], key: VmSortKey, dir: VmSortDir): Vm
  */
 export function sortVmRowsWithEp<T extends { vm: VmSummary }>(rows: T[], key: VmSortKey, dir: VmSortDir): T[] {
   return [...rows].sort((a, b) => cmpVm(a.vm, b.vm, key, dir));
+}
+
+// --- VMS-D (plan 51) — tableau enrichi : tri backup, colonnes, vues, export -------------------
+
+/**
+ * VMS-D1 — pire valeur PSI d'une VM = max des `some` (CPU / mémoire / I/O) :
+ * le % du temps où des tâches ont été GÊNÉES (métrique de contention pertinente).
+ * Les `full` (bloquées) ne sont PAS mélangés (échelles différentes). `null` =
+ * pas de PSI (VM arrêtée, PVE sans PSI, cache pas réchauffé).
+ */
+export function psiWorstOf(p: VmPressure | null | undefined): number | null {
+  if (!p) return null;
+  const vals = [p.cpuSome, p.memSome, p.ioSome].filter((v): v is number => v != null);
+  return vals.length > 0 ? Math.max(...vals) : null;
+}
+
+/**
+ * VMS-D1 — clé de tri du TABLEAU : les clés du snapshot (`VmSortKey`) +
+ * `lastBackup` (donnée HORS snapshot — `/api/backups`, chargée côté web).
+ */
+export type VmTableSortKey = VmSortKey | 'lastBackup';
+
+/**
+ * VMS-D1 — tri par DERNIER BACKUP (unix secondes) : `backupAt` renvoie la valeur
+ * pour une ligne — `null` = jamais de backup CONNU, `undefined` = inconnu (VM
+ * absente de la réponse /api/backups : endpoint indisponible, template, scan non
+ * fait). Les deux finissent EN BAS DE LISTE quel que soit le sens (jamais de
+ * « jamais backupé » trié comme « backupé récemment ») ; égalité → vmid.
+ */
+export function sortVmRowsByBackup<T extends { vm: VmSummary }>(
+  rows: T[],
+  dir: VmSortDir,
+  backupAt: (row: T) => number | null | undefined,
+): T[] {
+  const sign = dir === 'asc' ? 1 : -1;
+  return [...rows].sort((x, y) => {
+    const av = backupAt(x);
+    const bv = backupAt(y);
+    const an = av == null;
+    const bn = bv == null;
+    if (an !== bn) return an ? 1 : -1;
+    if (an && bn) return x.vm.vmid - y.vm.vmid;
+    const cmp = (av! - bv!) * sign;
+    return cmp !== 0 ? cmp : x.vm.vmid - y.vm.vmid;
+  });
+}
+
+/** VMS-D1 — définition d'une colonne du tableau des VMs (source unique : écran, sélecteur, export). */
+export interface VmTableColumnDef {
+  /** id stable (user-config `vmTable.columns`, tri, export — JAMAIS renommer). */
+  id: string;
+  /** clé i18n du libellé (web `vm.col.*`). */
+  labelKey: string;
+  /** clé de tri — absente = colonne non triable (Cluster : pas de clé de tri snapshot). */
+  sortKey?: VmTableSortKey;
+  /** jamais masquable, toujours en 1ʳᵉ position (ancre d'identité). */
+  fixed?: boolean;
+}
+
+/**
+ * VMS-D1 (spéc 06 §D1) — catalogue des colonnes dans l'ORDRE par défaut.
+ * Les 9 nouvelles colonnes (IP → PSI) affichent des données DÉJÀ collectées
+ * (snapshot WS + /api/backups) — zéro collecte nouvelle. La colonne HA est
+ * REPORTÉE (source non confirmée côté client — décision D4/D7 plan 51).
+ */
+export const VM_TABLE_COLUMNS: readonly VmTableColumnDef[] = [
+  { id: 'name', labelKey: 'vm.col.name', sortKey: 'name', fixed: true },
+  { id: 'vmid', labelKey: 'vm.col.id', sortKey: 'vmid' },
+  { id: 'cluster', labelKey: 'vm.col.cluster' },
+  { id: 'node', labelKey: 'vm.col.node', sortKey: 'node' },
+  { id: 'type', labelKey: 'vm.col.type', sortKey: 'type' },
+  { id: 'status', labelKey: 'vm.col.status', sortKey: 'status' },
+  { id: 'agent', labelKey: 'vm.col.agent', sortKey: 'agentActive' },
+  { id: 'ip', labelKey: 'vm.col.ip', sortKey: 'ip' },
+  { id: 'tags', labelKey: 'vm.col.tags', sortKey: 'tags' },
+  { id: 'pool', labelKey: 'vm.col.pool', sortKey: 'pool' },
+  { id: 'os', labelKey: 'vm.col.os', sortKey: 'os' },
+  { id: 'cpu', labelKey: 'vm.col.cpu', sortKey: 'cpuPct' },
+  { id: 'mem', labelKey: 'vm.col.mem', sortKey: 'memBytes' },
+  { id: 'disk', labelKey: 'vm.col.disk', sortKey: 'diskBytes' },
+  { id: 'cores', labelKey: 'vm.col.cores', sortKey: 'cpuAllocCores' },
+  { id: 'uptime', labelKey: 'vm.col.uptime', sortKey: 'uptimeSec' },
+  { id: 'lastBackup', labelKey: 'vm.col.lastBackup', sortKey: 'lastBackup' },
+  { id: 'oldestSnapshot', labelKey: 'vm.col.oldestSnapshot', sortKey: 'oldestSnapshot' },
+  { id: 'psiWorst', labelKey: 'vm.col.psiWorst', sortKey: 'psiWorst' },
+];
+
+/**Ids de colonnes valides (validation user-config — un id inconnu est ignoré au parse). */
+export const VM_TABLE_COLUMN_IDS: readonly string[] = VM_TABLE_COLUMNS.map((c) => c.id);
+
+/**
+ * VMS-D1 — colonnes PAR DÉFAUT (utilisateur non personnalisé) : les colonnes
+ * existantes + les 9 nouvelles (spec 06 §D1 « afficher les données déjà
+ * collectées » — masquables une fois affichées). Cluster conditionnel (périmètre
+ * ≥ 2 endpoints — comportement B1 inchangé) ; `name` toujours présent en 1ʳᵉ.
+ */
+export function vmTableDefaultColumns(showCluster: boolean): string[] {
+  return VM_TABLE_COLUMNS.filter((c) => c.id !== 'cluster' || showCluster).map((c) => c.id);
+}
+
+// --- VMS-D2 (plan 51) — vues prédéfinies (presets) --------------------------------------------
+
+/**
+ * Seuil « vieux snapshot » (jours) — ALIGNÉ sur le défaut de l'audit
+ * (`guests.stuck_snapshots.maxAgeDays`, audit.ts). Le preset ne suit PAS une
+ * personnalisation serveur du seuil d'audit (documenté — décision D5 plan 51).
+ */
+export const VM_SNAPSHOT_STALE_DAYS = 7;
+/** Seuil « backup > 48 h » (heures) — preset spec 06 §D2 (figé, pas de réglage). */
+export const VM_BACKUP_STALE_HOURS = 48;
+
+/** VMS-D2 — id d'un preset (fixe — pas supprimable, pas renommable). */
+export type VmPresetId = 'agent-down' | 'no-backup' | 'backup-old' | 'old-snapshots' | 'privileged-lxc';
+
+/** VMS-D2 — les 5 vues prédéfinies (spec 06 §D2 ; « arrêtées depuis longtemps » REPORTÉE : aucun champ collecté). */
+export const VM_PRESET_VIEWS: readonly { id: VmPresetId; labelKey: string }[] = [
+  { id: 'agent-down', labelKey: 'vm.views.preset.agentDown' },
+  { id: 'no-backup', labelKey: 'vm.views.preset.noBackup' },
+  { id: 'backup-old', labelKey: 'vm.views.preset.backupOld' },
+  { id: 'old-snapshots', labelKey: 'vm.views.preset.oldSnapshots' },
+  { id: 'privileged-lxc', labelKey: 'vm.views.preset.privilegedLxc' },
+];
+
+/** VMS-D2 — un id d'URL / de vue est-il un preset valide ? */
+export function isVmPresetId(v: string | null | undefined): v is VmPresetId {
+  return typeof v === 'string' && VM_PRESET_VIEWS.some((p) => p.id === v);
+}
+
+/**
+ * VMS-D2 — applique un preset à des lignes `{ vm, endpointId }`.
+ *
+ * `backupAt(row)` : unix secondes du dernier backup — `null` = JAMAIS CONNU,
+ * `undefined` = INCONNU (VM absente de /api/backups : endpoint indisponible,
+ * template, scan pas encore fait). Les presets backup (« Sans backup »,
+ * « Backup > 48 h ») ne ciblent QUE les VMs dont l'état est CONNU (`null`) —
+ * un PBS down ne doit pas produire de faux « sans backup ». `nowSec` = instant
+ * courant (secondes) — passé en argument pour la testabilité.
+ */
+export function applyVmPreset<T extends { vm: VmSummary; endpointId: string }>(
+  rows: T[],
+  preset: VmPresetId,
+  backupAt: (row: T) => number | null | undefined,
+  nowSec: number,
+): T[] {
+  switch (preset) {
+    case 'agent-down':
+      return rows.filter((r) => r.vm.agentActive === false);
+    case 'no-backup':
+      return rows.filter((r) => backupAt(r) === null);
+    case 'backup-old': {
+      const cutoff = nowSec - VM_BACKUP_STALE_HOURS * 3600;
+      return rows.filter((r) => {
+        const at = backupAt(r);
+        return at != null && at < cutoff;
+      });
+    }
+    case 'old-snapshots':
+      return rows.filter((r) => r.vm.oldestSnapshotAgeDays != null && r.vm.oldestSnapshotAgeDays > VM_SNAPSHOT_STALE_DAYS);
+    case 'privileged-lxc':
+      return rows.filter((r) => r.vm.type === 'lxc' && r.vm.unprivileged === false);
+  }
+}
+
+// --- VMS-D3 (plan 51) — export CSV / JSON de la liste filtrée ----------------------------------
+
+/** Locale d'export : `fr` (défaut) = séparateur `;` · `en` = `,` (même contrat que l'inventaire INV-A E7). */
+export type VmExportLocale = 'fr' | 'en';
+
+/**
+ * VMS-D3 — CSV du tableau VM : UTF-8 BOM (Excel), cellules neutralisées via
+ * `csvCell` (S5.4 — formules `= + - @` préfixées, quoting si `;`/`,`/retour),
+ * séparateur selon la locale. `header` = libellés affichées (i18n web) ;
+ * `rows` = VALEURS AFFICHÉES (WYSIWYG — mêmes chaînes que l'écran) ;
+ * `null`/`undefined` → cellule vide.
+ */
+export function vmExportToCsv(
+  header: string[],
+  rows: Array<Array<string | number | null | undefined>>,
+  locale: VmExportLocale = 'fr',
+): string {
+  const sep = locale === 'en' ? ',' : ';';
+  const cell = (v: string | number | null | undefined) => (v == null ? '' : csvCell(v));
+  const lines = [header.map(cell).join(sep)];
+  for (const r of rows) lines.push(r.map(cell).join(sep));
+  return '\uFEFF' + lines.join('\n') + '\n';
+}
+
+/** VMS-D3 — métadonnées de l'export JSON (spec 06 §D3 : date, périmètre, filtres). */
+export interface VmExportMeta {
+  /** instant de l'export (ISO 8601). */
+  exportedAt: string;
+  /** périmètre lisible (« Tous les clusters », `endpointId`, `endpointId/nœud`, `pool:…`, `tag:…`). */
+  scope: string;
+  /** filtres actifs (q, status, type, cluster, nodef, group, sort, dir, view — valeurs brutes). */
+  filters: Record<string, string>;
+}
+
+/**
+ * VMS-D3 — export JSON : métadonnées + `columns` (ids affichés, ordre écran) +
+ * `rows` (objets clé = id de colonne — lisible par machine, pas de BOM).
+ */
+export function vmExportToJson(meta: VmExportMeta, columns: string[], rows: Array<Record<string, string | number | null>>): string {
+  return JSON.stringify({ ...meta, columns, rows }, null, 2) + '\n';
 }
 
 // --- Regroupement optionnel du tableau (VMS-B B1) -------------------------------------------

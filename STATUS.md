@@ -5927,6 +5927,47 @@ déploiement depuis /storage, chevron seul — tous ✓.
   absentes — attendu). Reportés (D7) : C3 onglet Configuration, C4 onglet Snapshots, D4
   sélection/Comparer (→ VMS-E4), colonne HA, format disque.
 
+- **Phase 5 — VMS-D commit ② : tableau VM enrichi, vues et export (2026-12-27)** :
+  plan 51, commit ② (spéc 06 §D1-D3 — « colonnes au choix », « vues enregistrées »,
+  « export »). SHARED (add-only) : `vm-view.ts` — `VmSortKey` += 8 clés (IP, tags, pool,
+  OS, uptime, plus vieux snapshot, PSI pire, cœurs — nulls/vides TOUJOURS en fin de liste),
+  `psiWorstOf` (max des `some`), `sortVmRowsByBackup` + `VmTableSortKey` (`lastBackup` —
+  donnée hors snapshot), catalogue `VM_TABLE_COLUMNS` (19 colonnes, source unique écran /
+  sélecteur / export) + `vmTableDefaultColumns`, 5 presets (`VM_PRESET_VIEWS` — agent invité
+  arrêté, sans backup, backup > 48 h, vieux snapshots seuil 7 j — défaut audit, LXC
+  privilégiés) + `applyVmPreset` (presets backup sur états CONNUS seulement — un PBS down
+  ne produit pas de faux « sans backup » ; templates exclus), exports `vmExportToCsv`
+  (BOM Excel, `;` fr / `,` en, `csvCell`) + `vmExportToJson` (métadonnées date/périmètre/
+  filtres) ; `user-config.ts` — clé racine TOLÉRANTE `vmTable` (colonnes + vues max 20,
+  bornes + dédoublonnage, `setVmTableColumns`/`setVmTableViews`, schéma NON bumpé) ;
+  +33 tests (1440/1440). WEB : NOUVEAU `vm-columns.tsx` (texte WYSIWYG écran+export —
+  source unique — + rendu riche badges/tags/IP/disque) ; `vm-table.tsx` — sélecteur de
+  colonnes (AnchoredPanel : masquer, réordonner ↑/↓, rétablir les défauts — persisté
+  user-config), tri `aria-sort` partout via `SortableHead`, 9 nouvelles colonnes,
+  « Dernier backup » via `/api/backups` (5 min, minuteur SUSPENDU onglet caché B5, échec
+  silencieux « — », « jamais » si connu sans backup), vues (select presets + « Mes vues »,
+  enregistrer = filtres+colonnes+tri+preset, nom existant écrasé, supprimer en 2 temps),
+  export CSV/JSON de la LISTE FILTRÉE (toutes pages, noms datés `lib/download`) ;
+  `pages/vm-view.tsx` — `?view=` résolu UNE FOIS au montage (attend la user-config),
+  filtre/tri manuel invalide la vue, `VM_SORT_KEYS` étendues ; store user-config + 2
+  actions ; `node-detail` types `VmTableSortKey`. i18n FR==EN 2765=2765 (+36 clés
+  `vm.col.*`/`vm.columns.*`/`vm.views.*`/`vm.export.*`). Docs FR/EN : section 5 dédiée +
+  limites (HA reportée, preset « arrêtées depuis longtemps » reporté, seuils figés).
+  Recette : shared tsc 0 + 1440/1440, server tsc 0 + 1279/1279, web tsc 0 + 34/34 + build
+  OK ; vérif live labo Playwright « de mes yeux » : 19 colonnes affichées (défaut D1),
+  18 `aria-sort`, tri « Dernier backup » (`?sort=lastBackup&dir=desc`, dates réelles
+  Centreon/ProxSite2, « jamais » en fin), preset « Agent invité arrêté » (URL
+  `?view=agent-down`, 1 VM « BackupServeur » inactif), filtre manuel → vue invalidée,
+  vue « Vue test VMS-D » enregistrée (optgroup « Mes vues »), sélecteur de colonnes
+  (19→18 en masquant Pool, reset 19), exports CSV/JSON téléchargés et CONTENU VÉRIFIÉ
+  (BOM + `;` + valeurs WYSIWYG ; JSON : exportedAt/scope/filters/columns/rows) ; captures
+  `vms-d-tableau-enrichi.png` + `vms-2026-12-27-1606.csv`/`.json`. NOTE : shared changé →
+  dist serveur à rebuild + **relance `prox4u.service` en fin de séance** (persistance des
+  vues/colonnes — l'ancien `parseUserConfig` serveur jette la racine `vmTable` — et
+  `disksOf` volume/options du commit ①) ; avant relance dégradation gracieuse (vue
+  inconnue au montage → paramètre `?view=` retiré, colonnes non persistées). Reportés
+  (D7) : colonne HA, preset « arrêtées depuis longtemps », C3/C4/D4 (→ VMS-E4).
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

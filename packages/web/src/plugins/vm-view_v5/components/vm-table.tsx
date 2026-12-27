@@ -1,19 +1,36 @@
 import { memo, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, ChevronLeft, ChevronRight, Search } from 'lucide-react';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, ChevronRight, Columns3, Download, Save, Search, Trash2 } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import {
+  applyVmPreset,
   DEFAULT_VM_FILTER,
   filterVmRowsWithEp,
   groupVmRowsWithEp,
+  isVmPresetId,
+  sortVmRowsByBackup,
   sortVmRowsWithEp,
+  vmExportToCsv,
+  vmExportToJson,
+  vmTableDefaultColumns,
+  VM_PRESET_VIEWS,
+  VM_TABLE_COLUMNS,
+  VM_TABLE_COLUMN_IDS,
+  type VmPresetId,
   type VmSortDir,
-  type VmSortKey,
+  type VmTableSortKey,
   type VmSummary,
+  type VmTableView,
 } from '@prox4u/shared';
-import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
+import { Input } from '../../../components/ui/input';
+import { AnchoredPanel } from '../../../components/ui/anchored-panel';
+import { SortableHead } from '../../../components/ui/sortable-head';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
-import { cn, formatBytes } from '../../../lib/utils';
+import { cn } from '../../../lib/utils';
+import { datedFilename, downloadText } from '../../../lib/download';
+import { fetchBackups } from '../../../core/api/apiClient';
+import { useVisibilityInterval } from '../lib/use-visibility-interval';
+import { VM_RIGHT_ALIGNED_COLUMNS, renderVmCell, vmCellText, type VmCellCtx } from './vm-columns';
 
 export interface VmRow {
   vm: VmSummary;
@@ -46,130 +63,141 @@ interface Props {
   clusters?: { id: string; name: string }[];
   /** Nœuds disponibles pour le dropdown (dédupliqués par cluster). */
   nodeOptions?: { epId: string; epName: string; node: string }[];
-  sortKey: VmSortKey;
+  sortKey: VmTableSortKey;
   sortDir: VmSortDir;
-  onSortChange: (key: VmSortKey, dir: VmSortDir) => void;
+  onSortChange: (key: VmTableSortKey, dir: VmSortDir) => void;
   /**
    * Ligne surlignée (19.1) : identité COMPLÈTE (endpoint + vmid) — un vmid seul
    * surlignerait les deux lignes d'un doublon inter-clusters.
    */
   selectedVm: { endpointId: string; vmid: number } | null;
   onSelectVm: (row: VmRow) => void;
+  /**
+   * VMS-D1 (plan 51) — ids de colonnes EFFECTIFS (ordre d'affichage), persistés
+   * user-config (`vmTable.columns`). Absent = défauts (`vmTableDefaultColumns`).
+   * `onColumnsChange` présent → sélecteur de colonnes affiché.
+   */
+  columns?: string[];
+  onColumnsChange?: (ids: string[]) => void;
+  /** VMS-D2 — vues sauvegardées (user-config `vmTable.views`) + vue active + callbacks. */
+  views?: VmTableView[];
+  activeView?: string;
+  onApplyView?: (name: string) => void;
+  onSaveView?: (name: string) => void;
+  onDeleteView?: (name: string) => void;
+  /** VMS-D2 — preset actif (résolu par la page depuis `?view=`) — filtre les lignes AVANT les filtres partagés. */
+  preset?: VmPresetId | null;
+  /** VMS-D3 — périmètre lisible pour les métadonnées de l'export JSON. */
+  exportScope?: string;
 }
-
-const STATUS_TONE = { running: 'ok', paused: 'warn', stopped: 'default', unknown: 'default' } as const;
 
 /** Élément d'affichage du corps : en-tête de groupe ou ligne VM (index VM = pagination). */
 type DisplayItem =
   | { kind: 'header'; gkey: string; label: string; running: number; total: number; collapsed: boolean; gStart: number; gEnd: number }
   | { kind: 'row'; row: VmRow; vmIdx: number };
 
+/** Index catalogue (insertion d'une colonne à sa position « naturelle ») + defs. */
+const COL_INDEX = new Map(VM_TABLE_COLUMNS.map((c, i) => [c.id, i]));
+const COL_DEF = new Map(VM_TABLE_COLUMNS.map((c) => [c.id, c]));
+
+/**
+ * VMS-D1 — colonnes effectives : ids connus uniquement, dédoublonnés, `name`
+ * TOUJOURS présent et en 1ʳᵉ position (ancre d'identité — jamais masquable).
+ * Absent = défauts (cluster conditionnel au périmètre — comportement B1).
+ */
+function normalizeColumns(stored: string[] | undefined, showCluster: boolean): string[] {
+  const valid = new Set(VM_TABLE_COLUMN_IDS);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of stored ?? vmTableDefaultColumns(showCluster)) {
+    if (!valid.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+  }
+  return ['name', ...out.filter((id) => id !== 'name')];
+}
+
 /**
  * Ligne de tableau mémoïsée (VMS-B B2) : ne re-rend que si SA ligne change —
  * taper dans la recherche, paginer ou plier un groupe ne re-rend plus les
  * 2 000 lignes inchangées. `onSelect` doit être stable (useCallback côté page).
+ * VMS-D1 — les cellules viennent du catalogue (`renderVmCell` — source unique
+ * écran/export avec `vm-columns.tsx`).
  */
 const VmRowItem = memo(function VmRowItem({
   row,
   selected,
-  showCluster,
+  cols,
   clusterLabel,
+  backupMap,
   rowRef,
   onSelect,
 }: {
   row: VmRow;
   selected: boolean;
-  showCluster: boolean;
-  clusterLabel: string;
+  cols: string[];
+  clusterLabel: (epId: string) => string;
+  backupMap: Map<string, number | null> | null;
   rowRef?: RefObject<HTMLTableRowElement>;
   onSelect: (row: VmRow) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const v = row.vm;
+  const ctx: VmCellCtx = {
+    t: (key, opts) => t(key, opts),
+    lang: i18n.language,
+    clusterLabel: clusterLabel(row.endpointId),
+    lastBackupAtSec: backupMap?.get(`${row.endpointId}/${v.vmid}`),
+  };
   return (
     <TableRow
       ref={rowRef}
       onClick={() => onSelect(row)}
       className={cn('cursor-pointer', selected && 'bg-accent')}
     >
-      <TableCell className="font-medium">{v.name}</TableCell>
-      <TableCell className="tabular-nums text-muted-foreground">{v.vmid}</TableCell>
-      {showCluster && <TableCell className="text-muted-foreground">{clusterLabel}</TableCell>}
-      <TableCell className="text-muted-foreground">{v.node}</TableCell>
-      <TableCell>
-        <Badge tone={v.type === 'lxc' ? 'primary' : 'default'} className="px-1.5 py-0 text-[10px] uppercase">
-          {v.type === 'lxc' ? 'LXC' : 'VM'}
-        </Badge>
-      </TableCell>
-      <TableCell>
-        <Badge tone={STATUS_TONE[v.status]} className="gap-1.5">
-          <span
-            className={cn(
-              'h-1.5 w-1.5 rounded-full',
-              v.status === 'running' ? 'bg-ok' : v.status === 'paused' ? 'bg-warn' : 'bg-muted-foreground/50',
-            )}
-          />
-          {t(`vm.status.${v.status}`)}
-        </Badge>
-      </TableCell>
-      <TableCell>
-        {v.agentActive === null ? (
-          <span className="text-muted-foreground">—</span>
-        ) : v.agentActive ? (
-          <Badge tone="ok" className="gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-ok" />
-            {t('vm.agent.active')}
-          </Badge>
-        ) : (
-          <Badge tone="crit" className="gap-1.5">
-            <span className="h-1.5 w-1.5 rounded-full bg-crit" />
-            {t('vm.agent.down')}
-          </Badge>
-        )}
-      </TableCell>
-      <TableCell className="text-right tabular-nums">{v.cpuPct.toFixed(1)} %</TableCell>
-      <TableCell className="text-right tabular-nums">
-        {formatBytes(v.memBytes)}
-        {v.maxmemBytes != null && <span className="text-muted-foreground"> / {formatBytes(v.maxmemBytes)}</span>}
-      </TableCell>
-      <TableCell
-        className="text-right tabular-nums"
-        // V6 : info-bulle sur la source de l'occupation (agent invité vs inconnu
-        // vs LXC arrêtée — PVE ne mesure le rootfs qu'en marche).
-        title={
-          v.diskSource === 'agent'
-            ? t('vm.disk.tooltipAgent', { alloc: v.maxdiskBytes != null ? formatBytes(v.maxdiskBytes) : '—' })
-            : v.diskSource === 'none'
-              ? t('vm.disk.tooltipNone')
-              : v.diskSource === 'pve' && v.status !== 'running'
-                ? t('vm.disk.tooltipStoppedLxc')
-                : undefined
-        }
-      >
-        {v.diskBytes != null ? formatBytes(v.diskBytes) : '—'}
-        {v.maxdiskBytes != null && <span className="text-muted-foreground"> / {formatBytes(v.maxdiskBytes)}</span>}
-      </TableCell>
+      {cols.map((colId) => (
+        <TableCell
+          key={colId}
+          className={cn(
+            colId === 'name' && 'font-medium',
+            colId === 'vmid' && 'tabular-nums text-muted-foreground',
+            VM_RIGHT_ALIGNED_COLUMNS.has(colId) && 'text-right tabular-nums',
+          )}
+        >
+          {renderVmCell(colId, v, ctx)}
+        </TableCell>
+      ))}
     </TableRow>
   );
 });
 
 /**
- * Tableau des VMs — VMS-B (B1/B2/B3) :
+ * Tableau des VMs — VMS-B (B1/B2/B3) + VMS-D (plan 51) :
  *  - B1 : colonne Cluster (dès que le périmètre couvre ≥ 2 endpoints), filtres
  *    cluster / nœud dans la barre d'outils, regroupement optionnel par cluster
  *    ou nœud (lignes d'en-tête repliables avec sous-totaux) ;
  *  - B2 : pagination 50/100/250/tout avec compteur « 1–100 sur N », lignes
  *    mémoïsées (pagination / recherche / repli ne re-rendent pas l'inchangé) ;
  *  - B3 : recherche étendue (shared `parseVmSearch` — nom, vmid, nœud, IP,
- *    tags, hostname, pool, statut + syntaxe tag:/node:/ip:/status:).
+ *    tags, hostname, pool, statut + syntaxe tag:/node:/ip:/status:) ;
+ *  - D1 : colonnes au choix (catalogue shared `VM_TABLE_COLUMNS`, sélecteur
+ *    persisté user-config), tri `aria-sort` partout (`SortableHead`), 9
+ *    nouvelles colonnes (IP, tags, pool, OS, cœurs, uptime, dernier backup —
+ *    /api/backups 5 min suspendu onglet caché, plus vieux snapshot, PSI pire) ;
+ *  - D2 : vues enregistrées (presets + vues perso, max 20) — la page résout
+ *    `?view=` (URL partageable) ;
+ *  - D3 : export CSV / JSON de la LISTE FILTRÉE avec les colonnes affichées
+ *    (WYSIWYG — `vmExportToCsv`/`vmExportToJson` shared + `lib/download`).
  */
 export function VmTable(props: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const {
     rows, query, onQueryChange, statusSel, onStatusChange, typeSel, onTypeChange,
     clusterSel = '', onClusterChange, nodefSel = '', onNodefChange, groupSel = '', onGroupChange,
     clusters = [], nodeOptions = [],
     sortKey, sortDir, onSortChange, selectedVm, onSelectVm,
+    columns, onColumnsChange, views, activeView = '', onApplyView, onSaveView, onDeleteView,
+    preset, exportScope,
   } = props;
 
   // V5 (19.3) — au retour du détail, faire défiler jusqu'à la ligne surlignée
@@ -180,19 +208,61 @@ export function VmTable(props: Props) {
     selectedRowRef.current?.scrollIntoView({ block: 'nearest' });
   }, [selectedVm?.endpointId, selectedVm?.vmid]);
 
-  // Colonne Cluster : affichée dès que le périmètre (avant filtres) couvre
-  // plusieurs endpoints — sinon elle est redondante (sélection = 1 cluster).
+  // Colonne Cluster : affichée par défaut dès que le périmètre (avant filtres)
+  // couvre plusieurs endpoints — sinon elle est redondante (sélection = 1
+  // cluster). Un choix de colonnes PERSISTÉ prime (VMS-D1).
   const showCluster = useMemo(() => new Set(rows.map((r) => r.endpointId)).size >= 2, [rows]);
   const clusterLabel = useMemo(() => {
     const m = new Map(clusters.map((c) => [c.id, c.name] as const));
     return (epId: string) => m.get(epId) ?? epId;
   }, [clusters]);
 
+  // VMS-D1 — « Dernier backup » : /api/backups toutes les 5 min, minuteur
+  // SUSPENDU onglet caché (useVisibilityInterval B5), échec SILENCIEUX (colonne
+  // « — »). Templates EXCLUS du « sans backup » (isTemplate — même logique RPO
+  // que le module backups). Map `endpointId/vmid` → lastBackupAtSec (null =
+  // jamais connu ; absente = inconnu).
+  const [backupMap, setBackupMap] = useState<Map<string, number | null> | null>(null);
+  const loadBackups = useMemo(
+    () => () => {
+      fetchBackups()
+        .then((res) => {
+          const m = new Map<string, number | null>();
+          for (const ep of res.endpoints) {
+            if (!ep.available || !ep.vms) continue;
+            for (const g of ep.vms) {
+              if (g.isTemplate) continue;
+              m.set(`${ep.endpointId}/${g.vmid}`, g.lastBackupAtSec);
+            }
+          }
+          setBackupMap(m);
+        })
+        .catch(() => {
+          /* échec silencieux — la colonne affiche « — » (jamais de 0 trompeur). */
+        });
+    },
+    [],
+  );
+  useEffect(() => {
+    loadBackups();
+  }, [loadBackups]);
+  useVisibilityInterval(loadBackups, 5 * 60 * 1000);
+
+  /** Dernier backup d'une ligne — undefined = inconnu (absent de la réponse). */
+  const backupAt = useMemo(
+    () => (r: { endpointId: string; vm: VmSummary }) => backupMap?.get(`${r.endpointId}/${r.vm.vmid}`),
+    [backupMap],
+  );
+
   // 19.1 (V2) : filtre + tri DIRECTEMENT sur les lignes `{ vm, endpointId }` —
   // plus de jointure par vmid (`byVmid`), qui écrasait les doublons inter-clusters.
   // VMS-B : pré-filtre nœud (identité COMPLÈTE endpoint/nœud — deux clusters
   // peuvent partager un nom de nœud) puis filtre shared (cluster + statut +
   // type + recherche étendue), puis tri.
+  // VMS-D2 : le PRESET (le cas échéant) filtre AVANT les filtres partagés — un
+  // preset est un périmètre, pas un filtre URL. Les presets backup n'agissent
+  // QU'APRÈS la première réponse /api/backups (backupMap !== null) — sinon
+  // liste vide trompeuse le temps d'une requête.
   const sorted = useMemo(() => {
     let base = rows;
     if (nodefSel) {
@@ -203,24 +273,33 @@ export function VmTable(props: Props) {
         base = base.filter((r) => r.endpointId === epId && r.vm.node === nodeName);
       }
     }
-    return sortVmRowsWithEp(
-      filterVmRowsWithEp(
-        base,
-        query,
-        {
-          ...DEFAULT_VM_FILTER,
-          cluster: clusterSel || 'all',
-          status: (statusSel || 'all') as typeof DEFAULT_VM_FILTER.status,
-          type: (typeSel || 'all') as typeof DEFAULT_VM_FILTER.type,
-        },
-      ),
-      sortKey,
-      sortDir,
+    const backupPreset = preset === 'no-backup' || preset === 'backup-old';
+    if (preset && (backupMap !== null || !backupPreset)) {
+      const nowSec = Math.floor(Date.now() / 1000);
+      base = applyVmPreset(base, preset, backupAt, nowSec);
+    }
+    const filtered = filterVmRowsWithEp(
+      base,
+      query,
+      {
+        ...DEFAULT_VM_FILTER,
+        cluster: clusterSel || 'all',
+        status: (statusSel || 'all') as typeof DEFAULT_VM_FILTER.status,
+        type: (typeSel || 'all') as typeof DEFAULT_VM_FILTER.type,
+      },
     );
-  }, [rows, nodefSel, query, clusterSel, statusSel, typeSel, sortKey, sortDir]);
+    // VMS-D1 — « lastBackup » n'est PAS une clé du snapshot (donnée /api/backups)
+    // → tri dédié (nulls last) ; les autres clés passent par le cœur shared.
+    return sortKey === 'lastBackup'
+      ? sortVmRowsByBackup(filtered, sortDir, backupAt)
+      : sortVmRowsWithEp(filtered, sortKey, sortDir);
+  }, [rows, nodefSel, preset, backupMap, backupAt, query, clusterSel, statusSel, typeSel, sortKey, sortDir]);
 
   const running = sorted.filter((r) => r.vm.status === 'running').length;
   const stopped = sorted.length - running;
+
+  // VMS-D1 — colonnes effectives (ordre d'affichage, `name` en 1ʳᵉ).
+  const effectiveCols = useMemo(() => normalizeColumns(columns, showCluster), [columns, showCluster]);
 
   // VMS-B (B1) — regroupement optionnel + repli local par groupe (transitoire).
   const mode = groupSel === 'cluster' || groupSel === 'node' ? groupSel : 'none';
@@ -287,24 +366,126 @@ export function VmTable(props: Props) {
     [items, start, end],
   );
 
-  const colCount = showCluster ? 10 : 9;
+  const colCount = effectiveCols.length;
 
-  const header = (label: string, key: VmSortKey, className?: string) => (
-    <TableHead className={cn('cursor-pointer select-none', className)} onClick={() => onSortChange(key, sortKey === key && sortDir === 'asc' ? 'desc' : 'asc')}>
-      <span className="inline-flex items-center gap-1">
-        {label}
-        {sortKey === key ? (
-          sortDir === 'asc' ? (
-            <ArrowUp className="h-3 w-3" />
-          ) : (
-            <ArrowDown className="h-3 w-3" />
-          )
-        ) : (
-          <ArrowUpDown className="h-3 w-3 opacity-40" />
-        )}
-      </span>
-    </TableHead>
-  );
+  // --- VMS-D1 — sélecteur de colonnes (panneau ancré, persisté par la page) ---
+  const [colsPanel, setColsPanel] = useState(false);
+  const [colsBtn, setColsBtn] = useState<HTMLButtonElement | null>(null);
+  const toggleColumn = (id: string, on: boolean) => {
+    if (!onColumnsChange) return;
+    let list = effectiveCols.filter((x) => x !== id);
+    if (on) {
+      // Réinsertion à la POSITION CATALOGUE (entre les colonnes voisines) —
+      // l'ordre personnalisé existant n'est pas remodelé.
+      const idx = COL_INDEX.get(id) ?? 0;
+      let pos = list.length;
+      for (let i = 0; i < list.length; i++) {
+        if ((COL_INDEX.get(list[i]!) ?? 0) > idx) {
+          pos = i;
+          break;
+        }
+      }
+      list.splice(pos, 0, id);
+    }
+    onColumnsChange(list);
+  };
+  const moveColumn = (id: string, dir: -1 | 1) => {
+    if (!onColumnsChange) return;
+    const list = [...effectiveCols];
+    const i = list.indexOf(id);
+    const j = i + dir;
+    if (i < 1 || j < 1 || j >= list.length) return; // `name` (index 0) est fixe
+    [list[i], list[j]] = [list[j]!, list[i]!];
+    onColumnsChange(list);
+  };
+
+  // --- VMS-D2 — enregistrer une vue (panneau ancré) + supprimer (2 temps) ---
+  const [savePanel, setSavePanel] = useState(false);
+  const [saveBtn, setSaveBtn] = useState<HTMLButtonElement | null>(null);
+  const [saveName, setSaveName] = useState('');
+  const [confirmDel, setConfirmDel] = useState(false);
+  useEffect(() => {
+    setConfirmDel(false);
+  }, [activeView]);
+  const submitSave = () => {
+    const name = saveName.trim();
+    if (!name || !onSaveView) return;
+    onSaveView(name);
+    setSaveName('');
+    setSavePanel(false);
+  };
+
+  // --- VMS-D3 — export CSV / JSON de la liste FILTRÉE (colonnes affichées) ---
+  const doExport = (fmt: 'csv' | 'json') => {
+    const cols = effectiveCols;
+    const ctxFor = (r: VmRow): VmCellCtx => ({
+      t: (key, opts) => t(key, opts),
+      lang: i18n.language,
+      clusterLabel: clusterLabel(r.endpointId),
+      lastBackupAtSec: backupMap?.get(`${r.endpointId}/${r.vm.vmid}`),
+    });
+    if (fmt === 'csv') {
+      const header = cols.map((id) => t(COL_DEF.get(id)!.labelKey));
+      const body = sorted.map((r) => cols.map((id) => vmCellText(id, r.vm, ctxFor(r))));
+      downloadText(
+        vmExportToCsv(header, body, i18n.language === 'en' ? 'en' : 'fr'),
+        datedFilename('vms', 'csv'),
+        'text/csv;charset=utf-8',
+      );
+    } else {
+      const body = sorted.map((r) => {
+        const c = ctxFor(r);
+        const o: Record<string, string | number | null> = {};
+        for (const id of cols) o[id] = vmCellText(id, r.vm, c);
+        return o;
+      });
+      const json = vmExportToJson(
+        {
+          exportedAt: new Date().toISOString(),
+          scope: exportScope ?? '',
+          filters: {
+            q: query,
+            status: statusSel || 'all',
+            type: typeSel || 'all',
+            cluster: clusterSel || 'all',
+            nodef: nodefSel,
+            group: mode,
+            sort: sortKey,
+            dir: sortDir,
+            ...(activeView ? { view: activeView } : {}),
+          },
+        },
+        cols,
+        body,
+      );
+      downloadText(json, datedFilename('vms', 'json'), 'application/json');
+    }
+  };
+
+  // En-tête de colonne — VMS-D1 : `SortableHead` (aria-sort + clavier) pour les
+  // colonnes triables, `<th>` nu pour Cluster (pas de clé de tri snapshot).
+  const headCell = (col: (typeof VM_TABLE_COLUMNS)[number]) => {
+    const hint =
+      col.id === 'lastBackup' ? t('vm.col.lastBackup.hint') : col.id === 'psiWorst' ? t('vm.col.psiWorst.hint') : undefined;
+    if (!col.sortKey) {
+      return (
+        <TableHead key={col.id} title={hint} className="whitespace-nowrap">
+          {t(col.labelKey)}
+        </TableHead>
+      );
+    }
+    return (
+      <SortableHead
+        key={col.id}
+        label={t(col.labelKey)}
+        title={hint}
+        sortKey={col.sortKey}
+        sort={{ key: sortKey, dir: sortDir }}
+        onSort={(k) => onSortChange(k, sortKey === k && sortDir === 'asc' ? 'desc' : 'asc')}
+        className={cn('whitespace-nowrap', VM_RIGHT_ALIGNED_COLUMNS.has(col.id) && 'text-right [&_button]:justify-end')}
+      />
+    );
+  };
 
   return (
     <div className="space-y-2">
@@ -391,6 +572,167 @@ export function VmTable(props: Props) {
           </select>
         )}
 
+        {/* VMS-D2 — vues : presets + vues perso (l'URL ?view= reste la source —
+            la page résout / écrit le paramètre). */}
+        {onApplyView && (
+          <select
+            value={activeView}
+            onChange={(e) => onApplyView(e.target.value)}
+            aria-label={t('vm.views')}
+            className="max-w-[180px] rounded-md border bg-card px-2 py-1.5 text-xs font-medium text-foreground"
+          >
+            <option value="">{t('vm.views.manual')}</option>
+            <optgroup label={t('vm.views.presets')}>
+              {VM_PRESET_VIEWS.map((p) => (
+                <option key={p.id} value={p.id}>{t(p.labelKey)}</option>
+              ))}
+            </optgroup>
+            {(views?.length ?? 0) > 0 && (
+              <optgroup label={t('vm.views.mine')}>
+                {views!.map((v) => (
+                  <option key={v.name} value={v.name}>{v.name}</option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+        )}
+
+        {/* VMS-D2 — supprimer la vue active (PAS un preset) : confirmation en
+            2 temps (clic → « Confirmer ? »), réinitialisée au changement de vue. */}
+        {onApplyView && activeView && !isVmPresetId(activeView) && onDeleteView && (
+          <Button
+            variant="outline"
+            size="md"
+            className={cn(confirmDel && 'border-crit text-crit')}
+            onClick={() => {
+              if (confirmDel) {
+                onDeleteView(activeView);
+                setConfirmDel(false);
+              } else {
+                setConfirmDel(true);
+              }
+            }}
+            aria-label={t('vm.views.delete')}
+            title={t('vm.views.delete')}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            {confirmDel && t('vm.views.confirmDelete')}
+          </Button>
+        )}
+
+        {/* VMS-D2 — enregistrer la vue courante (filtres + colonnes + tri). */}
+        {onSaveView && (
+          <>
+            <Button
+              ref={setSaveBtn}
+              variant={savePanel ? 'default' : 'outline'}
+              size="md"
+              aria-expanded={savePanel}
+              onClick={() => setSavePanel((o) => !o)}
+            >
+              <Save className="h-3.5 w-3.5" />
+              {t('vm.views.save')}
+            </Button>
+            <AnchoredPanel open={savePanel} anchorEl={saveBtn} onClose={() => setSavePanel(false)} width={300} label={t('vm.views.save')}>
+              <div className="space-y-2 p-1">
+                <div className="text-[11px] leading-relaxed text-muted-foreground">{t('vm.views.saveHint')}</div>
+                <Input
+                  value={saveName}
+                  onChange={(e) => setSaveName(e.target.value)}
+                  placeholder={t('vm.views.name')}
+                  aria-label={t('vm.views.name')}
+                  maxLength={64}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') submitSave();
+                  }}
+                />
+                <div className="flex justify-end gap-2">
+                  <Button variant="ghost" size="sm" onClick={() => setSavePanel(false)}>
+                    {t('vm.views.cancel')}
+                  </Button>
+                  <Button size="sm" disabled={saveName.trim().length === 0} onClick={submitSave}>
+                    {t('vm.views.save')}
+                  </Button>
+                </div>
+              </div>
+            </AnchoredPanel>
+          </>
+        )}
+
+        {/* VMS-D1 — sélecteur de colonnes (masquer / réordonner — persisté). */}
+        {onColumnsChange && (
+          <>
+            <Button
+              ref={setColsBtn}
+              variant={colsPanel ? 'default' : 'outline'}
+              size="md"
+              aria-expanded={colsPanel}
+              onClick={() => setColsPanel((o) => !o)}
+            >
+              <Columns3 className="h-3.5 w-3.5" />
+              {t('vm.columns')}
+              <span className="tabular-nums">({effectiveCols.length})</span>
+            </Button>
+            <AnchoredPanel open={colsPanel} anchorEl={colsBtn} onClose={() => setColsPanel(false)} width={280} label={t('vm.columns')} align="end">
+              <div className="max-h-[60vh] space-y-0.5 overflow-y-auto">
+                {VM_TABLE_COLUMNS.filter((c) => !c.fixed).map((c) => {
+                  const on = effectiveCols.includes(c.id);
+                  const idx = effectiveCols.indexOf(c.id);
+                  return (
+                    <div key={c.id} className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-muted/50">
+                      <label className="flex flex-1 cursor-pointer items-center gap-2 text-xs text-foreground">
+                        <input type="checkbox" checked={on} onChange={(e) => toggleColumn(c.id, e.target.checked)} />
+                        {t(c.labelKey)}
+                      </label>
+                      <button
+                        type="button"
+                        aria-label={t('vm.columns.moveUp')}
+                        disabled={!on || idx <= 1}
+                        onClick={() => moveColumn(c.id, -1)}
+                        className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30"
+                      >
+                        <ArrowUp className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={t('vm.columns.moveDown')}
+                        disabled={!on || idx < 0 || idx >= effectiveCols.length - 1}
+                        onClick={() => moveColumn(c.id, 1)}
+                        className="rounded p-0.5 text-muted-foreground hover:text-foreground disabled:opacity-30"
+                      >
+                        <ArrowDown className="h-3 w-3" />
+                      </button>
+                    </div>
+                  );
+                })}
+                <div className="border-t pt-1">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      onColumnsChange(vmTableDefaultColumns(showCluster));
+                      setColsPanel(false);
+                    }}
+                  >
+                    {t('vm.columns.reset')}
+                  </Button>
+                </div>
+              </div>
+            </AnchoredPanel>
+          </>
+        )}
+
+        {/* VMS-D3 — export CSV / JSON de la liste FILTRÉE (toutes pages),
+            colonnes affichées, valeurs WYSIWYG (noms datés — lib/download). */}
+        <Button variant="outline" size="md" onClick={() => doExport('csv')} aria-label={t('vm.export.csv')} title={t('vm.export.csv')}>
+          <Download className="h-3.5 w-3.5" />
+          {t('vm.export.csv')}
+        </Button>
+        <Button variant="outline" size="md" onClick={() => doExport('json')} aria-label={t('vm.export.json')} title={t('vm.export.json')}>
+          <Download className="h-3.5 w-3.5" />
+          {t('vm.export.json')}
+        </Button>
+
         <div className="relative min-w-[200px] flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
@@ -412,16 +754,7 @@ export function VmTable(props: Props) {
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
-              {header(t('vm.col.name'), 'name')}
-              {header(t('vm.col.id'), 'vmid', 'w-16')}
-              {showCluster && <TableHead>{t('vm.col.cluster')}</TableHead>}
-              {header(t('vm.col.node'), 'node')}
-              {header(t('vm.col.type'), 'type')}
-              {header(t('vm.col.status'), 'status')}
-              {header(t('vm.col.agent'), 'agentActive')}
-              {header(t('vm.col.cpu'), 'cpuPct', 'text-right')}
-              {header(t('vm.col.mem'), 'memBytes', 'text-right')}
-              {header(t('vm.col.disk'), 'diskBytes', 'text-right')}
+              {effectiveCols.map((id) => headCell(COL_DEF.get(id)!))}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -455,8 +788,9 @@ export function VmTable(props: Props) {
                     key={`${it.row.endpointId}/${it.row.vm.vmid}`}
                     row={it.row}
                     selected={selectedVm != null && selectedVm.endpointId === it.row.endpointId && selectedVm.vmid === it.row.vm.vmid}
-                    showCluster={showCluster}
-                    clusterLabel={clusterLabel(it.row.endpointId)}
+                    cols={effectiveCols}
+                    clusterLabel={clusterLabel}
+                    backupMap={backupMap}
                     rowRef={selectedVm != null && selectedVm.endpointId === it.row.endpointId && selectedVm.vmid === it.row.vm.vmid ? selectedRowRef : undefined}
                     onSelect={onSelectVm}
                   />

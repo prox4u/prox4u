@@ -126,8 +126,8 @@ export { buildStorageInventory, buildStorageInventoryAll, filterStorageRows, gro
 export { buildStorageVolumes } from './storage-volumes.js';
 export type { StorageVolumesResult, LunSizes } from './storage-volumes.js';
 export type { StorageRow, StorageRowAll, StorageVmRef, StorageKind, StorageInventoryFilter, StorageInventoryEndpoint, StorageInventoryResponse, StorageHierarchyGroup, StorageSortKey, StorageSortDir, StorageSort, DatastorePoint, DatastoreForecastPolicy, DatastoreHistoryEntry, DatastoreHistoryResponse, DatastoreRange } from './storage-inventory.js';
-export { buildVmTree, buildVmTreeByPool, buildVmTreeByTag, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, groupVmRowsWithEp, parseVmSearch, poolTagBranchVms, sortVmRows, sortVmRowsWithEp, vmTreeFingerprint, vmTreeMatches } from './vm-view.js';
-export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry } from './vm-view.js';
+export { applyVmPreset, buildVmTree, buildVmTreeByPool, buildVmTreeByTag, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, groupVmRowsWithEp, isVmPresetId, parseVmSearch, poolTagBranchVms, psiWorstOf, sortVmRows, sortVmRowsByBackup, sortVmRowsWithEp, vmExportToCsv, vmExportToJson, vmTreeFingerprint, vmTreeMatches, vmTableDefaultColumns, VM_BACKUP_STALE_HOURS, VM_PRESET_VIEWS, VM_SNAPSHOT_STALE_DAYS, VM_TABLE_COLUMNS, VM_TABLE_COLUMN_IDS } from './vm-view.js';
+export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
 export { DEFAULT_INV_FILTER, filterInvRows, invSearchHay, sortInvRows, invSummary, invTotalDiskMb, fmtSize, fmtUptime, invFilterSummary, INV_COLUMNS, invToTxt, invToCsv, invToJson, invToFormat, invCompliance, invWorstSeverity, groupInvRows, osFamilyFromId, ostypeFamily, osPrettyFromOstype, osDisplay, archLabel } from './proxmox-inventory.js';
@@ -503,6 +503,11 @@ export {
   MAX_FAVORITES_ITEMS,
   VM_TREE_MAX_EXPANDED,
   MAX_VM_TREE_ID_LEN,
+  MAX_VM_VIEWS,
+  MAX_VM_VIEW_NAME_LEN,
+  MAX_VM_VIEW_QUERY_LEN,
+  MAX_VM_COLUMNS,
+  MAX_VM_COLUMN_ID_LEN,
   MAX_SETTINGS_KEYS_PER_WIDGET,
   MAX_SETTING_VALUE_LEN,
   clampWidgetItem,
@@ -517,12 +522,15 @@ export {
   applyMenuOrder,
   toggleFavorite,
   setVmTreeExpanded,
+  parseVmColumnList,
+  setVmTableColumns,
+  setVmTableViews,
   resolveFavorites,
   favoriteKey,
   parseUserConfig,
   parseWidgetSettings,
 } from './user-config.js';
-export type { UserConfigPage, WidgetItem, PageConfig, UserConfig, WidgetDef, FavoriteRef, FavoriteEntry, WidgetSettingValue } from './user-config.js';
+export type { UserConfigPage, WidgetItem, PageConfig, UserConfig, WidgetDef, FavoriteRef, FavoriteEntry, WidgetSettingValue, VmTableView, VmTableConfig } from './user-config.js';
 export type { SmartDevice, SensorReading, ZfsStatus, FailedUnit, NodeSensorsResponse, SensorAlarmData, SensorThresholds, SensorThresholdEntry, SensorThresholdsResponse, SensorHistoryPoint, SensorHistoryResponse, SmartHistoryResponse } from './node-sensors.js';
 export { sensorKey, effectiveSensorThreshold, tempTone, smartHealthTone, smartTempDisplay } from './node-sensors.js';
 export type { NodeCpuCore, NodeSystemRow, NodeSystemResponse, NodeHardwareRow, NodeHardwareResponse, NodeDiskioRow, NodeDiskioResponse, NodeScopeInfo, VmDiskioPoint, VmDiskioSeries, VmDiskioResponse, PveMapperParse, NodeNetRow, NodeNetResponse, NodeNetIface, NodeNetFwInfo, VmNetPoint, VmNetSeries, VmNetResponse, NodeTempPoint, NodeTempSeries, NodeTempsResponse, SmartTempPoint, SmartTempSeries, SmartTempsResponse, ZfsArcPoint, ZfsArcResponse, NodeHostHistoryPoint, NodeHostHistoryResponse } from './system-metrics.js';

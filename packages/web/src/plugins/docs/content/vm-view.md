@@ -72,6 +72,27 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 
 > ⚠️ Un **renommage de nœud** remet les layouts du nœud (Résumé et Monitor) à zéro : le nom du nœud sert de clé.
 
+### 5. Tableau des VMs : colonnes, vues et export (VMS-D)
+
+Le tableau de `/vms` affiche des **données déjà collectées** (aucune collecte nouvelle) :
+
+- **colonnes au choix** — le bouton **Colonnes** liste toutes les colonnes (nom, ID, cluster,
+  nœud, type, statut, agent, **IP, tags, pool, OS, CPU, RAM, disque, cœurs, uptime,
+  dernier backup, plus vieux snapshot, PSI (pire valeur)**) ; masquer, réordonner (↑/↓),
+  **rétablir les défauts** — le choix est **sauvegardé par compte** (personne d'autre n'est
+  impacté) ; la colonne **Nom** est fixe, jamais masquable ;
+- **tri** — clic sur l'en-tête d'une colonne (accessibilité : `aria-sort`, clavier) ; les
+  valeurs inconnues (null) restent toujours **en fin de liste**, jamais traitées comme des zéros ;
+- **vues enregistrées** — **Enregistrer la vue** capture **filtres + colonnes + tri** courants
+  sous un nom (max 20, un nom existant est écrasé) ; **5 vues prédéfinies** : agent invité
+  arrêté, sans backup, backup > 48 h, vieux snapshots (> 7 j), LXC privilégiés ;
+- **URL partageable** — une vue est le paramètre `?view=<nom>` (résolu à l'ouverture de la
+  page) ; changer un filtre manuellement désactive la vue ;
+- **export CSV / JSON** — exporte la **liste filtrée** (toutes les pages, pas seulement la
+  page courante) avec les **colonnes affichées**, valeurs identiques à l'écran ; nom de
+  fichier daté ; CSV : séparateur `;` (français) / `,` (anglais), BOM Excel, neutralisation
+  des formules ; JSON : date d'export, périmètre, filtres actifs.
+
 ---
 
 ## Ce qui se passe en fond
@@ -117,6 +138,15 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
   datastore, la taille et les options connues (`cache=`, `discard=`…) sont affichés. La
   description est rendue en Markdown **sanitisé** (DOMPurify) — le HTML n'est jamais interprété.
 - **Nœuds homonymes entre clusters** : les métriques de l'agent hôte (Telegraf) ne portent pas d'identifiant de cluster — deux nœuds au même nom dans deux clusters sont indissociables à la source. Le Monitor affiche alors un **bandeau d'avertissement** (données possiblement mélangées) plutôt que de taire l'ambiguïté ; la solution propre est une base InfluxDB par cluster (routage des metrics agents).
+- **Colonnes / vues / export (VMS-D)** : la colonne **HA** est reportée (pas de source fiable
+  côté client) ; le preset « arrêtées depuis longtemps » l'est aussi (aucun champ « arrêtée
+  depuis » collecté). **Dernier backup** : donné par `/api/backups` (collecte 5 min,
+  **suspendue** onglet caché, échec silencieux → « — ») ; les templates sont exclus du
+  « sans backup » (logique RPO du module backups) ; un PBS/datastore en panne ne produit
+  **pas** de faux « sans backup ». Le preset « vieux snapshots » utilise un seuil **figé à
+  7 jours** (défaut de l'audit — ne suit pas une personnalisation serveur). Les vues
+  sauvegardées sont **par compte** (max 20) ; l'export contient la liste **filtrée** (pas
+  seulement la page courante).
 
 ---
 

@@ -19,15 +19,20 @@ import {
   setScopePage,
   toggleFavorite,
   setVmTreeExpanded,
+  parseVmColumnList,
+  setVmTableColumns,
+  setVmTableViews,
   favoriteKey,
   VM_TREE_MAX_EXPANDED,
   MAX_VM_TREE_ID_LEN,
+  MAX_VM_VIEWS,
   type PageConfig,
   type UserConfig,
   type WidgetDef,
   type WidgetItem,
 } from './user-config.js';
 import type { VmTreeNode } from './vm-view.js';
+import { VM_TABLE_COLUMN_IDS } from './vm-view.js';
 
 /** Catalogue statique de test (Vue d'ensemble, sans endpoints). */
 const CATALOG: WidgetDef[] = [
@@ -1092,5 +1097,97 @@ describe('setVmTreeExpanded (VMS-B B4)', () => {
     expect(next.pages).toEqual(existing.pages);
     expect(next.favorites).toEqual(existing.favorites);
     expect(existing.vmTree).toBeUndefined(); // entrée non mutée
+  });
+});
+
+// --- VMS-D (plan 51) — tableau VMs : colonnes + vues sauvegardées (clé `vmTable`) --------------
+
+describe('VMS-D1 — parseVmColumnList', () => {
+  it('ids du catalogue conservés (ordre), inconnus / doublons / non-strings ignorés', () => {
+    expect(parseVmColumnList(['name', 'vmid', 'name', 'nope', 42, '', 'x'.repeat(33)])).toEqual(['name', 'vmid']);
+  });
+
+  it('liste vide → [] (valide) · non-tableau → null (forme invalide)', () => {
+    expect(parseVmColumnList([])).toEqual([]);
+    expect(parseVmColumnList('name')).toBeNull();
+    expect(parseVmColumnList(undefined)).toBeNull();
+  });
+
+  it('les 19 ids du catalogue passent (sous la borne MAX_VM_COLUMNS)', () => {
+    expect(parseVmColumnList([...VM_TABLE_COLUMN_IDS])).toHaveLength(VM_TABLE_COLUMN_IDS.length);
+  });
+});
+
+describe('VMS-D — parseUserConfig vmTable (tolérant, jamais de 400)', () => {
+  const base = { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {} };
+
+  it('vmTable absent → undefined (défauts)', () => {
+    expect(parseUserConfig(base)?.vmTable).toBeUndefined();
+  });
+
+  it('config valide parsée : colonnes + vues (filtres, tri, preset)', () => {
+    const parsed = parseUserConfig({
+      ...base,
+      vmTable: {
+        columns: ['name', 'vmid', 'nope'],
+        views: [{ name: 'Ma vue', q: 'web', status: 'running', sortKey: 'cpuPct', sortDir: 'desc', columns: ['name'], preset: 'agent-down' }],
+      },
+    });
+    expect(parsed?.vmTable?.columns).toEqual(['name', 'vmid']);
+    expect(parsed?.vmTable?.views).toHaveLength(1);
+    expect(parsed?.vmTable?.views?.[0]).toMatchObject({
+      name: 'Ma vue', q: 'web', status: 'running', sortKey: 'cpuPct', sortDir: 'desc', preset: 'agent-down',
+    });
+  });
+
+  it('preset invalide → champ absent · sortDir invalide → absent', () => {
+    const parsed = parseUserConfig({
+      ...base,
+      vmTable: { views: [{ name: 'v', preset: 'nope', sortDir: 'sideways' }] },
+    });
+    expect(parsed?.vmTable?.views?.[0]?.preset).toBeUndefined();
+    expect(parsed?.vmTable?.views?.[0]?.sortDir).toBeUndefined();
+  });
+
+  it('vues bornées à MAX_VM_VIEWS, noms dédoublonnés insensibles à la casse (premier gagne)', () => {
+    const views = Array.from({ length: MAX_VM_VIEWS + 5 }, (_, i) => ({ name: `vue-${i}` }));
+    views.push({ name: 'VUE-0' }); // doublon (casse) → ignoré
+    const parsed = parseUserConfig({ ...base, vmTable: { views } });
+    expect(parsed?.vmTable?.views).toHaveLength(MAX_VM_VIEWS);
+    expect(parsed?.vmTable?.views?.[0]?.name).toBe('vue-0');
+  });
+
+  it('forme invalide → clé ignorée, le reste de la config survit', () => {
+    expect(parseUserConfig({ ...base, vmTable: 'x' })?.vmTable).toBeUndefined();
+    expect(parseUserConfig({ ...base, vmTable: [] })?.vmTable).toBeUndefined();
+    expect(parseUserConfig({ ...base, vmTable: { columns: 'nope', views: 'nope' } })?.vmTable).toBeUndefined();
+    expect(parseUserConfig({ ...base, vmTable: 'x', menu: ['a:b'] })?.menu).toEqual(['a:b']);
+  });
+});
+
+describe('VMS-D — setVmTableColumns / setVmTableViews', () => {
+  it('remplacement complet ; liste vide → clé retirée ; l’autre moitié est CONSERVÉE', () => {
+    let cfg = setVmTableColumns(null, ['name', 'vmid']);
+    expect(cfg.vmTable?.columns).toEqual(['name', 'vmid']);
+    cfg = setVmTableViews(cfg, [{ name: 'v' }]);
+    expect(cfg.vmTable?.views).toHaveLength(1);
+    cfg = setVmTableColumns(cfg, []);
+    expect(cfg.vmTable?.columns).toBeUndefined();
+    expect(cfg.vmTable?.views).toHaveLength(1); // vues conservées
+    cfg = setVmTableViews(cfg, []);
+    expect(cfg.vmTable).toBeUndefined(); // les deux vides → clé supprimée
+  });
+
+  it('colonnes invalides ignorées (ids du catalogue uniquement)', () => {
+    const cfg = setVmTableColumns(null, ['name', 'nope', 'name']);
+    expect(cfg.vmTable?.columns).toEqual(['name']);
+  });
+
+  it('pages / favorites existants intouchés (clone additif)', () => {
+    const cfg0: UserConfig = { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '', menu: ['a:b'] };
+    const cfg = setVmTableColumns(cfg0, ['name']);
+    expect(cfg.menu).toEqual(['a:b']);
+    expect(cfg.vmTable?.columns).toEqual(['name']);
+    expect(cfg0.vmTable).toBeUndefined(); // immuable
   });
 });

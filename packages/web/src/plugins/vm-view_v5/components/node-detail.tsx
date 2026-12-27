@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft, Server } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
-import type { NodeHealth, VmSortDir, VmSortKey, VmSummary, WidgetItem } from '@prox4u/shared';
+import type { NodeHealth, VmSortDir, VmTableSortKey, VmSummary, WidgetItem } from '@prox4u/shared';
 import { addWidget, mergePageConfig, overcommitTone, removeWidget, usageSeverity } from '@prox4u/shared';
 import { Badge } from '../../../components/ui/badge';
 import { Progress } from '../../../components/ui/progress';
@@ -34,10 +34,11 @@ interface Props {
   /** V5 (19.3) — onglet actif (URL `ntab` portée par la page) ; valeur invalide → Résumé. */
   tab?: string;
   onTabChange: (tab: string) => void;
-  /** V5 (19.3) — tri du tableau VMs (URL `sort`/`dir`, pair partagé avec le tableau principal). */
-  sortKey: VmSortKey;
+  /** V5 (19.3) — tri du tableau VMs (URL `sort`/`dir`, pair partagé avec le tableau principal).
+   *  VMS-D1 (plan 51) — clés étendues (`VmTableSortKey` : + colonnes snapshot, + `lastBackup`). */
+  sortKey: VmTableSortKey;
   sortDir: VmSortDir;
-  onSortChange: (key: VmSortKey, dir: VmSortDir) => void;
+  onSortChange: (key: VmTableSortKey, dir: VmSortDir) => void;
 }
 
 type Tab = 'summary' | 'monitor' | 'vms';

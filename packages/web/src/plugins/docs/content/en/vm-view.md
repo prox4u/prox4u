@@ -71,6 +71,27 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 
 > ⚠️ **Renaming a node** resets the node's layouts (Summary and Monitor) to zero: the node name is the key.
 
+### 5. VM table: columns, views and export (VMS-D)
+
+The `/vms` table shows **already-collected data** (no new collection):
+
+- **pick your columns** — the **Columns** button lists every column (name, ID, cluster, node,
+  type, status, agent, **IP, tags, pool, OS, CPU, RAM, disk, cores, uptime,
+  last backup, oldest snapshot, PSI (worst)**); hide, reorder (↑/↓),
+  **restore defaults** — the choice is **saved per account** (nobody else is affected);
+  the **Name** column is fixed and can never be hidden;
+- **sorting** — click a column header (accessibility: `aria-sort`, keyboard);
+  unknown values (null) are always sorted **last**, never treated as zeros;
+- **saved views** — **Save view** captures the **current filters + columns + sort** under a
+  name (max 20, an existing name is overwritten); **5 preset views**: guest agent stopped,
+  no backup, backup older than 48 h, old snapshots (older than 7 d), privileged LXC;
+- **shareable URL** — a view is the `?view=<name>` parameter (resolved when the page
+  opens); changing a filter manually disables the view;
+- **CSV / JSON export** — exports the **filtered list** (all pages, not just the current
+  page) with the **displayed columns**, values identical to the screen; dated file names;
+  CSV: `;` separator (French) / `,` (English), Excel BOM, formula neutralisation;
+  JSON: export date, scope, active filters.
+
 ---
 
 ## What happens in the background
@@ -116,6 +137,15 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
   known options (`cache=`, `discard=`…) are shown. The description is rendered as **sanitized**
   Markdown (DOMPurify) — HTML is never interpreted.
 - **Duplicate node names across clusters**: host-agent metrics (Telegraf) carry no cluster identifier — two nodes with the same name in two clusters are indistinguishable at the source. The Monitor then displays a **warning banner** (data possibly mixed) instead of hiding the ambiguity; the clean fix is one InfluxDB database per cluster (routing of agent metrics).
+- **Columns / views / export (VMS-D)**: the **HA** column is deferred (no reliable client-side
+  source); the "Stopped for a long time" preset is deferred too (no collected "stopped since"
+  field). **Last backup**: provided by `/api/backups` (collected every 5 min,
+  **paused** when the tab is hidden, fails silently → "—"); templates are excluded from
+  "no backup" (RPO logic of the backups module); a down PBS/datastore produces **no**
+  false "no backup". The "Old snapshots" preset uses a **fixed 7-day** threshold
+  (audit default — it does not follow a server-side customisation). Saved views are
+  **per account** (max 20); the export contains the **filtered list** (not just the
+  current page).
 
 ---
 

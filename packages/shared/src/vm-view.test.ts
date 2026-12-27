@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { VmSummary } from './types';
 import {
+  applyVmPreset,
   buildVmTree,
   buildVmTreeByPool,
   buildVmTreeByTag,
@@ -9,12 +10,23 @@ import {
   filterVmRowsWithEp,
   findVmMatches,
   groupVmRowsWithEp,
+  isVmPresetId,
   parseVmSearch,
   poolTagBranchVms,
+  psiWorstOf,
   sortVmRows,
+  sortVmRowsByBackup,
   sortVmRowsWithEp,
+  vmExportToCsv,
+  vmExportToJson,
+  vmTableDefaultColumns,
   vmTreeFingerprint,
   vmTreeMatches,
+  VM_BACKUP_STALE_HOURS,
+  VM_PRESET_VIEWS,
+  VM_SNAPSHOT_STALE_DAYS,
+  VM_TABLE_COLUMNS,
+  VM_TABLE_COLUMN_IDS,
 } from './vm-view';
 
 function vm(partial: Partial<VmSummary> & Pick<VmSummary, 'vmid' | 'name'>): VmSummary {
@@ -510,5 +522,178 @@ describe('VMS-B — vmTreeMatches', () => {
     expect(vmTreeMatches(tree, 'stop').keep.has('ep1/n1/2')).toBe(true);
     // statut avec moins de 3 caractères → aucune correspondance (bruit évité).
     expect(vmTreeMatches(tree, 'ru').keep.size).toBe(0);
+  });
+});
+
+// --- VMS-D (plan 51) — tableau enrichi : tri, colonnes, presets, export ------------------------
+
+describe('VMS-D1 — psiWorstOf', () => {
+  it('null sans PSI', () => {
+    expect(psiWorstOf(null)).toBeNull();
+    expect(psiWorstOf(undefined)).toBeNull();
+  });
+
+  it('max des `some` — les `full` ne sont PAS mélangés', () => {
+    expect(psiWorstOf({ cpuSome: 1.5, cpuFull: 99, memSome: 4.2, memFull: 0, ioSome: 0.3, ioFull: 77 })).toBe(4.2);
+  });
+
+  it('tous les `some` null → null', () => {
+    expect(psiWorstOf({ cpuSome: null, cpuFull: null, memSome: null, memFull: null, ioSome: null, ioFull: null })).toBeNull();
+  });
+});
+
+describe('VMS-D1 — nouvelles clés de tri (nulls / vides en dernier)', () => {
+  const P = (cpuSome: number | null = null, memSome: number | null = null, ioSome: number | null = null) => ({
+    cpuSome, cpuFull: null, memSome, memFull: null, ioSome, ioFull: null,
+  });
+  const rows = [
+    { vm: vm({ name: 'a', vmid: 1, uptimeSec: null, pressure: P(), ipAddresses: [], pool: null, os: null, tags: [], cpuAllocCores: 2 }), endpointId: 'e' },
+    { vm: vm({ name: 'b', vmid: 2, uptimeSec: 500, pressure: P(3), ipAddresses: ['10.0.0.2'], pool: 'p1', os: 'Linux', tags: ['x'], cpuAllocCores: 4 }), endpointId: 'e' },
+    { vm: vm({ name: 'c', vmid: 3, uptimeSec: 100, pressure: P(9, 1), ipAddresses: ['10.0.0.1'], pool: 'p0', os: 'Windows', tags: ['a', 'b'], cpuAllocCores: 4 }), endpointId: 'e' },
+  ];
+  const ids = (r: { vm: VmSummary }) => r.vm.vmid;
+
+  it('uptimeSec asc : 100, 500, null en dernier', () => {
+    expect(sortVmRowsWithEp(rows, 'uptimeSec', 'asc').map(ids)).toEqual([3, 2, 1]);
+  });
+
+  it('uptimeSec desc : 500, 100 — le sens ne déplace PAS les nulls', () => {
+    expect(sortVmRowsWithEp(rows, 'uptimeSec', 'desc').map(ids)).toEqual([2, 3, 1]);
+  });
+
+  it('psiWorst : asc = plus petite contention d’abord, null en dernier ; desc = pire d’abord', () => {
+    expect(sortVmRowsWithEp(rows, 'psiWorst', 'asc').map(ids)).toEqual([2, 3, 1]); // 3 < 9
+    expect(sortVmRowsWithEp(rows, 'psiWorst', 'desc').map(ids)).toEqual([3, 2, 1]);
+  });
+
+  it('ip : vide en dernier, ordre lexicographique sinon', () => {
+    expect(sortVmRowsWithEp(rows, 'ip', 'asc').map(ids)).toEqual([3, 2, 1]);
+  });
+
+  it('pool / os / tags : vides en dernier', () => {
+    expect(sortVmRowsWithEp(rows, 'pool', 'asc').map(ids)).toEqual([3, 2, 1]); // p0 < p1
+    expect(sortVmRowsWithEp(rows, 'os', 'asc').map(ids)).toEqual([2, 3, 1]); // Linux < Windows
+    expect(sortVmRowsWithEp(rows, 'tags', 'asc').map(ids)).toEqual([3, 2, 1]); // 'a,b' < 'x'
+  });
+
+  it('cpuAllocCores : numérique + égalité → vmid', () => {
+    expect(sortVmRowsWithEp(rows, 'cpuAllocCores', 'asc').map(ids)).toEqual([1, 2, 3]);
+  });
+});
+
+describe('VMS-D1 — sortVmRowsByBackup', () => {
+  const rows = [
+    { vm: vm({ name: 'a', vmid: 1 }), endpointId: 'e' },
+    { vm: vm({ name: 'b', vmid: 2 }), endpointId: 'e' },
+    { vm: vm({ name: 'c', vmid: 3 }), endpointId: 'e' },
+  ];
+  // vmid 1 = backup ancien (100) · vmid 2 = JAMAIS connu (null) · vmid 3 = absent (undefined).
+  const at = (r: { vm: VmSummary }) => (r.vm.vmid === 1 ? 100 : r.vm.vmid === 2 ? null : undefined);
+
+  it('asc : plus ancien d’abord, null/undefined en dernier (égalité → vmid)', () => {
+    expect(sortVmRowsByBackup(rows, 'asc', at).map((r) => r.vm.vmid)).toEqual([1, 2, 3]);
+  });
+
+  it('desc : plus récent d’abord, null/undefined TOUJOURS en dernier', () => {
+    const at2 = (r: { vm: VmSummary }) => (r.vm.vmid === 1 ? 100 : r.vm.vmid === 2 ? 300 : undefined);
+    expect(sortVmRowsByBackup(rows, 'desc', at2).map((r) => r.vm.vmid)).toEqual([2, 1, 3]);
+    expect(sortVmRowsByBackup(rows, 'asc', at2).map((r) => r.vm.vmid)).toEqual([1, 2, 3]);
+  });
+});
+
+describe('VMS-D1 — catalogue de colonnes', () => {
+  it('ids uniques, `name` fixe en tête, VM_TABLE_COLUMN_IDS aligné', () => {
+    expect(new Set(VM_TABLE_COLUMNS.map((c) => c.id)).size).toBe(VM_TABLE_COLUMNS.length);
+    expect(VM_TABLE_COLUMNS[0]?.id).toBe('name');
+    expect(VM_TABLE_COLUMNS[0]?.fixed).toBe(true);
+    expect(VM_TABLE_COLUMN_IDS).toEqual(VM_TABLE_COLUMNS.map((c) => c.id));
+  });
+
+  it('défaut : name en tête, cluster conditionnel, 9 nouvelles colonnes incluses', () => {
+    const withC = vmTableDefaultColumns(true);
+    expect(withC[0]).toBe('name');
+    expect(withC).toContain('cluster');
+    expect(withC).toHaveLength(VM_TABLE_COLUMN_IDS.length);
+    for (const id of ['ip', 'tags', 'pool', 'os', 'cores', 'uptime', 'lastBackup', 'oldestSnapshot', 'psiWorst']) {
+      expect(withC).toContain(id);
+    }
+    const without = vmTableDefaultColumns(false);
+    expect(without).not.toContain('cluster');
+    expect(without).toHaveLength(VM_TABLE_COLUMN_IDS.length - 1);
+  });
+});
+
+describe('VMS-D2 — presets (vues prédéfinies)', () => {
+  const NOW = 1_000_000;
+  const rows = [
+    { vm: vm({ name: 'a', vmid: 1, agentActive: false }), endpointId: 'e' },
+    { vm: vm({ name: 'b', vmid: 2, agentActive: true }), endpointId: 'e' },
+    { vm: vm({ name: 'c', vmid: 3, agentActive: null }), endpointId: 'e' },
+    { vm: vm({ name: 'v4', vmid: 4, type: 'lxc', unprivileged: false }), endpointId: 'e' },
+    { vm: vm({ name: 'v5', vmid: 5, type: 'lxc', unprivileged: true }), endpointId: 'e' },
+    { vm: vm({ name: 'v6', vmid: 6, oldestSnapshotAgeDays: 12 }), endpointId: 'e' },
+    { vm: vm({ name: 'v7', vmid: 7, oldestSnapshotAgeDays: 2 }), endpointId: 'e' },
+  ];
+  // vmid 1 : backup récent · vmid 2 : JAMAIS (null) · vmid 4 : > 48 h · vmid 5 : < 48 h
+  // vmid 3/6/7 : ABSENTS de /api/backups (undefined → exclues des presets backup).
+  const backups: Record<number, number | null | undefined> = {
+    1: NOW - 100, 2: null, 4: NOW - 49 * 3600, 5: NOW - 47 * 3600,
+  };
+  const backupAt = (r: { vm: VmSummary }) => backups[r.vm.vmid];
+  const ids = (list: { vm: VmSummary }[]) => list.map((r) => r.vm.vmid);
+
+  it('agent-down : agentActive === false uniquement (null/true exclus)', () => {
+    expect(ids(applyVmPreset(rows, 'agent-down', backupAt, NOW))).toEqual([1]);
+  });
+
+  it('no-backup : JAMAIS CONNU (null) uniquement — absent (undefined) EXCLU (pas de faux positif PBS down)', () => {
+    expect(ids(applyVmPreset(rows, 'no-backup', backupAt, NOW))).toEqual([2]);
+  });
+
+  it('backup-old : > 48 h uniquement', () => {
+    expect(ids(applyVmPreset(rows, 'backup-old', backupAt, NOW))).toEqual([4]);
+  });
+
+  it('old-snapshots : > 7 jours uniquement (seuil défaut audit)', () => {
+    expect(ids(applyVmPreset(rows, 'old-snapshots', backupAt, NOW))).toEqual([6]);
+  });
+
+  it('privileged-lxc : LXC && unprivileged === false', () => {
+    expect(ids(applyVmPreset(rows, 'privileged-lxc', backupAt, NOW))).toEqual([4]);
+  });
+
+  it('5 presets, isVmPresetId strict, seuils figés (spec 06 §D2 / défaut audit)', () => {
+    expect(VM_PRESET_VIEWS).toHaveLength(5);
+    expect(isVmPresetId('agent-down')).toBe(true);
+    expect(isVmPresetId('nope')).toBe(false);
+    expect(isVmPresetId(null)).toBe(false);
+    expect(isVmPresetId(undefined)).toBe(false);
+    expect(VM_SNAPSHOT_STALE_DAYS).toBe(7);
+    expect(VM_BACKUP_STALE_HOURS).toBe(48);
+  });
+});
+
+describe('VMS-D3 — export CSV / JSON', () => {
+  it('CSV fr : BOM Excel + séparateur `;` + neutralisation formules + quoting + null → vide', () => {
+    const csv = vmExportToCsv(['Nom', 'Valeur'], [['=SUM(A1)', 42], [null, 'a;b']]);
+    expect(csv).toBe('\uFEFFNom;Valeur\n\'=SUM(A1);42\n;"a;b"\n');
+  });
+
+  it('CSV en : séparateur `,` (BOM conservé)', () => {
+    expect(vmExportToCsv(['A', 'B'], [[1, 2]], 'en')).toBe('\uFEFFA,B\n1,2\n');
+  });
+
+  it('JSON : métadonnées (date, périmètre, filtres) + colonnes + lignes', () => {
+    const json = vmExportToJson(
+      { exportedAt: '2026-12-27T10:00:00.000Z', scope: 'dc', filters: { q: 'web', sort: 'cpuPct' } },
+      ['name', 'vmid'],
+      [{ name: 'a', vmid: 1 }],
+    );
+    const parsed = JSON.parse(json);
+    expect(parsed.exportedAt).toBe('2026-12-27T10:00:00.000Z');
+    expect(parsed.scope).toBe('dc');
+    expect(parsed.filters).toEqual({ q: 'web', sort: 'cpuPct' });
+    expect(parsed.columns).toEqual(['name', 'vmid']);
+    expect(parsed.rows).toEqual([{ name: 'a', vmid: 1 }]);
   });
 });

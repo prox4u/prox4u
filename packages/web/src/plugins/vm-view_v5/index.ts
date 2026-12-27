@@ -25,6 +25,20 @@ import { VmViewPage } from './pages/vm-view';
  *  - B5 appels : minuteurs des monitors suspendus quand l'onglet est caché
  *    (`useVisibilityTick`).
  *
+ * VMS-C/D (plan 51, 2026-12-27) — EXTENSION en place de la v5 (décision D1 :
+ * v4 reste le rollback gelé ; les extensions mineures ne créent pas de vN) :
+ *  - C2 widgets Résumé VM add-only en bibliothèque : `vm-tags-notes` (tags +
+ *    description Markdown sanitisée), `vm-disks` (tous les volumes non-ISO),
+ *    `vm-identity` ; `vm-hardware` → « N disques », `vm-related` → tous les
+ *    datastores ;
+ *  - D1 tableau enrichi : colonnes au choix persistées (user-config `vmTable`,
+ *    catalogue shared `VM_TABLE_COLUMNS`), tri `aria-sort` partout, + IP / tags /
+ *    pool / OS / cœurs / uptime / dernier backup (`/api/backups` 5 min suspendu
+ *    onglet caché) / plus vieux snapshot / PSI pire ;
+ *  - D2 vues : 5 presets + vues sauvegardées (max 20, `vmTable.views`) + URL
+ *    partageable `?view=` ;
+ *  - D3 export CSV / JSON de la liste filtrée (colonnes affichées, WYSIWYG).
+ *
  * Convention de versionnement : toute modification d'un module crée une nouvelle
  * version `<id>_vN` — la v4 reste intacte en rollback. L'admin active la version à
  * exposer (onglet Administration → Versions).

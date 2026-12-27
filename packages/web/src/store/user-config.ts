@@ -3,12 +3,15 @@ import {
   clearScopePage,
   setMenuOrder,
   setScopePage,
+  setVmTableColumns,
+  setVmTableViews,
   setVmTreeExpanded,
   toggleFavorite,
   type FavoriteRef,
   type PageConfig,
   type UserConfig,
   type UserConfigPage,
+  type VmTableView,
 } from '@prox4u/shared';
 import { userConfigApi } from '../lib/user-config-api';
 
@@ -59,6 +62,16 @@ interface UserConfigState {
    * débridée (mêmes garanties que updatePage).
    */
   setTreeExpanded: (ids: string[]) => void;
+  /**
+   * VMS-D1 (plan 51) — remplace la sélection de colonnes du tableau VMs (clé
+   * `vmTable.columns`) + sauvegarde débridée (mêmes garanties que updatePage).
+   */
+  setVmTableColumns: (columns: string[]) => void;
+  /**
+   * VMS-D2 (plan 51) — remplace les vues sauvegardées du tableau VMs (clé
+   * `vmTable.views`, max 20) + sauvegarde débridée.
+   */
+  setVmTableViews: (views: VmTableView[]) => void;
   /** Réinitialisation complète (DELETE → retour aux défauts de toutes les pages). */
   resetAll: () => Promise<void>;
   /** Réinitialisation de l'état local (déconnexion — la config n'appartient plus à cet user). */
@@ -152,6 +165,16 @@ export const useUserConfig = create<UserConfigState>((set, get) => {
 
     setTreeExpanded: (ids) => {
       set({ config: setVmTreeExpanded(get().config, ids), dirty: true, saveState: 'saving' });
+      scheduleSave();
+    },
+
+    setVmTableColumns: (columns) => {
+      set({ config: setVmTableColumns(get().config, columns), dirty: true, saveState: 'saving' });
+      scheduleSave();
+    },
+
+    setVmTableViews: (views) => {
+      set({ config: setVmTableViews(get().config, views), dirty: true, saveState: 'saving' });
       scheduleSave();
     },
 

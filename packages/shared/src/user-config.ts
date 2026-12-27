@@ -42,6 +42,10 @@
  */
 
 import type { VmTreeNode } from './vm-view.js';
+// VMS-D (plan 51) — validation de la sélection de colonnes (ids du catalogue)
+// + presets embarqués dans les vues sauvegardées. PAS de cycle : vm-view.ts
+// n'importe pas user-config.ts.
+import { isVmPresetId, VM_TABLE_COLUMN_IDS } from './vm-view.js';
 import type { OverviewScope } from './types.js';
 
 /**
@@ -167,6 +171,37 @@ export interface FavoriteEntry {
   node: VmTreeNode;
 }
 
+/**
+ * VMS-D2 (plan 51) — vue sauvegardée du tableau des VMs : filtres + colonnes +
+ * tri sous un nom (max `MAX_VM_VIEWS` par user). `preset` = preset éventuel
+ * capturé au moment de l'enregistrement (sinon absent). Une vue = une URL
+ * partageable (`?view=<nom>`, résolu au montage par la page /vms).
+ */
+export interface VmTableView {
+  /** nom (1..MAX_VM_VIEW_NAME_LEN caractères — dédoublonné insensible à la casse). */
+  name: string;
+  /** recherche (paramètre `q` de l'URL). */
+  q?: string;
+  status?: string;
+  type?: string;
+  cluster?: string;
+  nodef?: string;
+  group?: string;
+  /** clé de tri (VmTableSortKey — validée côté web au chargement). */
+  sortKey?: string;
+  sortDir?: 'asc' | 'desc';
+  /** ids de colonnes dans l'ordre d'affichage (sous-ensemble de VM_TABLE_COLUMN_IDS). */
+  columns?: string[];
+  /** preset actif capturé (VmPresetId) — absent = pas de preset. */
+  preset?: string;
+}
+
+/** VMS-D — clé racine `vmTable` : sélection de colonnes (D1) + vues (D2). Absent = défauts. */
+export interface VmTableConfig {
+  columns?: string[];
+  views?: VmTableView[];
+}
+
 export interface UserConfig {
   schemaVersion: number;
   /**
@@ -190,6 +225,13 @@ export interface UserConfig {
    * Ordre = insertion ; plafonné à VM_TREE_MAX_EXPANDED, dédoublonné au parse.
    */
   vmTree?: { expanded: string[] };
+  /**
+   * VMS-D (plan 51) — tableau des VMs (/vms) : sélection de colonnes (D1) +
+   * vues sauvegardées (D2). Absent = défauts (colonnes `vmTableDefaultColumns`,
+   * aucune vue). TOLÉRANT au parse (forme invalide → clé ignorée, jamais 400 —
+   * préférence d'UI, même contrat que `vmTree`).
+   */
+  vmTable?: VmTableConfig;
   pages: {
     /** Vue d'ensemble (`/`) — layout unique. */
     overview?: PageConfig;
@@ -261,6 +303,16 @@ export const MAX_FAVORITES_ITEMS = 200;
 export const VM_TREE_MAX_EXPANDED = 500;
 /** VMS-B — borne (caractères) d'un id de nœud d'arbre VMs (`ep/nœud/vmid`, `pool:…`, `tag:…`). */
 export const MAX_VM_TREE_ID_LEN = 256;
+/** VMS-D2 (plan 51) — borne du nombre de vues sauvegardées du tableau VMs (par user). */
+export const MAX_VM_VIEWS = 20;
+/** VMS-D2 — borne (caractères) d'un nom de vue sauvegardée. */
+export const MAX_VM_VIEW_NAME_LEN = 64;
+/** VMS-D2 — borne (caractères) de la recherche captée par une vue. */
+export const MAX_VM_VIEW_QUERY_LEN = 200;
+/** VMS-D1 — borne du nombre de colonnes sélectionnées (garde-fou — le catalogue fait 19). */
+export const MAX_VM_COLUMNS = 32;
+/** VMS-D1 — borne (caractères) d'un id de colonne. */
+export const MAX_VM_COLUMN_ID_LEN = 32;
 /** S6.2 — borne du nombre de réglages par widget (au-delà : clés en sus ignorées). */
 export const MAX_SETTINGS_KEYS_PER_WIDGET = 32;
 /** S6.2 — borne (en caractères) d'une valeur de réglage de type string. */
@@ -608,6 +660,105 @@ export function setVmTreeExpanded(config: UserConfig | null | undefined, ids: st
 }
 
 /**
+ * VMS-D1 (plan 51) — valide une liste d'ids de colonnes : ids du catalogue
+ * (`VM_TABLE_COLUMN_IDS`) uniquement, dédoublonnés (le premier gagne), bornés
+ * à `MAX_VM_COLUMNS`. `null` = forme invalide (pas un tableau). Liste vide =
+ * valide (le tableau retombera alors sur les défauts — voir `setVmTableColumns`).
+ */
+export function parseVmColumnList(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const valid = new Set(VM_TABLE_COLUMN_IDS);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of raw) {
+    if (out.length >= MAX_VM_COLUMNS) break;
+    if (typeof id !== 'string' || id.length === 0 || id.length > MAX_VM_COLUMN_ID_LEN) continue;
+    if (!valid.has(id) || seen.has(id)) continue; // id inconnu / doublon → ignoré
+    seen.add(id);
+    out.push(id);
+  }
+  return out;
+}
+
+/** VMS-D2 — valide la liste de vues sauvegardées (bornes + noms dédoublonnés). */
+function parseVmViews(raw: unknown): VmTableView[] {
+  if (!Array.isArray(raw)) return [];
+  const out: VmTableView[] = [];
+  const seen = new Set<string>();
+  for (const item of raw) {
+    if (out.length >= MAX_VM_VIEWS) break;
+    if (typeof item !== 'object' || item === null || Array.isArray(item)) continue;
+    const r = item as Record<string, unknown>;
+    const name = typeof r.name === 'string' ? r.name.trim().slice(0, MAX_VM_VIEW_NAME_LEN) : '';
+    if (name.length === 0) continue;
+    const key = name.toLowerCase();
+    if (seen.has(key)) continue; // doublon (casse ignorée) → le premier gagne
+    seen.add(key);
+    const v: VmTableView = { name };
+    if (typeof r.q === 'string' && r.q) v.q = r.q.slice(0, MAX_VM_VIEW_QUERY_LEN);
+    if (typeof r.status === 'string' && r.status) v.status = r.status.slice(0, 32);
+    if (typeof r.type === 'string' && r.type) v.type = r.type.slice(0, 16);
+    if (typeof r.cluster === 'string' && r.cluster) v.cluster = r.cluster.slice(0, 64);
+    if (typeof r.nodef === 'string' && r.nodef) v.nodef = r.nodef.slice(0, 128);
+    if (typeof r.group === 'string' && r.group) v.group = r.group.slice(0, 16);
+    if (typeof r.sortKey === 'string' && r.sortKey) v.sortKey = r.sortKey.slice(0, 32);
+    if (r.sortDir === 'asc' || r.sortDir === 'desc') v.sortDir = r.sortDir;
+    const cols = parseVmColumnList(r.columns);
+    if (cols && cols.length > 0) v.columns = cols;
+    if (isVmPresetId(typeof r.preset === 'string' ? r.preset : undefined)) v.preset = r.preset as string;
+    out.push(v);
+  }
+  return out;
+}
+
+/** Squelette de config mutable (même contrat que `setVmTreeExpanded`). */
+function vmTableBase(config: UserConfig | null | undefined): UserConfig {
+  return config
+    ? { ...config, pages: { ...config.pages } }
+    : { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
+}
+
+/**
+ * VMS-D1 — remplace la sélection de colonnes (clé `vmTable.columns`) : ensemble
+ * COMPLET validé contre le catalogue, dédoublonné, borné. Liste vide / invalide
+ * → clé supprimée (retour aux défauts `vmTableDefaultColumns`). Les vues
+ * (`vmTable.views`) sont CONSERVÉES.
+ */
+export function setVmTableColumns(config: UserConfig | null | undefined, columns: string[]): UserConfig {
+  const base = vmTableBase(config);
+  const parsed = parseVmColumnList(columns);
+  const cols = parsed && parsed.length > 0 ? parsed : undefined;
+  const cur = base.vmTable;
+  if (cols) {
+    base.vmTable = { ...(cur ?? {}), columns: cols };
+  } else if (cur?.views) {
+    base.vmTable = { views: cur.views }; // colonnes retirées, vues conservées
+  } else {
+    delete base.vmTable;
+  }
+  return base;
+}
+
+/**
+ * VMS-D2 — remplace la liste de vues sauvegardées (clé `vmTable.views`, max
+ * `MAX_VM_VIEWS`, noms dédoublonnés). Liste vide → clé supprimée. La sélection
+ * de colonnes (`vmTable.columns`) est CONSERVÉE.
+ */
+export function setVmTableViews(config: UserConfig | null | undefined, views: VmTableView[]): UserConfig {
+  const base = vmTableBase(config);
+  const parsed = parseVmViews(views);
+  const cur = base.vmTable;
+  if (parsed.length > 0) {
+    base.vmTable = { ...(cur ?? {}), views: parsed };
+  } else if (cur?.columns) {
+    base.vmTable = { columns: cur.columns }; // vues retirées, colonnes conservées
+  } else {
+    delete base.vmTable;
+  }
+  return base;
+}
+
+/**
  * #61 (G9) — Résout les favoris contre l'arbre VM courant.
  *
  * VM : recherche par (endpoint, vmid) SUR TOUT L'ARBRE (le nœud de la référence
@@ -826,6 +977,20 @@ export function parseUserConfig(raw: unknown): UserConfig | null {
       }
       if (expanded.length > 0) out.vmTree = { expanded };
     }
+  }
+
+  // VMS-D (plan 51) — vmTable : sélection de colonnes + vues sauvegardées.
+  // TOLÉRANT (même contrat que vmTree) : forme invalide → clé ignorée, JAMAIS
+  // de 400. Colonnes validées contre le catalogue (VM_TABLE_COLUMN_IDS),
+  // dédoublonnées (le premier gagne), bornées à MAX_VM_COLUMNS ; vues bornées à
+  // MAX_VM_VIEWS, noms dédoublonnés insensibles à la casse (le premier gagne),
+  // preset validé contre les ids de presets (absent sinon).
+  if (r.vmTable !== undefined && typeof r.vmTable === 'object' && r.vmTable !== null && !Array.isArray(r.vmTable)) {
+    const rt = r.vmTable as Record<string, unknown>;
+    const cols = parseVmColumnList(rt.columns);
+    if (cols && cols.length > 0) out.vmTable = { columns: cols };
+    const views = parseVmViews(rt.views);
+    if (views.length > 0) out.vmTable = { ...out.vmTable, views };
   }
 
   if (p.overview !== undefined) {

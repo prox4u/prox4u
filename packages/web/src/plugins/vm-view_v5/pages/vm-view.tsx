@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import type { VmSortDir, VmSortKey, VmSummary } from '@prox4u/shared';
+import type { VmPresetId, VmSortDir, VmTableSortKey, VmSummary, VmTableView } from '@prox4u/shared';
 import {
   buildVmTree,
   buildVmTreeByPool,
   buildVmTreeByTag,
   findVmMatches,
   isNodeInMaintenance,
+  isVmPresetId,
+  MAX_VM_VIEWS,
   parseVmRef,
   poolTagBranchVms,
   vmTreeFingerprint,
@@ -24,8 +26,22 @@ import { VersionBadge } from '../../../components/ui/version-badge';
 /** Id d'une feuille VM dans l'arborescence : `<endpointId>/<node>/<vmid>`. */
 const VM_LEAF_RE = /^([^/]+)\/([^/]+)\/(\d+)$/;
 
-/** Valeurs valides du paramètre d'URL `sort` (19.3/V5) — invalide → name/asc. */
-const VM_SORT_KEYS: readonly VmSortKey[] = ['name', 'vmid', 'node', 'type', 'status', 'cpuPct', 'memBytes', 'diskBytes', 'agentActive'];
+/** Valeurs valides du paramètre d'URL `sort` (19.3/V5) — invalide → name/asc.
+ *  VMS-D1 (plan 51) : + 9 colonnes du snapshot + `lastBackup` (/api/backups). */
+const VM_SORT_KEYS: readonly VmTableSortKey[] = [
+  'name', 'vmid', 'node', 'type', 'status', 'cpuPct', 'memBytes', 'diskBytes', 'agentActive',
+  'ip', 'tags', 'pool', 'os', 'uptimeSec', 'oldestSnapshot', 'psiWorst', 'cpuAllocCores', 'lastBackup',
+];
+
+/**
+ * VMS-D2 — clés de l'URL dont un changement MANUEL désactive la vue active
+ * (`?view=`) : la vue ne survit qu'aussi longtemps que ses filtres sont intacts.
+ * `view` lui-même n'en fait PAS partie (l'appliquer/supprimer est explicite).
+ */
+const VIEW_FILTER_KEYS = new Set(['q', 'status', 'type', 'cluster', 'nodef', 'group']);
+
+/** Clés d'URL effacées avant d'appliquer une vue (puis repostées depuis elle). */
+const VIEW_PARAM_KEYS = ['q', 'status', 'type', 'cluster', 'nodef', 'group', 'sort', 'dir'] as const;
 
 /**
  * Inventaire des VMs — approche vCenter (v2) : arborescence Datacenter → cluster → nœud → VM
@@ -79,6 +95,9 @@ export function VmViewPage() {
         (p) => {
           if (value == null || value === '' || (key === 'tree' && value === 'dc')) p.delete(key);
           else p.set(key, value);
+          // VMS-D2 — un filtre manuel invalid la vue active (la clé `view`
+          // elle-même est épargnée : l'appliquer/supprimer est explicite).
+          if (VIEW_FILTER_KEYS.has(key)) p.delete('view');
           return p;
         },
         { replace: true },
@@ -126,11 +145,12 @@ export function VmViewPage() {
 
   // V5 (19.3) — tri en URL : une paire `sort`/`dir` PARTAGÉE entre le tableau
   // principal et le tableau du détail nœud (défaut name/asc = params absents).
+  // VMS-D1 — clés étendues (9 nouvelles colonnes + `lastBackup`).
   const sortParam = searchParams.get('sort');
-  const sortKey: VmSortKey = VM_SORT_KEYS.includes(sortParam as VmSortKey) ? (sortParam as VmSortKey) : 'name';
+  const sortKey: VmTableSortKey = VM_SORT_KEYS.includes(sortParam as VmTableSortKey) ? (sortParam as VmTableSortKey) : 'name';
   const sortDir: VmSortDir = searchParams.get('dir') === 'desc' ? 'desc' : 'asc';
   const handleSortChange = useCallback(
-    (key: VmSortKey, dir: VmSortDir) =>
+    (key: VmTableSortKey, dir: VmSortDir) =>
       setSearchParams((p) => {
         if (key === 'name' && dir === 'asc') {
           p.delete('sort');
@@ -139,10 +159,121 @@ export function VmViewPage() {
           p.set('sort', key);
           p.set('dir', dir);
         }
+        p.delete('view'); // VMS-D2 — tri manuel → vue inactive.
         return p;
       }, { replace: true }),
     [setSearchParams],
   );
+
+  // --- VMS-D2 (plan 51) — vues : user-config `vmTable` + URL `?view=` -------------------------
+  const vmColumns = useUserConfig((s) => s.config?.vmTable?.columns);
+  const setVmTableColumns = useUserConfig((s) => s.setVmTableColumns);
+  const vmViews = useUserConfig((s) => s.config?.vmTable?.views);
+  const setVmTableViews = useUserConfig((s) => s.setVmTableViews);
+  const cfgStatus = useUserConfig((s) => s.status);
+  const activeView = searchParams.get('view') ?? '';
+  /** Vue déjà résolue (appliquée via l'UI ou au montage) — évite de la re-résoudre. */
+  const viewApplied = useRef<string | null>(null);
+
+  /** Preset actif : id de preset direct (`?view=agent-down`) ou champ `preset` d'une vue sauvegardée. */
+  const activePreset: VmPresetId | null = useMemo(() => {
+    if (!activeView) return null;
+    if (isVmPresetId(activeView)) return activeView;
+    const p = (vmViews ?? []).find((x) => x.name === activeView)?.preset;
+    return isVmPresetId(p) ? p : null;
+  }, [activeView, vmViews]);
+
+  /** Applique une vue (preset ou sauvegardée) : params URL + colonnes ; `?view=` CONSERVÉ. */
+  const applyView = useCallback(
+    (name: string) => {
+      viewApplied.current = name || null;
+      if (!name) {
+        setParam('view', null);
+        return;
+      }
+      if (isVmPresetId(name)) {
+        // Preset = périmètre seul : filtres / tri manuels réinitialisés (le
+        // preset EST la vue — pas de filtres captés).
+        setSearchParams((p) => {
+          for (const k of VIEW_PARAM_KEYS) p.delete(k);
+          p.set('view', name);
+          return p;
+        }, { replace: true });
+        return;
+      }
+      const v = (vmViews ?? []).find((x) => x.name === name);
+      if (!v) {
+        setParam('view', null); // vue inconnue (supprimée ailleurs) → manuel
+        return;
+      }
+      setSearchParams((p) => {
+        for (const k of VIEW_PARAM_KEYS) p.delete(k);
+        if (v.q) p.set('q', v.q);
+        if (v.status) p.set('status', v.status);
+        if (v.type) p.set('type', v.type);
+        if (v.cluster) p.set('cluster', v.cluster);
+        if (v.nodef) p.set('nodef', v.nodef);
+        if (v.group) p.set('group', v.group);
+        if (v.sortKey) {
+          p.set('sort', v.sortKey);
+          p.set('dir', v.sortDir ?? 'asc');
+        }
+        p.set('view', name);
+        return p;
+      }, { replace: true });
+      if (v.columns) setVmTableColumns(v.columns);
+    },
+    [vmViews, setParam, setSearchParams, setVmTableColumns],
+  );
+
+  // `?view=` résolu UNE FOIS (montage / changement de venue) : les vues
+  // sauvegardées exigent que la user-config soit chargée (sinon on attend —
+  // `status !== 'loading'`). Idempotent via `viewApplied`.
+  useEffect(() => {
+    if (!activeView || viewApplied.current === activeView) return;
+    if (cfgStatus === 'loading') return;
+    applyView(activeView);
+  }, [activeView, cfgStatus, applyView]);
+
+  /** Enregistre l'état courant (filtres + colonnes + tri + preset) sous un nom.
+   *  Un nom existant (casse ignorée) est ÉCRASÉ ; au-delà de MAX_VM_VIEWS, la
+   *  plus ancienne est écartée. */
+  const saveView = useCallback(
+    (name: string) => {
+      const trimmed = name.trim().slice(0, 64);
+      if (!trimmed) return;
+      const v: VmTableView = {
+        name: trimmed,
+        ...(query ? { q: query } : {}),
+        ...(statusSel ? { status: statusSel } : {}),
+        ...(typeSel ? { type: typeSel } : {}),
+        ...(clusterSel ? { cluster: clusterSel } : {}),
+        ...(nodefSel ? { nodef: nodefSel } : {}),
+        ...(groupSel && groupSel !== 'none' ? { group: groupSel } : {}),
+        ...(sortKey !== 'name' || sortDir !== 'asc' ? { sortKey, sortDir } : {}),
+        ...(vmColumns ? { columns: vmColumns } : {}),
+        ...(activePreset ? { preset: activePreset } : {}),
+      };
+      const list = (vmViews ?? []).filter((x) => x.name.toLowerCase() !== trimmed.toLowerCase());
+      const capped = [...list, v];
+      setVmTableViews(capped.slice(Math.max(0, capped.length - MAX_VM_VIEWS)));
+      viewApplied.current = trimmed;
+      setParam('view', trimmed);
+    },
+    [query, statusSel, typeSel, clusterSel, nodefSel, groupSel, sortKey, sortDir, vmColumns, activePreset, vmViews, setVmTableViews, setParam],
+  );
+
+  /** Supprime une vue sauvegardée (PAS un preset) + retire `?view=` si c'était la vue active. */
+  const deleteView = useCallback(
+    (name: string) => {
+      setVmTableViews((vmViews ?? []).filter((x) => x.name !== name));
+      if (activeView === name) setParam('view', null);
+    },
+    [vmViews, activeView, setVmTableViews, setParam],
+  );
+
+  /** VMS-D3 — périmètre lisible pour les métadonnées de l'export JSON. */
+  const exportScope = treeSel === 'dc' ? t('vm.export.scopeAll') : treeSel;
 
   const vmsByEndpoint = useMemo(() => {
     const m: Record<string, VmSummary[]> = {};
@@ -422,6 +553,15 @@ export function VmViewPage() {
                 onSortChange={handleSortChange}
                 selectedVm={lastVm}
                 onSelectVm={handleSelectVm}
+                columns={vmColumns}
+                onColumnsChange={setVmTableColumns}
+                views={vmViews}
+                activeView={activeView}
+                onApplyView={applyView}
+                onSaveView={saveView}
+                onDeleteView={deleteView}
+                preset={activePreset}
+                exportScope={exportScope}
               />
             </div>
           )}
