@@ -6118,7 +6118,25 @@ déploiement depuis /storage, chevron seul — tous ✓.
   réelle), création admin fonctionnelle (badge « 1 active », motif, ticket,
   auteur test-admin) ; badge/filtre planned attendus APRÈS relance (marquage
   poller = nouveau code) ; capture `plan52-e2-fenetres-planifiees.png`.
-  Rebuild dist serveur + relance `prox4u.service` en FIN de séance.
+  Rebuild dist serveur + **`prox4u.service` REDÉMARRÉ** (utilisateur, 20:02:07).
+  **Vérif post-relance** (Playwright « de mes yeux », relogin test-admin) : santé
+  `{"status":"ok"}` ; les 4 nouvelles routes (`config-drift/templates`,
+  `config-drift/events`, `config-drift/compare`, `maintenance`) répondent **401**
+  (existantes, session requise — plus de 404 du vieux dist) ; **compteurs gravité
+  RÉELS** dans « Tous les clusters » (ClusterProxmox 14/6/0 = 20, Proxmox 15/25/1 =
+  41, âge référence + dernier événement — plus de « — ») ; **matrice Cohérence** avec
+  cellules réelles (datacenter/firewall/backup **Conforme**, ACL **~5**, Stockages
+  **~4**, clic cellule → détail diffs avant/après) ; **fenêtre planifiée persistée**
+  (`data/maintenance-windows.json`, badge « 1 active », motif + ticket CHG-TEST-52 +
+  auteur) ; onglet Historique = état vide gracieux (aucun tick dérive avec transition
+  depuis relance — mécanique couverte par 12 tests) ; chip « Dérive » timeline présent.
+  **Polish attrapé en live** : le panneau « Fenêtres planifiées » affichait « Aucune
+  fenêtre » pendant le fetch initial (faux état) → état vide seulement après chargement
+  (commit `a1c01a1`). Journal `events-*.jsonl` + badge « planifié » sur écart : attendus
+  au prochain tick dérive (~00:45, intervalle 6 h) — couverts par tests (7 shared +
+  4 poller + 2 engine). Reportés : **« DRF-D/E-V2 »** (comparer deux dates quelconques,
+  acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
+  **Plan 52 LIVRÉ.**
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
