@@ -5961,12 +5961,17 @@ déploiement depuis /storage, chevron seul — tous ✓.
   vue « Vue test VMS-D » enregistrée (optgroup « Mes vues »), sélecteur de colonnes
   (19→18 en masquant Pool, reset 19), exports CSV/JSON téléchargés et CONTENU VÉRIFIÉ
   (BOM + `;` + valeurs WYSIWYG ; JSON : exportedAt/scope/filters/columns/rows) ; captures
-  `vms-d-tableau-enrichi.png` + `vms-2026-12-27-1606.csv`/`.json`. NOTE : shared changé →
-  dist serveur à rebuild + **relance `prox4u.service` en fin de séance** (persistance des
-  vues/colonnes — l'ancien `parseUserConfig` serveur jette la racine `vmTable` — et
-  `disksOf` volume/options du commit ①) ; avant relance dégradation gracieuse (vue
-  inconnue au montage → paramètre `?view=` retiré, colonnes non persistées). Reportés
-  (D7) : colonne HA, preset « arrêtées depuis longtemps », C3/C4/D4 (→ VMS-E4).
+  `vms-d-tableau-enrichi.png` + `vms-2026-12-27-1606.csv`/`.json`. NOTE : shared changé → dist serveur rebuildée + **`prox4u.service` REDÉMARRÉ**
+  (utilisateur, cette séance). **Vérif post-relance** (Playwright « de mes yeux », relogin
+  test-admin) : widget Disques debian13 #100 → « vm-100-disk-0 · Lun-iscsi · 20.0 Go ·
+  backup=0, iothread=1 » (commit ① volume/options ✅) ; vue « Vue test VMS-D » enregistrée
+  → rechargement COMPLET → résolue (`?view=` → `status=running` appliqué, « Mes vues »
+  depuis le serveur) puis supprimée (confirmation 2 temps, `?view=` retiré, groupe vide
+  disparaît) ; sélection de colonnes persistée (Pool masqué → reload → toujours masqué →
+  reset 19) ; 0 erreur console. Avant relance (l'ancien `parseUserConfig` serveur jetait la
+  racine `vmTable`) : dégradation gracieuse — vue inconnue au montage → paramètre `?view=`
+  retiré, colonnes non persistées. Reportés (D7) : colonne HA, preset « arrêtées depuis
+  longtemps », C3/C4/D4 (→ VMS-E4) — « VMS-C2-V2 ». **Plan 51 LIVRÉ.**
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
