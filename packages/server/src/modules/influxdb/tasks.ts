@@ -1,6 +1,7 @@
 import type { AppContext } from '../../core/poller.js';
 import type { TaskHandlerContext } from '../../core/task-runner.js';
 import { TERMINAL_STATUSES, type SystemTask } from '../../core/task-store.js';
+import { normalizeRestoreOptions } from '@prox4u/shared';
 import { repairInfluxWal, restartInflux } from './repair.js';
 
 /**
@@ -11,7 +12,8 @@ import { repairInfluxWal, restartInflux } from './repair.js';
  * appelé depuis `registerInfluxDbModule`) — les quatre premiers dans la
  * whitelist générique `INFLUX_TASK_KINDS` :
  *  - `influxdb.backup`      { db }                          → backupDatabase (progression par table)
- *  - `influxdb.restore`     { file }                        → restoreBackup (signal 20.2)
+ *  - `influxdb.restore`     { file, target?, targetDb?, tables?, from?, to?, dryRun?, force? }
+ *                           → restoreBackup (signal 20.2 ; options INF-D plan 53)
  *  - `influxdb.export`      { tables, from, to, format }    → buildTablesZip + artefact K4 (putFile)
  *  - `influxdb.archive.run` { }                             → runNow
  *  - `influxdb.restart`     { }   (chantier 30 — HORS whitelist : admin strict,
@@ -78,16 +80,32 @@ export function registerInfluxDbTasks(ctx: AppContext): void {
     });
   });
 
-  runner.register('influxdb.restore', async ({ task, signal }: TaskHandlerContext) => {
+  runner.register('influxdb.restore', async ({ task, report, signal }: TaskHandlerContext) => {
     const archiver = requireArchiver(ctx);
-    const file = paramsOf(task).file;
+    const p = paramsOf(task);
+    const file = p.file;
     if (typeof file !== 'string' || !BACKUP_FILE_RE.test(file)) {
       throw new Error('paramètres invalides : file');
     }
+    // INF-D (plan 53) — options ADD-ONLY : re-normalisation défensive (la route
+    // a déjà validé ; un appel direct sans options = comportement 20.2).
+    const norm = normalizeRestoreOptions(p);
+    if ('error' in norm) throw new Error(`paramètres invalides : ${norm.error}`);
+    const o = norm.options;
     // L'existence est vérifiée PAR restoreBackup (message « backup not found »
     // identique — les routes legacy le mappent en 404 file-not-found, y compris
     // via submitAndWait sur l'échec de la tâche).
-    return archiver.restoreBackup(file, { signal });
+    return archiver.restoreBackup(file, {
+      signal,
+      target: o.target,
+      targetDb: o.targetDb || undefined,
+      tables: o.tables,
+      from: o.from,
+      to: o.to,
+      dryRun: o.dryRun,
+      force: o.force,
+      onTable: (done, total, table) => report({ current: done, total, label: table }),
+    });
   });
 
   runner.register('influxdb.export', async ({ task, report, signal }: TaskHandlerContext) => {

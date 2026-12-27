@@ -1,8 +1,8 @@
 import { createReadStream, existsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { ExpectedNode, FreshnessDatum, InfluxConsolidationState, InfluxCounterSample, InfluxExploreField, InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossWindow, InfluxLossWindowKey, InfluxLossesResponse, InfluxResourcesResponse } from '@prox4u/shared';
-import { buildFreshnessModel, buildInfluxResources, computeInfluxSizing, computeWindowLoss, emptyLossWindow, FRESHNESS_THRESHOLD_FACTOR, INFLUX_FRESHNESS_SOURCES } from '@prox4u/shared';
+import type { ExpectedNode, FreshnessDatum, InfluxConsolidationState, InfluxCounterSample, InfluxExploreField, InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryPoint, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossWindow, InfluxLossWindowKey, InfluxLossesResponse, InfluxResourcesResponse, RestoreReport } from '@prox4u/shared';
+import { buildFreshnessModel, buildInfluxResources, computeInfluxSizing, computeWindowLoss, emptyLossWindow, FRESHNESS_THRESHOLD_FACTOR, INFLUX_FRESHNESS_SOURCES, normalizeRestoreOptions } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
@@ -188,7 +188,15 @@ function taskTargetKey(kind: string, params: unknown): string {
     case 'influxdb.backup':
       return JSON.stringify({ db: p.db ?? null });
     case 'influxdb.restore':
-      return JSON.stringify({ file: p.file ?? null });
+      // INF-D (plan 53) : la cible (target/targetDb) et l'essai à blanc font
+      // partie de l'identité — un dry-run et une restauration réelle du même
+      // fichier sont des actions DISTINCTES (pas de doublon croisé).
+      return JSON.stringify({
+        file: p.file ?? null,
+        target: p.target ?? 'original',
+        targetDb: p.targetDb ?? null,
+        dryRun: p.dryRun === true,
+      });
     case 'influxdb.export': {
       const tables = Array.isArray(p.tables) ? [...new Set(p.tables.map(String))].sort() : [];
       return JSON.stringify({ tables, from: p.from ?? null, to: p.to ?? null, format: p.format ?? 'csv' });
@@ -250,8 +258,14 @@ async function submitAndWait(
     if (cur.status === 'failed') {
       // Restore legacy : « backup not found » / ZIP sans manifeste → 404
       // (comportement d'avant tâches, préserve le contrat de l'UI).
+      // INF-D (plan 53) : « table hors manifeste » → 400 (liste blanche D2),
+      // « database already exists » → 409 (new-db, cible déjà prise — D1).
       if (/backup not found|sans manifeste/i.test(cur.error ?? '')) {
         await reply.code(404).send({ error: 'not-found', code: 'file-not-found' });
+      } else if (/table hors manifeste/i.test(cur.error ?? '')) {
+        await reply.code(400).send({ error: 'invalid', code: 'bad-table', message: cur.error });
+      } else if (/database already exists/i.test(cur.error ?? '')) {
+        await reply.code(409).send({ error: 'conflict', code: 'db-exists', message: cur.error });
       } else {
         await reply
           .code(500)
@@ -1002,18 +1016,52 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (typeof body.file !== 'string' || !/^backup-[\w.-]+\.zip$/.test(body.file)) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-file' });
     }
+    // INF-D (plan 53) — options ADD-ONLY (D8/D9 : pas de nouvelle route,
+    // dryRun + cible dans le corps). Normalisation + validation (D1-D3),
+    // erreur → 400 AVANT toute soumission de tâche. Sans options :
+    // comportement strictement identique à 20.2.
+    const norm = normalizeRestoreOptions(body);
+    if ('error' in norm) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-options', message: norm.error });
+    }
+    const o = norm.options;
+    // new-db (D1) : pré-check 409 si la cible existe déjà (pas d'écrasement
+    // silencieux — pattern INF-C : échec AVANT soumission ; l'archiver re-vérifie).
+    if (o.target === 'new-db') {
+      const dbs = await ctx.influx.listDatabases();
+      if (dbs.some((d) => d.name === o.targetDb)) {
+        return reply.code(409).send({ error: 'conflict', code: 'db-exists', message: `base « ${o.targetDb} » déjà existante` });
+      }
+    }
     // Lot 20.4 : passe par une tâche `influxdb.restore` (signal 20.2). Le
     // « backup not found » est mappé en 404 par submitAndWait (contrat legacy).
-    const r = await submitAndWait(ctx, req, reply, 'influxdb.restore', { file: body.file });
+    // INF-D : les options voyagent en params de la tâche (le handler les
+    // re-normalise défensivement) ; legacy = { file } seul.
+    const params: Record<string, unknown> = { file: body.file };
+    if (o.target !== 'original') params.target = o.target;
+    if (o.targetDb) params.targetDb = o.targetDb;
+    if (o.tables) params.tables = o.tables;
+    if (o.from !== null) params.from = o.from;
+    if (o.to !== null) params.to = o.to;
+    if (o.dryRun) params.dryRun = true;
+    if (o.force) params.force = true;
+    const r = await submitAndWait(ctx, req, reply, 'influxdb.restore', params);
     if (r === WAIT_FAILED) return;
-    const res = r as { db: string; tables: Array<{ table: string; rows: number; written: number; skipped: number }> };
+    // Rapport = SUPERSET (D8) : champs legacy (db, tables[].written/skipped)
+    // conservés ; target/dryRun/warnings ajoutés en suffixe (undefined sous
+    // mock → striés à la sérialisation, contrat legacy préservé).
+    const res = r as RestoreReport;
+    // Audit : traçabilité essai à blanc + cible (INF-D) — champs conditionnels
+    // (payload d'audit legacy strictement identique sans options).
     auditAction(ctx, req, 'database/restore', {
       file: body.file,
       db: res.db,
       tables: res.tables.length,
       rows: res.tables.reduce((s, t) => s + t.written, 0),
+      ...(o.target !== 'original' ? { target: o.target } : {}),
+      ...(o.dryRun ? { dryRun: true } : {}),
     });
-    return { ok: true, db: res.db, tables: res.tables };
+    return { ok: true, db: res.db, tables: res.tables, target: res.target, dryRun: res.dryRun, warnings: res.warnings };
   });
 
   app.post('/api/influxdb/actions/database/drop', async (req, reply) => {

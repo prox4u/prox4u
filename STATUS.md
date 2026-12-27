@@ -6198,6 +6198,40 @@ déploiement depuis /storage, chevron seul — tous ✓.
   emptyTagOmitted, subSecondRows, onTable, rejected).
 - Gates : tsc server OK · **1324 tests** (1311 + 13) · archiver 50/50.
 
+### Commit ③ — server routes : corps restore étendu (options ADD-ONLY) + tâches
+
+- **`modules/influxdb/routes.ts`** :
+  - `POST /api/influxdb/actions/database/restore` : corps normalisé via
+    **`normalizeRestoreOptions`** (shared) — erreur → **400 `bad-options`** AVANT
+    toute soumission (D8/D9 : pas de nouvelle route, `dryRun` + cible dans le
+    corps) ; **pré-check 409 `db-exists`** si `target=new-db` et que `targetDb`
+    existe déjà (pattern INF-C : échec avant soumission, l'archiver re-vérifie) ;
+    options voyagent en **params de la tâche** (legacy = `{ file }` seul) ;
+    **audit** : champs `target`/`dryRun` **conditionnels** (payload legacy
+    strictement identique) ; **réponse = SUPERSET** (`target`/`dryRun`/`warnings`
+    ajoutés en suffixe — `undefined` sous mock → striés, contrat legacy préservé).
+  - `taskTargetKey` `influxdb.restore` += `target`/`targetDb`/`dryRun` (un
+    dry-run et une restauration réelle du même fichier = actions DISTINCTES).
+  - `submitAndWait` : mapping d'erreurs enrichi — `table hors manifeste` → **400
+    `bad-table`** (liste blanche D2), `database already exists` → **409
+    `db-exists`** (D1) ; mapping legacy 404 `file-not-found` inchangé.
+- **`modules/influxdb/tasks.ts`** : handler `influxdb.restore` re-normalise les
+  params défensivement (`normalizeRestoreOptions`) et transmet
+  `target`/`targetDb`/`tables`/`from`/`to`/`dryRun`/`force` + **`onTable`**
+  (progression par table → `report`) à `restoreBackup`.
+- **Tests** : type `MockOpts.restoreResult` élargi (superset INF-D) + **5 tests
+  de route** (options invalides → 400 bad-options ×6 payloads, new-db cible
+  existante → 409 db-exists sans tâche, options valides → 200 + transmission,
+  dryRun → 200 + tracé audit, table hors manifeste → 400 bad-table).
+- Gates : tsc server OK · **1329 tests** (1324 + 5) · routes influxdb 132/132.
+- **Observation (préexistante, hors INF-D)** : le test
+  `backupDatabase : échec en cours → .part supprimé` est **flaky** sous charge
+  parallèle (race `createWriteStream` fd asynchrone vs `unlinkSync` — le `.part`
+  peut résider). Passe en isolation ; non causé par INF-D (`backupDatabase`
+  inchangé). Piste de fix : attendre l'événement `close` du stream avant
+  l'`unlinkSync` (cœur `streamZip`, domaine INF-A) — à traiter en suivi séparé.
+
+
 
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 

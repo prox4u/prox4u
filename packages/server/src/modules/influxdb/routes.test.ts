@@ -131,8 +131,15 @@ interface MockOpts {
   backupResult?: { file: string; tables: Array<{ table: string; rows: number }>; totalRows: number };
   /** sauvegardes renvoyées par archiver.listBackups (mock) */
   backups?: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number }>;
-  /** résultat de archiver.restoreBackup (mock) */
-  restoreResult?: { db: string; tables: Array<{ table: string; rows: number; written: number; skipped: number }> };
+  /** résultat de archiver.restoreBackup (mock) — SUPerset INF-D possible */
+  restoreResult?: {
+    db: string;
+    tables: Array<{ table: string; rows: number; written: number; skipped: number }>;
+    /** INF-D (plan 53) — champs rapport ajoutés (relais de la réponse). */
+    target?: string;
+    dryRun?: boolean;
+    warnings?: string[];
+  };
   /** erreur levée par archiver.restoreBackup (mock) */
   restoreError?: Error;
   /** archiver.backupDatabase BLOQUE jusqu'à l'abort du signal (tests annulation/busy) */
@@ -1276,6 +1283,101 @@ describe('POST /api/influxdb/actions/*', () => {
     });
     expect(res.statusCode).toBe(404);
     expect(res.json().code).toBe('file-not-found');
+    await app.close();
+  });
+
+  // ---- INF-D (plan 53) — restauration maîtrisée : options de la route. ----
+
+  it('INF-D restore : options invalides → 400 bad-options (target/targetDb/force/plage/tables)', async () => {
+    const app = await boot(makeCtx(), admin);
+    const file = 'backup-raw-2026-11-25-190000.zip';
+    const badPayloads = [
+      { file, target: 'shard' }, // cible inconnue
+      { file, target: 'new-db' }, // new-db sans targetDb
+      { file, target: 'new-db', targetDb: 'Upper' }, // targetDb invalide
+      { file, target: 'replace' }, // replace sans force
+      { file, from: 200, to: 100 }, // to <= from
+      { file, tables: [] }, // tables vides
+    ];
+    for (const payload of badPayloads) {
+      const res = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/restore', payload });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().code).toBe('bad-options');
+    }
+    await app.close();
+  });
+
+  it('INF-D restore : new-db avec targetDb existant → 409 db-exists (pré-check, aucune tâche)', async () => {
+    const ctx = makeCtx(); // bases par défaut incluent « raw »
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/restore',
+      payload: { file: 'backup-raw-2026-11-25-190000.zip', target: 'new-db', targetDb: 'raw' },
+    });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().code).toBe('db-exists');
+    const restore = (ctx.archiver as unknown as { restoreBackup: ReturnType<typeof vi.fn> }).restoreBackup;
+    expect(restore).not.toHaveBeenCalled(); // échoue AVANT soumission
+    await app.close();
+  });
+
+  it('INF-D restore : options valides → 200 + transmises à restoreBackup (target/targetDb)', async () => {
+    const ctx = makeCtx({
+      restoreResult: {
+        db: 'restore_x',
+        tables: [{ table: 'node_metrics', rows: 5, written: 5, skipped: 0 }],
+        target: 'new-db',
+        dryRun: false,
+        warnings: [],
+      },
+    });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/restore',
+      payload: { file: 'backup-raw-2026-11-25-190000.zip', target: 'new-db', targetDb: 'restore_x' },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, db: 'restore_x', target: 'new-db' });
+    const restore = (ctx.archiver as unknown as { restoreBackup: ReturnType<typeof vi.fn> }).restoreBackup;
+    expect(restore.mock.calls[0][1]).toEqual(expect.objectContaining({ target: 'new-db', targetDb: 'restore_x' }));
+    await app.close();
+  });
+
+  it('INF-D restore : dryRun → 200 + dryRun transmis + tracé dans l’audit', async () => {
+    const ctx = makeCtx({
+      restoreResult: {
+        db: 'raw',
+        tables: [{ table: 'node_metrics', rows: 5, written: 0, skipped: 0 }],
+        target: 'original',
+        dryRun: true,
+        warnings: [],
+      },
+    });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/restore',
+      payload: { file: 'backup-raw-2026-11-25-190000.zip', dryRun: true },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, dryRun: true });
+    const restore = (ctx.archiver as unknown as { restoreBackup: ReturnType<typeof vi.fn> }).restoreBackup;
+    expect(restore.mock.calls[0][1]).toEqual(expect.objectContaining({ dryRun: true }));
+    // L'audit trace l'essai à blanc (champs conditionnels INF-D).
+    expect((ctx.auth.audit.append as ReturnType<typeof vi.fn>)).toHaveBeenCalledWith(
+      { id: 'u1', username: 'tester' }, 'influxdb.action', 'database/restore',
+      expect.objectContaining({ dryRun: true }),
+    );
+    await app.close();
+  });
+
+  it('INF-D restore : table hors manifeste → 400 bad-table (liste blanche D2)', async () => {
+    const app = await boot(makeCtx({ restoreError: new Error('table hors manifeste: inconnue') }), admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/restore',
+      payload: { file: 'backup-raw-2026-11-25-190000.zip', tables: ['inconnue'] },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('bad-table');
     await app.close();
   });
 
