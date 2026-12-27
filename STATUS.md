@@ -1,6 +1,6 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2026-12-26**
+> **Dernière mise à jour : 2026-12-27**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
 
@@ -6138,7 +6138,7 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
-## 🚧 En cours — Plan 53 INF-D : restauration maîtrisée InfluxDB (démarré 2026-12-27)
+## ✅ Fait — Plan 53 INF-D : restauration maîtrisée InfluxDB (livré 2026-12-27)
 
 > Spec `07-influxdb-ameliorations.md` §D/I5 — dernier gros bloc Phase 5 avant INF-E/F.
 > Plan figé : `~/.opencode/plan/plan/53-inf-d-restauration-maitrisee-detail.md`
@@ -6147,6 +6147,28 @@ déploiement depuis /storage, chevron seul — tous ✓.
 > plage [from,to) epoch secondes · essai à blanc · raisons typées · progression.
 > OUT (reporté) : instance cible shard (§D.6 → INF-F) · politique/rétention/copie/
 > import (INF-E) · préservation ns (V2) · plage par table (V2).
+
+**LIVRÉ — 5 commits poussés (origin Gitea + mirror github)** : ① `254ab8e` shared ·
+② `514c261` server archiveur · ③ `44db357` server routes · ④ `cc527f3` web + docs ·
+fix `ed13a8b` (message de validation = lignes de la sous-sélection — polish live).
+**Gates finaux** : shared **1476** · server **1329** · web **34** + build · i18n
+**2882=2882**. Dist serveur + web rebuildés ; `prox4u.service` relancé par
+l'utilisateur (21:24:57).
+**Vérif live « de mes yeux » (Playwright + captures `.playwright-mcp/`)** : login
+test-admin → page /influxdb → dialogue « Restaurer une base » → **essai à blanc** sur
+vrai backup `consolidated` (485 218 lignes, 10 tables) → rapport « Schéma conforme » +
+compteurs valides = manifeste + `emptyTagOmitted` (node_metrics 69, smart_device 2156,
+vm_metrics 275) → restauration **nouvelle base `test_restore_53`** (table `zfs` seule)
+→ **3193 lignes réinjectées** (rowCount 3190 après fusion de 3 doublons série/time —
+comportement InfluxDB normal) → vérif API (base + table zfs, schéma `arcstats_*`) →
+**nettoyage** (drop `test_restore_53`). Polish attrapé en live : message de validation
+corrigé (`ed13a8b` — « 1 tables, 3193 lignes » au lieu du total backup 485218).
+**Roadmap** : INF-E (politique de sauvegarde, worker K2/K3/K4) → INF-F (multi-instances)
+→ Phase 6 sérialisée (6.1 ALM-F → 6.2 BKP-A → 6.3 DRF `config_drift_critical` → …).
+**Reportés assumés** : préservation ns (V2), plage par table (V2), instance cible shard
+(→ INF-F), politique/rétention/copie/import (→ INF-E). Obs. préexistante hors INF-D :
+test `backupDatabase .part` flaky sous charge parallèle (race fd asynchrone) — fix en
+suivi séparé (cœur `streamZip`, domaine INF-A).
 
 ### Commit ① — shared : types + normalisation d'options (purs) + i18n
 
