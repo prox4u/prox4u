@@ -9,6 +9,8 @@ import {
   driftEmptyState,
   driftFilterExcluded,
   driftMergeDiffs,
+  // DRF-E2 (plan 52) — marquage « planifié » (fenêtres de maintenance actives).
+  markPlannedDiffs,
   // DRF-E1 (plan 52) — journal d'événements + timeline (écarts critiques).
   driftObjectOf,
   driftSeverity,
@@ -1145,6 +1147,11 @@ export class Poller implements CollectedData {
         const exclusions = this.ctx.driftConfig?.getExclusions() ?? [];
         const raw2 = driftFilterExcluded(raw, exclusions);
         next.diffs = driftMergeDiffs(purged.diffs, raw2, snap.collectedAt);
+        // DRF-E2 (plan 52 — D10) — marquage « planifié » : écart dont firstSeenAt
+        // tombe dans une fenêtre de maintenance ACTIVE (scope cluster, même
+        // endpoint, effet drift:'planned' strict). Aucune fenêtre candidate →
+        // marques RETIRÉES (fenêtre expirée → l'écart redevient compté).
+        next.diffs = markPlannedDiffs(next.diffs, this.ctx.maintenance?.list() ?? [], now, rt.id);
         if (next.diffs.length > 0) {
           this.ctx.logger.info(`config-drift ${rt.id} : ${next.diffs.length} écart(s) vs baseline`);
         }
@@ -1267,6 +1274,10 @@ export class Poller implements CollectedData {
       // DRF-C/C2 — exclusions `drift.json` (même décompte que driftTick).
       const raw2 = driftFilterExcluded(raw, this.ctx.driftConfig?.getExclusions() ?? []);
       next.diffs = driftMergeDiffs(purged.diffs, raw2, snap.collectedAt);
+      // DRF-E2 (plan 52 — D10) — même marquage « planifié » que driftTick
+      // (snapshot à la demande = état recalculé ; fenêtre expirée → marques
+      // retirées, l'écart redevient compté).
+      next.diffs = markPlannedDiffs(next.diffs, this.ctx.maintenance?.list() ?? [], now, endpointId);
       message = `instantané pris — ${next.diffs.length} écart(s) vs baseline`;
     }
     store.save(endpointId, next);

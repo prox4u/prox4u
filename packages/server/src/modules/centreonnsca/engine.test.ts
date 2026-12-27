@@ -1308,7 +1308,9 @@ describe('AlarmEngine — métrique config_drift (D1 #50)', () => {
   let dir: string;
   let store: NscaStore;
   let engine: AlarmEngine;
-  let driftDiffs: Array<{ path: string; op: 'changed'; before: string; after: string; category: 'dc'; node?: string }>;
+  // DRF-E2 (plan 52) : `planned` optionnel — les écarts marqués « planifié »
+  // (fenêtre de maintenance active) ne comptent PAS dans la métrique.
+  let driftDiffs: Array<{ path: string; op: 'changed'; before: string; after: string; category: 'dc'; node?: string; planned?: boolean }>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -1389,6 +1391,35 @@ describe('AlarmEngine — métrique config_drift (D1 #50)', () => {
   it('0 écart → heartbeat seulement, pas de fire', async () => {
     await tick();
     expect(framesSent()).toHaveLength(0);
+  });
+
+  // DRF-E2 (plan 52 — D10) : les écarts marqués « planifié » (fenêtre de
+  // maintenance active au moment où l'écart est apparu) ne comptent PAS —
+  // changement planifié = pas d'alarme.
+  it('DRF-E2 : écart planned:true exclu du décompte ; planned:false/absent compté', async () => {
+    driftDiffs = [
+      { path: 'dc.mailentry', op: 'changed', before: 'a', after: 'b', category: 'dc', planned: true }, // planifié → exclu
+      { path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc' }, // non planifié → compté
+    ];
+    await tick();
+    expect(framesSent()).toHaveLength(1); // fire (1 > 0 — pas 2)
+    // Tout planifié → 0 → pas de fire (récupération immédiate, état déjà ok).
+    driftDiffs = [{ path: 'dc.mailentry', op: 'changed', before: 'a', after: 'b', category: 'dc', planned: true }];
+    await tick();
+    expect(framesSent()).toHaveLength(2); // recovery (0 ≤ 0)
+  });
+
+  it('DRF-E2 non-régression : SANS marque planned (fenêtre absente) → décompte identique', async () => {
+    // Aucun écart ne porte `planned` (state legacy / pas de fenêtre) : la
+    // métrique compte TOUS les écarts — comportement pré-DRF-E2 inchangé.
+    driftDiffs = [
+      { path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc' },
+      { path: 'dc.mailentry', op: 'changed', before: 'a', after: 'b', category: 'dc' },
+    ];
+    await tick();
+    expect(framesSent()).toHaveLength(1); // fire (2 > 0)
+    // La trame NSCA porte la valeur COMPLÈTE (2) — décompte pré-DRF-E2.
+    expect(framesSent()[0]).toContain('config_drift = 2');
   });
 });
 

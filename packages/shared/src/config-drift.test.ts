@@ -21,10 +21,12 @@ import {
   driftResolveIntervalMs,
   driftSeverity,
   driftUpidUser,
+  markPlannedDiffs,
   type DriftCategory,
   type DriftDiff,
   type DriftSnapshot,
 } from './config-drift.js';
+import type { MaintenanceWindow } from './maintenance.js';
 
 function snap(categories: Partial<Record<DriftCategory, unknown>>, at = 1_000): DriftSnapshot {
   return { categories, collectedAt: at };
@@ -908,5 +910,85 @@ describe('attributeDriftTask (DRF-E1/D7, plan 52)', () => {
     expect(driftUpidUser('UPID:pve1:0123:658A:qmconfig:101:root@pam')).toBe('root@pam');
     expect(driftUpidUser('')).toBe('');
     expect(driftUpidUser('garbage')).toBe('garbage');
+  });
+});
+
+// --- DRF-E2 (plan 52 — spec 11 §E-2) : fenêtres de maintenance « planifié »
+
+describe('markPlannedDiffs (DRF-E2/D10, plan 52)', () => {
+  const NOW = 1_700_000_000_000;
+  const H = 3_600_000;
+
+  /** Fenêtre « cluster » (périmètre endpoint) active à NOW. */
+  const win = (over: Partial<MaintenanceWindow> = {}): MaintenanceWindow => ({
+    id: 'w1',
+    scope: 'cluster',
+    endpointId: 'e1',
+    start: NOW - H,
+    end: NOW + H,
+    motif: 'changement approuvé',
+    author: 'admin',
+    effects: { alarms: 'muted', drift: 'planned', statusPage: 'banner' },
+    ...over,
+  });
+
+  const diff = (over: Partial<DriftDiff> = {}): DriftDiff => ({
+    path: 'dc.mailentry',
+    op: 'changed',
+    before: 'a',
+    after: 'b',
+    category: 'dc',
+    firstSeenAt: NOW - 30 * 60_000, // dans la fenêtre ci-dessus
+    lastSeenAt: NOW,
+    ...over,
+  });
+
+  it('firstSeenAt dans une fenêtre active (cluster, même endpoint, effet planned) → planned=true', () => {
+    const out = markPlannedDiffs([diff()], [win()], NOW, 'e1');
+    expect(out[0]!.planned).toBe(true);
+    expect(out[0]!.path).toBe('dc.mailentry'); // reste intact paraille
+  });
+
+  it('firstSeenAt AVANT début → non marqué ; bornes début INCLUS / fin EXCLUE', () => {
+    // Avant début (l'écart est antérieur à la maintenance).
+    expect(markPlannedDiffs([diff({ firstSeenAt: NOW - 2 * H })], [win()], NOW, 'e1')[0]!.planned).toBeFalsy();
+    // Début INCLUS / fin EXCLUE (sémantique [start, end) — activeWindows).
+    expect(markPlannedDiffs([diff({ firstSeenAt: NOW - H })], [win()], NOW, 'e1')[0]!.planned).toBe(true);
+    expect(markPlannedDiffs([diff({ firstSeenAt: NOW + H })], [win()], NOW, 'e1')[0]!.planned).toBeFalsy();
+  });
+
+  it('effet STRICT : fenêtre sans drift:"planned" (écriture manuelle) → ne marque PAS', () => {
+    const w = win();
+    (w.effects as { drift?: string }).drift = 'unspecified';
+    expect(markPlannedDiffs([diff()], [w], NOW, 'e1')[0]!.planned).toBeFalsy();
+  });
+
+  it('périmètre endpoint uniquement : scopes vm/rule/node/tag → ne marquent PAS', () => {
+    for (const scope of ['vm', 'rule', 'node', 'tag'] as const) {
+      const w = win({ scope, ...(scope === 'vm' ? { vmid: 101 } : scope === 'node' ? { node: 'pve1' } : {}) });
+      expect(markPlannedDiffs([diff()], [w], NOW, 'e1')[0]!.planned, `scope ${scope}`).toBeFalsy();
+    }
+  });
+
+  it('endpoint différent → non marqué ; fenêtre inactive (expirée/future) → non marqué', () => {
+    expect(markPlannedDiffs([diff()], [win({ endpointId: 'e2' })], NOW, 'e1')[0]!.planned).toBeFalsy();
+    // Expirée (end < now) et future (start > now).
+    expect(markPlannedDiffs([diff()], [win({ start: NOW - 3 * H, end: NOW - 2 * H })], NOW, 'e1')[0]!.planned).toBeFalsy();
+    expect(markPlannedDiffs([diff()], [win({ start: NOW + H, end: NOW + 2 * H })], NOW, 'e1')[0]!.planned).toBeFalsy();
+  });
+
+  it('fenêtre expirée → marque EXISTANTE retirée (l\'écart redevient compté)', () => {
+    const marked: DriftDiff[] = [{ ...diff(), planned: true }];
+    const out = markPlannedDiffs(marked, [], NOW, 'e1'); // plus aucune fenêtre
+    expect(out[0]!.planned).toBe(false);
+    // Idem fenêtre expirée.
+    expect(markPlannedDiffs(marked, [win({ start: NOW - 3 * H, end: NOW - 2 * H })], NOW, 'e1')[0]!.planned).toBe(false);
+  });
+
+  it('diff legacy sans firstSeenAt → jamais marqué ; aucune mutation inutile (référence conservée)', () => {
+    expect(markPlannedDiffs([diff({ firstSeenAt: undefined })], [win()], NOW, 'e1')[0]!.planned).toBeFalsy();
+    const d = diff();
+    const same = markPlannedDiffs([d], [], NOW, 'e1');
+    expect(same[0]).toBe(d); // aucune marque à poser/retirer → même référence
   });
 });

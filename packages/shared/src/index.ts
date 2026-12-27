@@ -333,6 +333,8 @@ export {
   DRIFT_ATTRIBUTION_TOLERANCE_MS,
   driftUpidUser,
   attributeDriftTask,
+  // DRF-E2 (plan 52) — fenêtres de maintenance « planifié » (add-only).
+  markPlannedDiffs,
   driftNormalize,
   driftNormalizeSnapshot,
   driftDiffSnapshots,

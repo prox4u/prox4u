@@ -39,6 +39,8 @@
  * `driftResolveIntervalMs`, plancher 15 min).
  */
 
+import type { MaintenanceWindow } from './maintenance.js';
+
 /** Catégories snapshottées (spec PegaProx — les 8, décision utilisateur). */
 export type DriftCategory = 'vm' | 'storage' | 'network' | 'dc' | 'firewall' | 'ha' | 'backup' | 'acl';
 
@@ -67,6 +69,16 @@ export interface DriftDiff {
    */
   firstSeenAt?: number;
   lastSeenAt?: number;
+  /**
+   * DRF-E2 (plan 52 — D10) — marque « planifié » : écart dont `firstSeenAt`
+   * tombe dans une fenêtre de maintenance ACTIVE (périmètre endpoint —
+   * `scope: 'cluster'`, même endpoint, effet `drift: 'planned'` STRICT) —
+   * posée par le poller à chaque tick via `markPlannedDiffs`. La métrique
+   * d'alarme `config_drift` ne compte PLUS ces écarts (changement planifié
+   * = pas d'alarme) ; fenêtre expirée → marque retirée (l'écart redevient
+   * visible). Add-only.
+   */
+  planned?: boolean;
 }
 
 /** Snapshot normalisé d'un endpoint (catégories → payloads nettoyés). */
@@ -1116,4 +1128,58 @@ export function attributeDriftTask(
   }
   if (best == null) return null;
   return { user: driftUpidUser(best.task.upid), type: best.task.type, endtimeSec: best.timeSec };
+}
+
+// --- DRF-E2 (plan 52 — spec 11 §E-2) : fenêtres de maintenance planifiées
+
+/**
+ * DRF-E2 (plan 52 — D10) — marquage « planifié » : les diffs dont
+ * `firstSeenAt` tombe dans une fenêtre de maintenance ACTIVE (à `nowMs`)
+ * sont marqués `planned = true` ; sinon la marque est RETIRÉE (fenêtre
+ * expirée/supprimée → l'écart redevient visible : métrique + UI).
+ *
+ * Sélection STRICTE des fenêtres (déviation D10 documentée — réutilisation
+ * du store existant `data/maintenance-windows.json`, pas de `drift.json
+ * windows` dédié) :
+ * - effet `drift === 'planned'` STRICT (défense en profondeur — les fenêtres
+ *   créées par le store le déclarent toujours ; une fenêtre écrite à la main
+ *   sans cet effet ne marque PAS la dérive — une fenêtre `alarms: 'muted'`
+ *   seule ne marque PAS la dérive) ;
+ * - périmètre ENDPOINT uniquement : `scope === 'cluster'` (les scopes
+ *   `vm`/`rule`/`node`/`tag` ciblent un travail spécifique — ils ne marquent
+ *   PAS la dérive de politique) ;
+ * - même endpoint (`endpointId` — si le paramètre est omis, aucun filtre
+ *   endpoint : l'appelant doit pré-filtrer) ;
+ * - `firstSeenAt` dans `[start, end)` — début INCLUS, fin EXCLUE (sémantique
+ *   `activeWindows`).
+ *
+ * Pure — aucune mutation (nouveaux objets si la marque change). Les diffs
+ * SANS `firstSeenAt` (legacy) ne sont jamais marqués (honnête — instant
+ * d'apparition inconnu).
+ */
+export function markPlannedDiffs(
+  diffs: DriftDiff[],
+  windows: MaintenanceWindow[],
+  nowMs: number,
+  endpointId?: string,
+): DriftDiff[] {
+  const candidates = windows.filter(
+    (w) =>
+      w.start <= nowMs &&
+      nowMs < w.end &&
+      w.scope === 'cluster' &&
+      w.effects?.drift === 'planned' &&
+      (endpointId == null || w.endpointId === endpointId),
+  );
+  if (candidates.length === 0) {
+    // Aucune fenêtre candidate : retirer les marques existantes (fenêtre
+    // expirée/supprimée — l'écart redevient compté par la métrique).
+    return diffs.some((d) => d.planned === true) ? diffs.map((d) => ({ ...d, planned: false })) : diffs;
+  }
+  return diffs.map((d) => {
+    const seen = d.firstSeenAt;
+    const planned = seen != null && candidates.some((w) => seen >= w.start && seen < w.end);
+    if (planned === (d.planned === true)) return d; // marque inchangée
+    return { ...d, planned };
+  });
 }

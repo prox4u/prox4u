@@ -112,6 +112,26 @@ dérive de configuration :
   sont aussi publiés dans la **Timeline** (filtre de type « Dérive ») —
   medium/low restent dans l'onglet Historique (pas de bruit).
 
+### 9. Fenêtres planifiées — changement approuvé (DRF-E)
+
+Un changement de configuration **approuvé d'avance** ne doit pas déclencher
+d'alarme. Le panneau **« Fenêtres planifiées »** (onglet Écarts) réutilise les
+**fenêtres de maintenance** (socle S7) :
+
+- **Créer une fenêtre** (admin) : périmètre **cluster** (imposé — seul
+  périmètre qui marque la dérive), début/fin (fuseau local), **motif
+  obligatoire** (audit) + ticket optionnel.
+- **Marquage automatique** : un écart dont l'observation (`firstSeenAt`) tombe
+  dans une fenêtre **active** est marqué **« planifié »** (badge sur la ligne) —
+  il n'est **plus compté** par la métrique d'alarme `config_drift` (changement
+  planifié = pas d'alarme). La collecte tournant toutes les 6 h, le marquage
+  est appliqué à **chaque cycle** (et à chaque instantané à la demande).
+- **Fenêtre expirée** → la marque est **retirée** : l'écart redevient visible
+  et compté (un changement « planifié » qui persiste au-delà de la fenêtre
+  redevient une dérive à traiter).
+- **Filtre « Planifiés »** (barre d'outils, affiché s'il y en a) : n'affiche que
+  les écarts marqués — pour vérifier ce qu'une fenêtre couvre.
+
 ---
 
 ## Ce qui se passe en fond
@@ -169,6 +189,13 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
   catégories où PVE ne crée pas de tâche pour un changement de config (règles
   firewall, ACL, définitions de jobs) n'ont pas d'attribution. « Comparer deux
   dates quelconques » (N instantanés compressés) est reporté.
+- **Fenêtres planifiées (DRF-E)** : le marquage « planifié » ne couvre que le
+  périmètre **cluster** (scopes vm/rule/node/tag ciblent un travail spécifique —
+  ils ne marquent PAS la dérive) ; il dépend de l'**instant d'observation**
+  (`firstSeenAt`, tick de collecte toutes les 6 h) — un changement fait juste
+  APRÈS la fin d'une fenêtre n'est pas couvert (il faudra une nouvelle fenêtre
+  ou une acceptation à l'unité). L'acceptation automatique en fin de fenêtre est
+  reportée (DRF-D/E-V2).
 
 ---
 

@@ -33,6 +33,8 @@ import { formatUptime } from '../../../lib/utils';
 import { CoherenceBody } from '../components/coherence-tab';
 // DRF-E1 (plan 52) — onglet « Historique » (journal d'événements + attribution).
 import { HistoryBody } from '../components/history-tab';
+// DRF-E2 (plan 52) — panneau « Fenêtres planifiées » (marquage planned).
+import { PlannedWindowsBody } from '../components/planned-windows';
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileDiff, Printer, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 
 const OP_CLASS: Record<DriftDiff['op'], string> = {
@@ -143,8 +145,17 @@ function DiffRow({ r, showCategory, isSel, onSelect, t, checked, onCheck }: { r:
           {t(`drift.sev.${r.sev}`)}
         </Badge>
       </td>
-      <td className="max-w-[260px] truncate px-3 py-1.5 font-mono" title={r.d.path}>
-        {r.d.path}
+      <td className="max-w-[260px] px-3 py-1.5 font-mono" title={r.d.planned === true ? `${r.d.path} — ${t('drift.planned.title')}` : r.d.path}>
+        {/* DRF-E2 (plan 52 — D10) — écart apparu dans une fenêtre de maintenance
+            active : badge « planifié » (non compté par la métrique config_drift). */}
+        <span className="inline-flex max-w-full items-center gap-1.5 align-middle">
+          <span className="truncate">{r.d.path}</span>
+          {r.d.planned === true && (
+            <Badge tone="default" className="shrink-0 px-1.5 py-0 text-[9px] font-normal" title={t('drift.planned.title')}>
+              {t('drift.planned.badge')}
+            </Badge>
+          )}
+        </span>
       </td>
       <td className="max-w-[180px] truncate px-3 py-1.5 font-mono text-muted-foreground" title={r.d.before}>
         {trunc(r.d.before)}
@@ -206,6 +217,11 @@ export function DriftPage() {
   const cat: DriftCategory | '' = (DRIFT_CATEGORIES as string[]).includes(catParam) ? (catParam as DriftCategory) : '';
   const sev: DriftSeverity | '' = sevParam === 'crit' || sevParam === 'medium' || sevParam === 'low' ? sevParam : '';
   const view: 'list' | 'object' = viewParam === 'object' ? 'object' : 'list';
+  // DRF-E2 (plan 52 — D10) — filtre « planifiés » (?planned=1) : n'affiche que
+  // les écarts marqués planned (apparus dans une fenêtre de maintenance
+  // active — non comptés par la métrique config_drift).
+  const plannedParam = sp.get('planned') ?? '';
+  const plannedOnly = plannedParam === '1';
   // DRF-D3/E1 (plan 52) — onglets de la page : « Écarts » (défaut — contenu
   // historique inchangé) / « Cohérence » (?tab=coherence — matrice
   // inter-clusters DRF-D3) / « Historique » (?tab=history — journal
@@ -325,9 +341,15 @@ export function DriftPage() {
       (r) =>
         (cat === '' || r.d.category === cat) &&
         (sev === '' || r.sev === sev) &&
+        // DRF-E2 — filtre « planifiés » (?planned=1) : uniquement les écarts
+        // marqués planned (fenêtre de maintenance active à l'observation).
+        (!plannedOnly || r.d.planned === true) &&
         (ql === '' || r.d.path.toLowerCase().includes(ql) || r.d.before.toLowerCase().includes(ql) || r.d.after.toLowerCase().includes(ql)),
     );
-  }, [rows, cat, sev, q]);
+  }, [rows, cat, sev, q, plannedOnly]);
+
+  // DRF-E2 — nombre d'écarts planifiés (compteur du bouton de filtre).
+  const plannedCount = useMemo(() => rows.filter((r) => r.d.planned === true).length, [rows]);
 
   const sorted = useMemo(() => {
     const cmp = (a: DriftRow, b: DriftRow): number => {
@@ -643,6 +665,12 @@ export function DriftPage() {
         </Card>
       )}
 
+      {/* DRF-E2 (plan 52 — D10) — panneau « Fenêtres planifiées » : fenêtres de
+          maintenance du cluster sélectionné + création admin (scope cluster →
+          les écarts apparus dans la fenêtre sont marqués « planifié », non
+          comptés par la métrique config_drift). */}
+      {target && <PlannedWindowsBody endpointId={target} endpointName={endpointName} isAdmin={isAdmin} />}
+
       {baselineMsg && (
         <div className={`rounded-xl border p-3 text-xs ${baselineMsg.ok ? 'border-ok/40 bg-ok/10 text-ok' : 'border-crit/40 bg-crit/10 text-crit'}`}>
           {baselineMsg.text}
@@ -785,6 +813,21 @@ export function DriftPage() {
                     {t(`drift.sev.${s}`)} ({sevCounts[s]})
                   </button>
                 ),
+            )}
+
+            {/* DRF-E2 (plan 52 — D10) — filtre « planifiés » : écarts apparus
+                dans une fenêtre de maintenance active (non comptés par la
+                métrique config_drift). Affiché seulement s'il y en a. */}
+            {plannedCount > 0 && (
+              <button
+                type="button"
+                aria-pressed={plannedOnly}
+                onClick={() => patch({ planned: plannedOnly ? '' : '1' })}
+                className={`h-7 rounded-full border px-2 text-xs ${plannedOnly ? 'border-primary/40 bg-primary/10' : 'bg-background opacity-60'}`}
+                title={t('drift.planned.filterTitle')}
+              >
+                {t('drift.planned.filter')} ({plannedCount})
+              </button>
             )}
 
             <span className="mx-1 h-5 w-px bg-border" aria-hidden />

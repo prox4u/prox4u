@@ -6080,6 +6080,46 @@ déploiement depuis /storage, chevron seul — tous ✓.
   + `plan52-e1-timeline-chip-drift.png`. Journal réel + attribution post-relance
   (fin de séance : premier tick poller + acceptation admin).
 
+### Plan 52 (DRF-D/E) — dérive multi-clusters, cohérence inter-clusters, historique — commit ④ DRF-E2 (2026-12-27)
+
+- **DRF-E2/D10** — fenêtres de maintenance « planifié » (réutilisation du
+  store S7 `data/maintenance-windows.json` — déviation D10 documentée, pas de
+  `drift.json windows` dédié) :
+  - **Shared** : `DriftDiff.planned?` (add-only, doc D10) + `markPlannedDiffs
+    (diffs, windows, nowMs, endpointId?)` — sélection STRICTE (fenêtre ACTIVE à
+    nowMs, `scope:'cluster'`, effet `drift:'planned'` strict — défense en
+    profondeur, endpointId optionnel add-only) ; `firstSeenAt ∈ [start, end)`
+    → marque posée ; sinon marque RETIRÉE (fenêtre expirée → écart redevient
+    compté) ; diffs sans `firstSeenAt` (legacy) jamais marqués ; aucune
+    mutation inutile (référence conservée) + **7 tests** (dans fenêtre, bornes
+    début inclus/fin exclue, effet strict, scopes vm/rule/node/tag, endpoint
+    différent, fenêtre inactive, expiration → retrait, legacy, référence) →
+    shared **1466**.
+  - **Poller** : marquage après `driftMergeDiffs` dans driftTick ET
+    takeDriftSnapshot (`ctx.maintenance.list()` + endpointId) + **4 tests**
+    (dans fenêtre → planned:true persisté, endpoint e2 → jamais marqué, SANS
+    maintenance → non-régression, fenêtre expirée entre ticks → marque
+    retirée). `driftMergeDiffs` ne propage PAS la marque (recalculée à chaque
+    tick — pas de marque périmée).
+  - **Engine** : métrique `config_drift` = `diffs.filter(d => d.planned !==
+    true).length` (changement planifié = pas d'alarme) + **2 tests**
+    (exclusion planned, non-régression décompte complet) → server **1311**.
+  - **Web** : apiClient `fetchMaintenance`/`postMaintenanceWindow` ; NOUVEAU
+    composant `planned-windows.tsx` — panneau « Fenêtres planifiées » (liste
+    des fenêtres du cluster : actives/à venir/expirées avec badge, motif,
+    ticket, auteur ; formulaire admin scope='cluster' IMPOSÉ, datetime-local
+    → epoch ms, motif obligatoire, ticket optionnel) + badge **« planifié »**
+    sur les lignes d'écart (DiffRow) + filtre **« Planifiés » (`?planned=1`)**
+    (bouton avec compteur, affiché s'il y en a). i18n FR==EN **2857=2857**
+    (+25 clés). Docs FR/EN : section 9 + limites.
+- Gates : shared build + **1466** · server tsc + **1311** · web tsc + **34** +
+  build · i18n 2857=2857. Vérif live Playwright : panneau « Fenêtres
+  planifiées » rendu (route /api/maintenance existante depuis S7 — liste vide
+  réelle), création admin fonctionnelle (badge « 1 active », motif, ticket,
+  auteur test-admin) ; badge/filtre planned attendus APRÈS relance (marquage
+  poller = nouveau code) ; capture `plan52-e2-fenetres-planifiees.png`.
+  Rebuild dist serveur + relance `prox4u.service` en FIN de séance.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

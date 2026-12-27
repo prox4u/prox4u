@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_AUDIT_CONFIG, DEFAULT_HEALTH_CONFIG, DRIFT_MIN_INTERVAL_MS, DRIFT_SNAPSHOT_INTERVAL_MS, type AgentFsUsage, type PveNodeStatus, type PveVmResource, type Site } from '@prox4u/shared';
+import { DEFAULT_AUDIT_CONFIG, DEFAULT_HEALTH_CONFIG, DRIFT_MIN_INTERVAL_MS, DRIFT_SNAPSHOT_INTERVAL_MS, type AgentFsUsage, type MaintenanceWindow, type PveNodeStatus, type PveVmResource, type Site } from '@prox4u/shared';
 import { Poller, influxAlerts, vmDiskUsage, type AppContext, type EndpointRuntime } from './poller.js';
 import { ConfigDriftStore } from './config-drift-store.js';
 import { DriftConfigStore } from './drift-config.js';
@@ -834,6 +834,132 @@ describe('Poller config-drift DRF-E1 — journal d\'événements (D6) + timeline
       expect(store.load('e1').diffs).toHaveLength(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('Poller config-drift DRF-E2 — marquage « planifié » (fenêtres de maintenance, plan 52)', () => {
+  const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+  /** Source minimale : seule la catégorie `dc` (/cluster/options) répond. */
+  function dcSource(getDc: () => Record<string, unknown>): DataSource {
+    return {
+      getPveJson: async (p: string) => (p === '/cluster/options' ? getDc() : null),
+      getVmConfig: async () => null,
+    } as unknown as DataSource;
+  }
+
+  /** Fenêtre « cluster » par défaut : [09:00, 11:30) du 27/12/2026 (epoch ms). */
+  const win = (over: Partial<MaintenanceWindow> = {}): MaintenanceWindow => ({
+    id: 'w1',
+    scope: 'cluster',
+    endpointId: 'e1',
+    start: new Date('2026-12-27T09:00:00Z').getTime(),
+    end: new Date('2026-12-27T11:30:00Z').getTime(),
+    motif: 'changement approuvé',
+    author: 'admin',
+    effects: { alarms: 'muted', drift: 'planned', statusPage: 'banner' },
+    ...over,
+  });
+
+  function makeCtx(source: DataSource, getWindows?: () => MaintenanceWindow[]) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'drift-dre2-'));
+    const store = new ConfigDriftStore(dir, logger);
+    store.init();
+    const rt: EndpointRuntime = { id: 'e1', name: 'e1', url: '', source, sites: [] };
+    const ctx = {
+      endpoints: [rt],
+      config: { health: DEFAULT_HEALTH_CONFIG, audit: DEFAULT_AUDIT_CONFIG },
+      configDrift: store,
+      // Fenêtres de maintenance (mock — le poller ne fait que `list()`).
+      ...(getWindows != null ? { maintenance: { list: getWindows } } : {}),
+      driftConfig: { getIntervalMs: () => 6 * 3_600_000, getExclusions: () => [] } as unknown as DriftConfigStore,
+      logger,
+    } as unknown as AppContext;
+    return { poller: new Poller(ctx, {} as AppContext['hub']), store, dir };
+  }
+
+  it('écart observé DANS une fenêtre active (cluster, même endpoint) → planned:true persisté', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const c = makeCtx(dcSource(() => dc), () => [win()]);
+    try {
+      vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+      await c.poller.takeDriftSnapshot('e1'); // baseline (fenêtre active, aucun écart)
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1'); // écart firstSeenAt = 11:00 ∈ [09:00, 11:30)
+      const diffs = c.store.load('e1').diffs;
+      expect(diffs).toHaveLength(1);
+      expect(diffs[0]!.planned).toBe(true);
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('endpoint différent (fenêtre e2) → JAMAIS marqué (périmètre endpoint)', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const c = makeCtx(dcSource(() => dc), () => [win({ endpointId: 'e2' })]);
+    try {
+      vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+      await c.poller.takeDriftSnapshot('e1');
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1');
+      expect(c.store.load('e1').diffs[0]!.planned).toBeFalsy();
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('SANS maintenance (ctx sans store) → aucune marque (non-régression : décompte identique)', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const c = makeCtx(dcSource(() => dc)); // pas de ctx.maintenance
+    try {
+      vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+      await c.poller.takeDriftSnapshot('e1');
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1');
+      const diffs = c.store.load('e1').diffs;
+      expect(diffs).toHaveLength(1);
+      expect(diffs[0]!.planned).toBeFalsy(); // métrique config_drift compte cet écart
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('fenêtre EXPIRÉE entre deux ticks → marque EXISTANTE retirée (écart redevient compté)', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    let windows: MaintenanceWindow[] = [win()]; // [09:00, 11:30)
+    const c = makeCtx(dcSource(() => dc), () => windows);
+    try {
+      vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+      await c.poller.takeDriftSnapshot('e1'); // baseline
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1'); // écart dans la fenêtre → planned
+      expect(c.store.load('e1').diffs[0]!.planned).toBe(true);
+      // Fenêtre expirée (fin < now) au tick suivant → marque retirée.
+      windows = [win({ start: new Date('2026-12-27T08:00:00Z').getTime(), end: new Date('2026-12-27T10:30:00Z').getTime() })];
+      vi.setSystemTime(new Date('2026-12-27T12:00:00Z'));
+      await c.poller.takeDriftSnapshot('e1'); // écart toujours présent (dc inchangé)
+      const diffs = c.store.load('e1').diffs;
+      expect(diffs).toHaveLength(1); // l'écart persiste (toujours un écart vs baseline)
+      // …mais redevient COMPTÉ par la métrique (filtre `planned !== true` —
+      // undefined/false/ne compte pas). La marque est recalculée à chaque
+      // tick par markPlannedDiffs (driftMergeDiffs ne la propage pas — pas
+      // de marque périmée si la fenêtre expire).
+      expect(diffs[0]!.planned).toBeFalsy();
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
       vi.useRealTimers();
     }
   });

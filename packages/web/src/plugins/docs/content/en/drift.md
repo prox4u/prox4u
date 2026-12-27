@@ -109,6 +109,26 @@ events:
   published in the **Timeline** ("Drift" type filter) — medium/low stay in the
   History tab (no noise).
 
+### 9. Planned windows — approved change (DRF-E)
+
+A configuration change **approved in advance** must not trigger an alarm. The
+**"Planned windows"** panel (Differences tab) reuses the **maintenance
+windows** (S7 foundation):
+
+- **Create a window** (admin): **cluster** scope (enforced — the only scope
+  that marks drift), start/end (local timezone), **required reason** (audit) +
+  optional ticket.
+- **Automatic marking**: a difference whose observation (`firstSeenAt`) falls
+  inside an **active** window is marked **"planned"** (badge on the row) — it is
+  **no longer counted** by the `config_drift` alarm metric (planned change = no
+  alarm). Collection runs every 6 h, so marking is applied at **each cycle**
+  (and at each on-demand snapshot).
+- **Window expired** → the mark is **removed**: the difference becomes visible
+  and counted again (a "planned" change persisting beyond the window becomes
+  drift to handle again).
+- **"Planned" filter** (toolbar, shown if any): displays only marked differences
+  — to verify what a window covers.
+
 ---
 
 ## What happens behind the scenes
@@ -164,6 +184,12 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
   for config changes (firewall rules, ACL, job definitions) have no
   attribution. "Compare two arbitrary dates" (N compressed snapshots) is
   deferred.
+- **Planned windows (DRF-E)**: "planned" marking covers only the **cluster**
+  scope (vm/rule/node/tag scopes target a specific job — they do NOT mark
+  drift); it depends on the **observation instant** (`firstSeenAt`, collection
+  tick every 6 h) — a change made just AFTER a window ends is not covered (a
+  new window or per-unit acceptance is needed). Automatic acceptance at window
+  end is deferred (DRF-D/E-V2).
 
 ---
 

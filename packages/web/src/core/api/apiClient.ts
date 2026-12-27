@@ -4,6 +4,7 @@ import type {
   DriftCategory,
   DriftDiff,
   DriftEvent,
+  MaintenanceWindow,
   TimelineResponse,
   MetricsTimeframe,
   NodeDiskioResponse,
@@ -556,6 +557,41 @@ export function fetchConfigDriftEvents(params: {
   if (params.limit != null) qs.set('limit', String(params.limit));
   const suffix = qs.toString() !== '' ? `?${qs.toString()}` : '';
   return getJson<ConfigDriftEventsResponse>(`/api/config-drift/events${suffix}`);
+}
+
+// --- DRF-E2 (plan 52 — spec 11 §E-2) : fenêtres de maintenance « planifié »
+
+/** Réponse GET /api/maintenance (socle S7 — store partagé alarmes/dérive/statut). */
+export interface MaintenanceResponse {
+  windows: MaintenanceWindow[];
+}
+
+/** Liste des fenêtres de maintenance (session — tous rôles). */
+export function fetchMaintenance(): Promise<MaintenanceResponse> {
+  return getJson<MaintenanceResponse>('/api/maintenance');
+}
+
+/**
+ * Création d'une fenêtre de maintenance (ADMIN — audit HMAC). `start`/`end`
+ * en epoch ms. 400 = fenêtre invalide (validation STRICTE côté store — ex.
+ * end ≤ start, scope sans champ).
+ */
+export async function postMaintenanceWindow(input: {
+  scope: MaintenanceWindow['scope'];
+  endpointId: string;
+  start: number;
+  end: number;
+  motif: string;
+  ticket?: string;
+}): Promise<MaintenanceWindow> {
+  const res = await fetch('/api/admin/maintenance', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  });
+  const body = (await res.json().catch(() => ({}))) as { window?: MaintenanceWindow; error?: string };
+  if (!res.ok || body.window == null) throw new Error(body.error ?? `HTTP ${res.status}`);
+  return body.window;
 }
 
 /** Pose la baseline fraîche d'un endpoint (admin uniquement — audit HMAC). */

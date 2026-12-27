@@ -1100,11 +1100,16 @@ export class AlarmEngine {
           // Dérive de configuration (piste D1, GitHub #50) : nb d'écarts vs
           // baseline du dernier snapshot. Cible nœud = diffs de config VM
           // attribués au nœud (les diffs hors VM ne comptent qu'au cluster).
+          // DRF-E2 (plan 52 — D10) : les écarts MARQUÉS « planifié » (fenêtre
+          // de maintenance active au moment où l'écart est apparu — périmètre
+          // endpoint, effet drift:'planned') ne comptent PAS (changement
+          // planifié = pas d'alarme). Non-régression : sans fenêtre, aucun
+          // écart n'est marqué → décompte identique.
           const drift = this.poller.getEndpointDrift(
             rule.target.endpointId,
             rule.target.kind === 'node' ? rule.target.node : undefined,
           );
-          return drift.diffs.length;
+          return drift.diffs.filter((d) => d.planned !== true).length;
         }
         case 'snapshot_age': {
           // Fraîcheur de la COLLECTE prox4u (A3 lot 2, GitHub #66) : âge (s)
