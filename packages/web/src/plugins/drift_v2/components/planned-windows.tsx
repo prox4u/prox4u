@@ -214,7 +214,10 @@ export function PlannedWindowsBody({
           <p className="text-[11px] text-muted-foreground">{t('drift.windows.loadError')}</p>
         )}
 
-        {rows.length === 0 && loadError == null && (
+        {/* État vide SEULEMENT après chargement (windows != null) — pendant le
+            fetch initial, ne pas afficher « Aucune fenêtre » (faux état ;
+            attrapé en vérif live post-relance plan 52). */}
+        {windows != null && rows.length === 0 && loadError == null && (
           <p className="text-[11px] text-muted-foreground">{t('drift.windows.empty', { name: endpointName })}</p>
         )}
 
