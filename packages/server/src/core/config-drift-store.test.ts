@@ -121,3 +121,80 @@ describe('ConfigDriftStore', () => {
     expect(() => store.save('ep1/x', stateWithDiffs(1))).not.toThrow();
   });
 });
+
+// --- DRF-D3 (plan 52 — spec 11 §D-3) : modèles de cohérence inter-clusters
+
+describe('ConfigDriftStore — templates (DRF-D3, plan 52)', () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = mkdtempSync(path.join(tmpdir(), 'config-drift-tpl-'));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const tpl = (name: string, endpointId: string, createdAt: number) => ({
+    name,
+    endpointId,
+    createdAt,
+    snapshot: { categories: { dc: { keyboard: 'fr' } }, collectedAt: createdAt } as const,
+  });
+
+  it('liste vide si dossier absent ; round-trip save/load ; chmod 600', () => {
+    const store = new ConfigDriftStore(dir, logger);
+    expect(store.listTemplates()).toEqual([]);
+    expect(store.saveTemplate(tpl('ref-a', 'ep1', NOW))).toBe(true);
+    const loaded = store.loadTemplate('ref-a');
+    expect(loaded).toMatchObject({ name: 'ref-a', endpointId: 'ep1', createdAt: NOW });
+    expect(loaded?.snapshot.categories).toEqual({ dc: { keyboard: 'fr' } });
+    // chmod 600 (même pattern que save()).
+    const mode = statSync(path.join(dir, 'templates', 'ref-a.json')).mode & 0o777;
+    expect(mode).toBe(0o600);
+  });
+
+  it('liste : métadonnées seules (pas de snapshot), tri par createdAt DESC', () => {
+    const store = new ConfigDriftStore(dir, logger);
+    store.saveTemplate(tpl('ancien', 'ep1', NOW - 10_000));
+    store.saveTemplate(tpl('recent', 'ep2', NOW));
+    const list = store.listTemplates();
+    expect(list).toHaveLength(2);
+    expect(list[0]).toMatchObject({ name: 'recent', endpointId: 'ep2', collectedAt: NOW });
+    expect(list[1]).toMatchObject({ name: 'ancien' });
+    expect('snapshot' in (list[0] as object)).toBe(false); // le snapshot ne sort pas
+  });
+
+  it('noms bornés : traversée de chemin / espaces / nom vide → save false, load null', () => {
+    const store = new ConfigDriftStore(dir, logger);
+    expect(store.saveTemplate(tpl('../evil', 'ep1', NOW))).toBe(false);
+    expect(store.saveTemplate(tpl('a b', 'ep1', NOW))).toBe(false);
+    expect(store.saveTemplate(tpl('', 'ep1', NOW))).toBe(false);
+    expect(store.saveTemplate(tpl('-x', 'ep1', NOW))).toBe(false); // doit commencer par alphanum
+    expect(store.loadTemplate('../evil')).toBeNull();
+    expect(store.deleteTemplate('../evil')).toBe(false);
+    // Nom valide accepté (64 car. max).
+    expect(store.saveTemplate(tpl('a'.repeat(64), 'ep1', NOW))).toBe(true);
+    expect(store.saveTemplate(tpl('a'.repeat(65), 'ep1', NOW))).toBe(false);
+  });
+
+  it('load/delete sur modèle inconnu → null/false ; fichier corrompu → null (jamais d’exception)', () => {
+    const store = new ConfigDriftStore(dir, logger);
+    expect(store.loadTemplate('inconnu')).toBeNull();
+    expect(store.deleteTemplate('inconnu')).toBe(false);
+    store.saveTemplate(tpl('corrompu', 'ep1', NOW));
+    writeFileSync(path.join(dir, 'templates', 'corrompu.json'), '{pas-du-json');
+    expect(store.loadTemplate('corrompu')).toBeNull();
+    expect(store.listTemplates()).toHaveLength(0); // corrompu → ignoré de la liste
+    expect(store.deleteTemplate('corrompu')).toBe(true);
+  });
+
+  it('delete : suppression réelle ; save écrase le modèle existant', () => {
+    const store = new ConfigDriftStore(dir, logger);
+    store.saveTemplate(tpl('x', 'ep1', NOW));
+    store.saveTemplate(tpl('x', 'ep2', NOW + 1)); // écrase
+    expect(store.loadTemplate('x')).toMatchObject({ endpointId: 'ep2', createdAt: NOW + 1 });
+    expect(store.deleteTemplate('x')).toBe(true);
+    expect(store.deleteTemplate('x')).toBe(false); // déjà supprimé
+    expect(store.listTemplates()).toEqual([]);
+  });
+});

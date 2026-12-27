@@ -1,5 +1,15 @@
 import type { FastifyInstance } from 'fastify';
-import { DRIFT_CATEGORIES, driftCountByCategory, driftSeverity } from '@prox4u/shared';
+import {
+  DRIFT_CATEGORIES,
+  DRIFT_COMPARE_CATEGORIES,
+  DRIFT_COMPARE_DEFAULT_IGNORE,
+  DRIFT_MAX_COMPARE_IGNORE,
+  driftCompareClusters,
+  driftCountByCategory,
+  driftSeverity,
+  type DriftSnapshot,
+} from '@prox4u/shared';
+import { DRIFT_TEMPLATE_NAME_RE } from '../../core/config-drift-store.js';
 import type { AppContext, Poller } from '../../core/poller.js';
 
 /** DRF-C/C1 — bornes de la route d'acceptation (défense en profondeur ; la
@@ -23,7 +33,18 @@ const DRIFT_ACCEPT_MAX_COMMENT = 500;
  *   D8-lite, plan 29) — instantané À LA DEMANDE sans toucher la baseline ;
  * - POST /api/admin/config-drift/accept     (ADMIN uniquement, audit HMAC —
  *   DRF-C/C1, plan 33) — acceptation À L'UNITÉ de écarts dans la référence
- *   (`{ endpoint, paths[], comment? }`), journalisée (auteur + commentaire).
+ *   (`{ endpoint, paths[], comment? }`), journalisée (auteur + commentaire) ;
+ * - GET  /api/config-drift/templates        (session — DRF-D3, plan 52) —
+ *   liste des modèles de cohérence (MÉTADONNÉES : le snapshot ne sort pas) ;
+ * - POST /api/admin/config-drift/templates  (ADMIN, audit HMAC — DRF-D3) —
+ *   création `{ name, endpoint }` depuis le snapshot courant ;
+ * - DELETE /api/admin/config-drift/templates/:name (ADMIN, audit — DRF-D3) ;
+ * - GET  /api/config-drift/compare?model=<epId|tpl:<nom>>&other=<epId>
+ *   (session — DRF-D3) — comparaison inter-clusters CALCULÉE CÔTÉ SERVEUR
+ *   (les snapshots bruts ne sortent pas de l'API — seuls les diffs sont
+ *   renvoyés) ; liste blanche de catégories IMPOSÉE (D4 : dc/firewall/
+ *   backup/acl/storage — vm/network/ha jamais comparés) ; `ignore` optionnel
+ *   (motifs regex, cumulés au défaut DRIFT_COMPARE_DEFAULT_IGNORE).
  *
  * Lecture seule côté PVE (décision 2026-12-10) : les seules écritures sont le
  * store local `data/config-drift/<endpointId>.json` + le journal d'acceptations.
@@ -141,5 +162,107 @@ export function registerConfigDrift(app: FastifyInstance, ctx: AppContext, polle
       { paths: paths.length, applied: res.applied?.length ?? 0, skipped: res.skipped?.length ?? 0, ...(comment ? { comment } : {}) },
     );
     reply.send(res);
+  });
+
+  // --- DRF-D3 (plan 52 — spec 11 §D-3) : cohérence inter-clusters
+
+  // Liste des modèles de cohérence (session) — MÉTADONNÉES seules (nom,
+  // endpoint d'origine, dates) ; le snapshot du modèle ne sort JAMAIS de
+  // l'API (la comparaison est calculée côté serveur, voir /compare).
+  app.get('/api/config-drift/templates', async (_req, reply) => {
+    const store = ctx.configDrift;
+    if (store == null) return reply.code(503).send({ error: 'store config-drift indisponible' });
+    reply.send({ templates: store.listTemplates(), fetchedAt: Date.now() });
+  });
+
+  // Création d'un modèle depuis le snapshot courant d'un endpoint (ADMIN,
+  // audit HMAC). `{ name, endpoint }` — nom borné DRIFT_TEMPLATE_NAME_RE.
+  app.post('/api/admin/config-drift/templates', async (req, reply) => {
+    const user = req.authUser;
+    if (!user || user.role !== 'admin') return reply.code(403).send({ error: 'admin-only' });
+    const store = ctx.configDrift;
+    if (store == null) return reply.code(503).send({ error: 'store config-drift indisponible' });
+    const body = (req.body ?? {}) as { name?: unknown; endpoint?: unknown };
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const endpointId = typeof body.endpoint === 'string' ? body.endpoint.trim() : '';
+    if (name === '' || !DRIFT_TEMPLATE_NAME_RE.test(name)) {
+      return reply.code(400).send({ error: 'nom invalide (1-64 caractères : lettre/chiffre puis a-zA-Z0-9._-)' });
+    }
+    if (endpointId === '') return reply.code(400).send({ error: 'endpoint requis' });
+    if (!ctx.endpoints.some((e) => e.id === endpointId)) return reply.code(404).send({ error: 'endpoint inconnu' });
+    const st = poller.getEndpointDrift(endpointId);
+    if (st.lastSnapshot == null) {
+      return reply.code(422).send({ ok: false, message: 'pas de snapshot pour cet endpoint — lancez une collecte (« Vérifier maintenant »)' });
+    }
+    if (!store.saveTemplate({ name, endpointId, createdAt: Date.now(), snapshot: st.lastSnapshot })) {
+      return reply.code(500).send({ ok: false, message: 'écriture du modèle impossible' });
+    }
+    ctx.auth.audit.append({ id: user.id, username: user.username }, 'config-drift.template.create', name, { endpoint: endpointId });
+    reply.send({ ok: true, message: `modèle « ${name} » créé depuis ${endpointId}`, name });
+  });
+
+  // Suppression d'un modèle (ADMIN, audit HMAC) — 404 si inconnu.
+  app.delete('/api/admin/config-drift/templates/:name', async (req, reply) => {
+    const user = req.authUser;
+    if (!user || user.role !== 'admin') return reply.code(403).send({ error: 'admin-only' });
+    const store = ctx.configDrift;
+    if (store == null) return reply.code(503).send({ error: 'store config-drift indisponible' });
+    const { name } = req.params as { name: string };
+    if (!store.deleteTemplate(name)) return reply.code(404).send({ error: 'modèle inconnu' });
+    ctx.auth.audit.append({ id: user.id, username: user.username }, 'config-drift.template.delete', name);
+    reply.send({ ok: true, message: `modèle « ${name} » supprimé` });
+  });
+
+  // Comparaison inter-clusters (session) — calculée CÔTÉ SERVEUR : seuls les
+  // DIFFS sortent de l'API (jamais les snapshots bruts). `model` = endpoint id
+  // OU `tpl:<nom>` (modèle) ; `other` = endpoint id. Liste blanche D4 imposée
+  // (vm/network/ha jamais comparés). `ignore` : paramètre répété OU chaîne
+  // séparée par des virgules — CUMULÉ au défaut DRIFT_COMPARE_DEFAULT_IGNORE.
+  app.get('/api/config-drift/compare', async (req, reply) => {
+    const q = req.query as Record<string, string | string[] | undefined>;
+    const model = typeof q.model === 'string' ? q.model.trim() : '';
+    const other = typeof q.other === 'string' ? q.other.trim() : '';
+    if (model === '' || other === '') return reply.code(400).send({ error: 'model et other requis' });
+    const rawIgnore = (Array.isArray(q.ignore) ? q.ignore : typeof q.ignore === 'string' ? [q.ignore] : [])
+      .flatMap((s) => String(s).split(','))
+      .map((s) => s.trim())
+      .filter((s) => s !== '');
+    // Défaut + motifs utilisateur (bornés — le plafond est aussi appliqué en shared).
+    const ignore = [...DRIFT_COMPARE_DEFAULT_IGNORE, ...rawIgnore].slice(0, DRIFT_MAX_COMPARE_IGNORE);
+
+    // Résolution du MODÈLE : endpoint (snapshot courant) ou modèle `tpl:<nom>`.
+    let modelSnapshot: DriftSnapshot | null = null;
+    if (model.startsWith('tpl:')) {
+      const store = ctx.configDrift;
+      if (store == null) return reply.code(503).send({ error: 'store config-drift indisponible' });
+      const tplName = model.slice('tpl:'.length);
+      if (!DRIFT_TEMPLATE_NAME_RE.test(tplName)) return reply.code(400).send({ error: 'nom de modèle invalide' });
+      const tpl = store.loadTemplate(tplName);
+      if (tpl == null) return reply.code(404).send({ error: 'modèle inconnu' });
+      modelSnapshot = tpl.snapshot;
+    } else {
+      if (!ctx.endpoints.some((e) => e.id === model)) return reply.code(404).send({ error: 'endpoint inconnu' });
+      modelSnapshot = poller.getEndpointDrift(model).lastSnapshot;
+      if (modelSnapshot == null) return reply.code(422).send({ error: 'pas de snapshot pour le modèle — lancez une collecte' });
+    }
+    if (!ctx.endpoints.some((e) => e.id === other)) return reply.code(404).send({ error: 'endpoint inconnu' });
+    const otherSnapshot = poller.getEndpointDrift(other).lastSnapshot;
+    if (otherSnapshot == null) return reply.code(422).send({ error: 'pas de snapshot pour l\'endpoint comparé — lancez une collecte' });
+
+    // D4 — liste blanche IMPOSÉE côté serveur (la catégorie ne vient PAS du
+    // client) ; la fonction pure re-filtre par défense en profondeur.
+    const diffs = driftCompareClusters(modelSnapshot, otherSnapshot, DRIFT_COMPARE_CATEGORIES, ignore);
+    reply.send({
+      model,
+      other,
+      categories: DRIFT_COMPARE_CATEGORIES,
+      diffs,
+      /** Catégories NON LUES à la collecte (UI : cellule « — » plutôt que « conforme »). */
+      partial: {
+        model: modelSnapshot.partial?.categories ?? [],
+        other: otherSnapshot.partial?.categories ?? [],
+      },
+      fetchedAt: Date.now(),
+    });
   });
 }

@@ -102,6 +102,13 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
   total; on a server **not restarted** after the update, severity counters show
   "—" (legacy summary). "Exclusions" has no per-cluster count (excluded diffs
   are filtered poller-side — global pattern count in the table footer).
+- **Coherence tab (DRF-D)**: only the 5 **comparable policy** categories are
+  compared (datacenter, firewall, backup, ACL, storage) — VMs, network and HA
+  are never compared (cluster-specific identifiers; whitelist enforced
+  server-side). Infrastructure identifiers (IP/CIDR, MAC) are excluded by
+  default; extra regex patterns (node names…) via the collapsed **Advanced**
+  section. Comparison snapshots are never exposed by the API (server-computed
+  diffs only); templates are admin-created, audited, stored server-side.
 
 ---
 

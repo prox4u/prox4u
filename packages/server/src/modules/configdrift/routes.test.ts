@@ -1,7 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import Fastify from 'fastify';
 import { driftEmptyState, type DriftState } from '@prox4u/shared';
 import type { AppContext, Poller } from '../../core/poller.js';
+import { ConfigDriftStore } from '../../core/config-drift-store.js';
 import { registerConfigDrift } from './routes.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -25,21 +29,51 @@ function mockPoller(resetOk: boolean): Poller {
     getEndpointDrift: (id: string) =>
       id === 'e-trunc'
         ? { ...stateWithDiffs(), diffTotal: 620 }
-        : id === 'e-rich'
+        : id === 'e-cmp'
           ? {
-              // DRF-D1 (plan 52) — fixture riche : firstSeen/lastSeen + partial.
-              baselineAt: NOW - 7200_000,
-              baseline: { categories: {}, collectedAt: NOW - 7200_000 },
-              lastSnapshotAt: NOW - 60_000,
-              lastSnapshot: { categories: {}, collectedAt: NOW - 60_000, partial: { categories: ['vm'], vmids: [999] } },
-              diffs: [
-                { path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc', firstSeenAt: NOW - 500_000, lastSeenAt: NOW - 100_000 },
-                { path: 'storage[nfs1].content', op: 'added', before: '', after: 'x', category: 'storage', firstSeenAt: NOW - 900_000, lastSeenAt: NOW - 200_000 },
-              ],
+              // DRF-D3 (plan 52) — fixture CÔTÉ MODÈLE pour /compare : snapshots
+              // comparables (dc/firewall/backup + vm — jamais comparé).
+              baselineAt: null,
+              baseline: null,
+              lastSnapshotAt: NOW,
+              lastSnapshot: {
+                categories: {
+                  dc: { keyboard: 'fr' },
+                  firewall: { rules: [{ pos: 1, type: 'in', action: 'ACCEPT', source: '192.168.1.0/24' }], options: { enable: 1 } },
+                  backup: [{ id: '101', nodes: 'pve1' }],
+                  vm: { '101': { cores: 4 } },
+                },
+                collectedAt: NOW,
+              },
+              diffs: [],
             }
-          : id === 'e1'
-            ? stateWithDiffs()
-            : driftEmptyState(),
+          : id === 'e-rich'
+            ? {
+                // DRF-D1 (plan 52) — fixture riche : firstSeen/lastSeen + partial.
+                // DRF-D3 — catégories du dernier snapshot enrichies (côté « other »
+                // de /compare : dc modifié, règle firewall ne differant que par
+                // l'IP, backup nœuds pve2, vm — jamais comparé).
+                baselineAt: NOW - 7200_000,
+                baseline: { categories: {}, collectedAt: NOW - 7200_000 },
+                lastSnapshotAt: NOW - 60_000,
+                lastSnapshot: {
+                  categories: {
+                    dc: { keyboard: 'en' },
+                    firewall: { rules: [{ pos: 1, type: 'in', action: 'ACCEPT', source: '10.0.0.0/24' }], options: { enable: 1 } },
+                    backup: [{ id: '101', nodes: 'pve2' }],
+                    vm: { '101': { cores: 8 } },
+                  },
+                  collectedAt: NOW - 60_000,
+                  partial: { categories: ['vm'], vmids: [999] },
+                },
+                diffs: [
+                  { path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc', firstSeenAt: NOW - 500_000, lastSeenAt: NOW - 100_000 },
+                  { path: 'storage[nfs1].content', op: 'added', before: '', after: 'x', category: 'storage', firstSeenAt: NOW - 900_000, lastSeenAt: NOW - 200_000 },
+                ],
+              }
+            : id === 'e1'
+              ? stateWithDiffs()
+              : driftEmptyState(),
     resetDriftBaseline: vi.fn(async () => (resetOk ? { ok: true, message: 'baseline posée (dc, vm)' } : { ok: false, message: 'endpoint injoignable' })),
     takeDriftSnapshot: vi.fn(async () =>
       resetOk ? { ok: true, message: 'instantané pris — 2 écart(s) vs baseline', diffCount: 2 } : { ok: false, message: 'endpoint injoignable' },
@@ -52,13 +86,15 @@ function mockPoller(resetOk: boolean): Poller {
   } as unknown as Poller;
 }
 
-function makeCtx(auditAppend: ReturnType<typeof vi.fn>, exclusions: string[] = []): AppContext {
+function makeCtx(auditAppend: ReturnType<typeof vi.fn>, exclusions: string[] = [], configDrift?: ConfigDriftStore): AppContext {
   return {
     config: {} as AppContext['config'],
     // DRF-D1 (plan 52) — « e-rich » ajouté au périmètre (fixture résumé enrichi :
-    // firstSeen/lastSeen + partial). e1/e2 inchangés (tests legacy).
-    endpoints: [{ id: 'e1', name: 'E1' }, { id: 'e2', name: 'E2' }, { id: 'e-rich', name: 'Rich' }],
+    // firstSeen/lastSeen + partial). DRF-D3 — « e-cmp » ajouté (côté modèle de
+    // /compare). e1/e2 inchangés (tests legacy).
+    endpoints: [{ id: 'e1', name: 'E1' }, { id: 'e2', name: 'E2' }, { id: 'e-rich', name: 'Rich' }, { id: 'e-cmp', name: 'Cmp' }],
     logger,
+    configDrift,
     driftConfig: { getExclusions: () => exclusions } as unknown as AppContext['driftConfig'],
     auth: {
       store: {} as AppContext['auth']['store'],
@@ -72,14 +108,18 @@ function makeCtx(auditAppend: ReturnType<typeof vi.fn>, exclusions: string[] = [
 
 async function buildApp(role: 'admin' | 'user' | undefined, resetOk = true) {
   const auditAppend = vi.fn();
+  // DRF-D3 (plan 52) — store templates RÉEL en dossier temporaire (pattern
+  // tests maintenance) ; isolé par buildApp (pas de fuite entre tests).
+  const dir = mkdtempSync(path.join(tmpdir(), 'config-drift-routes-'));
+  const configDrift = new ConfigDriftStore(dir, logger);
   const app = Fastify();
   app.addHook('preHandler', (req, _reply, done) => {
     if (role) (req as { authUser?: unknown }).authUser = { id: 'u1', username: role, role, groupIds: [] };
     done();
   });
-  registerConfigDrift(app, makeCtx(auditAppend), mockPoller(resetOk));
+  registerConfigDrift(app, makeCtx(auditAppend, [], configDrift), mockPoller(resetOk));
   await app.ready();
-  return { app, auditAppend };
+  return { app, auditAppend, dir };
 }
 
 describe('GET /api/config-drift', () => {
@@ -88,7 +128,7 @@ describe('GET /api/config-drift', () => {
     const res = await app.inject({ method: 'GET', url: '/api/config-drift' });
     expect(res.statusCode).toBe(200);
     const body = res.json() as { endpoints: Array<{ endpointId: string; hasBaseline: boolean; diffCount: number }>; categories: string[] };
-    expect(body.endpoints).toHaveLength(3);
+    expect(body.endpoints).toHaveLength(4); // e1, e2, e-rich (DRF-D1), e-cmp (DRF-D3)
     expect(body.endpoints[0]).toMatchObject({ endpointId: 'e1', hasBaseline: true, diffCount: 2 });
     expect(body.endpoints[1]).toMatchObject({ endpointId: 'e2', hasBaseline: false, diffCount: 0 });
     expect(body.categories).toHaveLength(8);
@@ -306,6 +346,137 @@ describe('POST /api/admin/config-drift/accept (DRF-C/C1)', () => {
     const res = await app.inject({ method: 'POST', url: '/api/admin/config-drift/accept', payload: { endpoint: 'e1', paths: ['dc.keyboard'] } });
     expect(res.statusCode).toBe(422);
     expect(auditAppend).not.toHaveBeenCalled();
+    await app.close();
+  });
+});
+
+// --- DRF-D3 (plan 52 — spec 11 §D-3) : cohérence inter-clusters
+
+describe('GET /api/config-drift/compare (DRF-D3, plan 52)', () => {
+  it('sans model/other → 400 ; endpoint inconnu (modèle ou autre) → 404', async () => {
+    const { app } = await buildApp('user');
+    const missing = await app.inject({ method: 'GET', url: '/api/config-drift/compare' });
+    expect(missing.statusCode).toBe(400);
+    const unknownOther = await app.inject({ method: 'GET', url: '/api/config-drift/compare?model=e-cmp&other=nope' });
+    expect(unknownOther.statusCode).toBe(404);
+    const unknownModel = await app.inject({ method: 'GET', url: '/api/config-drift/compare?model=nope&other=e-rich' });
+    expect(unknownModel.statusCode).toBe(404);
+    await app.close();
+  });
+
+  it('e-cmp → e-rich : diffs calculés côté serveur, vm JAMAIS comparé, IPs filtrées par défaut', async () => {
+    const { app } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift/compare?model=e-cmp&other=e-rich' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      model: string;
+      other: string;
+      categories: string[];
+      diffs: Array<{ path: string; category: string; before: string; after: string }>;
+      partial: { model: string[]; other: string[] };
+    };
+    expect(body.model).toBe('e-cmp');
+    expect(body.other).toBe('e-rich');
+    // D4 — liste blanche IMPOSÉE serveur.
+    expect(body.categories).toEqual(['dc', 'firewall', 'backup', 'acl', 'storage']);
+    // dc.keyboard (fr→en) + backup[101].nodes (pve1→pve2) ; la règle firewall
+    // ne diffère que par son IP (filtrée par l'ignore PAR DÉFAUT) ; vm exclu.
+    expect(body.diffs).toHaveLength(2);
+    expect(body.diffs.map((d) => d.path).sort()).toEqual(['backup[101].nodes', 'dc.keyboard']);
+    expect(body.diffs.find((d) => d.path === 'dc.keyboard')).toMatchObject({ op: 'changed', before: 'fr', after: 'en', category: 'dc' });
+    expect(body.diffs.find((d) => d.path === 'backup[101].nodes')).toMatchObject({ before: 'pve1', after: 'pve2' });
+    expect(body.partial).toEqual({ model: [], other: ['vm'] });
+    // Les snapshots bruts ne sortent PAS de l'API.
+    expect('snapshot' in body).toBe(false);
+    await app.close();
+  });
+
+  it('ignore (cumulé au défaut) : pve\\d+ filtre le diff backup → 1 écart', async () => {
+    const { app } = await buildApp('user');
+    const res = await app.inject({
+      method: 'GET',
+      url: `/api/config-drift/compare?model=e-cmp&other=e-rich&ignore=${encodeURIComponent('pve\\d+')}`,
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { diffs: Array<{ path: string }> };
+    expect(body.diffs).toHaveLength(1);
+    expect(body.diffs[0].path).toBe('dc.keyboard');
+    await app.close();
+  });
+
+  it('endpoint sans snapshot → 422 (modèle ou autre) ; tpl: inconnu → 404 ; tpl: nom invalide → 400', async () => {
+    const { app } = await buildApp('user');
+    const noSnapModel = await app.inject({ method: 'GET', url: '/api/config-drift/compare?model=e2&other=e-rich' });
+    expect(noSnapModel.statusCode).toBe(422);
+    const noSnapOther = await app.inject({ method: 'GET', url: '/api/config-drift/compare?model=e-cmp&other=e2' });
+    expect(noSnapOther.statusCode).toBe(422);
+    const unknownTpl = await app.inject({ method: 'GET', url: '/api/config-drift/compare?model=tpl:absent&other=e-rich' });
+    expect(unknownTpl.statusCode).toBe(404);
+    const badTplName = await app.inject({ method: 'GET', url: '/api/config-drift/compare?model=tpl:..%2Fx&other=e-rich' });
+    expect(badTplName.statusCode).toBe(400);
+    await app.close();
+  });
+});
+
+describe('templates de cohérence (DRF-D3, plan 52)', () => {
+  it('GET liste → vide au départ', async () => {
+    const { app } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift/templates' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ templates: [] });
+    await app.close();
+  });
+
+  it('POST : non-admin → 403 ; nom invalide / endpoint inconnu / sans snapshot → 4xx, pas d’audit', async () => {
+    const { app, auditAppend } = await buildApp('user');
+    const forb = await app.inject({ method: 'POST', url: '/api/admin/config-drift/templates', payload: { name: 'ref', endpoint: 'e-cmp' } });
+    expect(forb.statusCode).toBe(403);
+    expect(auditAppend).not.toHaveBeenCalled();
+    await app.close();
+
+    const a = await buildApp('admin');
+    const badName = await a.app.inject({ method: 'POST', url: '/api/admin/config-drift/templates', payload: { name: '../evil', endpoint: 'e-cmp' } });
+    expect(badName.statusCode).toBe(400);
+    const unknownEp = await a.app.inject({ method: 'POST', url: '/api/admin/config-drift/templates', payload: { name: 'ref', endpoint: 'nope' } });
+    expect(unknownEp.statusCode).toBe(404);
+    const noSnap = await a.app.inject({ method: 'POST', url: '/api/admin/config-drift/templates', payload: { name: 'ref', endpoint: 'e2' } });
+    expect(noSnap.statusCode).toBe(422);
+    expect(a.auditAppend).not.toHaveBeenCalled();
+    await a.app.close();
+  });
+
+  it('round-trip complet : POST admin (audit) → liste (métadonnées) → compare tpl: → DELETE user 403 / admin ok (audit) / re-delete 404', async () => {
+    const { app, auditAppend } = await buildApp('admin');
+    const created = await app.inject({ method: 'POST', url: '/api/admin/config-drift/templates', payload: { name: 'ref-2026', endpoint: 'e-cmp' } });
+    expect(created.statusCode).toBe(200);
+    expect(created.json()).toMatchObject({ ok: true, name: 'ref-2026' });
+    expect(auditAppend).toHaveBeenCalledWith({ id: 'u1', username: 'admin' }, 'config-drift.template.create', 'ref-2026', { endpoint: 'e-cmp' });
+
+    // Liste : MÉTADONNÉES seules (le snapshot ne sort pas de l'API).
+    const list = await app.inject({ method: 'GET', url: '/api/config-drift/templates' });
+    const listBody = list.json() as { templates: Array<Record<string, unknown>> };
+    expect(listBody.templates).toHaveLength(1);
+    expect(listBody.templates[0]).toMatchObject({ name: 'ref-2026', endpointId: 'e-cmp' });
+    expect('snapshot' in (listBody.templates[0] as object)).toBe(false);
+
+    // Comparaison sur le modèle — même résultat que le snapshot live de e-cmp.
+    const cmp = await app.inject({ method: 'GET', url: '/api/config-drift/compare?model=tpl:ref-2026&other=e-rich' });
+    expect(cmp.statusCode).toBe(200);
+    const cmpBody = cmp.json() as { diffs: Array<{ path: string }> };
+    expect(cmpBody.diffs).toHaveLength(2);
+
+    // Suppression : user → 403 ; admin → ok + audit ; re-delete → 404.
+    const u = await buildApp('user');
+    const delForb = await u.app.inject({ method: 'DELETE', url: '/api/admin/config-drift/templates/ref-2026' });
+    expect(delForb.statusCode).toBe(403);
+    await u.app.close();
+    const del = await app.inject({ method: 'DELETE', url: '/api/admin/config-drift/templates/ref-2026' });
+    expect(del.statusCode).toBe(200);
+    expect(auditAppend).toHaveBeenCalledWith({ id: 'u1', username: 'admin' }, 'config-drift.template.delete', 'ref-2026');
+    const del404 = await app.inject({ method: 'DELETE', url: '/api/admin/config-drift/templates/ref-2026' });
+    expect(del404.statusCode).toBe(404);
+    const after = await app.inject({ method: 'GET', url: '/api/config-drift/templates' });
+    expect((after.json() as { templates: unknown[] }).templates).toHaveLength(0);
     await app.close();
   });
 });

@@ -323,6 +323,11 @@ export {
   DRIFT_SNAPSHOT_INTERVAL_MS,
   DRIFT_MIN_INTERVAL_MS,
   DRIFT_SEVERITY_ORDER,
+  // DRF-D3 (plan 52) — cohérence inter-clusters (add-only).
+  DRIFT_COMPARE_CATEGORIES,
+  DRIFT_COMPARE_DEFAULT_IGNORE,
+  DRIFT_MAX_COMPARE_IGNORE,
+  driftCompareClusters,
   driftNormalize,
   driftNormalizeSnapshot,
   driftDiffSnapshots,

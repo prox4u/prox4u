@@ -29,6 +29,8 @@ import { ReportChart } from '../../../components/report/report-chart';
 import { PrintHeader } from '../../../components/report/print-header';
 import { downloadText, datedFilename } from '../../../lib/download';
 import { formatUptime } from '../../../lib/utils';
+// DRF-D3 (plan 52) — onglet « Cohérence » (matrice catégorie × cluster).
+import { CoherenceBody } from '../components/coherence-tab';
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileDiff, Printer, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 
 const OP_CLASS: Record<DriftDiff['op'], string> = {
@@ -202,6 +204,18 @@ export function DriftPage() {
   const cat: DriftCategory | '' = (DRIFT_CATEGORIES as string[]).includes(catParam) ? (catParam as DriftCategory) : '';
   const sev: DriftSeverity | '' = sevParam === 'crit' || sevParam === 'medium' || sevParam === 'low' ? sevParam : '';
   const view: 'list' | 'object' = viewParam === 'object' ? 'object' : 'list';
+  // DRF-D3 (plan 52) — onglets de la page : « Écarts » (défaut — contenu
+  // historique inchangé) / « Cohérence » (?tab=coherence — matrice
+  // inter-clusters DRF-D3). `patch()` préserve les params existants : ?tab=
+  // cohabite avec ?ep/cat/q/sev/view. « Historique » arrive au commit ③ (E1).
+  const tabParam = sp.get('tab') ?? '';
+  const tab: 'ecarts' | 'coherence' = tabParam === 'coherence' ? 'coherence' : 'ecarts';
+  const setTab = (v: 'ecarts' | 'coherence') => {
+    const next = new URLSearchParams(sp);
+    if (v === 'ecarts') next.delete('tab');
+    else next.set('tab', v);
+    setSp(next, { replace: true });
+  };
 
   const [sort, setSort] = useState<SortState<DriftSortKey>>({ key: 'firstSeen', dir: 'desc' });
   const [page, setPage] = useState(1);
@@ -486,11 +500,13 @@ export function DriftPage() {
 
   return (
     <div className="space-y-4">
-      {/* En-tête de rapport IMPRIMABLE (PDF navigateur — G6 #59) */}
-      <PrintHeader
-        title={t('drift.title')}
-        meta={`${endpointName} — ${t('drift.baselineAt')} : ${fmtDateTime(detail?.baselineAt ?? null)} · ${t('drift.lastSnapshot')} : ${fmtDateTime(detail?.lastSnapshotAt ?? null)}`}
-      />
+      {/* En-tête de rapport IMPRIMABLE (PDF navigateur — G6 #59) — onglet Écarts. */}
+      {tab === 'ecarts' && (
+        <PrintHeader
+          title={t('drift.title')}
+          meta={`${endpointName} — ${t('drift.baselineAt')} : ${fmtDateTime(detail?.baselineAt ?? null)} · ${t('drift.lastSnapshot')} : ${fmtDateTime(detail?.lastSnapshotAt ?? null)}`}
+        />
+      )}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="flex items-center gap-2 text-lg font-semibold tracking-tight">
@@ -500,32 +516,61 @@ export function DriftPage() {
           </h1>
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-muted-foreground">{t('drift.hint')}</p>
         </div>
-        <div className="no-print flex items-center gap-2">
-          <Button variant="outline" size="md" onClick={() => window.print()} disabled={loading || !target}>
-            <Printer className="h-3.5 w-3.5" />
-            {t('report.pdf')}
-          </Button>
-          {isAdmin && (
-            <Button variant="outline" size="md" onClick={() => setConfirmOpen((v) => !v)} disabled={loading || !target}>
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {t('drift.setBaseline')}
+        {tab === 'ecarts' && (
+          <div className="no-print flex items-center gap-2">
+            <Button variant="outline" size="md" onClick={() => window.print()} disabled={loading || !target}>
+              <Printer className="h-3.5 w-3.5" />
+              {t('report.pdf')}
             </Button>
-          )}
-          <Button variant="outline" size="md" onClick={() => void load()} disabled={loading}>
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-            {t('drift.refresh')}
-          </Button>
-        </div>
+            {isAdmin && (
+              <Button variant="outline" size="md" onClick={() => setConfirmOpen((v) => !v)} disabled={loading || !target}>
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {t('drift.setBaseline')}
+              </Button>
+            )}
+            <Button variant="outline" size="md" onClick={() => void load()} disabled={loading}>
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+              {t('drift.refresh')}
+            </Button>
+          </div>
+        )}
       </div>
 
-      {/* DRF-D1 (plan 52) — vue « Tous les clusters » (EN TÊTE de page, spéc
-          11 §D-1) : une ligne par cluster = compteurs par gravité, total réel,
-          âge de la référence, dernier instantané, partiel, dernier événement.
-          Clic ligne → détail du cluster (paramètre `?ep=` existant). Tri
-          SortableHead (aria-sort) ; « exclusions » = motifs GLOBAUX (drift.json)
-          → pied de tableau (les diffs exclus sont filtrés côté poller — pas de
-          comptage par cluster). Résumé enrichi add-only : serveur avant relance
-          → compteurs gravité « — » (total seul). */}
+      {/* DRF-D3 (plan 52) — barre d'onglets : « Écarts » (défaut — contenu
+          inchangé) / « Cohérence » (matrice inter-clusters DRF-D3). État dans
+          l'URL (?tab=) — vue partageable. */}
+      <div className="no-print flex gap-1 border-b" role="tablist" aria-label={t('drift.title')}>
+        {(
+          [
+            ['ecarts', t('drift.tab.ecarts')],
+            ['coherence', t('drift.tab.coherence')],
+          ] as Array<['ecarts' | 'coherence', string]>
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            className={`-mb-px border-b-2 px-3 py-1.5 text-xs font-medium transition-colors ${
+              tab === id ? 'border-primary text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'
+            }`}
+            onClick={() => setTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'ecarts' && (
+        <>
+          {/* DRF-D1 (plan 52) — vue « Tous les clusters » (EN TÊTE de page, spéc
+              11 §D-1) : une ligne par cluster = compteurs par gravité, total réel,
+              âge de la référence, dernier instantané, partiel, dernier événement.
+              Clic ligne → détail du cluster (paramètre `?ep=` existant). Tri
+              SortableHead (aria-sort) ; « exclusions » = motifs GLOBAUX (drift.json)
+              → pied de tableau (les diffs exclus sont filtrés côté poller — pas de
+              comptage par cluster). Résumé enrichi add-only : serveur avant relance
+              → compteurs gravité « — » (total seul). */}
       {summaryData != null && clusterRows.length > 0 && (
         <Card className="no-print">
           <CardContent className="p-0">
@@ -975,6 +1020,14 @@ export function DriftPage() {
           )}
         </>
       )}
+        </>
+      )}
+
+      {/* DRF-D3 (plan 52) — onglet « Cohérence » : matrice catégorie × cluster
+          (politiques comparables D4 — vm/network/ha jamais comparés), modèle
+          cluster OU template, ignore avancé. La comparaison est calculée côté
+          SERVEUR (seuls les diffs sortent de l'API). */}
+      {tab === 'coherence' && <CoherenceBody endpoints={endpoints} isAdmin={isAdmin} />}
     </div>
   );
 }

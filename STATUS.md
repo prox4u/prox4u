@@ -6004,6 +6004,40 @@ déploiement depuis /storage, chevron seul — tous ✓.
   Relance `prox4u.service` + rebuild dist serveur en FIN de séance (compteurs
   gravité réels alors).
 
+### Plan 52 (DRF-D/E) — dérive multi-clusters, cohérence inter-clusters, historique — commit ② DRF-D3 (2026-12-27)
+
+- **DRF-D3/D4/D5** — cohérence **inter-clusters** (spec 11 §D-3) :
+  - **Shared** : `DRIFT_COMPARE_CATEGORIES` (liste blanche D4 — dc/firewall/
+    backup/acl/storage ; vm/network/ha JAMAIS comparés), `DRIFT_COMPARE_DEFAULT_IGNORE`
+    (regex IP/CIDR + MAC — identifiants d'infrastructure), `driftCompareClusters`
+    (réutilise `driftDiffSnapshots` TEL QUEL — zéro régression ; ignore cumulés,
+    regex invalide ignoré best-effort, plafond 50) + **10 tests** (conforme,
+    N écarts/catégorie, vm jamais comparé même demandé, ignore IP/nœuds,
+    partial, catégorie absente → removed) → shared **1450**.
+  - **Serveur** : store templates `data/config-drift/templates/<nom>.json`
+    (nom borné `[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}`, chmod 600, écriture atomique,
+    corrompu → ignoré) + routes `GET /api/config-drift/templates` (métadonnées
+    seules — le snapshot ne sort JAMAIS de l'API), `POST/DELETE /api/admin/
+    config-drift/templates[/:name]` (audit HMAC), `GET /api/config-drift/
+    compare?model=<epId|tpl:<nom>>&other=<epId>` (calculée côté SERVEUR,
+    liste blanche IMPOSÉE, `ignore` répété/cumulé au défaut, 400/404/422)
+    + 12 tests (5 store + 7 routes) → server **1293**.
+  - **Web** : onglets `?tab=` de la page /drift (**Écarts** défaut inchangé /
+    **Cohérence**) — NOUVEAU `coherence-tab.tsx` : matrice catégorie × cluster
+    (Conforme / N écarts ton=pire gravité / « — » partial ou erreur, clic →
+    détail des diffs), sélecteur modèle (clusters OU `tpl:<nom>` — URL
+    `?model=` partageable), création/suppression modèle (admin), section
+    Avancée `ignore` (regex, appliquée sur Entrée/Bouton), fetch parallèle
+    par colonne (échec silencieux PAR cellule). Cohabitation `?tab=`×`?ep=`
+    vérifiée (patch() préserve les params). i18n FR==EN **2809=2809**
+    (+27 clés). Docs FR/EN : section 7 + limites.
+- Gates : shared build + **1450** · server tsc + **1293** · web tsc + **34** +
+  build · i18n 2809=2809. Vérif live Playwright : onglets + matrice 5 catégories
+  × ClusterProxmox rendus, cellules « — » (dégradation AVANT relance — routes
+  compare/templates absentes du dist tournant → console.warn seule, aucune
+  erreur non catchée) ; capture `plan52-d3-coherence-onglet.png`. Comparaisons
+  réelles + modèles post-relance (fin de séance).
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

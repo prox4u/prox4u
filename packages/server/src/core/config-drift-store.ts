@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { DRIFT_MAX_AGE_MS, DRIFT_MAX_DIFFS, driftEmptyState, type DriftState } from '@prox4u/shared';
+import { DRIFT_MAX_AGE_MS, DRIFT_MAX_DIFFS, driftEmptyState, type DriftSnapshot, type DriftState } from '@prox4u/shared';
 
 /**
  * Store de la dérive de configuration (piste D1, GitHub #50) — un fichier
@@ -122,4 +122,119 @@ export class ConfigDriftStore {
       this.logger.warn(`config-drift : purge ${endpointId} impossible — ${(err as Error).message}`);
     }
   }
+
+  // --- DRF-D3 (plan 52 — spec 11 §D-3) : modèles de cohérence inter-clusters
+
+  /**
+   * Chemin d'un modèle — `data/config-drift/templates/<nom>.json`. NOM BORNÉ
+   * `[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}` (pas de traversée de chemin, pas d'espace)
+   * — `null` si invalide (défense en profondeur ; la route valide aussi).
+   */
+  private templateFile(name: string): string | null {
+    if (!DRIFT_TEMPLATE_NAME_RE.test(name)) return null;
+    return path.join(this.dir, 'templates', `${name}.json`);
+  }
+
+  private readTemplateFile(f: string): DriftTemplate | null {
+    try {
+      const parsed = JSON.parse(readFileSync(f, 'utf8')) as Partial<DriftTemplate>;
+      if (typeof parsed.name !== 'string' || typeof parsed.createdAt !== 'number' || parsed.snapshot == null) return null;
+      if (!isPlainSnapshot(parsed.snapshot)) return null;
+      return {
+        name: parsed.name,
+        endpointId: typeof parsed.endpointId === 'string' ? parsed.endpointId : '',
+        createdAt: parsed.createdAt,
+        snapshot: parsed.snapshot,
+      };
+    } catch {
+      return null; // fichier corrompu — ignoré (jamais bloquant)
+    }
+  }
+
+  /** Liste des modèles — MÉTADONNÉES seules (le snapshot ne sort pas de l'API). */
+  listTemplates(): DriftTemplateMeta[] {
+    try {
+      const dir = path.join(this.dir, 'templates');
+      if (!existsSync(dir)) return [];
+      const out: DriftTemplateMeta[] = [];
+      for (const f of readdirSync(dir)) {
+        if (!f.endsWith('.json')) continue;
+        const tpl = this.readTemplateFile(path.join(dir, f));
+        if (tpl == null) continue;
+        out.push({ name: tpl.name, endpointId: tpl.endpointId, createdAt: tpl.createdAt, collectedAt: tpl.snapshot.collectedAt });
+      }
+      out.sort((a, b) => b.createdAt - a.createdAt); // plus récent d'abord
+      return out;
+    } catch (err) {
+      this.logger.warn(`config-drift : liste des modèles impossible — ${(err as Error).message}`);
+      return [];
+    }
+  }
+
+  /** Charge un modèle — `null` si inconnu/invalide/corrompu. */
+  loadTemplate(name: string): DriftTemplate | null {
+    const f = this.templateFile(name);
+    if (f == null || !existsSync(f)) return null;
+    return this.readTemplateFile(f);
+  }
+
+  /**
+   * Crée/écrase un modèle (écriture ATOMIQUE tmp + rename, chmod 600 — même
+   * pattern que `save`). Ne lève jamais. `false` = nom invalide ou écriture
+   * impossible.
+   */
+  saveTemplate(t: DriftTemplate): boolean {
+    const f = this.templateFile(t.name);
+    if (f == null) return false;
+    try {
+      mkdirSync(path.dirname(f), { recursive: true });
+      const tmp = f + '.tmp';
+      writeFileSync(tmp, JSON.stringify(t, null, 1), { mode: 0o600 });
+      renameSync(tmp, f);
+      return true;
+    } catch (err) {
+      this.logger.warn(`config-drift : écriture modèle ${t.name} impossible — ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  /** Supprime un modèle — `true` si supprimé. Ne lève jamais. */
+  deleteTemplate(name: string): boolean {
+    const f = this.templateFile(name);
+    if (f == null) return false;
+    try {
+      if (!existsSync(f)) return false;
+      unlinkSync(f);
+      return true;
+    } catch (err) {
+      this.logger.warn(`config-drift : suppression modèle ${name} impossible — ${(err as Error).message}`);
+      return false;
+    }
+  }
+}
+
+/**
+ * DRF-D3 (plan 52) — nom de modèle de cohérence borné : commence par une
+ * LETTRE ou un CHIFFRE, puis `[a-zA-Z0-9._-]`, 1 à 64 caractères (pas de
+ * traversée de chemin — pas de `/`). Partagé route + store (défense en
+ * profondeur).
+ */
+export const DRIFT_TEMPLATE_NAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+
+/** Modèle de cohérence COMPLET (avec snapshot — usage interne serveur). */
+export interface DriftTemplate {
+  name: string;
+  /** Endpoint d'origine (information — le modèle survit à la suppression de l'endpoint). */
+  endpointId: string;
+  createdAt: number;
+  /** Snapshot normalisé de l'endpoint au moment de la création. */
+  snapshot: DriftSnapshot;
+}
+
+/** Métadonnées d'un modèle (liste — le snapshot ne sort PAS de l'API). */
+export type DriftTemplateMeta = Omit<DriftTemplate, 'snapshot'> & { collectedAt: number };
+
+/** Garde de forme d'un snapshot lu sur disque (défense contre les corruptions). */
+function isPlainSnapshot(v: unknown): v is DriftSnapshot {
+  return typeof v === 'object' && v !== null && typeof (v as DriftSnapshot).collectedAt === 'number' && typeof (v as DriftSnapshot).categories === 'object';
 }

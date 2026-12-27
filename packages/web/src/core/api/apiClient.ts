@@ -462,6 +462,71 @@ export function fetchConfigDriftDetail(endpoint: string): Promise<ConfigDriftDet
   return getJson<ConfigDriftDetail>(`/api/config-drift?endpoint=${encodeURIComponent(endpoint)}`);
 }
 
+// --- DRF-D3 (plan 52 — spec 11 §D-3) : cohérence inter-clusters
+
+/** Modèle de cohérence — MÉTADONNÉES (le snapshot ne sort jamais de l'API). */
+export interface ConfigDriftTemplate {
+  name: string;
+  /** Endpoint d'origine (information — le modèle survit à sa suppression). */
+  endpointId: string;
+  createdAt: number;
+  /** Instant du snapshot capturé dans le modèle. */
+  collectedAt: number;
+}
+
+/** Résultat d'une comparaison inter-clusters (calculée côté SERVEUR). */
+export interface ConfigDriftCompareResult {
+  /** Echo du paramètre `model` (endpoint id OU `tpl:<nom>`). */
+  model: string;
+  /** Echo du paramètre `other` (endpoint id). */
+  other: string;
+  /** Liste blanche D4 — dc/firewall/backup/acl/storage (vm/network/ha exclus). */
+  categories: DriftCategory[];
+  diffs: DriftDiff[];
+  /** Catégories NON LUES à la collecte — UI : cellule « — » plutôt que « conforme ». */
+  partial: { model: DriftCategory[]; other: DriftCategory[] };
+  fetchedAt: number;
+}
+
+/** Liste des modèles de cohérence (session — métadonnées seules). */
+export function fetchConfigDriftTemplates(): Promise<{ templates: ConfigDriftTemplate[]; fetchedAt: number }> {
+  return getJson<{ templates: ConfigDriftTemplate[]; fetchedAt: number }>('/api/config-drift/templates');
+}
+
+/**
+ * Comparaison inter-clusters (session) — calculée côté serveur (liste blanche
+ * D4 imposée ; `ignore` cumulé aux motifs par défaut). `ignore` : motifs regex
+ * (noms de nœuds, identifiants…) — paramètre répété côté serveur.
+ */
+export function fetchConfigDriftCompare(model: string, other: string, ignore?: string[]): Promise<ConfigDriftCompareResult> {
+  const qs = new URLSearchParams({ model, other });
+  for (const p of ignore ?? []) qs.append('ignore', p);
+  return getJson<ConfigDriftCompareResult>(`/api/config-drift/compare?${qs.toString()}`);
+}
+
+/** Création d'un modèle depuis le snapshot courant d'un endpoint (admin — audit). */
+export async function postConfigDriftTemplate(name: string, endpoint: string): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch('/api/admin/config-drift/templates', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, endpoint }),
+  });
+  const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
+  if (!res.ok) throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
+  return { ok: body.ok ?? true, message: body.message ?? '' };
+}
+
+/** Suppression d'un modèle (admin — audit). */
+export async function deleteConfigDriftTemplate(name: string): Promise<{ ok: boolean; message: string }> {
+  const res = await fetch(`/api/admin/config-drift/templates/${encodeURIComponent(name)}`, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' },
+  });
+  const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
+  if (!res.ok) throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
+  return { ok: body.ok ?? true, message: body.message ?? '' };
+}
+
 /** Pose la baseline fraîche d'un endpoint (admin uniquement — audit HMAC). */
 export async function postConfigDriftBaseline(endpoint: string): Promise<{ ok: boolean; message: string }> {
   const res = await fetch('/api/admin/config-drift/baseline', {

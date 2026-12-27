@@ -901,3 +901,91 @@ export function driftApplyToBaseline(
   }
   return { baseline: clone, outcome: { applied, skipped } };
 }
+
+// --- DRF-D3 (plan 52 — spec 11 §D-3) : cohérence entre clusters
+
+/**
+ * D4 (plan 52) — catégories COMPARABLES entre clusters (« de politique »,
+ * spec D-3) : `dc` / `firewall` / `backup` / `acl` / `storage`. `vm`,
+ * `network` et `ha` sont EXCLUES : vmids, noms de nœuds et identifiants
+ * propres à chaque cluster — les comparer n'a pas de sens (un écart « vm.101
+ * absent de l'autre cluster » serait du bruit pur). Liste blanche IMPOSÉE
+ * côté serveur (route compare) ET ici (défense en profondeur —
+ * `driftCompareClusters` filtre toute catégorie non comparable).
+ */
+export const DRIFT_COMPARE_CATEGORIES: DriftCategory[] = ['dc', 'firewall', 'backup', 'acl', 'storage'];
+
+/** Plafond du nombre de motifs d'exclusion de comparaison (borne défensive). */
+export const DRIFT_MAX_COMPARE_IGNORE = 50;
+
+/**
+ * D5 (plan 52) — motifs d'exclusion PAR DÉFAUT de la comparaison
+ * inter-clusters : sources de REGEX (sensibles à la casse) testées sur le
+ * CHEMIN et les valeurs avant/après de chaque écart. Défaut : identifiants
+ * réseau propres à l'infrastructure de chaque cluster (IPv4/CIDR, MAC) — une
+ * règle firewall dont la source diffère d'un cluster à l'autre n'est pas une
+ * « incohérence de politique » mais une infrastructure différente. Les noms
+ * de nœuds / identifiants de datastore propres à un cluster sont inconnus a
+ * priori → l'admin les ajoute via le champ `ignore` optionnel (onglet
+ * Cohérence, avancé replié). Un regex invalide est IGNORÉ (best-effort —
+ * jamais bloquant, comme les exclusions drift.json).
+ */
+export const DRIFT_COMPARE_DEFAULT_IGNORE: string[] = [
+  '\\b\\d{1,3}(?:\\.\\d{1,3}){3}(?:/\\d{1,2})?\\b', // IPv4 / CIDR
+  '\\b(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}\\b', // MAC
+];
+
+/**
+ * D5 (plan 52) — comparaison inter-clusters (« Cohérence », onglet de la page
+ * /drift, spec D-3) : écarts entre le snapshot du cluster MODÈLE et celui
+ * d'un autre cluster, restreints aux catégories comparables (D4), puis
+ * filtrés par les motifs d'exclusion (regex sur chemin/before/after).
+ *
+ * Réutilise `driftDiffSnapshots` TEL QUEL (comparaison par identifiant —
+ * zéro régression sur l'existant, testée) : `model` joue le rôle de « avant »
+ * (baseline), `other` celui d'« après » (snapshot courant). Les catégories
+ * marquées `partial` dans `other` sont sautées par `driftDiffSnapshots`
+ * (jamais de faux écart sur des données non lues).
+ *
+ * @param model snapshot du cluster modèle (référence de comparaison).
+ * @param other snapshot de l'autre cluster.
+ * @param categories catégories demandées — intersectées avec la liste
+ *   blanche D4 (vm/network/ha jamais comparées, même si demandées).
+ * @param ignore motifs d'exclusion (regex) — défaut
+ *   {@link DRIFT_COMPARE_DEFAULT_IGNORE}.
+ */
+export function driftCompareClusters(
+  model: DriftSnapshot,
+  other: DriftSnapshot,
+  categories: DriftCategory[] = DRIFT_COMPARE_CATEGORIES,
+  ignore: string[] = DRIFT_COMPARE_DEFAULT_IGNORE,
+): DriftDiff[] {
+  // D4 — liste blanche : toute catégorie non comparable est jetée (défense en
+  // profondeur ; la route serveur ne passe que DRIFT_COMPARE_CATEGORIES).
+  const allowed = new Set(categories.filter((c) => DRIFT_COMPARE_CATEGORIES.includes(c)));
+  const pick = (cats: Partial<Record<DriftCategory, unknown>>): Partial<Record<DriftCategory, unknown>> => {
+    const out: Partial<Record<DriftCategory, unknown>> = {};
+    for (const c of DRIFT_COMPARE_CATEGORIES) if (allowed.has(c) && cats[c] !== undefined) out[c] = cats[c];
+    return out;
+  };
+  const modelSub: DriftSnapshot = { categories: pick(model.categories), collectedAt: model.collectedAt };
+  // `other` conservé avec son `partial` (driftDiffSnapshots skippe ses
+  // catégories non lues — aucun faux écart sur données manquantes).
+  const otherSub: DriftSnapshot = { ...other, categories: pick(other.categories) };
+  const diffs = driftDiffSnapshots(modelSub, otherSub);
+  // D5 — filtres d'exclusion (regex sensiblement à la casse sur chemin,
+  // before et after ; regex invalide → ignoré, best-effort).
+  const regexes: RegExp[] = [];
+  for (const raw of ignore.slice(0, DRIFT_MAX_COMPARE_IGNORE)) {
+    if (typeof raw !== 'string') continue;
+    const p = raw.trim();
+    if (p === '') continue;
+    try {
+      regexes.push(new RegExp(p));
+    } catch {
+      /* motif invalide — ignoré (jamais bloquant) */
+    }
+  }
+  if (regexes.length === 0) return diffs;
+  return diffs.filter((d) => !regexes.some((re) => re.test(d.path) || re.test(d.before) || re.test(d.after)));
+}

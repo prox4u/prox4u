@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   DRIFT_CATEGORIES,
+  DRIFT_COMPARE_CATEGORIES,
+  DRIFT_COMPARE_DEFAULT_IGNORE,
   DRIFT_MIN_INTERVAL_MS,
   DRIFT_SNAPSHOT_INTERVAL_MS,
   driftApplyToBaseline,
+  driftCompareClusters,
   driftCountByCategory,
   driftDiffSnapshots,
   driftEmptyState,
@@ -698,5 +701,128 @@ describe('DRF-C/C1 — driftApplyToBaseline', () => {
     expect(r.outcome.skipped).toEqual([]);
     expect(r.outcome.applied.length).toBe(new Set(diffs.map((d) => d.path)).size);
     expect(driftDiffSnapshots(r.baseline, current)).toEqual([]);
+  });
+});
+
+// --- DRF-D3 (plan 52 — spec 11 §D-3) : cohérence inter-clusters
+
+describe('driftCompareClusters (DRF-D3, plan 52)', () => {
+  const T = 1_700_000_000_000;
+
+  /** Snapshot « modèle » : dc + firewall (règle avec IP) + backup (nœuds) + vm. */
+  const modelSnap = (): DriftSnapshot => ({
+    categories: {
+      dc: { keyboard: 'fr', console: 'fr' },
+      firewall: { rules: [{ pos: 1, type: 'in', action: 'ACCEPT', source: '192.168.1.0/24' }], options: { enable: 1 } },
+      backup: [{ id: '101', nodes: 'pve1,pve2', schedule: '02:00' }],
+      vm: { '101': { cores: 4, name: 'srv1' } },
+    },
+    collectedAt: T,
+  });
+
+  it('snapshots identiques → conforme (aucun écart)', () => {
+    const a = modelSnap();
+    expect(driftCompareClusters(a, modelSnap())).toEqual([]);
+  });
+
+  it('dc modifié → 1 écart changed (avant/après corrects)', () => {
+    const other = modelSnap();
+    (other.categories.dc as Record<string, unknown>).keyboard = 'en';
+    const diffs = driftCompareClusters(modelSnap(), other);
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]).toMatchObject({ path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc' });
+  });
+
+  it('D4 — vm/network/ha JAMAIS comparés (même demandés en categories)', () => {
+    const other = modelSnap();
+    (other.categories.vm as Record<string, unknown>)['101'] = { cores: 8, name: 'srv1' };
+    (other.categories.vm as Record<string, unknown>)['202'] = { cores: 2 };
+    (other.categories.dc as Record<string, unknown>).keyboard = 'en';
+    // vm explicitement demandé → jeté (liste blanche) ; seul dc.keyboard survit.
+    const diffs = driftCompareClusters(modelSnap(), other, ['vm', 'dc']);
+    expect(diffs).toHaveLength(1);
+    expect(diffs[0]).toMatchObject({ path: 'dc.keyboard', category: 'dc' });
+    expect(diffs.some((d) => d.category === 'vm')).toBe(false);
+    // Sans category explicite : idem (défaut = liste blanche).
+    expect(driftCompareClusters(modelSnap(), other)).toHaveLength(1);
+  });
+
+  it('N écarts par catégorie (driftCountByCategory sur le résultat)', () => {
+    const other: DriftSnapshot = {
+      categories: {
+        dc: { keyboard: 'en', console: 'fr' },
+        backup: [],
+        storage: [{ storage: 'local', content: 'iso' }],
+        firewall: { rules: [], options: { enable: 1 } },
+      },
+      collectedAt: T,
+    };
+    const counts = driftCountByCategory(driftCompareClusters(modelSnap(), other));
+    expect(counts.dc).toBe(1); // keyboard fr→en
+    expect(counts.backup).toBe(1); // job 101 removed (liste vide côté other)
+    expect(counts.storage).toBe(1); // storage[local] added (absent du modèle)
+    // firewall présent DES DEUX côtés : la règle ne diffère que par son IP
+    // (chemin de diff) → filtrée par l'ignore PAR DÉFAUT (D5).
+    expect(counts.firewall).toBeUndefined();
+  });
+
+  it('D5 — ignore PAR DÉFAUT : règle firewall ne differsant que par son IP → filtrée', () => {
+    const other = modelSnap();
+    (other.categories.firewall as { rules: Array<Record<string, unknown>> }).rules = [
+      { pos: 1, type: 'in', action: 'ACCEPT', source: '10.0.0.0/24' },
+    ];
+    // Sans le filtre défaut, driftDiffSnapshots produirait removed+added (les
+    // ids de règles diffèrent — l'IP fait partie de l'identifiant).
+    const raw = driftCompareClusters(modelSnap(), other, DRIFT_COMPARE_CATEGORIES, []);
+    expect(raw.some((d) => d.path.includes('192.168.1.0/24') || d.path.includes('10.0.0.0/24'))).toBe(true);
+    // Avec le défaut → l'identifiant réseau est exclu (infrastructure ≠ politique).
+    expect(driftCompareClusters(modelSnap(), other)).toEqual([]);
+    expect(DRIFT_COMPARE_DEFAULT_IGNORE.length).toBeGreaterThan(0);
+  });
+
+  it('D5 — champ ignore : noms de nœuds (backup.nodes pve1,pve2→pve3,pve4) filtrés', () => {
+    const other = modelSnap();
+    (other.categories.backup as Array<Record<string, unknown>>)[0] = { id: '101', nodes: 'pve3,pve4', schedule: '02:00' };
+    // Sans ignore → écart changed sur backup[101].nodes.
+    const raw = driftCompareClusters(modelSnap(), other, DRIFT_COMPARE_CATEGORIES, []);
+    expect(raw).toHaveLength(1);
+    expect(raw[0]).toMatchObject({ path: 'backup[101].nodes', before: 'pve1,pve2', after: 'pve3,pve4' });
+    // ignore « pve\d+ » → filtré (identifiants propres à chaque cluster).
+    expect(driftCompareClusters(modelSnap(), other, DRIFT_COMPARE_CATEGORIES, ['pve\\d+'])).toEqual([]);
+  });
+
+  it('D5 — regex invalide dans ignore → IGNORÉE (best-effort, jamais bloquant)', () => {
+    const other = modelSnap();
+    (other.categories.dc as Record<string, unknown>).keyboard = 'en';
+    // Regex invalide : ignoré silencieusement (pas de throw) — le regex valide
+    // suivant filtre toujours dc.keyboard.
+    const diffs = driftCompareClusters(modelSnap(), other, DRIFT_COMPARE_CATEGORIES, ['[invalide(', 'dc\\.keyboard']);
+    expect(diffs).toEqual([]);
+    // Sans regex valide : l'écart dc survit (l'invalide ne l'a pas filtré).
+    expect(driftCompareClusters(modelSnap(), other, DRIFT_COMPARE_CATEGORIES, ['[invalide('])).toHaveLength(1);
+  });
+
+  it('catégorie partial côté other → sautée (aucun faux écart sur données non lues)', () => {
+    const other = modelSnap();
+    (other.categories.dc as Record<string, unknown>).keyboard = 'en'; // changement réel…
+    other.partial = { categories: ['dc'], vmids: [] }; // …mais dc NON LU → sauté
+    expect(driftCompareClusters(modelSnap(), other)).toEqual([]);
+  });
+
+  it('catégorie présente dans le modèle, absente d\'other → écarts removed (politique manquante)', () => {
+    const other: DriftSnapshot = { categories: { dc: { keyboard: 'fr', console: 'fr' } }, collectedAt: T };
+    const diffs = driftCompareClusters(modelSnap(), other, DRIFT_COMPARE_CATEGORIES, []);
+    // dc identique → rien ; backup + firewall absents d'other → removed ; vm jamais comparé.
+    expect(diffs.every((d) => d.op === 'removed')).toBe(true);
+    expect(diffs.some((d) => d.category === 'backup' && d.path === 'backup[101]')).toBe(true);
+    expect(diffs.some((d) => d.category === 'firewall' && d.path === 'firewall.rules')).toBe(true);
+    expect(diffs.some((d) => d.category === 'vm')).toBe(false);
+  });
+
+  it('liste blanche D4 = les 5 catégories « de politique » (vm/network/ha exclues)', () => {
+    expect(DRIFT_COMPARE_CATEGORIES).toEqual(['dc', 'firewall', 'backup', 'acl', 'storage']);
+    for (const excl of ['vm', 'network', 'ha'] as DriftCategory[]) {
+      expect(DRIFT_COMPARE_CATEGORIES).not.toContain(excl);
+    }
   });
 });

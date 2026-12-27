@@ -62,6 +62,33 @@ Une règle d'alarme sur la métrique **`config_drift`** (cible cluster ou nœud,
   compteurs de gravité calculés sur le journal borné — 500 diffs — `diffTotal`
   reste le total réel).
 
+### 7. Onglet « Cohérence » — comparer deux clusters (DRF-D)
+
+L'onglet **« Cohérence »** (`/drift?tab=coherence`) confronte les **politiques**
+d'un cluster modèle aux autres clusters :
+
+- **Matrice catégorie × cluster** : une ligne par catégorie comparable —
+  options datacenter, firewall, jobs backup, ACL, stockages — une colonne par
+  cluster comparé. Cellule **Conforme** (aucun écart) ou **N** écarts (ton =
+  pire gravité), ou « — » (catégorie non lue à la collecte / comparaison en
+  échec). Clic sur une cellule → détail des diffs (valeur du modèle vs valeur
+  du cluster comparé).
+- **VMs, réseau et HA sont JAMAIS comparés** : vmids, noms de nœuds et
+  identifiants propres à chaque cluster — les comparer n'aurait pas de sens
+  (liste blanche imposée côté serveur).
+- **Cluster modèle** : n'importe quel cluster, OU un **modèle** enregistré
+  (snapshot d'un cluster à un instant donné, réutilisable comme référence).
+  Création d'un modèle (admin, audité) : bouton « Créer un modèle » — le
+  snapshot courant du cluster devient la référence ; suppression par le badge
+  🗑. Le choix du modèle vit dans l'URL (`?model=` — vue partageable).
+- **Identifiants d'infrastructure exclus par défaut** : les adresses IP/CIDR
+  et MAC sont filtrées (une règle firewall dont la source diffère d'un cluster
+  à l'autre reflète l'infrastructure, pas la politique). Section **Avancé** :
+  motifs regex supplémentaires (noms de nœuds, identifiants…) — cumulées aux
+  motifs par défaut, un regex invalide est ignoré.
+- La comparaison est **calculée côté serveur** : les snapshots bruts ne
+  sortent pas de l'API, seuls les diffs sont renvoyés.
+
 ---
 
 ## Ce qui se passe en fond
@@ -105,6 +132,14 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
   gravité affichent « — » (résumé legacy). « Exclusions » sans comptage par
   cluster (les diffs exclus sont filtrés côté poller — comptage des motifs globaux
   au pied du tableau).
+- **Onglet Cohérence (DRF-D)** : seules les 5 catégories de **politiques
+  comparables** sont confrontées (datacenter, firewall, backup, ACL, stockage) —
+  VMs, réseau et HA ne sont JAMAIS comparés (identifiants propres à chaque
+  cluster — liste blanche imposée côté serveur). Les identifiants d'infrastructure
+  (IP/CIDR, MAC) sont exclus par défaut ; motifs regex supplémentaires (noms de
+  nœuds…) via la section **Avancé** repliée. Les snapshots comparés ne sortent
+  jamais de l'API (diffs calculés côté serveur uniquement) ; les modèles sont
+  créés par un admin (audité) et stockés côté serveur.
 
 ---
 
