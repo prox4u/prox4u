@@ -110,6 +110,12 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   // 'pra' (à côté de pra-global/sites-map). En FIN de tableau (invariant
   // insertion `ep-<id>`).
   { id: 'resilience', titleKey: 'overview.resilience.title', subtitleKey: 'overview.resilience.hint', family: 'pra', defaultInLibrary: true, default: { w: 12, h: 5 }, minW: 6, minH: 3 },
+  // DRF-D2 (plan 52) — carte « Dérive de configuration » : compteurs par
+  // gravité + partiel + âges par cluster (/api/config-drift résumé enrichi,
+  // 5 min, échec silencieux) ; clic ligne → /drift?ep=<id>. Widget NOUVEAU
+  // add-only ; bibliothèque par défaut (D3 — n'altère pas la grille par défaut) ;
+  // NOUVELLE famille 'drift'. En FIN de tableau (invariant insertion `ep-<id>`).
+  { id: 'drift-summary', titleKey: 'overview.driftSummary.title', subtitleKey: 'overview.driftSummary.hint', family: 'drift', defaultInLibrary: true, default: { w: 12, h: 4 }, minW: 6, minH: 3 },
 ];
 
 /** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */

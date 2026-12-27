@@ -44,6 +44,24 @@ Un motif = un chemin à segments ; **`*` remplace UN segment** (`vm.*.lock` excl
 
 Une règle d'alarme sur la métrique **`config_drift`** (cible cluster ou nœud, opérateur « > », seuil 0 typique) déclenche dès qu'il y a au moins un écart vs baseline et récupère quand tout revient à la référence — fire-once/clear-once, hystérésis, suppression et webhook s'appliquent comme pour les autres métriques.
 
+### 6. Vue tous clusters et carte de la vue d'ensemble (DRF-D)
+
+- **Tableau « Tous les clusters »** (en tête de la page `/drift`) : une ligne par
+  cluster — compteurs par **gravité** (critiques / moyennes / faibles), **total**
+  réel, **âge de la référence**, **dernier instantané**, badge **partiel**,
+  **dernier événement**. Colonnes triables (`aria-sort`), valeurs inconnues
+  toujours en fin de liste ; clic sur une ligne → détail du cluster. Les
+  exclusions sont des motifs **globaux** (`drift.json`) — comptage au pied du
+  tableau.
+- **Carte de la vue d'ensemble** (« Dérive de configuration », bibliothèque,
+  famille *Dérive*) : le même résumé par cluster dans la grille de `/` — ajoutée
+  depuis la bibliothèque de cartes (la grille par défaut n'est pas modifiée),
+  rafraîchie toutes les 5 min (**suspendue** onglet caché), échec → « — » (jamais
+  de faux zéro).
+- Le résumé vient de `GET /api/config-drift` (enrichissement **add-only** :
+  compteurs de gravité calculés sur le journal borné — 500 diffs — `diffTotal`
+  reste le total réel).
+
 ---
 
 ## Ce qui se passe en fond
@@ -81,6 +99,12 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
 - **Snapshots séparés par catégorie** : deux lectures d'une même catégorie à des instants différents ne sont pas atomiques (risque théorique de faux écart en cas de changement pendant la collecte). Une catégorie en échec de lecture est marquée `partial` et son état précédent est **repris** (jamais de faux « tout supprimé ») ; un re-snapshot à la demande est possible via `POST /api/admin/config-drift/snapshot` (admin) ou en attendant le tick suivant.
 - **Baseline manuelle après gros changement** : oublier de la poser génère du bruit jusqu'au prochain reset.
 - **Gravité par défaut** : la gravité des écarts (critique / moyenne / faible) suit des **règles par défaut** calculées côté page ; la surcharge par catégorie (`drift.json`) et la métrique d'alarme dédiée `config_drift_critical` restent prévues (Phase 6).
+- **Vue tous clusters et carte dérive (DRF-D)** : les compteurs de gravité portent
+  sur le **journal borné** (500 diffs par endpoint) — `diffTotal` reste le total
+  réel ; sur un serveur **non redémarré** après la mise à jour, les compteurs de
+  gravité affichent « — » (résumé legacy). « Exclusions » sans comptage par
+  cluster (les diffs exclus sont filtrés côté poller — comptage des motifs globaux
+  au pied du tableau).
 
 ---
 

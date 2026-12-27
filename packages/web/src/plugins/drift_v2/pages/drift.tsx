@@ -14,7 +14,7 @@ import {
   type DriftDiff,
   type DriftSeverity,
 } from '@prox4u/shared';
-import { fetchConfigDriftDetail, fetchConfigDriftSummary, postConfigDriftAccept, postConfigDriftBaseline, type ConfigDriftDetail } from '../../../core/api/apiClient';
+import { fetchConfigDriftDetail, fetchConfigDriftSummary, postConfigDriftAccept, postConfigDriftBaseline, type ConfigDriftDetail, type ConfigDriftSummary } from '../../../core/api/apiClient';
 import { useMulti } from '../../../core/data/use-endpoint';
 import { useAuth } from '../../../store/auth';
 import { Badge } from '../../../components/ui/badge';
@@ -22,11 +22,13 @@ import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
 import { CollapsibleSection, COLLAPSE_THRESHOLD } from '../../../components/ui/collapsible-section';
 import { Input, Select } from '../../../components/ui/input';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { SortableHead, toggleSort, type SortState } from '../../../components/ui/sortable-head';
 import { VersionBadge } from '../../../components/ui/version-badge';
 import { ReportChart } from '../../../components/report/report-chart';
 import { PrintHeader } from '../../../components/report/print-header';
 import { downloadText, datedFilename } from '../../../lib/download';
+import { formatUptime } from '../../../lib/utils';
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileDiff, Printer, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 
 const OP_CLASS: Record<DriftDiff['op'], string> = {
@@ -46,6 +48,9 @@ const SEV_CHIP: Record<DriftSeverity, string> = {
 };
 
 type DriftSortKey = 'path' | 'category' | 'sev' | 'firstSeen';
+
+/** DRF-D1 (plan 52) — clés de tri du tableau « Tous les clusters » (SortableHead). */
+type ClusterSortKey = 'name' | 'crit' | 'medium' | 'low' | 'total' | 'baselineAge' | 'lastSnapshot' | 'lastEvent';
 
 /** Écart enrichi (gravité + objet pré-calculés une fois — tri/filtrage/regroupement). */
 interface DriftRow {
@@ -169,6 +174,12 @@ function DiffRow({ r, showCategory, isSel, onSelect, t, checked, onCheck }: { r:
  * 33) livre : exclusions `drift.json` (chip « N exclusions actives ») et
  * acceptation À L'UNITÉ (cases par écart — admin — + « Accepter la sélection »
  * avec confirmation R8-like et commentaire tracé).
+ *
+ * DRF-D1 (plan 52, 2026-12-27) : vue **« Tous les clusters »** en tête de page —
+ * tableau cluster = compteurs par gravité, total réel, âge de la référence,
+ * dernier instantané, partiel, dernier événement (clic ligne → `?ep=` ; résumé
+ * `/api/config-drift` enrichi ADD-ONLY — compteurs gravité optionnels avant
+ * relance serveur → « — »).
  */
 export function DriftPage() {
   const { t } = useTranslation();
@@ -199,6 +210,10 @@ export function DriftPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [detail, setDetail] = useState<ConfigDriftDetail | null>(null);
   const [summaryCounts, setSummaryCounts] = useState<Record<string, number>>({});
+  // DRF-D1 (plan 52) — résumé COMPLET (enrichissements add-only : severityCounts,
+  // diffTotal, partial, baselineAgeSec, lastEventAt) + tri du tableau clusters.
+  const [summaryData, setSummaryData] = useState<ConfigDriftSummary | null>(null);
+  const [clusterSort, setClusterSort] = useState<SortState<ClusterSortKey>>({ key: 'name', dir: 'asc' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [baselineMsg, setBaselineMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -219,6 +234,7 @@ export function DriftPage() {
         target ? fetchConfigDriftDetail(target) : Promise.resolve(null),
       ]);
       setSummaryCounts(Object.fromEntries(sum.endpoints.map((e) => [e.endpointId, e.diffCount])));
+      setSummaryData(sum);
       setDetail(det);
     } catch (e) {
       setError((e as Error).message);
@@ -230,6 +246,38 @@ export function DriftPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  // DRF-D1 (plan 52) — lignes du tableau « Tous les clusters » : une ligne par
+  // endpoint du résumé (nom depuis la liste des endpoints). Compteurs gravité
+  // OPTIONNELS (serveur avant relance → résumé legacy → « — ») ; tri : nulls
+  // (âge/snapshot/événement inconnus) TOUJOURS en fin de liste, quel que soit
+  // le sens (contrat partagé avec les autres tableaux de l'app).
+  const clusterRows = useMemo(() => {
+    const nameOf = (id: string) => endpoints.find((e) => e.id === id)?.name ?? id;
+    const rows = (summaryData?.endpoints ?? []).map((e) => ({
+      ep: e,
+      name: nameOf(e.endpointId),
+      total: e.diffTotal ?? e.diffCount,
+    }));
+    const dir = clusterSort.dir === 'asc' ? 1 : -1;
+    const num = (r: (typeof rows)[number], key: ClusterSortKey): number | null => {
+      if (key === 'crit' || key === 'medium' || key === 'low') return r.ep.severityCounts?.[key] ?? null;
+      if (key === 'total') return r.total;
+      if (key === 'baselineAge') return r.ep.hasBaseline ? r.ep.baselineAgeSec ?? null : null;
+      if (key === 'lastSnapshot') return r.ep.lastSnapshotAt;
+      if (key === 'lastEvent') return r.ep.lastEventAt ?? null;
+      return null;
+    };
+    return [...rows].sort((a, b) => {
+      if (clusterSort.key === 'name') return a.name.localeCompare(b.name) * dir;
+      const av = num(a, clusterSort.key);
+      const bv = num(b, clusterSort.key);
+      if (av == null && bv == null) return 0;
+      if (av == null) return 1;
+      if (bv == null) return -1;
+      return (av - bv) * dir;
+    });
+  }, [summaryData, endpoints, clusterSort]);
 
   /** Patche l'URL (replace — pas de spam d'historique) et réinitialise la vue. */
   const patch = useCallback(
@@ -469,6 +517,82 @@ export function DriftPage() {
           </Button>
         </div>
       </div>
+
+      {/* DRF-D1 (plan 52) — vue « Tous les clusters » (EN TÊTE de page, spéc
+          11 §D-1) : une ligne par cluster = compteurs par gravité, total réel,
+          âge de la référence, dernier instantané, partiel, dernier événement.
+          Clic ligne → détail du cluster (paramètre `?ep=` existant). Tri
+          SortableHead (aria-sort) ; « exclusions » = motifs GLOBAUX (drift.json)
+          → pied de tableau (les diffs exclus sont filtrés côté poller — pas de
+          comptage par cluster). Résumé enrichi add-only : serveur avant relance
+          → compteurs gravité « — » (total seul). */}
+      {summaryData != null && clusterRows.length > 0 && (
+        <Card className="no-print">
+          <CardContent className="p-0">
+            <div className="border-b px-3 py-2 text-xs font-semibold text-foreground">{t('drift.clusters.title')}</div>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <SortableHead label={t('drift.clusters.cluster')} sortKey="name" sort={clusterSort} onSort={(k) => setClusterSort(toggleSort(clusterSort, k))} className="pl-3" />
+                    <SortableHead label={t('drift.clusters.crit')} sortKey="crit" sort={clusterSort} onSort={(k) => setClusterSort(toggleSort(clusterSort, k))} className="text-right [&_button]:justify-end" />
+                    <SortableHead label={t('drift.clusters.medium')} sortKey="medium" sort={clusterSort} onSort={(k) => setClusterSort(toggleSort(clusterSort, k))} className="text-right [&_button]:justify-end" />
+                    <SortableHead label={t('drift.clusters.low')} sortKey="low" sort={clusterSort} onSort={(k) => setClusterSort(toggleSort(clusterSort, k))} className="text-right [&_button]:justify-end" />
+                    <SortableHead label={t('drift.clusters.total')} sortKey="total" sort={clusterSort} onSort={(k) => setClusterSort(toggleSort(clusterSort, k))} className="text-right [&_button]:justify-end" />
+                    <SortableHead label={t('drift.clusters.baselineAge')} sortKey="baselineAge" sort={clusterSort} onSort={(k) => setClusterSort(toggleSort(clusterSort, k))} />
+                    <SortableHead label={t('drift.lastSnapshot')} sortKey="lastSnapshot" sort={clusterSort} onSort={(k) => setClusterSort(toggleSort(clusterSort, k))} />
+                    <TableHead>{t('drift.clusters.partial')}</TableHead>
+                    <SortableHead label={t('drift.clusters.lastEvent')} sortKey="lastEvent" sort={clusterSort} onSort={(k) => setClusterSort(toggleSort(clusterSort, k))} />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {clusterRows.map((r) => (
+                    <TableRow
+                      key={r.ep.endpointId}
+                      className="cursor-pointer"
+                      onClick={() => patch({ ep: r.ep.endpointId })}
+                      title={t('drift.clusters.rowHint', { name: r.name })}
+                    >
+                      <TableCell className="pl-3 font-medium">{r.name}</TableCell>
+                      <TableCell className="text-right tabular-nums">{r.ep.severityCounts ? r.ep.severityCounts.crit : '—'}</TableCell>
+                      <TableCell className="text-right tabular-nums">{r.ep.severityCounts ? r.ep.severityCounts.medium : '—'}</TableCell>
+                      <TableCell className="text-right tabular-nums">{r.ep.severityCounts ? r.ep.severityCounts.low : '—'}</TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums">
+                        {r.total > 0 ? <span className="text-crit">{r.total}</span> : <span className="text-ok">0</span>}
+                      </TableCell>
+                      <TableCell className="tabular-nums text-muted-foreground">
+                        {/* Dégradation legacy (serveur avant relance — résumé sans
+                            baselineAgeSec) : « — » et NON « Pas de référence »
+                            (qui serait faux si hasBaseline = true). */}
+                        {!r.ep.hasBaseline
+                          ? t('drift.clusters.noBaseline')
+                          : r.ep.baselineAgeSec != null
+                            ? formatUptime(r.ep.baselineAgeSec)
+                            : '—'}
+                      </TableCell>
+                      <TableCell className="tabular-nums text-muted-foreground">{fmtDateTime(r.ep.lastSnapshotAt)}</TableCell>
+                      <TableCell>
+                        {r.ep.partial ? (
+                          <Badge tone="warn" className="px-1.5 py-0 text-[10px]" title={t('drift.clusters.partialTitle')}>
+                            {t('drift.clusters.partial')}
+                          </Badge>
+                        ) : (
+                          <span className="text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="tabular-nums text-muted-foreground">{fmtDateTime(r.ep.lastEventAt ?? null)}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-1.5">
+              <span className="text-[11px] text-muted-foreground">{t('drift.clusters.hint')}</span>
+              <span className="text-[11px] text-muted-foreground">{t('drift.exclude.active', { n: (summaryData.exclusions ?? []).length })}</span>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {baselineMsg && (
         <div className={`rounded-xl border p-3 text-xs ${baselineMsg.ok ? 'border-ok/40 bg-ok/10 text-ok' : 'border-crit/40 bg-crit/10 text-crit'}`}>

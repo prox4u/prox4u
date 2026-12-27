@@ -5973,6 +5973,37 @@ déploiement depuis /storage, chevron seul — tous ✓.
   retiré, colonnes non persistées. Reportés (D7) : colonne HA, preset « arrêtées depuis
   longtemps », C3/C4/D4 (→ VMS-E4) — « VMS-C2-V2 ». **Plan 51 LIVRÉ.**
 
+### Plan 52 (DRF-D/E) — dérive multi-clusters, cohérence inter-clusters, historique — commit ① DRF-D1+D2 (2026-12-27)
+
+- **DRF-D1** — résumé `GET /api/config-drift` ENRICHI **add-only** par endpoint :
+  `severityCounts` (crit/medium/low via `driftSeverity`, sur le journal borné 500),
+  `diffTotal` (total réel), `partial`, `baselineAgeSec`, `lastEventAt` (max
+  firstSeen/lastSeen) — champs legacy `diffCount`/`hasBaseline`/`baselineAt`/
+  `lastSnapshotAt` INCHANGÉS. 2 tests serveur (fixture `e-rich` : `{crit:1,medium:0,low:1}`,
+  `lastEventAt` = max lastSeen, partial transmis) → configdrift **19/19**.
+- **DRF-D2** — page `/drift` : tableau **« Tous les clusters »** en tête (tri
+  `SortableHead` aria-sort, nulls toujours en fin, clic ligne → `?ep=`) — compteurs
+  gravité, total, âge de référence (`formatUptime`), dernier instantané, badge
+  partiel, dernier événement ; pied : hint + motifs d'exclusion globaux
+  (`drift.exclude.active` réutilisé). NOUVELLE carte overview **`drift-summary`**
+  (« Dérive de configuration », famille **`drift`**, `defaultInLibrary` — grille par
+  défaut inchangée, bibliothèque) : fetch 5 min **suspendu onglet caché**, échec
+  silencieux, clic ligne → `/drift?ep=`. Catalogue 29 specs statiques / 31 avec
+  ep-<id> (tests mis à jour). i18n FR==EN **2782=2782** (+17 clés). Docs FR/EN
+  drift.md : section 6 + limites.
+- **Dégradation avant relance serveur** (résumé legacy) : compteurs gravité +
+  âge référence + dernier événement → « — » (jamais de faux zéro / faux « Pas de
+  référence » — bug attrapé en vérif live et corrigé : `hasBaseline` vrai mais
+  `baselineAgeSec` absent → « — »). Fix dans la page ET la carte.
+- Gates : shared build + **1440** tests · server tsc + **1281** tests · web tsc +
+  **34** tests + build · i18n 2782=2782. Vérif live Playwright « de mes yeux » :
+  `/drift` tableau 2 clusters (14/25 écarts, tri Total, clic → `?ep=proxmox`) ;
+  overview bibliothèque famille « Dérive » → carte ajoutée (2 lignes, « — »
+  dégradation conforme) → clic carte → `/drift?ep=proxmox` ; captures
+  `plan52-d1-drift-tous-clusters.png` + `plan52-d2-overview-carte-drift.png`.
+  Relance `prox4u.service` + rebuild dist serveur en FIN de séance (compteurs
+  gravité réels alors).
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

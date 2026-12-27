@@ -14,10 +14,10 @@ const EPS_2 = [
 ];
 
 describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
-  it('28 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27/33/49', () => {
-    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(28);
+  it('29 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27/33/49/52', () => {
+    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(29);
     const ids = OVERVIEW_WIDGET_SPECS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(28);
+    expect(new Set(ids).size).toBe(29);
     expect(ids).toEqual([
       'res-cpu',
       'res-ram',
@@ -54,6 +54,8 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
       'influx-freshness',
       // OVW-D (plan 49) — carte « Résilience » (add-only, magasin, famille 'pra').
       'resilience',
+      // DRF-D2 (plan 52) — carte « Dérive de configuration » (add-only, magasin, NOUVELLE famille 'drift').
+      'drift-summary',
     ]);
   });
 
@@ -85,7 +87,7 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
   });
 
   it('toutes les specs statiques portent une famille connue du regroupement bibliothèque', () => {
-    const known = new Set(['ressources', 'kpis', 'noeuds', 'pra', 'securite', 'modules', 'endpoints', 'vms', 'backup']);
+    const known = new Set(['ressources', 'kpis', 'noeuds', 'pra', 'securite', 'modules', 'endpoints', 'vms', 'backup', 'drift']);
     for (const s of OVERVIEW_WIDGET_SPECS) {
       expect(s.family, `spec ${s.id}`).toBeTruthy();
       expect(known.has(s.family!), `famille inconnue ${s.family} (spec ${s.id})`).toBe(true);
@@ -109,12 +111,12 @@ describe('overviewDynamicSpecs / overviewSpecs (S6.4)', () => {
 
   it('overviewSpecs : ep-<id> insérés après influxdb (ordre du catalogue historique)', () => {
     const ids = overviewSpecs(EPS_2).map((s) => s.id);
-    expect(ids).toHaveLength(30); // 28 statiques + 2 ep-<id>
+    expect(ids).toHaveLength(31); // 29 statiques + 2 ep-<id>
     expect(ids.indexOf('ep-e1')).toBe(ids.indexOf('influxdb') + 1);
     expect(ids.indexOf('recent-tasks')).toBe(ids.indexOf('ep-e2') + 1);
   });
 
-  it('overviewSpecs sans endpoints : 28 specs statiques', () => {
-    expect(overviewSpecs([])).toHaveLength(28);
+  it('overviewSpecs sans endpoints : 29 specs statiques', () => {
+    expect(overviewSpecs([])).toHaveLength(29);
   });
 });

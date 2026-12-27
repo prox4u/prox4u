@@ -23,7 +23,23 @@ function stateWithDiffs(): DriftState {
 function mockPoller(resetOk: boolean): Poller {
   return {
     getEndpointDrift: (id: string) =>
-      id === 'e-trunc' ? { ...stateWithDiffs(), diffTotal: 620 } : id === 'e1' ? stateWithDiffs() : driftEmptyState(),
+      id === 'e-trunc'
+        ? { ...stateWithDiffs(), diffTotal: 620 }
+        : id === 'e-rich'
+          ? {
+              // DRF-D1 (plan 52) — fixture riche : firstSeen/lastSeen + partial.
+              baselineAt: NOW - 7200_000,
+              baseline: { categories: {}, collectedAt: NOW - 7200_000 },
+              lastSnapshotAt: NOW - 60_000,
+              lastSnapshot: { categories: {}, collectedAt: NOW - 60_000, partial: { categories: ['vm'], vmids: [999] } },
+              diffs: [
+                { path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc', firstSeenAt: NOW - 500_000, lastSeenAt: NOW - 100_000 },
+                { path: 'storage[nfs1].content', op: 'added', before: '', after: 'x', category: 'storage', firstSeenAt: NOW - 900_000, lastSeenAt: NOW - 200_000 },
+              ],
+            }
+          : id === 'e1'
+            ? stateWithDiffs()
+            : driftEmptyState(),
     resetDriftBaseline: vi.fn(async () => (resetOk ? { ok: true, message: 'baseline posée (dc, vm)' } : { ok: false, message: 'endpoint injoignable' })),
     takeDriftSnapshot: vi.fn(async () =>
       resetOk ? { ok: true, message: 'instantané pris — 2 écart(s) vs baseline', diffCount: 2 } : { ok: false, message: 'endpoint injoignable' },
@@ -39,7 +55,9 @@ function mockPoller(resetOk: boolean): Poller {
 function makeCtx(auditAppend: ReturnType<typeof vi.fn>, exclusions: string[] = []): AppContext {
   return {
     config: {} as AppContext['config'],
-    endpoints: [{ id: 'e1', name: 'E1' }, { id: 'e2', name: 'E2' }],
+    // DRF-D1 (plan 52) — « e-rich » ajouté au périmètre (fixture résumé enrichi :
+    // firstSeen/lastSeen + partial). e1/e2 inchangés (tests legacy).
+    endpoints: [{ id: 'e1', name: 'E1' }, { id: 'e2', name: 'E2' }, { id: 'e-rich', name: 'Rich' }],
     logger,
     driftConfig: { getExclusions: () => exclusions } as unknown as AppContext['driftConfig'],
     auth: {
@@ -70,10 +88,61 @@ describe('GET /api/config-drift', () => {
     const res = await app.inject({ method: 'GET', url: '/api/config-drift' });
     expect(res.statusCode).toBe(200);
     const body = res.json() as { endpoints: Array<{ endpointId: string; hasBaseline: boolean; diffCount: number }>; categories: string[] };
-    expect(body.endpoints).toHaveLength(2);
+    expect(body.endpoints).toHaveLength(3);
     expect(body.endpoints[0]).toMatchObject({ endpointId: 'e1', hasBaseline: true, diffCount: 2 });
     expect(body.endpoints[1]).toMatchObject({ endpointId: 'e2', hasBaseline: false, diffCount: 0 });
     expect(body.categories).toHaveLength(8);
+    await app.close();
+  });
+
+  it('DRF-D1 (plan 52) — résumé enrichi add-only : severityCounts, diffTotal, partial, baselineAgeSec, lastEventAt', async () => {
+    const { app } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift' });
+    const body = res.json() as {
+      endpoints: Array<{
+        endpointId: string;
+        severityCounts: { crit: number; medium: number; low: number };
+        diffTotal: number;
+        partial: unknown;
+        baselineAgeSec: number | null;
+        lastEventAt: number | null;
+      }>;
+    };
+    const e1 = body.endpoints.find((e) => e.endpointId === 'e1')!;
+    // Fixture stateWithDiffs : dc.keyboard → low · vm.101.cores → medium (driftSeverity).
+    expect(e1.severityCounts).toEqual({ crit: 0, medium: 1, low: 1 });
+    expect(e1.diffTotal).toBe(2); // legacy sans diffTotal → repli diffs.length
+    expect(e1.partial).toBeNull(); // fixture sans partial
+    expect(e1.baselineAgeSec).toBeGreaterThanOrEqual(3600); // baseline = NOW − 1 h
+    expect(e1.baselineAgeSec).toBeLessThan(3600 + 60);
+    expect(e1.lastEventAt).toBeNull(); // fixture sans firstSeenAt/lastSeenAt
+    // e2 = état vide → tout à zéro / null.
+    const e2 = body.endpoints.find((e) => e.endpointId === 'e2')!;
+    expect(e2.severityCounts).toEqual({ crit: 0, medium: 0, low: 0 });
+    expect(e2.baselineAgeSec).toBeNull();
+    expect(e2.lastEventAt).toBeNull();
+    await app.close();
+  });
+
+  it('DRF-D1 — lastEventAt = max(firstSeen/lastSeen) + partial transmis + legacy diffCount inchangé', async () => {
+    const { app } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift' });
+    const body = res.json() as {
+      endpoints: Array<{
+        endpointId: string;
+        severityCounts: { crit: number; medium: number; low: number };
+        partial: { categories: string[]; vmids: number[] } | null;
+        lastEventAt: number | null;
+        diffCount: number;
+      }>;
+    };
+    const rich = body.endpoints.find((e) => e.endpointId === 'e-rich')!;
+    // storage[...] → crit · dc.keyboard → low.
+    expect(rich.severityCounts).toEqual({ crit: 1, medium: 0, low: 1 });
+    // max(lastSeen) = NOW − 100 000 (dc.keyboard).
+    expect(rich.lastEventAt).toBe(NOW - 100_000);
+    expect(rich.partial).toEqual({ categories: ['vm'], vmids: [999] });
+    expect(rich.diffCount).toBe(2); // champ legacy INCHANGÉ
     await app.close();
   });
 

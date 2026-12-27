@@ -409,7 +409,27 @@ export function fetchNodeTrends(endpoint?: string, days?: number): Promise<NodeT
 
 /** Résumé dérive de configuration par endpoint (piste D1, GitHub #50) — plugin drift. */
 export interface ConfigDriftSummary {
-  endpoints: Array<{ endpointId: string; hasBaseline: boolean; baselineAt: number | null; lastSnapshotAt: number | null; diffCount: number }>;
+  endpoints: Array<{
+    endpointId: string;
+    hasBaseline: boolean;
+    baselineAt: number | null;
+    lastSnapshotAt: number | null;
+    diffCount: number;
+    /**
+     * DRF-D1 (plan 52) — enrichissements ADD-ONLY (serveur ≥ dist 2026-12-27) :
+     * OPTIONNELS côté web — avant relance du service, résumé legacy → « — ».
+     */
+    /** Compteurs par gravité (driftSeverity) — sur le journal borné (500). */
+    severityCounts?: { crit: number; medium: number; low: number };
+    /** Total réel pré-troncature (≥ diffs.length du détail). */
+    diffTotal?: number;
+    /** Éléments non lus du dernier snapshot (null = complet). */
+    partial?: { categories: DriftCategory[]; vmids: number[] } | null;
+    /** Âge de la référence (secondes) — null sans baseline. */
+    baselineAgeSec?: number | null;
+    /** Instant du dernier événement (max firstSeen/lastSeen des diffs) — null si aucun. */
+    lastEventAt?: number | null;
+  }>;
   categories: DriftCategory[];
   /** DRF-C/C2 (plan 33) — motifs d'exclusion actifs (drift.json, hot-reload). */
   exclusions?: string[];

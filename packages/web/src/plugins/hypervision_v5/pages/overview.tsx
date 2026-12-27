@@ -66,6 +66,9 @@ import { BackupKpiBody } from '../components/backup-kpi-card';
 import { BackupClustersBody } from '../components/backup-clusters-card';
 import { PbsDatastoresBody } from '../components/pbs-datastores-card';
 import { BackupNightBody } from '../components/backup-night-card';
+// DRF-D2 (plan 52) — carte « Dérive de configuration » (famille 'drift',
+// bibliothèque par défaut — D3).
+import { DriftSummaryBody } from '../components/drift-summary-card';
 import { ShowBackupColToggle, StaleHoursSetting, validStaleHours } from '../components/backup-settings';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
@@ -1024,6 +1027,9 @@ export function OverviewPage() {
     });
     parts.set('pbs-datastores', { render: () => <PbsDatastoresBody rows={pbsRows} loading={backupsLoading} /> });
     parts.set('backup-night', { render: () => <BackupNightBody data={tasksScoped} loading={tasksLoading} epNames={epNames} /> });
+    // DRF-D2 (plan 52) — carte « Dérive de configuration » : résumé enrichi
+    // /api/config-drift (fetch 5 min interne à la carte, échec silencieux).
+    parts.set('drift-summary', { render: () => <DriftSummaryBody eps={scopedEps} /> });
     // Plan 21 21.5 (D2) — VMs par tag sur le périmètre : la facet tag est servie
     // au niveau VM (inventaire = vue filtrante complète).
     parts.set('vms-by-tag', { render: () => <VmsByTagBody data={invData} scopeIds={scopedIdSet} /> });

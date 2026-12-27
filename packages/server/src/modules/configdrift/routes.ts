@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import { DRIFT_CATEGORIES, driftCountByCategory } from '@prox4u/shared';
+import { DRIFT_CATEGORIES, driftCountByCategory, driftSeverity } from '@prox4u/shared';
 import type { AppContext, Poller } from '../../core/poller.js';
 
 /** DRF-C/C1 — bornes de la route d'acceptation (défense en profondeur ; la
@@ -12,7 +12,11 @@ const DRIFT_ACCEPT_MAX_COMMENT = 500;
  * - GET  /api/config-drift[?endpoint=]      (session) — état + diffs bornés
  *   d'un endpoint, ou résumé par endpoint (KPIs page /drift) ; `diffTotal`
  *   (D6-lite, plan 29) = total PRÉ-troncature du journal ; `exclusions`
- *   (DRF-C/C2) = motifs actifs de drift.json (info UI) ;
+ *   (DRF-C/C2) = motifs actifs de drift.json (info UI) ; DRF-D1 (plan 52) —
+ *   le résumé est ENRICHI add-only par endpoint : `severityCounts`
+ *   (crit/medium/low, sur le journal borné), `diffTotal`, `partial`,
+ *   `baselineAgeSec`, `lastEventAt` (vue « Tous les clusters » + widget
+ *   overview `drift-summary`) ;
  * - POST /api/admin/config-drift/baseline   (ADMIN uniquement, audit HMAC) —
  *   collecte fraîche + pose en baseline (diffs purgés) ;
  * - POST /api/admin/config-drift/snapshot   (ADMIN uniquement, audit HMAC —
@@ -55,12 +59,28 @@ export function registerConfigDrift(app: FastifyInstance, ctx: AppContext, polle
     reply.send({
       endpoints: ctx.endpoints.map((ep) => {
         const st = poller.getEndpointDrift(ep.id);
+        // DRF-D1 (plan 52) — enrichissements ADD-ONLY du résumé (vue tous
+        // clusters de la page /drift + widget overview `drift-summary`) :
+        // compteurs par gravité (sur le journal borné — `diffTotal` reste le
+        // total réel), partiel, âge de la référence, dernier événement.
+        const severityCounts = { crit: 0, medium: 0, low: 0 };
+        let lastEventAt: number | null = null;
+        for (const d of st.diffs) {
+          severityCounts[driftSeverity(d.path, d.category)]++;
+          const t = Math.max(d.firstSeenAt ?? 0, d.lastSeenAt ?? 0);
+          if (t > 0 && (lastEventAt == null || t > lastEventAt)) lastEventAt = t;
+        }
         return {
           endpointId: ep.id,
           hasBaseline: st.baseline != null && st.baselineAt != null,
           baselineAt: st.baselineAt,
           lastSnapshotAt: st.lastSnapshotAt,
           diffCount: st.diffTotal ?? st.diffs.length,
+          severityCounts,
+          diffTotal: st.diffTotal ?? st.diffs.length,
+          partial: st.lastSnapshot?.partial ?? null,
+          baselineAgeSec: st.baselineAt != null ? Math.max(0, Math.floor((fetchedAt - st.baselineAt) / 1000)) : null,
+          lastEventAt,
         };
       }),
       categories: DRIFT_CATEGORIES,

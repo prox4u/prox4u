@@ -44,6 +44,22 @@ A pattern = a path of segments; **`*` replaces ONE segment** (`vm.*.lock` exclud
 
 An alarm rule on the **`config_drift`** metric (cluster or node target, « > » operator, typical threshold 0) fires as soon as there is at least one difference vs baseline and recovers when everything returns to the reference — fire-once/clear-once, hysteresis, suppression and webhook apply as for other metrics.
 
+### 6. All-clusters view and overview card (DRF-D)
+
+- **"All clusters" table** (top of the `/drift` page): one row per cluster —
+  counters by **severity** (critical / medium / low), real **total**, **baseline
+  age**, **last snapshot**, **partial** badge, **last event**. Sortable columns
+  (`aria-sort`), unknown values always last; clicking a row opens that cluster's
+  detail. Exclusions are **global** patterns (`drift.json`) — counted in the
+  table footer.
+- **Overview card** ("Configuration drift", library, *Drift* family): the same
+  per-cluster summary in the `/` grid — added from the card library (the default
+  grid is unchanged), refreshed every 5 min (**paused** when the tab is hidden),
+  failure → "—" (never a false zero).
+- The summary comes from `GET /api/config-drift` (**add-only** enrichment:
+  severity counters computed on the bounded journal — 500 diffs — `diffTotal`
+  remains the real total).
+
 ---
 
 ## What happens behind the scenes
@@ -81,6 +97,11 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 - **Non-atomic snapshots**: two reads of the same category at different instants are not atomic (theoretical false-difference risk if a change happens mid-collection). A category whose read fails is marked `partial` and its previous state is **resumed** (never a false « everything removed »); an on-demand re-snapshot is possible via `POST /api/admin/config-drift/snapshot` (admin) or by waiting for the next tick.
 - **Manual baseline after big changes**: forgetting to set it generates noise until the next reset.
 - **Default severity**: difference severity (critical / medium / low) follows **default rules** computed page-side; per-category override (`drift.json`) and the dedicated `config_drift_critical` alarm metric remain planned (Phase 6).
+- **All-clusters view and drift card (DRF-D)**: severity counters cover the
+  **bounded journal** (500 diffs per endpoint) — `diffTotal` remains the real
+  total; on a server **not restarted** after the update, severity counters show
+  "—" (legacy summary). "Exclusions" has no per-cluster count (excluded diffs
+  are filtered poller-side — global pattern count in the table footer).
 
 ---
 
