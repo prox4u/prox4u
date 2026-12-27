@@ -1288,8 +1288,21 @@ export function disksOf(c: Record<string, unknown>, type: 'qemu' | 'lxc'): VmDis
     const m = head.match(/^([A-Za-z0-9._-]+):?\/?/);
     if (!m) return;
     if (head.includes('/iso/') || /\.iso$/i.test(head)) return; // ISO / cdrom exclus
+    // VMS-C2 (plan 51) — volume (partie après « storage: ») + options connues
+    // (paires clé=valeur hors size=) — add-only (champs optionnels de VmDisk).
+    const volume = head.slice(m[1].length).replace(/^[:/]+/, '') || undefined;
+    const options = vol
+      .split(',')
+      .slice(1)
+      .map((kv) => kv.trim())
+      .filter((kv) => kv.length > 0 && !kv.startsWith('size='));
     const sizeM = vol.match(/size=([\d.]+)([KMGTP]?)/i);
-    disks.push({ storage: m[1], sizeBytes: sizeM ? parseSize(sizeM[1], sizeM[2]) : 0 });
+    disks.push({
+      storage: m[1],
+      sizeBytes: sizeM ? parseSize(sizeM[1], sizeM[2]) : 0,
+      ...(volume !== undefined ? { volume } : {}),
+      ...(options.length > 0 ? { options } : {}),
+    });
   };
   if (type === 'lxc') {
     add(str(c.rootfs));

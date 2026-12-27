@@ -62,6 +62,13 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 - **retirer** une carte → elle part dans la **bibliothèque** de la page, d'où on la réinsère ;
 - **Réinitialiser** (avec confirmation) pour revenir au layout par défaut ;
 - le layout est **sauvegardé par compte, par VM et par nœud** — il est conservé à la reconnexion et ne concerne que vous.
+- **Widgets Résumé VM (VMS-C2)** : la bibliothèque propose trois cartes supplémentaires —
+  **Tags & notes** (tags PVE en pastilles + description rendue en Markdown **sanitisé**),
+  **Disques** (tous les volumes non-ISO : volume, datastore lié vers /storage, taille, options
+  connues) et **Identité** (nom d'hôte, architecture, ostype, démarrage automatique, cpu=host
+  ou LXC privilégié) — ajoutées depuis la bibliothèque (la grille par défaut n'est pas
+  modifiée) ; la carte **Matériel** affiche désormais « N disques · taille totale » et
+  **Objets liés** liste **tous** les datastores des disques.
 
 > ⚠️ Un **renommage de nœud** remet les layouts du nœud (Résumé et Monitor) à zéro : le nom du nœud sert de clé.
 
@@ -105,6 +112,10 @@ Les vues **Résumé** (VM et nœud) et **Monitor** (VM et nœud) sont des grille
 - **Réseau par carte de la VM** : si la VM est arrêtée ou sur SDN (carte sans `tap` hôte), le graphique reste vide — jamais de valeur inventée.
 - **Réseau du Monitor nœud** : `vnet*` / `tap*` / `veth*` / `lo` sont exclus (leur trafic est déjà dans le Monitor de chaque VM — double-comptage sinon).
 - **Capacity planning** : nécessite ≥ 7 jours d'historique, sinon « données insuffisantes ».
+- **Disques de la VM (VMS-C2)** : le **format** (qcow2/raw…) n'est pas collecté — la config
+  PVE ne le porte pas (il faudrait l'API de contenu des storages PVE) ; seuls le volume, le
+  datastore, la taille et les options connues (`cache=`, `discard=`…) sont affichés. La
+  description est rendue en Markdown **sanitisé** (DOMPurify) — le HTML n'est jamais interprété.
 - **Nœuds homonymes entre clusters** : les métriques de l'agent hôte (Telegraf) ne portent pas d'identifiant de cluster — deux nœuds au même nom dans deux clusters sont indissociables à la source. Le Monitor affiche alors un **bandeau d'avertissement** (données possiblement mélangées) plutôt que de taire l'ambiguïté ; la solution propre est une base InfluxDB par cluster (routage des metrics agents).
 
 ---

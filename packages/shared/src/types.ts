@@ -1052,6 +1052,18 @@ export interface VmDisk {
   storage: string;
   /** taille allouée du disque (config `size=`), en octets. */
   sizeBytes: number;
+  /**
+   * VMS-C2 (plan 51) — identifiant du VOLUME (partie après « storage: » du préfixe
+   * PVE, ex. `vm-101-disk-0`) — absent si le parse ne le voit pas (rootfs LXC nu).
+   * Add-only : absent pour les collectes antérieures.
+   */
+  volume?: string;
+  /**
+   * VMS-C2 (plan 51) — options connues du disque (paires `clé=valeur` de la config
+   * PVE hors `size=`, ex. `cache=writeback`, `discard=on`) — add-only, absent si
+   * aucune option ou collecte antérieure.
+   */
+  options?: string[];
 }
 
 export interface VmConfigInfo {

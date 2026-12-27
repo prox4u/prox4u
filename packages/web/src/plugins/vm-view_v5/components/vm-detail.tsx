@@ -7,6 +7,9 @@ import { addWidget, matchAgentNetsByMac, mergePageConfig, psiSeverity, pveConsol
 import { fetchCapacity, fetchVmDetail } from '../../../core/api/apiClient';
 import type { CapacityResponse } from '../../../core/api/types';
 import { CapacityChartBody } from '../../hypervision_v4/components/capacity-chart';
+// VMS-C2 (plan 51) — rendu Markdown SÛR (marked + DOMPurify) pour la description
+// de la VM (widget vm-tags-notes) — même stack que la notice Documentation.
+import { renderMarkdown } from '../../docs/lib/markdown';
 import { useVisibilityInterval } from '../lib/use-visibility-interval';
 import { VmMonitor } from './vm-monitor';
 import { Badge } from '../../../components/ui/badge';
@@ -261,6 +264,13 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
       ? [...new Set([...perIfaceIps, ...cfgIps])]
       : (vm?.ipAddresses ?? []);
   const bridges = (config?.nets ?? []).map((n) => n.bridge);
+  // VMS-C2 (plan 51) — dérivées pour les widgets Résumé (tags/disques/identité) :
+  // tags = snapshot live avec repli config ; disques = tous les volumes non-ISO ;
+  // stockages = union des datastores des disques (+ disque principal en repli).
+  const tags = vm?.tags ?? config?.tags ?? [];
+  const disks = config?.disks ?? [];
+  const diskStorages = [...new Set([...disks.map((d) => d.storage), ...(config?.diskStorage ? [config.diskStorage] : [])])];
+  const description = config?.description ?? '';
 
   // Catalogue des widgets du Résumé — 7 panneaux vSphere + 3 graphiques capacité
   // (par élément). Les corps capturent les valeurs dérivées (vm, config, …) — le
@@ -314,9 +324,13 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
             <Row label={t('vm.sum.cpu')}>{t('vm.cfg.cores', { n: cores })}</Row>
             <Row label={t('vm.sum.memory')}>{vm ? formatBytes(vm.maxmemBytes ?? vm.memBytes) : '—'}</Row>
             <Row label={t('vm.sum.hardDisk')}>
-              {config?.diskStorage
-                ? `${config.diskStorage}${vm?.maxdiskBytes != null ? ` · ${formatBytes(vm.maxdiskBytes)}` : ''}`
-                : '—'}
+              {/* VMS-C2 (plan 51) — « N disques » (+ taille totale) au lieu du seul
+                  premier stockage ; repli diskStorage si aucun disque parsé. */}
+              {disks.length > 0
+                ? t('vm.sum.diskCount', { n: disks.length, size: formatBytes(disks.reduce((s, d) => s + d.sizeBytes, 0)) })
+                : config?.diskStorage
+                  ? `${config.diskStorage}${vm?.maxdiskBytes != null ? ` · ${formatBytes(vm.maxdiskBytes)}` : ''}`
+                  : '—'}
             </Row>
             <Row label={t('vm.sum.netAdapter')}>
               {bridges.length > 0 ? (
@@ -471,7 +485,101 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
               </Link>
             </Row>
             <Row label={t('vm.sum.networks')}>{bridges.length > 0 ? bridges.join(', ') : '—'}</Row>
-            <Row label={t('vm.sum.storage')}>{config?.diskStorage ?? '—'}</Row>
+            {/* VMS-C2 (plan 51) — TOUS les stockages des disques (et non le seul
+                premier) ; repli diskStorage si aucun disque parsé. */}
+            <Row label={t('vm.sum.storage')}>{diskStorages.length > 0 ? diskStorages.join(', ') : '—'}</Row>
+          </PanelBody>
+        ),
+      },
+      {
+        id: 'vm-tags-notes',
+        title: t('vm.sum.tagsNotes'),
+        default: { w: 4, h: 3 },
+        minW: 3,
+        minH: 2,
+        // VMS-C2 (plan 51, D2) — bibliothèque par défaut (add-only strict : le
+        // layout Résumé existant des utilisateurs n'est pas modifié).
+        defaultInLibrary: true,
+        render: () => (
+          <PanelBody>
+            <Row label={t('vm.sum.tags')}>
+              {tags.length > 0 ? (
+                <span className="flex flex-wrap gap-1">
+                  {tags.map((tag) => (
+                    <Badge key={tag} tone="primary">
+                      {tag}
+                    </Badge>
+                  ))}
+                </span>
+              ) : (
+                <span className="text-muted-foreground">{t('vm.sum.noTags')}</span>
+              )}
+            </Row>
+            <div className="pt-1.5">
+              <div className="text-[11px] text-muted-foreground">{t('vm.sum.description')}</div>
+              {description ? (
+                // Markdown utilisateur → marked (GFM) puis DOMPurify — JAMAIS de
+                // HTML brut (description = champ libre PVE).
+                <div
+                  className="mt-0.5 space-y-1 text-xs [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_li]:ml-4 [&_li]:list-disc [&_pre]:overflow-x-auto [&_pre]:rounded [&_pre]:bg-muted [&_pre]:p-2"
+                  dangerouslySetInnerHTML={{ __html: renderMarkdown(description) }}
+                />
+              ) : (
+                <div className="mt-0.5 text-xs text-muted-foreground">—</div>
+              )}
+            </div>
+          </PanelBody>
+        ),
+      },
+      {
+        id: 'vm-disks',
+        title: t('vm.sum.disks'),
+        default: { w: 4, h: 3 },
+        minW: 3,
+        minH: 2,
+        defaultInLibrary: true, // VMS-C2 (plan 51, D2)
+        render: () => (
+          <PanelBody>
+            {disks.length === 0 ? (
+              <Row label="—">{t('vm.sum.noDisks')}</Row>
+            ) : (
+              disks.map((d, i) => (
+                <Row key={`${d.storage}:${d.volume ?? i}`} label={d.volume ?? `#${i + 1}`}>
+                  <Link
+                    to={`/storage?sel=${encodeURIComponent(d.storage)}`}
+                    className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
+                  >
+                    {d.storage}
+                  </Link>
+                  {' · '}
+                  {formatBytes(d.sizeBytes)}
+                  {d.options && d.options.length > 0 ? (
+                    <span className="text-muted-foreground"> · {d.options.join(', ')}</span>
+                  ) : null}
+                </Row>
+              ))
+            )}
+          </PanelBody>
+        ),
+      },
+      {
+        id: 'vm-identity',
+        title: t('vm.sum.identity'),
+        default: { w: 4, h: 3 },
+        minW: 3,
+        minH: 2,
+        defaultInLibrary: true, // VMS-C2 (plan 51, D2)
+        render: () => (
+          <PanelBody>
+            <Row label={t('vm.sum.hostname')}>{config?.hostname ?? '—'}</Row>
+            <Row label={t('vm.sum.arch')}>{config?.arch ?? '—'}</Row>
+            <Row label={t('vm.sum.ostype')}>{config?.ostype ?? '—'}</Row>
+            <Row label={t('vm.sum.autostart')}>{config?.autostart === true ? t('vm.sum.yes') : t('vm.sum.no')}</Row>
+            {isLxc ? (
+              <Row label={t('vm.sum.privileged')}>{config?.unprivileged === false ? t('vm.sum.yes') : t('vm.sum.no')}</Row>
+            ) : (
+              <Row label={t('vm.sum.cpuHost')}>{config?.cpuHost === true ? t('vm.sum.yes') : t('vm.sum.no')}</Row>
+            )}
           </PanelBody>
         ),
       },
@@ -516,7 +624,7 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
       },
     );
     return defs;
-  }, [t, vm, config, isLxc, cores, agentIps, ips, bridges, lastUpdated, capacity, endpointId, endpointName, vmid]);
+  }, [t, vm, config, isLxc, cores, agentIps, ips, bridges, tags, disks, diskStorages, description, lastUpdated, capacity, endpointId, endpointName, vmid]);
 
   // Clé du catalogue (ids) — stable (widgets statiques).
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);

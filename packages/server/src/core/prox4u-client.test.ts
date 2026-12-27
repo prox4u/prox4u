@@ -4,6 +4,7 @@ import type { EndpointConfig } from './config.js';
 import {
   clusterAltUrls,
   diskStorageOf,
+  disksOf,
   iscsiHostVg,
   mapLimit,
   parseNodeNetwork,
@@ -356,5 +357,44 @@ describe('parseNodeNetwork — Linux (non-régression)', () => {
   it('type inconnu (y compris OVS* non géré) → NIC, comportement historique', () => {
     const { nics } = parseNodeNetwork([{ iface: 'bond0.10', type: 'OVSVlan', cidr: '10.79.9.1/24' }]);
     expect(nics.map((n) => n.name)).toEqual(['bond0.10']);
+  });
+});
+
+// --- VMS-C2 (plan 51) — disksOf : volume + options connues (champs add-only) ------------
+
+describe('disksOf (VMS-C2, plan 51)', () => {
+  it('qemu : volume (partie après « storage: ») + options hors size=', () => {
+    const disks = disksOf({ scsi0: 'local-lvm:vm-100-disk-0,size=32G,cache=writeback,discard=on' }, 'qemu');
+    expect(disks).toHaveLength(1);
+    expect(disks[0]).toEqual({
+      storage: 'local-lvm',
+      sizeBytes: 32 * 1024 ** 3,
+      volume: 'vm-100-disk-0',
+      options: ['cache=writeback', 'discard=on'],
+    });
+  });
+
+  it('sans options : champ options ABSENT (add-only, jamais de tableau vide)', () => {
+    const disks = disksOf({ virtio0: 'local:base-100.qcow2' }, 'qemu');
+    expect(disks[0]).toEqual({ storage: 'local', sizeBytes: 0, volume: 'base-100.qcow2' });
+    expect('options' in (disks[0] ?? {})).toBe(false);
+  });
+
+  it('format pool/vol (zfs) : volume extrait malgré le séparateur « / »', () => {
+    const disks = disksOf({ scsi0: 'zfspool/vm-101-disk-0' }, 'qemu');
+    expect(disks[0]).toEqual({ storage: 'zfspool', sizeBytes: 0, volume: 'vm-101-disk-0' });
+  });
+
+  it('lxc : rootfs seul, volume = suffixe du datastore', () => {
+    const disks = disksOf({ rootfs: 'local:100/vm-100-disk-0.raw,size=8G' }, 'lxc');
+    expect(disks).toEqual([{ storage: 'local', sizeBytes: 8 * 1024 ** 3, volume: '100/vm-100-disk-0.raw' }]);
+  });
+
+  it('plusieurs disques sur datastores différents + ISO exclus (non-régression)', () => {
+    const disks = disksOf(
+      { scsi0: 'rapide:vm-101-disk-0,size=16G', scsi1: 'local:vm-101-disk-1,size=8G', scsi2: 'local:iso/debian-13.iso' },
+      'qemu',
+    );
+    expect(disks.map((d) => d.storage)).toEqual(['rapide', 'local']);
   });
 });

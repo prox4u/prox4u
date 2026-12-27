@@ -62,6 +62,12 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 - **remove** a card → it goes to the page's **Chart library**, from which it is re-inserted;
 - **Reset layout** (with confirmation) to go back to the default layout;
 - the layout is **saved per account, per VM and per node** — it is kept on reconnection and only affects you.
+- **VM summary widgets (VMS-C2)**: the library provides three extra cards — **Tags & notes**
+  (PVE tags as badges + description rendered as **sanitized** Markdown), **Disks** (all non-ISO
+  volumes: volume, datastore linked to /storage, size, known options) and **Identity**
+  (hostname, architecture, ostype, autostart, cpu=host or privileged LXC) — added from the
+  library (the default grid is unchanged); the **Hardware** card now shows "N disks · total
+  size" and **Related objects** lists **all** datastores of the disks.
 
 > ⚠️ **Renaming a node** resets the node's layouts (Summary and Monitor) to zero: the node name is the key.
 
@@ -105,6 +111,10 @@ The **Summary** (VM and node) and **Monitor** (VM and node) views are customizab
 - **Per-card network of the VM**: if the VM is stopped or on SDN (card without a host `tap`), the chart stays empty — never an invented value.
 - **Node Monitor network**: `vnet*` / `tap*` / `veth*` / `lo` are excluded (their traffic is already in each VM's Monitor — double-counting otherwise).
 - **Capacity planning**: requires ≥ 7 days of history, otherwise "insufficient data".
+- **VM disks (VMS-C2)**: the **format** (qcow2/raw…) is not collected — the PVE config does not
+  carry it (it would require the PVE storage content API); only volume, datastore, size and
+  known options (`cache=`, `discard=`…) are shown. The description is rendered as **sanitized**
+  Markdown (DOMPurify) — HTML is never interpreted.
 - **Duplicate node names across clusters**: host-agent metrics (Telegraf) carry no cluster identifier — two nodes with the same name in two clusters are indistinguishable at the source. The Monitor then displays a **warning banner** (data possibly mixed) instead of hiding the ambiguity; the clean fix is one InfluxDB database per cluster (routing of agent metrics).
 
 ---

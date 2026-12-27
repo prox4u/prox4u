@@ -5902,6 +5902,31 @@ déploiement depuis /storage, chevron seul — tous ✓.
   direct, 404 id inconnu) + erreurs console = 401 pré-login (attendu, pas de
   régression). Session navigateur invalidée par le redémarrage (relogin test-admin).
 
+- **Phase 5 — VMS-C2 commit ① : widgets Résumé VM (2026-12-27)** :
+  plan 51, commit ① (spéc 06 §C2 — « afficher les données déjà collectées »). SHARED
+  (add-only) : `VmDisk` += `volume?` + `options?` (jamais de tableau vide — champ absent
+  si aucune option). SERVEUR : `disksOf` parse le volume (partie après « storage: », formats
+  `storage:vol` et `pool/vol`) + les options connues (`cache=`, `discard=`… hors `size=`) ;
+  +5 tests (1279/1279). WEB `vm-view_v5` : 3 NOUVEAUX widgets Résumé en **bibliothèque**
+  (`defaultInLibrary`, D2 add-only strict — layout existant inchangé) : `vm-tags-notes`
+  (tags PVE en pastilles + description en Markdown **sanitisé** marked+DOMPurify réemployé
+  de la lib docs — jamais de HTML brut), `vm-disks` (tous les volumes non-ISO : volume,
+  datastore lié `/storage?sel=`, taille, options) et `vm-identity` (nom d'hôte, arch,
+  ostype, autostart, cpu=host / LXC privilégié) ; corrections : `vm-hardware` affiche
+  « N disques · taille totale » (clé `vm.sum.diskCount`) au lieu du seul premier stockage,
+  `vm-related` liste **tous** les datastores des disques. i18n FR==EN 2729=2729 (+16 clés
+  `vm.sum.*`, apostrophes typographiques). Docs FR/EN notice vm-view : bullet widgets
+  Résumé + limite (format disque non collecté — absent de la config PVE). Recette : shared
+  1407/1407, server tsc 0 + 1279/1279, web tsc 0 + 34/34 + build OK ; vérif live labo
+  Playwright « de mes yeux » (v5 exposée à test-admin, « Bibliothèque (3) », widgets ajoutés
+  à la grille, VM debian13 #100 : Disques → « Lun-iscsi » lien `/storage?sel=Lun-iscsi`,
+  Matériel VM → « 1 disque(s) · 20.0 Go au total », Objets liés → « Lun-iscsi », Identité →
+  ostype l26 / autostart non / cpu=host non) ; capture `vms-c2-widgets-vm100.png`. NOTE :
+  code serveur changé (`disksOf`) → dist à rebuild + **relance `prox4u.service` en fin de
+  séance** ; avant relance dégradation gracieuse (volume absent → libellé `#N`, options
+  absentes — attendu). Reportés (D7) : C3 onglet Configuration, C4 onglet Snapshots, D4
+  sélection/Comparer (→ VMS-E4), colonne HA, format disque.
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.
