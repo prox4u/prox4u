@@ -328,6 +328,11 @@ export {
   DRIFT_COMPARE_DEFAULT_IGNORE,
   DRIFT_MAX_COMPARE_IGNORE,
   driftCompareClusters,
+  // DRF-E1 (plan 52) — journal d'événements + attribution « Probablement » (add-only).
+  TASK_TYPES_BY_CATEGORY,
+  DRIFT_ATTRIBUTION_TOLERANCE_MS,
+  driftUpidUser,
+  attributeDriftTask,
   driftNormalize,
   driftNormalizeSnapshot,
   driftDiffSnapshots,
@@ -341,7 +346,7 @@ export {
   driftFilterExcluded,
   driftApplyToBaseline,
 } from './config-drift.js';
-export type { DriftCategory, DriftDiff, DriftSnapshot, DriftState, DriftSeverity, DriftObject, DriftAcceptOutcome } from './config-drift.js';
+export type { DriftCategory, DriftDiff, DriftSnapshot, DriftState, DriftSeverity, DriftObject, DriftAcceptOutcome, DriftEvent, DriftEventType, DriftAttributionTask, DriftTaskAttribution } from './config-drift.js';
 export {
   DEFAULT_CHARGEBACK_RATES,
   COST_RANGES_MS,

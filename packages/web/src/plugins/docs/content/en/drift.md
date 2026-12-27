@@ -60,6 +60,55 @@ An alarm rule on the **`config_drift`** metric (cluster or node target, « > » 
   severity counters computed on the bounded journal — 500 diffs — `diffTotal`
   remains the real total).
 
+### 7. "Coherence" tab — comparing two clusters (DRF-D)
+
+The **"Coherence"** tab (`/drift?tab=coherence`) compares the **policies** of a
+model cluster against the other clusters:
+
+- **Category × cluster matrix**: one row per comparable category — datacenter
+  options, firewall, backup jobs, ACL, storage — one column per compared
+  cluster. Cells are **Coherent** (no difference), **N** differences (tone =
+  worst severity), or "—" (category not read during collection / failed
+  comparison). Click a cell → difference details (model value vs compared
+  cluster value).
+- **VMs, network and HA are NEVER compared**: vmids, node names and
+  identifiers specific to each cluster — comparing them would be meaningless
+  (whitelist enforced server-side).
+- **Model cluster**: any cluster, or a saved **template** (a cluster snapshot
+  at a given moment, reusable as a reference). Template creation (admin,
+  audited): "Create a template" button — the cluster current snapshot becomes
+  the reference; deletion via the trash badge. The model choice lives in the
+  URL (`?model=` — shareable view).
+- **Infrastructure identifiers excluded by default**: IP addresses/CIDRs and
+  MACs are filtered (a firewall rule whose source differs between clusters
+  reflects infrastructure, not policy). **Advanced** section: extra regex
+  patterns (node names, identifiers…) — added to the default patterns; an
+  invalid regex is ignored.
+- The comparison is **computed server-side**: raw snapshots are never exposed
+  by the API, only the differences are returned.
+
+### 8. "History" tab — event journal (DRF-E)
+
+The **"History"** tab (`/drift?tab=history`) lists the configuration drift
+events:
+
+- **Types**: `Appeared` (new difference observed during collection), `Resolved`
+  (difference gone — back to the reference), `Accepted` (per-unit acceptance,
+  with author + comment). **Bounded** journal (1000 events per cluster),
+  read-only.
+- **Filters**: cluster, type, period (24 h / 7 d / 30 d / all), path
+  (substring — Enter key).
+- **"Likely" attribution** (`Appeared` rows): correlated PVE task (e.g.
+  "Likely: root@pam, qmconfig, 12/27 14:32") — ±5 min window around the
+  observation, task type matching the category (VM → `qmconfig`/`qmcreate`…,
+  storage → `pvesm_scan`, datacenter → `pvesh`), VM tasks must carry the right
+  identifier. **This is a correlation, not proof**: without a correlated task,
+  nothing is displayed (never a false culprit).
+- **Critical drift timeline**: **critical** differences that appeared/resolved
+  (security categories firewall/ACL/HA/storage + datacenter options) are also
+  published in the **Timeline** ("Drift" type filter) — medium/low stay in the
+  History tab (no noise).
+
 ---
 
 ## What happens behind the scenes
@@ -109,6 +158,12 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
   default; extra regex patterns (node names…) via the collapsed **Advanced**
   section. Comparison snapshots are never exposed by the API (server-computed
   diffs only); templates are admin-created, audited, stored server-side.
+- **History and attribution (DRF-E)**: bounded event journal (1000 per
+  cluster — oldest evicted); the "Likely" attribution is a **correlation**
+  with PVE tasks (±5 min), not proof — categories where PVE creates no task
+  for config changes (firewall rules, ACL, job definitions) have no
+  attribution. "Compare two arbitrary dates" (N compressed snapshots) is
+  deferred.
 
 ---
 

@@ -3,6 +3,7 @@ import type {
   DatastoreHistoryResponse,
   DriftCategory,
   DriftDiff,
+  DriftEvent,
   TimelineResponse,
   MetricsTimeframe,
   NodeDiskioResponse,
@@ -525,6 +526,36 @@ export async function deleteConfigDriftTemplate(name: string): Promise<{ ok: boo
   const body = (await res.json().catch(() => ({}))) as { ok?: boolean; message?: string; error?: string };
   if (!res.ok) throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
   return { ok: body.ok ?? true, message: body.message ?? '' };
+}
+
+/** Réponse du journal d'événements de dérive (DRF-E1). */
+export interface ConfigDriftEventsResponse {
+  events: DriftEvent[];
+  fetchedAt: number;
+}
+
+/**
+ * Journal des événements de dérive (session — DRF-E1, plan 52 — onglet
+ * « Historique ») : `appeared`/`resolved` (tick poller) + `accepted` (route
+ * d'acceptation). Requête bornée, tri DESC (plus récent d'abord).
+ */
+export function fetchConfigDriftEvents(params: {
+  endpoint?: string;
+  type?: 'appeared' | 'resolved' | 'accepted';
+  from?: number;
+  to?: number;
+  q?: string;
+  limit?: number;
+}): Promise<ConfigDriftEventsResponse> {
+  const qs = new URLSearchParams();
+  if (params.endpoint) qs.set('endpoint', params.endpoint);
+  if (params.type) qs.set('type', params.type);
+  if (params.from != null) qs.set('from', String(params.from));
+  if (params.to != null) qs.set('to', String(params.to));
+  if (params.q) qs.set('q', params.q);
+  if (params.limit != null) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() !== '' ? `?${qs.toString()}` : '';
+  return getJson<ConfigDriftEventsResponse>(`/api/config-drift/events${suffix}`);
 }
 
 /** Pose la baseline fraîche d'un endpoint (admin uniquement — audit HMAC). */

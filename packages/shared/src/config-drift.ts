@@ -989,3 +989,131 @@ export function driftCompareClusters(
   if (regexes.length === 0) return diffs;
   return diffs.filter((d) => !regexes.some((re) => re.test(d.path) || re.test(d.before) || re.test(d.after)));
 }
+
+// --- DRF-E1 (plan 52 — spec 11 §E-1) : journal d'événements + attribution
+
+/** Types d'événement du journal de dérive (D6). */
+export type DriftEventType = 'appeared' | 'resolved' | 'accepted';
+
+/**
+ * Événement du journal de dérive (D6 — `data/config-drift/events-<endpoint>.jsonl`).
+ * Émis par le tick poller (`appeared` / `resolved` — delta prev vs current,
+ * clé de fusion `driftMergeDiffs` : même path + même `after` persiste) et par
+ * la route d'acceptation (`accepted` — double écriture avec `DriftAcceptJournal`,
+ * celui-ci INCHANGÉ pour la compat rollback).
+ */
+export interface DriftEvent {
+  /** instant (epoch ms) — tick/collecte pour appeared/resolved, action pour accepted. */
+  t: number;
+  endpointId: string;
+  type: DriftEventType;
+  /** chemin de l'écart (notation `driftDiffSnapshots`). */
+  path: string;
+  category: DriftCategory;
+  op?: DriftDiff['op'];
+  before?: string;
+  after?: string;
+  /** `accepted` uniquement — auteur (username). */
+  author?: string;
+  /** `accepted` uniquement — commentaire libre de l'admin. */
+  comment?: string;
+}
+
+/**
+ * D7 (plan 52) — forme MINIMALE d'une tâche PVE pour l'attribution (structurelle
+ * — compatible `PveTaskInfo` et `TaskRow` web sans couplage d'import).
+ */
+export interface DriftAttributionTask {
+  upid: string;
+  type: string;
+  /** champ PVE `id` : vmid (CHAÎNE) pour les tâches guest, '' sinon. */
+  id: string;
+  /** unix SECONDES. */
+  starttime: number;
+  endtime?: number | null;
+}
+
+/** Résultat d'une attribution « Probablement » (D7) — corrélation, PAS preuve. */
+export interface DriftTaskAttribution {
+  /** utilisateur PVE parsé de l'upid (ex. `root@pam`). */
+  user: string;
+  /** type de tâche (ex. `qmconfig`). */
+  type: string;
+  /** fin de tâche (unix secondes — repli sur `starttime` si en cours). */
+  endtimeSec: number;
+}
+
+/**
+ * D7 (plan 52) — TYPES DE TÂCHES PVE PAR CATÉGORIE de dérive (table de
+ * correspondance COMMENTÉE — spec E1). Seules les catégories où PVE crée une
+ * tâche pour un changement de CONFIG sont listées ; pour les autres, aucune
+ * tâche n'existe → pas d'attribution (null — honnête).
+ *
+ * - `vm` : chaque changement de config crée une tâche — et l'`id` de la tâche
+ *   doit égaler le vmid du chemin (`qmconfig:101` ≠ `qmconfig:102`, imposé par
+ *   `attributeDriftTask`) ;
+ * - `storage` : seuls les scans créent une tâche (`pvesm set`/… est local —
+ *   attribution « faible », documentée) ;
+ * - `dc` : appels d'API génériques (`pvesh`) — pas de type plus précis ;
+ * - `firewall` / `acl` / `backup` / `ha` / `network` : PVE ne crée PAS de tâche
+ *   pour les changements de config (règles, ACL, définitions de jobs) → absent
+ *   de la table = pas d'attribution.
+ */
+export const TASK_TYPES_BY_CATEGORY: Partial<Record<DriftCategory, string[]>> = {
+  vm: ['qmcreate', 'qmdestroy', 'qmconfig', 'qmmove', 'qmresize', 'qmreset', 'qmrecover', 'qmsetfirewall', 'qmcloudinit'],
+  storage: ['pvesm_scan'],
+  dc: ['pvesh', 'pvesetting'],
+};
+
+/**
+ * Utilisateur d'un UPID PVE — `UPID:<nœud>:<pid>:<stamp>:<type>:<id>:<user>:`
+ * (le `user` est le DERNIER champ avant le `:` terminal). Malformé → ''.
+ */
+export function driftUpidUser(upid: string): string {
+  const parts = upid.split(':');
+  const last = parts[parts.length - 1];
+  const user = last === '' ? parts[parts.length - 2] : last;
+  return typeof user === 'string' ? user : '';
+}
+
+/** Tolérance par défaut de la fenêtre d'attribution (D7 — bornée). */
+export const DRIFT_ATTRIBUTION_TOLERANCE_MS = 5 * 60_000;
+
+/**
+ * D7 (plan 52) — attribution « Probablement » d'un écart APPARU à une tâche PVE.
+ * **Corrélation, pas preuve** (spec E1 — rester prudent ; l'UI affiche «
+ * Probablement : … » + la mention).
+ *
+ * Règles : fenêtre `[firstSeenAt − tolérance, lastSeenAt + tolérance]` (défaut
+ * ±5 min — bornée) ; type de tâche ∈ {@link TASK_TYPES_BY_CATEGORY} de la
+ * catégorie ; pour `vm`, `id` de la tâche == vmid du chemin ; candidat retenu
+ * = celui le PLUS PROCHE de `firstSeenAt` (instant d'observation de l'écart).
+ * Sans candidat → `null` (honnête — jamais de faux coupable).
+ */
+export function attributeDriftTask(
+  diff: Pick<DriftDiff, 'path' | 'category' | 'firstSeenAt' | 'lastSeenAt'>,
+  tasks: DriftAttributionTask[],
+  toleranceMs: number = DRIFT_ATTRIBUTION_TOLERANCE_MS,
+): DriftTaskAttribution | null {
+  const first = diff.firstSeenAt;
+  if (first == null) return null;
+  const last = diff.lastSeenAt ?? first;
+  const types = TASK_TYPES_BY_CATEGORY[diff.category];
+  if (types == null || types.length === 0) return null;
+  const from = first - toleranceMs;
+  const to = last + toleranceMs;
+  // vm : la tâche doit porter le vmid du chemin (qmconfig:101 ≠ 102).
+  const vmid = diff.category === 'vm' ? /^vm\.(\d+)/.exec(diff.path)?.[1] : undefined;
+  let best: { task: DriftAttributionTask; timeSec: number; delta: number } | null = null;
+  for (const task of tasks) {
+    if (!types.includes(task.type)) continue;
+    if (vmid != null && task.id !== vmid) continue;
+    const timeSec = task.endtime ?? task.starttime;
+    const timeMs = timeSec * 1000;
+    if (timeMs < from || timeMs > to) continue;
+    const delta = Math.abs(timeMs - first);
+    if (best == null || delta < best.delta) best = { task, timeSec, delta };
+  }
+  if (best == null) return null;
+  return { user: driftUpidUser(best.task.upid), type: best.task.type, endtimeSec: best.timeSec };
+}

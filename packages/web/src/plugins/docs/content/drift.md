@@ -89,6 +89,29 @@ d'un cluster modèle aux autres clusters :
 - La comparaison est **calculée côté serveur** : les snapshots bruts ne
   sortent pas de l'API, seuls les diffs sont renvoyés.
 
+### 8. Onglet « Historique » — journal d'événements (DRF-E)
+
+L'onglet **« Historique »** (`/drift?tab=history`) liste les événements de
+dérive de configuration :
+
+- **Types** : `Apparu` (nouvel écart observé à la collecte), `Résolu`
+  (écart disparu — retour à la référence), `Accepté` (acceptation à l'unité,
+  avec auteur + commentaire). Journal **borné** (1000 événements par cluster),
+  en lecture seule.
+- **Filtres** : cluster, type, période (24 h / 7 j / 30 j / tout), chemin
+  (sous-chaîne — touche Entrée).
+- **Attribution « Probablement »** (lignes `Apparu`) : tâche PVE corrélée
+  (ex. « Probablement : root@pam, qmconfig, 27/12 14:32 ») — fenêtre ±5 min
+  autour de l'observation, type de tâche adapté à la catégorie (VM →
+  `qmconfig`/`qmcreate`…, stockage → `pvesm_scan`, datacenter → `pvesh`),
+  tâche VM devant porter le bon identifiant. **C'est une corrélation, pas une
+  preuve** : sans tâche corrélée, aucune ligne n'est affichée (jamais de faux
+  coupable).
+- **Timeline des dérives critiques** : les écarts **critiques** apparus/
+  résolus (catégories sécurité firewall/ACL/HA/stockage + options datacenter)
+  sont aussi publiés dans la **Timeline** (filtre de type « Dérive ») —
+  medium/low restent dans l'onglet Historique (pas de bruit).
+
 ---
 
 ## Ce qui se passe en fond
@@ -140,6 +163,12 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
   nœuds…) via la section **Avancé** repliée. Les snapshots comparés ne sortent
   jamais de l'API (diffs calculés côté serveur uniquement) ; les modèles sont
   créés par un admin (audité) et stockés côté serveur.
+- **Historique et attribution (DRF-E)** : journal d'événements borné (1000 par
+  cluster — les plus anciens sont éjectés) ; l'attribution « Probablement » est
+  une **corrélation** avec les tâches PVE (±5 min), pas une preuve — les
+  catégories où PVE ne crée pas de tâche pour un changement de config (règles
+  firewall, ACL, définitions de jobs) n'ont pas d'attribution. « Comparer deux
+  dates quelconques » (N instantanés compressés) est reporté.
 
 ---
 

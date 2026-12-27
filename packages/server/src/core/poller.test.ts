@@ -7,6 +7,7 @@ import { Poller, influxAlerts, vmDiskUsage, type AppContext, type EndpointRuntim
 import { ConfigDriftStore } from './config-drift-store.js';
 import { DriftConfigStore } from './drift-config.js';
 import { DriftAcceptJournal } from './drift-accept-journal.js';
+import { DriftEventJournal } from './drift-event-journal.js';
 import { JsonDocStore } from './doc-store.js';
 import type { DataSource } from './data-source.js';
 import type { InfluxClient } from './influx.js';
@@ -648,6 +649,192 @@ describe('Poller config-drift DRF-C — exclusions (C2) + acceptDriftPaths (C1)'
       expect(sansRef.message).toContain('baseline');
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('Poller config-drift DRF-E1 — journal d\'événements (D6) + timeline critiques (D8) + double écriture accepted (plan 52)', () => {
+  const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
+
+  /** Source minimale : seule la catégorie `dc` (/cluster/options) répond. */
+  function dcSource(getDc: () => Record<string, unknown>): DataSource {
+    return {
+      getPveJson: async (p: string) => (p === '/cluster/options' ? getDc() : null),
+      getVmConfig: async () => null,
+    } as unknown as DataSource;
+  }
+
+  function makeCtx(source: DataSource) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'drift-dre1-'));
+    const store = new ConfigDriftStore(dir, logger);
+    store.init();
+    // Journal d'événements RÉEL (même dossier que le store — layout production
+    // data/config-drift/) ; timeline + journal d'acceptations MOCKÉS (vi.fn).
+    const events = new DriftEventJournal(dir, logger);
+    const timelineAppend = vi.fn();
+    const acceptsAppend = vi.fn();
+    const rt: EndpointRuntime = { id: 'e1', name: 'e1', url: '', source, sites: [] };
+    const ctx = {
+      endpoints: [rt],
+      config: { health: DEFAULT_HEALTH_CONFIG, audit: DEFAULT_AUDIT_CONFIG },
+      configDrift: store,
+      driftEvents: events,
+      timeline: { append: timelineAppend },
+      driftAccepts: { append: acceptsAppend },
+      driftConfig: { getIntervalMs: () => 6 * 3_600_000, getExclusions: () => [] } as unknown as DriftConfigStore,
+      logger,
+    } as unknown as AppContext;
+    return { poller: new Poller(ctx, {} as AppContext['hub']), store, events, timelineAppend, acceptsAppend, dir };
+  }
+
+  it('appeared/resolved : écart apparu → événement appeared ; retour baseline → resolved (t = instantané)', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const c = makeCtx(dcSource(() => dc));
+    try {
+      vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+      await c.poller.takeDriftSnapshot('e1'); // baseline auto — AUCUN événement
+      expect(c.events.list('e1')).toEqual([]);
+
+      vi.setSystemTime(new Date('2026-12-27T12:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1');
+      const appeared = c.events.list('e1');
+      expect(appeared).toHaveLength(1);
+      expect(appeared[0]).toMatchObject({
+        type: 'appeared',
+        path: 'dc.keyboard',
+        category: 'dc',
+        op: 'changed',
+        before: 'fr',
+        after: 'en',
+        t: new Date('2026-12-27T12:00:00Z').getTime(),
+      });
+
+      vi.setSystemTime(new Date('2026-12-27T14:00:00Z'));
+      dc = { keyboard: 'fr' };
+      await c.poller.takeDriftSnapshot('e1');
+      const all = c.events.list('e1'); // tri DESC
+      expect(all).toHaveLength(2);
+      expect(all[0]).toMatchObject({ type: 'resolved', path: 'dc.keyboard', before: 'fr', after: 'en' });
+      expect(all[1]).toMatchObject({ type: 'appeared' });
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('D8 — timeline : CRITIQUES SEULS (dc ≠ keyboard) appeared + resolved ; low → journal sans timeline', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { mailentry: 'a' };
+    const c = makeCtx(dcSource(() => dc));
+    try {
+      vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+      await c.poller.takeDriftSnapshot('e1'); // baseline
+      expect(c.timelineAppend).not.toHaveBeenCalled();
+
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { mailentry: 'b' }; // dc hors keyboard → CRIT (driftSeverity)
+      await c.poller.takeDriftSnapshot('e1');
+      expect(c.timelineAppend).toHaveBeenCalledTimes(1);
+      expect(c.timelineAppend).toHaveBeenCalledWith({
+        t: new Date('2026-12-27T11:00:00Z').getTime(),
+        kind: 'drift',
+        endpointId: 'e1',
+        driftPath: 'dc.mailentry',
+        driftEvent: 'appeared',
+      });
+
+      vi.setSystemTime(new Date('2026-12-27T12:00:00Z'));
+      dc = { mailentry: 'a' };
+      await c.poller.takeDriftSnapshot('e1');
+      expect(c.timelineAppend).toHaveBeenCalledTimes(2);
+      expect(c.timelineAppend).toHaveBeenLastCalledWith({
+        t: new Date('2026-12-27T12:00:00Z').getTime(),
+        kind: 'drift',
+        endpointId: 'e1',
+        driftPath: 'dc.mailentry',
+        driftEvent: 'resolved',
+      });
+
+      // LOW (dc.keyboard ajouté) → événement au JOURNAL, PAS de timeline.
+      vi.setSystemTime(new Date('2026-12-27T13:00:00Z'));
+      dc = { mailentry: 'a', keyboard: 'fr' };
+      await c.poller.takeDriftSnapshot('e1');
+      expect(c.timelineAppend).toHaveBeenCalledTimes(2);
+      expect(c.events.list('e1', { type: 'appeared' }).some((e) => e.path === 'dc.keyboard')).toBe(true);
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('accepted : DOUBLE écriture — DriftAcceptJournal (inchangé) + journal événements (auteur + commentaire)', async () => {
+    vi.useFakeTimers();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const c = makeCtx(dcSource(() => dc));
+    try {
+      vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+      await c.poller.takeDriftSnapshot('e1'); // baseline
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1'); // écart apparu
+
+      vi.setSystemTime(new Date('2026-12-27T12:00:00Z'));
+      const r = await c.poller.acceptDriftPaths('e1', ['dc.keyboard'], { id: 'u1', username: 'admin' }, 'changement voulu');
+      expect(r.ok).toBe(true);
+      // Journal legacy (INCHANGÉ — compat rollback) :
+      expect(c.acceptsAppend).toHaveBeenCalledTimes(1);
+      expect(c.acceptsAppend).toHaveBeenCalledWith(
+        expect.objectContaining({ endpointId: 'e1', username: 'admin', comment: 'changement voulu' }),
+      );
+      // Journal d'événements : événement `accepted` avec métadonnées de l'écart.
+      const accepted = c.events.list('e1', { type: 'accepted' });
+      expect(accepted).toHaveLength(1);
+      expect(accepted[0]).toMatchObject({
+        type: 'accepted',
+        path: 'dc.keyboard',
+        category: 'dc',
+        op: 'changed',
+        before: 'fr',
+        after: 'en',
+        author: 'admin',
+        comment: 'changement voulu',
+        t: new Date('2026-12-27T12:00:00Z').getTime(),
+      });
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('ctx SANS journal/timeline (mocks) → takeDriftSnapshot + acceptDriftPaths fonctionnent (optionnels)', async () => {
+    vi.useFakeTimers();
+    const dir = mkdtempSync(path.join(tmpdir(), 'drift-dre1-nomock-'));
+    const store = new ConfigDriftStore(dir, logger);
+    store.init();
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const rt: EndpointRuntime = { id: 'e1', name: 'e1', url: '', source: dcSource(() => dc), sites: [] };
+    const ctx = {
+      endpoints: [rt],
+      config: { health: DEFAULT_HEALTH_CONFIG, audit: DEFAULT_AUDIT_CONFIG },
+      configDrift: store,
+      driftConfig: { getIntervalMs: () => 6 * 3_600_000, getExclusions: () => [] } as unknown as DriftConfigStore,
+      logger,
+    } as unknown as AppContext;
+    const poller = new Poller(ctx, {} as AppContext['hub']);
+    try {
+      vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+      await poller.takeDriftSnapshot('e1');
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await poller.takeDriftSnapshot('e1');
+      const r = await poller.acceptDriftPaths('e1', ['dc.keyboard'], { id: 'u1', username: 'a' }, null);
+      expect(r.ok).toBe(true);
+      expect(store.load('e1').diffs).toHaveLength(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      vi.useRealTimers();
     }
   });
 });

@@ -6038,6 +6038,48 @@ déploiement depuis /storage, chevron seul — tous ✓.
   erreur non catchée) ; capture `plan52-d3-coherence-onglet.png`. Comparaisons
   réelles + modèles post-relance (fin de séance).
 
+### Plan 52 (DRF-D/E) — dérive multi-clusters, cohérence inter-clusters, historique — commit ③ DRF-E1 (2026-12-27)
+
+- **DRF-E1/D6/D7/D8** — historique, attribution, timeline :
+  - **Shared** : type `DriftEvent` (appeared/resolved/accepted — path/category/
+    op/before/after/auteur/commentaire), `attributeDriftTask(diff, tasks)` +
+    `TASK_TYPES_BY_CATEGORY` (table COMMENTÉE — vm qm*/storage pvesm_scan/dc
+    pvesh ; firewall/acl/backup/ha/network = pas de tâche PVE → pas
+    d'attribution) + `driftUpidUser` (UPID → user, dernier champ) + tolérance
+    ±5 min bornée + **9 tests** (attribution vm/id-mismatch, fenêtre bornes,
+    catégorie sans table, plus proche candidat, endtime null, storage/dc,
+    upid malformé) ; `timeline.ts` : `TimelineKind`/`TimelineStoredEvent`
+    += `'drift'` + champs `driftPath`/`driftEvent` (ADD-ONLY) → shared **1459**.
+  - **Serveur** : NOUVEAU `core/drift-event-journal.ts` (jsonl/endpoint
+    `events-<ep>.jsonl`, append best-effort JAMAIS de throw, rétention 1000,
+    lecture tolérante corrompu, filtres type/période/chemin/limit, tri DESC)
+    + 5 tests ; poller : `emitDriftEvents` (delta prev vs current — clé
+    `driftMergeDiffs` path+after — appelé par driftTick ET takeDriftSnapshot,
+    PAS d'événement à la baseline auto) + **timeline CRITS SEULS (D8)**
+    (vmid/node pour filtres) + acceptDriftPaths **double écriture**
+    `accepted` (DriftAcceptJournal INCHANGÉ — compat rollback) + 4 tests
+    poller ; route `GET /api/config-drift/events?endpoint=&type=&from=&to=&q=&limit=`
+    (bornée, session) + 2 tests ; timeline routes : `VALID_KINDS` += drift +
+    mapping stockés + 1 test → server **1305**.
+  - **Web** : NOUVEL onglet **« Historique »** (`?tab=history`,
+    `history-tab.tsx`) — journal filtrable (cluster/type/période 24 h-7 j-30 j-tout/
+    chemin sur Entrée), lignes type badge + écart (glyph+path+avant→après) +
+    détail (accepted : « par {{user}} » + commentaire ; appeared : attribution
+    **« Probablement : root@pam, qmconfig, 27/12 14:32 »** via `attributeDriftTask`
+    client + tâches fetchées par cluster concerné — fenêtre choisie selon l'âge
+    (plafond API 500), échec silencieux) ; mention « corrélation, pas preuve »
+    pied + tooltip. Page timeline : chip **« Dérive »** (icône FileDiff, ton
+    crit/ok selon appeared/resolved, résumé i18n). i18n FR==EN **2832=2832**
+    (+26 clés). Docs FR/EN : sections 7+8 (la section 7 EN MANQUAIT au commit ②
+    — ajoutée ici) + limites.
+- Gates : shared build + **1459** · server tsc + **1305** · web tsc + **34** +
+  build · i18n 2832=2832. Vérif live Playwright : 3 onglets (Écarts/Cohérence/
+  Historique), filtres + état vide « Aucun événement sur la période » (dégradation
+  AVANT relance — route events absente du dist tournant → catch silencieux),
+  chip « Dérive » visible sur /timeline ; captures `plan52-e1-historique-onglet.png`
+  + `plan52-e1-timeline-chip-drift.png`. Journal réel + attribution post-relance
+  (fin de séance : premier tick poller + acceptation admin).
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

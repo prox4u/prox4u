@@ -31,8 +31,10 @@ export const TIMELINE_DEFAULT_LIMIT = 200;
 /** Palier de pagination maximum. */
 export const TIMELINE_MAX_LIMIT = 1000;
 
-/** Types d'événements de la timeline. */
-export type TimelineKind = 'task' | 'alarm' | 'node' | 'admin';
+/** Types d'événements de la timeline. DRF-E1 (plan 52) : `drift` add-only
+ *  (écarts de configuration CRITIQUES seulement — D8 ; medium/low restent
+ *  dans l'onglet Historique de la page /drift). */
+export type TimelineKind = 'task' | 'alarm' | 'node' | 'admin' | 'drift';
 
 /**
  * Événement unifié de la timeline (forme PLATE — les champs inapplicables au
@@ -66,6 +68,11 @@ export interface TimelineEvent {
   // --- kind=node ---
   /** nouvel état du nœud après le flip (true = en ligne). */
   online?: boolean;
+  // --- kind=drift (DRF-E1, plan 52 — D8 : critiques seulement) ---
+  /** chemin de l'écart de configuration (notation `driftDiffSnapshots`). */
+  driftPath?: string;
+  /** transition : écart APPARU (`crit`) ou RÉSOLU (`ok`). */
+  driftEvent?: 'appeared' | 'resolved';
   // --- kind=admin ---
   actor?: string;
   action?: string;
@@ -86,7 +93,7 @@ export interface TimelineEvent {
  */
 export interface TimelineStoredEvent {
   t: number;
-  kind: 'alarm' | 'node';
+  kind: 'alarm' | 'node' | 'drift';
   // alarm :
   ruleId?: string;
   ruleName?: string;
@@ -102,6 +109,11 @@ export interface TimelineStoredEvent {
   threshold?: number;
   // node :
   online?: boolean;
+  // drift (DRF-E1, plan 52 — D8 : écarts CRITIQUES seulement) :
+  /** chemin de l'écart de configuration. */
+  driftPath?: string;
+  /** transition : écart APPARU ou RÉSOLU. */
+  driftEvent?: 'appeared' | 'resolved';
 }
 
 /** Filtres de la timeline (route GET /api/timeline). */

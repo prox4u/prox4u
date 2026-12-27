@@ -8,23 +8,26 @@ import { Card, CardContent } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { VersionBadge } from '../../../components/ui/version-badge';
-import { ClipboardList, Link2, RefreshCw, Server, ShieldCheck, Siren } from 'lucide-react';
+import { ClipboardList, FileDiff, Link2, RefreshCw, Server, ShieldCheck, Siren } from 'lucide-react';
 
 type RangeKey = '24h' | '7d' | '30d';
 const RANGE_MS: Record<RangeKey, number> = { '24h': 24 * 3_600_000, '7d': 7 * 24 * 3_600_000, '30d': 30 * 24 * 3_600_000 };
 const PAGE_SIZE = 200;
 
-/** Icône + couleur par kind. */
+/** Icône + couleur par kind. DRF-E1 (plan 52) : `drift` add-only (écarts CRITIQUES). */
 const KIND_ICON: Record<TimelineKind, typeof ClipboardList> = {
   task: ClipboardList,
   alarm: Siren,
   node: Server,
   admin: ShieldCheck,
+  drift: FileDiff,
 };
 
 function kindTone(e: TimelineEvent): 'ok' | 'warn' | 'crit' | 'default' {
   if (e.kind === 'alarm') return e.to === 'ok' ? 'ok' : e.to === 'crit' ? 'crit' : 'warn';
   if (e.kind === 'node') return e.online ? 'ok' : 'crit';
+  // DRF-E1 (D8) — dérive : écart apparu = critique, résolu = récupéré.
+  if (e.kind === 'drift') return e.driftEvent === 'resolved' ? 'ok' : 'crit';
   if (e.kind === 'task') {
     if (e.taskRunning) return 'default';
     return e.taskStatus === 'OK' ? 'ok' : 'crit';
@@ -61,6 +64,13 @@ function summarize(e: TimelineEvent, t: (k: string, o?: Record<string, unknown>)
       node: e.node ?? '?',
       endpoint: e.endpointId,
       state: e.online ? t('timeline.ev.nodeOnline') : t('timeline.ev.nodeOffline'),
+    });
+  }
+  // DRF-E1 (plan 52 — D8) — écart de configuration CRITIQUE apparu/résolu.
+  if (e.kind === 'drift') {
+    return t('timeline.ev.drift', {
+      path: e.driftPath ?? '?',
+      state: e.driftEvent === 'resolved' ? t('timeline.ev.driftResolved') : t('timeline.ev.driftAppeared'),
     });
   }
   return t('timeline.ev.admin', { actor: e.actor ?? '?', action: e.action ?? '?' }) + (e.target ? t('timeline.ev.adminTarget', { target: e.target }) : '');
@@ -130,7 +140,12 @@ export function TimelinePage() {
 
   const events = data?.events ?? [];
   const total = data?.total ?? 0;
-  const allKinds: TimelineKind[] = useMemo(() => (data?.adminVisible ? ['task', 'alarm', 'node', 'admin'] : ['task', 'alarm', 'node']), [data?.adminVisible]);
+  const allKinds: TimelineKind[] = useMemo(
+    // DRF-E1 (plan 52) : `drift` toujours visible (événements stockés — pas
+    // réservés admin comme `admin`).
+    () => (data?.adminVisible ? ['task', 'alarm', 'node', 'admin', 'drift'] : ['task', 'alarm', 'node', 'drift']),
+    [data?.adminVisible],
+  );
 
   const toggleKind = (k: TimelineKind) => setKinds((cur) => (cur.includes(k) ? cur.filter((x) => x !== k) : [...cur, k]));
 

@@ -6,6 +6,7 @@ import Fastify from 'fastify';
 import { driftEmptyState, type DriftState } from '@prox4u/shared';
 import type { AppContext, Poller } from '../../core/poller.js';
 import { ConfigDriftStore } from '../../core/config-drift-store.js';
+import { DriftEventJournal } from '../../core/drift-event-journal.js';
 import { registerConfigDrift } from './routes.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -86,7 +87,7 @@ function mockPoller(resetOk: boolean): Poller {
   } as unknown as Poller;
 }
 
-function makeCtx(auditAppend: ReturnType<typeof vi.fn>, exclusions: string[] = [], configDrift?: ConfigDriftStore): AppContext {
+function makeCtx(auditAppend: ReturnType<typeof vi.fn>, exclusions: string[] = [], configDrift?: ConfigDriftStore, driftEvents?: DriftEventJournal): AppContext {
   return {
     config: {} as AppContext['config'],
     // DRF-D1 (plan 52) — « e-rich » ajouté au périmètre (fixture résumé enrichi :
@@ -95,6 +96,7 @@ function makeCtx(auditAppend: ReturnType<typeof vi.fn>, exclusions: string[] = [
     endpoints: [{ id: 'e1', name: 'E1' }, { id: 'e2', name: 'E2' }, { id: 'e-rich', name: 'Rich' }, { id: 'e-cmp', name: 'Cmp' }],
     logger,
     configDrift,
+    driftEvents,
     driftConfig: { getExclusions: () => exclusions } as unknown as AppContext['driftConfig'],
     auth: {
       store: {} as AppContext['auth']['store'],
@@ -110,16 +112,18 @@ async function buildApp(role: 'admin' | 'user' | undefined, resetOk = true) {
   const auditAppend = vi.fn();
   // DRF-D3 (plan 52) — store templates RÉEL en dossier temporaire (pattern
   // tests maintenance) ; isolé par buildApp (pas de fuite entre tests).
+  // DRF-E1 — journal d'événements RÉEL (même dossier — layout production).
   const dir = mkdtempSync(path.join(tmpdir(), 'config-drift-routes-'));
   const configDrift = new ConfigDriftStore(dir, logger);
+  const driftEvents = new DriftEventJournal(dir, logger);
   const app = Fastify();
   app.addHook('preHandler', (req, _reply, done) => {
     if (role) (req as { authUser?: unknown }).authUser = { id: 'u1', username: role, role, groupIds: [] };
     done();
   });
-  registerConfigDrift(app, makeCtx(auditAppend, [], configDrift), mockPoller(resetOk));
+  registerConfigDrift(app, makeCtx(auditAppend, [], configDrift, driftEvents), mockPoller(resetOk));
   await app.ready();
-  return { app, auditAppend, dir };
+  return { app, auditAppend, dir, driftEvents };
 }
 
 describe('GET /api/config-drift', () => {
@@ -477,6 +481,66 @@ describe('templates de cohérence (DRF-D3, plan 52)', () => {
     expect(del404.statusCode).toBe(404);
     const after = await app.inject({ method: 'GET', url: '/api/config-drift/templates' });
     expect((after.json() as { templates: unknown[] }).templates).toHaveLength(0);
+    await app.close();
+  });
+});
+
+describe('GET /api/config-drift/events (DRF-E1, plan 52)', () => {
+  it('journal semé → liste DESC (tous endpoints) + filtres endpoint/type/q/période/limit', async () => {
+    const { app, driftEvents } = await buildApp('user');
+    driftEvents.append('e1', [
+      { t: NOW - 4000, endpointId: 'e1', type: 'appeared', path: 'dc.keyboard', category: 'dc', op: 'changed', before: 'fr', after: 'en' },
+      { t: NOW - 3000, endpointId: 'e1', type: 'accepted', path: 'dc.keyboard', category: 'dc', author: 'admin', comment: 'voulu' },
+    ]);
+    driftEvents.append('e2', [
+      { t: NOW - 2000, endpointId: 'e2', type: 'resolved', path: 'storage[nfs1].content', category: 'storage' },
+    ]);
+
+    // Tous endpoints — tri DESC (le plus récent d'abord).
+    const all = (await app.inject({ method: 'GET', url: '/api/config-drift/events' })).json() as {
+      events: Array<{ type: string; endpointId: string; t: number }>;
+    };
+    expect(all.events).toHaveLength(3);
+    expect(all.events.map((e) => e.t)).toEqual([NOW - 2000, NOW - 3000, NOW - 4000]);
+
+    // Filtre endpoint.
+    const byEp = (await app.inject({ method: 'GET', url: '/api/config-drift/events?endpoint=e1' })).json() as { events: unknown[] };
+    expect(byEp.events).toHaveLength(2);
+
+    // Filtre type.
+    const byType = (await app.inject({ method: 'GET', url: '/api/config-drift/events?type=accepted' })).json() as {
+      events: Array<{ type: string; author?: string }>;
+    };
+    expect(byType.events).toHaveLength(1);
+    expect(byType.events[0]).toMatchObject({ type: 'accepted', author: 'admin' });
+
+    // Filtre chemin (sous-chaîne, insensible à la casse).
+    const byQ = (await app.inject({ method: 'GET', url: '/api/config-drift/events?q=STORAGE' })).json() as { events: unknown[] };
+    expect(byQ.events).toHaveLength(1);
+
+    // Période from/to (bornes incluses).
+    const byRange = (await app.inject({ method: 'GET', url: `/api/config-drift/events?from=${NOW - 3500}&to=${NOW - 2500}` })).json() as { events: unknown[] };
+    expect(byRange.events).toHaveLength(1);
+
+    // Limite (les plus récents).
+    const byLimit = (await app.inject({ method: 'GET', url: '/api/config-drift/events?limit=2' })).json() as { events: unknown[] };
+    expect(byLimit.events).toHaveLength(2);
+
+    await app.close();
+  });
+
+  it('type invalide ignoré (pas de filtre) ; endpoint sans journal → [] ; limit bornée à 1000', async () => {
+    const { app, driftEvents } = await buildApp('user');
+    driftEvents.append('e1', [
+      { t: NOW - 2000, endpointId: 'e1', type: 'appeared', path: 'a', category: 'dc' },
+      { t: NOW - 1000, endpointId: 'e1', type: 'resolved', path: 'b', category: 'dc' },
+    ]);
+    const bad = (await app.inject({ method: 'GET', url: '/api/config-drift/events?type=inconnu' })).json() as { events: unknown[] };
+    expect(bad.events).toHaveLength(2); // type invalide → pas de filtre
+    const empty = (await app.inject({ method: 'GET', url: '/api/config-drift/events?endpoint=inconnu' })).json() as { events: unknown[] };
+    expect(empty.events).toHaveLength(0);
+    const huge = await app.inject({ method: 'GET', url: '/api/config-drift/events?limit=99999' });
+    expect(huge.statusCode).toBe(200); // bornée (pas de crash)
     await app.close();
   });
 });

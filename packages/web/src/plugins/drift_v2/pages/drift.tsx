@@ -31,6 +31,8 @@ import { downloadText, datedFilename } from '../../../lib/download';
 import { formatUptime } from '../../../lib/utils';
 // DRF-D3 (plan 52) — onglet « Cohérence » (matrice catégorie × cluster).
 import { CoherenceBody } from '../components/coherence-tab';
+// DRF-E1 (plan 52) — onglet « Historique » (journal d'événements + attribution).
+import { HistoryBody } from '../components/history-tab';
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileDiff, Printer, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 
 const OP_CLASS: Record<DriftDiff['op'], string> = {
@@ -204,13 +206,14 @@ export function DriftPage() {
   const cat: DriftCategory | '' = (DRIFT_CATEGORIES as string[]).includes(catParam) ? (catParam as DriftCategory) : '';
   const sev: DriftSeverity | '' = sevParam === 'crit' || sevParam === 'medium' || sevParam === 'low' ? sevParam : '';
   const view: 'list' | 'object' = viewParam === 'object' ? 'object' : 'list';
-  // DRF-D3 (plan 52) — onglets de la page : « Écarts » (défaut — contenu
+  // DRF-D3/E1 (plan 52) — onglets de la page : « Écarts » (défaut — contenu
   // historique inchangé) / « Cohérence » (?tab=coherence — matrice
-  // inter-clusters DRF-D3). `patch()` préserve les params existants : ?tab=
-  // cohabite avec ?ep/cat/q/sev/view. « Historique » arrive au commit ③ (E1).
+  // inter-clusters DRF-D3) / « Historique » (?tab=history — journal
+  // d'événements + attribution DRF-E1). `patch()` préserve les params
+  // existants : ?tab= cohabite avec ?ep/cat/q/sev/view.
   const tabParam = sp.get('tab') ?? '';
-  const tab: 'ecarts' | 'coherence' = tabParam === 'coherence' ? 'coherence' : 'ecarts';
-  const setTab = (v: 'ecarts' | 'coherence') => {
+  const tab: 'ecarts' | 'coherence' | 'history' = tabParam === 'coherence' ? 'coherence' : tabParam === 'history' ? 'history' : 'ecarts';
+  const setTab = (v: 'ecarts' | 'coherence' | 'history') => {
     const next = new URLSearchParams(sp);
     if (v === 'ecarts') next.delete('tab');
     else next.set('tab', v);
@@ -544,7 +547,8 @@ export function DriftPage() {
           [
             ['ecarts', t('drift.tab.ecarts')],
             ['coherence', t('drift.tab.coherence')],
-          ] as Array<['ecarts' | 'coherence', string]>
+            ['history', t('drift.tab.history')],
+          ] as Array<['ecarts' | 'coherence' | 'history', string]>
         ).map(([id, label]) => (
           <button
             key={id}
@@ -1028,6 +1032,11 @@ export function DriftPage() {
           cluster OU template, ignore avancé. La comparaison est calculée côté
           SERVEUR (seuls les diffs sortent de l'API). */}
       {tab === 'coherence' && <CoherenceBody endpoints={endpoints} isAdmin={isAdmin} />}
+
+      {/* DRF-E1 (plan 52) — onglet « Historique » : journal d'événements
+          (apparu/résolu/accepté — GET /api/config-drift/events, borné) +
+          attribution « Probablement » (corrélation tâches PVE, D7). */}
+      {tab === 'history' && <HistoryBody endpoints={endpoints} />}
     </div>
   );
 }

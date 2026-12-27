@@ -18,7 +18,7 @@ import {
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 
-const VALID_KINDS: TimelineKind[] = ['task', 'alarm', 'node', 'admin'];
+const VALID_KINDS: TimelineKind[] = ['task', 'alarm', 'node', 'admin', 'drift'];
 
 function parseKinds(raw: unknown): TimelineKind[] | undefined {
   if (typeof raw !== 'string' || raw.trim() === '') return undefined;
@@ -39,7 +39,8 @@ function parseInt0(raw: unknown, fallback: number, max: number): number {
  * Module Timeline unifiée (piste C1, GitHub #49) — GET /api/timeline :
  * fusion chronologique de 4 sources —
  * - tâches PVE (fetch live via `Poller.getEndpointTasks`, cache 60 s) ;
- * - transitions d'alarmes + flips nœuds (store JSONL borné `ctx.timeline`) ;
+ * - transitions d'alarmes + flips nœuds + écarts de dérive CRITIQUES
+ *   (DRF-E1, plan 52 — D8) (store JSONL borné `ctx.timeline`) ;
  * - audit admin (`ctx.auth.audit.readAll()`) — **admin uniquement**
  *   (décision utilisateur 2026-12-11 ; les événements admin sont globaux,
  *   exclus dès qu'un filtre endpoint est appliqué — cf. timelineFilterEvents).
@@ -76,8 +77,9 @@ export function registerTimeline(app: FastifyInstance, ctx: AppContext, collecte
       for (const task of taskLists[i]!) events.push(timelineTaskEvent(task, endpoints[i]!.id));
     }
 
-    // 2. Événements stockés (transitions d'alarmes + flips nœuds) — store borné.
-    if (!kinds || kinds.includes('alarm') || kinds.includes('node')) {
+    // 2. Événements stockés (transitions d'alarmes + flips nœuds + écarts de
+    //    dérive CRITIQUES — DRF-E1 D8) — store borné.
+    if (!kinds || kinds.includes('alarm') || kinds.includes('node') || kinds.includes('drift')) {
       for (const e of ctx.timeline?.list(fromMs) ?? []) {
         events.push({
           t: e.t,
@@ -87,7 +89,9 @@ export function registerTimeline(app: FastifyInstance, ctx: AppContext, collecte
           ...(e.node ? { node: e.node } : {}),
           ...(e.kind === 'alarm'
             ? { ruleId: e.ruleId, ruleName: e.ruleName, metric: e.metric, from: e.from, to: e.to, value: e.value ?? null, threshold: e.threshold }
-            : { online: e.online }),
+            : e.kind === 'drift'
+              ? { driftPath: e.driftPath, driftEvent: e.driftEvent }
+              : { online: e.online }),
         });
       }
     }

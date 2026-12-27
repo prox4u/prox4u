@@ -9,6 +9,11 @@ import {
   driftEmptyState,
   driftFilterExcluded,
   driftMergeDiffs,
+  // DRF-E1 (plan 52) — journal d'événements + timeline (écarts critiques).
+  driftObjectOf,
+  driftSeverity,
+  type DriftDiff,
+  type DriftEvent,
   HA_PROBE_UNAVAILABLE,
   qdeviceStateFromCorosync,
   resolveNodeHa,
@@ -75,6 +80,7 @@ import type { StatusPageStore } from '../modules/statuspage/store.js';
 import type { ConfigDriftStore } from './config-drift-store.js';
 import type { DriftConfigStore } from './drift-config.js';
 import type { DriftAcceptJournal } from './drift-accept-journal.js';
+import type { DriftEventJournal } from './drift-event-journal.js';
 import type { ChargebackConfigStore } from './chargeback-config.js';
 import type { WhatIfCriticalityStore } from './whatif-criticality.js';
 import { collectDriftSnapshot, driftDiffWithNodeAttribution, type DriftGuest } from '../modules/configdrift/collect.js';
@@ -256,6 +262,13 @@ export interface AppContext {
    * events.json, rétention bornée). Optionnel (mocks → pas de journalisation).
    */
   driftAccepts?: DriftAcceptJournal;
+  /**
+   * Journal des ÉVÉNEMENTS de dérive (DRF-E1, plan 52 — data/config-drift/
+   * events-<endpoint>.jsonl : appeared/resolved émis par le tick, accepted par
+   * la route d'acceptation — DOUBLE écriture avec `driftAccepts`, rétention
+   * bornée 1000/endpoint). Optionnel (mocks → pas de journalisation).
+   */
+  driftEvents?: DriftEventJournal;
   /**
    * Config des taux chargeback/énergie (data/chargeback.json — lot 3,
    * GitHub #51) : hot-reload mtime, module `costs`. Optionnel (mocks).
@@ -1033,6 +1046,53 @@ export class Poller implements CollectedData {
   }
 
   /**
+   * DRF-E1 (plan 52 — D6/D8) — émission des événements `appeared`/`resolved`
+   * vers le journal de dérive (delta prev vs current — clé de fusion
+   * `driftMergeDiffs` : même path + même `after` persiste ; un `after` modifié
+   * = resolved + appeared) ET vers la timeline pour les écarts **CRITIQUES
+   * SEULS** (D8 — pas de bruit : medium/low restent dans l'onglet Historique
+   * de /drift). Best-effort : ne lève JAMAIS (journal + timeline optionnels —
+   * mocks → aucune émission).
+   */
+  private emitDriftEvents(endpointId: string, prev: DriftDiff[], next: DriftDiff[], t: number): void {
+    try {
+      const key = (d: DriftDiff) => `${d.path}\u0000${d.after}`;
+      const prevKeys = new Set(prev.map(key));
+      const nextKeys = new Set(next.map(key));
+      const events: DriftEvent[] = [];
+      const timeline = (d: DriftDiff, ev: 'appeared' | 'resolved') => {
+        // D8 — critiques SEULS dans la timeline (vmid/node pour les filtres).
+        if (driftSeverity(d.path, d.category) !== 'crit') return;
+        const obj = driftObjectOf(d.path);
+        this.ctx.timeline?.append({
+          t,
+          kind: 'drift',
+          endpointId,
+          driftPath: d.path,
+          driftEvent: ev,
+          ...(obj.vmid != null ? { vmid: obj.vmid } : {}),
+          ...(d.node ? { node: d.node } : {}),
+        });
+      };
+      for (const d of next) {
+        if (!prevKeys.has(key(d))) {
+          events.push({ t, endpointId, type: 'appeared', path: d.path, category: d.category, op: d.op, before: d.before, after: d.after });
+          timeline(d, 'appeared');
+        }
+      }
+      for (const p of prev) {
+        if (!nextKeys.has(key(p))) {
+          events.push({ t, endpointId, type: 'resolved', path: p.path, category: p.category, op: p.op, before: p.before, after: p.after });
+          timeline(p, 'resolved');
+        }
+      }
+      this.ctx.driftEvents?.append(endpointId, events);
+    } catch (err) {
+      this.ctx.logger.warn(`config-drift ${endpointId} : émission d'événements impossible — ${(err as Error).message}`);
+    }
+  }
+
+  /**
    * Dérive de configuration (piste D1, GitHub #50) — snapshot à l'intervalle
    * RÉGLABLE (`ctx.driftConfig` — D8-lite plan 29 : data/drift.json
    * `intervalHours`, défaut 6 h, plancher 15 min) par endpoint, comparé à la
@@ -1090,6 +1150,12 @@ export class Poller implements CollectedData {
         }
       }
       store.save(rt.id, next);
+      // DRF-E1 (plan 52 — D6/D8) — événements appeared/resolved (delta du
+      // journal) + timeline des écarts CRITIQUES. Baseline auto-posée = PAS
+      // d'événements de dérive (la référence est posée, pas un changement).
+      if (state.baseline != null && state.baselineAt != null) {
+        this.emitDriftEvents(rt.id, purged.diffs, next.diffs, snap.collectedAt);
+      }
     } catch (err) {
       this.ctx.logger.warn(`config-drift ${rt.id} : snapshot impossible — ${(err as Error).message}`);
     }
@@ -1204,6 +1270,11 @@ export class Poller implements CollectedData {
       message = `instantané pris — ${next.diffs.length} écart(s) vs baseline`;
     }
     store.save(endpointId, next);
+    // DRF-E1 (plan 52 — D6/D8) — même émission que driftTick (snapshot à la
+    // demande = transition d'état du journal) ; baseline auto = pas d'événement.
+    if (prevState.baseline != null && prevState.baselineAt != null) {
+      this.emitDriftEvents(endpointId, purged.diffs, next.diffs, snap.collectedAt);
+    }
     this.ctx.logger.info(`config-drift ${endpointId} : instantané à la demande (${Object.keys(snap.categories).join(', ')})`);
     return { ok: true, message, diffCount: next.diffs.length };
   }
@@ -1260,6 +1331,27 @@ export class Poller implements CollectedData {
       applied: outcome.applied,
       skipped: outcome.skipped,
     });
+    // DRF-E1 (plan 52 — D6) — DOUBLE écriture « accepted » vers le journal
+    // d'événements de dérive (`DriftAcceptJournal` reste INCHANGÉ — compat
+    // rollback) : un événement par écart appliqué, avec ses métadonnées.
+    const acceptedEvents: DriftEvent[] = [];
+    for (const p of outcome.applied) {
+      const d = prevState.diffs.find((x) => x.path === p);
+      if (d == null) continue;
+      acceptedEvents.push({
+        t: now,
+        endpointId,
+        type: 'accepted',
+        path: d.path,
+        category: d.category,
+        op: d.op,
+        before: d.before,
+        after: d.after,
+        author: actor.username,
+        ...(comment != null ? { comment } : {}),
+      });
+    }
+    this.ctx.driftEvents?.append(endpointId, acceptedEvents);
     this.ctx.logger.info(
       `config-drift ${endpointId} : ${outcome.applied.length} écart(s) accepté(s) dans la référence par ${actor.username}` +
         (outcome.skipped.length > 0 ? ` (${outcome.skipped.length} ignoré(s))` : ''),

@@ -92,6 +92,24 @@ describe('GET /api/timeline', () => {
     await app.close();
   });
 
+  it('DRF-E1 (plan 52 — D8) : événements dérive CRITIQUES stockés + filtrables kinds=drift', async () => {
+    store.append({ t: NOW - 30_000, kind: 'drift', endpointId: 'e1', vmid: 101, driftPath: 'storage[nfs1].content', driftEvent: 'appeared' });
+    store.append({ t: NOW - 60_000, kind: 'drift', endpointId: 'e1', driftPath: 'dc.mailentry', driftEvent: 'resolved' });
+    const app = await buildApp('user');
+    const rAll = (await app.inject({ method: 'GET', url: '/api/timeline' })).json() as TimelineResponse;
+    expect(rAll.total).toBe(2); // sans tâches : les 2 events dérive
+    expect(rAll.events.every((e) => e.kind === 'drift')).toBe(true);
+    const rDrift = (await app.inject({ method: 'GET', url: '/api/timeline?kinds=drift' })).json() as TimelineResponse;
+    expect(rDrift.events).toHaveLength(2);
+    // tri desc : appeared (-30 s) puis resolved (-60 s) — champs passés tels quels.
+    expect(rDrift.events[0]).toMatchObject({ driftPath: 'storage[nfs1].content', driftEvent: 'appeared', vmid: 101 });
+    expect(rDrift.events[1]).toMatchObject({ driftPath: 'dc.mailentry', driftEvent: 'resolved' });
+    // kinds=task → les événements dérive sont EXCLUS.
+    const rTask = (await app.inject({ method: 'GET', url: '/api/timeline?kinds=task' })).json() as TimelineResponse;
+    expect(rTask.total).toBe(0);
+    await app.close();
+  });
+
   it('audit admin : visible admin uniquement (adminVisible + événements)', async () => {
     const entries = [{ t: new Date(NOW - 10_000).toISOString(), actor: { id: 'u1', username: 'jerome' }, action: 'user.create', target: 'test-user' }];
     const appAdmin = await buildApp('admin', undefined, {}, entries);

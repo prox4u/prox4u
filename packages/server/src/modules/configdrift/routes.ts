@@ -44,7 +44,11 @@ const DRIFT_ACCEPT_MAX_COMMENT = 500;
  *   (les snapshots bruts ne sortent pas de l'API — seuls les diffs sont
  *   renvoyés) ; liste blanche de catégories IMPOSÉE (D4 : dc/firewall/
  *   backup/acl/storage — vm/network/ha jamais comparés) ; `ignore` optionnel
- *   (motifs regex, cumulés au défaut DRIFT_COMPARE_DEFAULT_IGNORE).
+ *   (motifs regex, cumulés au défaut DRIFT_COMPARE_DEFAULT_IGNORE) ;
+ * - GET  /api/config-drift/events           (session — DRF-E1, plan 52) —
+ *   journal des événements de dérive (`appeared`/`resolved` émis par le tick
+ *   poller, `accepted` par la route accept — double écriture avec
+ *   DriftAcceptJournal), requête bornée (endpoint/type/période/chemin).
  *
  * Lecture seule côté PVE (décision 2026-12-10) : les seules écritures sont le
  * store local `data/config-drift/<endpointId>.json` + le journal d'acceptations.
@@ -264,5 +268,26 @@ export function registerConfigDrift(app: FastifyInstance, ctx: AppContext, polle
       },
       fetchedAt: Date.now(),
     });
+  });
+
+  // --- DRF-E1 (plan 52 — spec 11 §E-1) : journal d'événements (Historique)
+
+  // Journal des événements de dérive (session — onglet « Historique » de
+  // /drift) : `appeared`/`resolved` (tick poller) + `accepted` (route
+  // accept — double écriture). Requête bornée : `endpoint` (absent = tous),
+  // `type`, `from`/`to` (epoch ms), `q` (sous-chaîne de chemin), `limit`
+  // (défaut 200, max 1000). Tri DESC (plus récent d'abord).
+  app.get('/api/config-drift/events', async (req, reply) => {
+    const journal = ctx.driftEvents;
+    if (journal == null) return reply.code(503).send({ error: 'journal d\'événements de dérive indisponible' });
+    const q = req.query as Record<string, string | undefined>;
+    const endpointId = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
+    const type = q.type === 'appeared' || q.type === 'resolved' || q.type === 'accepted' ? q.type : undefined;
+    const fromNum = typeof q.from === 'string' && q.from !== '' && Number.isFinite(Number(q.from)) ? Number(q.from) : undefined;
+    const toNum = typeof q.to === 'string' && q.to !== '' && Number.isFinite(Number(q.to)) ? Number(q.to) : undefined;
+    const pathQuery = typeof q.q === 'string' && q.q.trim() !== '' ? q.q.trim() : undefined;
+    const limitRaw = typeof q.limit === 'string' && Number.isFinite(Number(q.limit)) ? Math.floor(Number(q.limit)) : 200;
+    const limit = Math.min(Math.max(limitRaw, 1), 1000);
+    reply.send({ events: journal.list(endpointId, { type, from: fromNum, to: toNum, pathQuery, limit }), fetchedAt: Date.now() });
   });
 }

@@ -5,6 +5,8 @@ import {
   DRIFT_COMPARE_DEFAULT_IGNORE,
   DRIFT_MIN_INTERVAL_MS,
   DRIFT_SNAPSHOT_INTERVAL_MS,
+  TASK_TYPES_BY_CATEGORY,
+  attributeDriftTask,
   driftApplyToBaseline,
   driftCompareClusters,
   driftCountByCategory,
@@ -18,6 +20,7 @@ import {
   driftPathExcluded,
   driftResolveIntervalMs,
   driftSeverity,
+  driftUpidUser,
   type DriftCategory,
   type DriftDiff,
   type DriftSnapshot,
@@ -824,5 +827,86 @@ describe('driftCompareClusters (DRF-D3, plan 52)', () => {
     for (const excl of ['vm', 'network', 'ha'] as DriftCategory[]) {
       expect(DRIFT_COMPARE_CATEGORIES).not.toContain(excl);
     }
+  });
+});
+
+// --- DRF-E1 (plan 52 — spec 11 §E-1) : attribution « Probablement » (D7)
+
+describe('attributeDriftTask (DRF-E1/D7, plan 52)', () => {
+  const T = 1_700_000_000_000; // instant d'observation de l'écart (epoch ms)
+  const Tsec = Math.floor(T / 1000);
+  const upid = (type: string, id: string, user = 'root@pam') => `UPID:pve1:0123ABCD:658A1B2C:${type}:${id}:${user}:`;
+
+  const vmDiff = { path: 'vm.101.cores', category: 'vm' as DriftCategory, firstSeenAt: T, lastSeenAt: T };
+  // Tache TERMINÉE instantanément (endtime = starttime = offset) — la fenêtre
+  // teste exactement les bornes ±5 min sans décalage parasite.
+  const qmconfig = (id: string, offsetSec: number, user = 'root@pam') => ({
+    upid: upid('qmconfig', id, user),
+    type: 'qmconfig',
+    id,
+    starttime: Tsec + offsetSec,
+    endtime: Tsec + offsetSec,
+  });
+
+  it('vm : tâche qmconfig du vmid, dans la fenêtre → attribution (user parsé de l\'upid)', () => {
+    const r = attributeDriftTask(vmDiff, [qmconfig('101', 30, 'admin@pve')]);
+    expect(r).toEqual({ user: 'admin@pve', type: 'qmconfig', endtimeSec: Tsec + 30 });
+  });
+
+  it('vm : id de tâche ≠ vmid du chemin → null (qmconfig:102 ≠ vm.101)', () => {
+    expect(attributeDriftTask(vmDiff, [qmconfig('102', 0)])).toBeNull();
+  });
+
+  it('fenêtre tolérante : ±5 min par défaut — hors fenêtre → null, à la bordure → oui', () => {
+    // −4 min 59 s → dans la fenêtre.
+    expect(attributeDriftTask(vmDiff, [qmconfig('101', -299)])).not.toBeNull();
+    // −5 min 1 s → HORS fenêtre.
+    expect(attributeDriftTask(vmDiff, [qmconfig('101', -301)])).toBeNull();
+    // +5 min 1 s → HORS fenêtre ; +4 min → dans (lastSeen = firstSeen ici).
+    expect(attributeDriftTask(vmDiff, [qmconfig('101', 301)])).toBeNull();
+    expect(attributeDriftTask(vmDiff, [qmconfig('101', 240)])).not.toBeNull();
+  });
+
+  it('catégorie sans table de correspondance (firewall/backup/…) → null (honnête)', () => {
+    const fw = { path: 'firewall.rules[x]', category: 'firewall' as DriftCategory, firstSeenAt: T, lastSeenAt: T };
+    expect(attributeDriftTask(fw, [{ upid: upid('pvesh', ''), type: 'pvesh', id: '', starttime: Tsec, endtime: Tsec }])).toBeNull();
+    expect(TASK_TYPES_BY_CATEGORY.firewall).toBeUndefined();
+    expect(TASK_TYPES_BY_CATEGORY.vm).toContain('qmconfig');
+    expect(TASK_TYPES_BY_CATEGORY.storage).toContain('pvesm_scan');
+    expect(TASK_TYPES_BY_CATEGORY.dc).toContain('pvesh');
+  });
+
+  it('pas de firstSeenAt (état legacy) → null', () => {
+    expect(attributeDriftTask({ path: 'vm.101.cores', category: 'vm', firstSeenAt: undefined }, [qmconfig('101', 0)])).toBeNull();
+  });
+
+  it('plusieurs candidats → le PLUS PROCHE de firstSeenAt gagne', () => {
+    const tasks = [qmconfig('101', -200, 'ancien@pam'), qmconfig('101', 10, 'proche@pam'), qmconfig('101', 250, 'lointain@pam')];
+    const r = attributeDriftTask(vmDiff, tasks);
+    expect(r?.user).toBe('proche@pam');
+  });
+
+  it('tâche en cours (endtime null) → repli sur starttime', () => {
+    const r = attributeDriftTask(vmDiff, [{ upid: upid('qmconfig', '101'), type: 'qmconfig', id: '101', starttime: Tsec + 5, endtime: null }]);
+    expect(r).toEqual({ user: 'root@pam', type: 'qmconfig', endtimeSec: Tsec + 5 });
+  });
+
+  it('storage (pvesm_scan) et dc (pvesh) : attribution par TYPE seul (pas d\'id)', () => {
+    const st = { path: 'storage[nfs1].content', category: 'storage' as DriftCategory, firstSeenAt: T, lastSeenAt: T };
+    expect(
+      attributeDriftTask(st, [{ upid: upid('pvesm_scan', ''), type: 'pvesm_scan', id: '', starttime: Tsec, endtime: Tsec + 3 }]),
+    ).toMatchObject({ user: 'root@pam', type: 'pvesm_scan' });
+    const dc = { path: 'dc.keyboard', category: 'dc' as DriftCategory, firstSeenAt: T, lastSeenAt: T };
+    expect(attributeDriftTask(dc, [{ upid: upid('pvesh', '', 'ops@pve'), type: 'pvesh', id: '', starttime: Tsec, endtime: Tsec }])).toMatchObject({
+      user: 'ops@pve',
+      type: 'pvesh',
+    });
+  });
+
+  it('driftUpidUser : UPID standard, sans : terminal, malformé', () => {
+    expect(driftUpidUser('UPID:pve1:0123:658A:qmconfig:101:root@pam:')).toBe('root@pam');
+    expect(driftUpidUser('UPID:pve1:0123:658A:qmconfig:101:root@pam')).toBe('root@pam');
+    expect(driftUpidUser('')).toBe('');
+    expect(driftUpidUser('garbage')).toBe('garbage');
   });
 });
