@@ -6233,6 +6233,34 @@ déploiement depuis /storage, chevron seul — tous ✓.
 
 
 
+### Commit ④ — web + docs : dialogue de restauration maîtrisée + rapports
+
+- **`plugins/influxdb_v2/components/actions-panel.tsx`** : dialogue «restore »
+  enrichi (INF-D) — **cible** (radio original / nouvelle base / remplacement),
+  **targetDb** (saisie si new-db), **tables** (cases cochées depuis le manifeste
+  `tableList` + nb de lignes, « Toutes » + indeterminate), **plage** (2
+  datetime-local → epoch secondes), **« Essai à blanc »** (`dryRun`, sans écriture)
+  + **rapport** inline (valid/written, ignorées **par raison**, `schemaOk`,
+  `subSecondRows`, `emptyTagOmitted`, **warnings**) ; **replace** = encart rouge +
+  `force: true` (le dialog EST la confirmation — pattern INF-C) + impact dédié à
+  la validation. Réinitialisation à l'ouverture ; `restoreFormValid` (fichier +
+  tables + cible) garde les boutons.
+- **`core/api/apiClient.ts`** : type `fetchInfluxBackups` += `tableList?`
+  (noms + lignes PAR table). Types `RestoreReport`/`RestoreTarget`/
+  `RESTORE_TARGETS` importés de `@prox4u/shared` dans le panel ; l'appel passe
+  par `postInfluxAction('database/restore', body)` (body = options ADD-ONLY).
+- **`core/influx-archiver.ts`** (serveur, add-only nécessaire aux cases à
+  cocher) : `listBackups()` += **`tableList: Array<{name, rows}>`** (le
+  manifeste compagnon les a déjà en mémoire) + assertion de test.
+- **Docs FR + EN** (`plugins/docs/content/influxdb.md` + `en/`) : item « Restaurer
+  une base » → **restauration maîtrisée** (3 cibles, tables, plage, essai à blanc,
+  rapport) ; FAQ « restaurer une base supprimée » mise à jour (cibles) ;
+  **« Limites connues »** += limites INF-D (seconde conservée / plage globale /
+  instance de l'endpoint — ns, plage par table, multi-instances reportés).
+  Apostrophes **droites** dans le content, guillemets « » FR / “ ” EN.
+- Gates : web tsc OK · web **34 tests** · web **build OK** · i18n **2882=2882** ·
+  server tsc OK · server **1329 tests** (listBackups `tableList` couvert).
+
 ## ✅ Fait — Chantier 31 : InfluxDB hors docker — 5 modes de déploiement + procédure matricielle (livré 2026-12-22)
 
 **Contexte** : la carte « Réparation & redémarrage » du chantier 30 était docker-only.

@@ -777,7 +777,16 @@ export function fetchInfluxSizing(): Promise<InfluxSizingResponse> {
 
 /** Sauvegardes InfluxDB (GET /api/influxdb/backups) — manifestes lus sur disque. */
 export function fetchInfluxBackups(): Promise<{
-  backups: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number }>;
+  backups: Array<{
+    file: string;
+    db: string;
+    createdAt: string;
+    size: number;
+    tables: number;
+    rows: number;
+    /** INF-D (plan 53) — noms + nb de lignes PAR table (cases à cocher du dialogue). */
+    tableList?: Array<{ name: string; rows: number }>;
+  }>;
 }> {
   return getJson('/api/influxdb/backups');
 }

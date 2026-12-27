@@ -1000,7 +1000,7 @@ export class InfluxArchiver {
    * ZIP corrompu / sans manifeste → ignoré. Tri date décroissante. Défensif :
    * dossier absent → [].
    */
-  listBackups(): Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number }> {
+  listBackups(): Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }> }> {
     const backupDir = this.ctx.config.influx.backupDir;
     let entries: string[] = [];
     try {
@@ -1008,7 +1008,7 @@ export class InfluxArchiver {
     } catch {
       return [];
     }
-    const out: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number }> = [];
+    const out: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }> }> = [];
     for (const f of entries) {
       if (!/^backup-[\w.-]+\.zip$/.test(f)) continue;
       const full = path.join(backupDir, f);
@@ -1054,6 +1054,9 @@ export class InfluxArchiver {
         size,
         tables: manifest.tables.length,
         rows: manifest.tables.reduce((s, t) => s + t.rows, 0),
+        // INF-D (plan 53) — add-only : noms + nb de lignes PAR table (cases à
+        // cocher du dialogue de restauration ; le manifeste les a déjà en mémoire).
+        tableList: manifest.tables.map((t) => ({ name: t.name, rows: t.rows })),
         // Lot 4a — add-only : drapeaux auto/shard (la purge s'en sert).
         ...(manifest.auto ? { auto: true } : {}),
         ...(manifest.endpointId ? { endpointId: manifest.endpointId } : {}),

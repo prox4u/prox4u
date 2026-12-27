@@ -352,6 +352,8 @@ describe('InfluxArchiver', () => {
     const list = archiver.listBackups();
     expect(list.map((b) => b.file)).toEqual(['backup-raw-2026-11-25-190000.zip', 'backup-raw-2026-11-24-100000.zip']);
     expect(list[0]).toMatchObject({ db: 'raw', tables: 1, rows: 10 });
+    // INF-D (plan 53) — add-only : noms + nb de lignes PAR table (cases à cocher web).
+    expect(list[0].tableList).toEqual([{ name: 't', rows: 10 }]);
     // Migration paresseuse I3 : les ZIP v1 (sans compagnon) ont été migrés.
     expect(existsSync(path.join(backupDir, 'backup-raw-2026-11-25-190000.manifest.json'))).toBe(true);
     expect(existsSync(path.join(backupDir, 'backup-raw-2026-11-24-100000.manifest.json'))).toBe(true);

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Archive, Database, DatabaseBackup, Download, History, RotateCcw, Trash2, Zap } from 'lucide-react';
+import { RESTORE_TARGETS, type RestoreReport, type RestoreTarget } from '@prox4u/shared';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Button } from '../../../components/ui/button';
 import { Input, Select } from '../../../components/ui/input';
@@ -86,9 +87,16 @@ export function InfluxActionsPanel({
   // actions destructives ; réinitialisée à l'ouverture de chaque dialog.
   const [retype, setRetype] = useState('');
   // restauration : liste des sauvegardes (GET /api/influxdb/backups) + sélection
-  const [backups, setBackups] = useState<Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number }>>([]);
+  const [backups, setBackups] = useState<Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList?: Array<{ name: string; rows: number }> }>>([]);
   const [backupsLoading, setBackupsLoading] = useState(false);
   const [restoreFile, setRestoreFile] = useState('');
+  // INF-D (plan 53) — restauration maîtrisée : cible, tables, plage, essai à blanc.
+  const [restoreTarget, setRestoreTarget] = useState<RestoreTarget>('original');
+  const [restoreTargetDb, setRestoreTargetDb] = useState('');
+  const [restoreTables, setRestoreTables] = useState<Set<string>>(new Set());
+  const [restoreFrom, setRestoreFrom] = useState('');
+  const [restoreTo, setRestoreTo] = useState('');
+  const [restoreReport, setRestoreReport] = useState<RestoreReport | null>(null);
   const [expFrom, setExpFrom] = useState('');
   const [expTo, setExpTo] = useState('');
   // Export multi-tables : liste dynamique (GET /api/influxdb/tables) + sélection.
@@ -209,7 +217,17 @@ export function InfluxActionsPanel({
     // décochée pour drop-db (geste explicite, spec C.2).
     if (d === 'recreate' || d === 'drop-table') setDropBackup(true);
     if (d === 'drop-db') setDropBackup(false);
-    if (d === 'restore') void loadBackups();
+    if (d === 'restore') {
+      // INF-D : réinitialise la restauration maîtrisée (cible/tables/plage/rapport).
+      void loadBackups();
+      setRestoreFile('');
+      setRestoreTarget('original');
+      setRestoreTargetDb('');
+      setRestoreTables(new Set());
+      setRestoreFrom('');
+      setRestoreTo('');
+      setRestoreReport(null);
+    }
     setDialog(d);
   };
 
@@ -222,6 +240,62 @@ export function InfluxActionsPanel({
       setBackups([]);
     } finally {
       setBackupsLoading(false);
+    }
+  };
+
+  /** INF-D : sélection d'une sauvegarde → pré-sélectionne TOUTES ses tables. */
+  const selectRestoreFile = (file: string) => {
+    setRestoreFile(file);
+    setRestoreReport(null);
+    const b = backups.find((x) => x.file === file);
+    setRestoreTables(new Set((b?.tableList ?? []).map((t) => t.name)));
+  };
+
+  /**
+   * INF-D : construit le corps de la restauration (options ADD-ONLY). Une
+   * sous-sélection de tables n'est envoyée que si elle est PROPRE (sinon le
+   * serveur restaure toutes les tables — défaut add-only). `force` n'est ajouté
+   * que pour un `replace` RÉEL (le dialog web EST la confirmation explicite —
+   * pattern INF-C) ; un essai à blanc n'écrit rien → pas de force.
+   */
+  const buildRestoreBody = (
+    b: { file: string; tableList?: Array<{ name: string; rows: number }> },
+    dryRun: boolean,
+  ): Record<string, unknown> => {
+    const body: Record<string, unknown> = { file: b.file };
+    if (dryRun) body.dryRun = true;
+    if (restoreTarget !== 'original') body.target = restoreTarget;
+    if (restoreTarget === 'new-db' && restoreTargetDb) body.targetDb = restoreTargetDb;
+    const names = (b.tableList ?? []).map((t) => t.name);
+    if (names.length > 0 && restoreTables.size > 0 && restoreTables.size < names.length) {
+      body.tables = [...restoreTables];
+    }
+    if (restoreFrom) {
+      const f = Math.floor(new Date(restoreFrom).getTime() / 1000);
+      if (Number.isFinite(f)) body.from = f;
+    }
+    if (restoreTo) {
+      const t2 = Math.floor(new Date(restoreTo).getTime() / 1000);
+      if (Number.isFinite(t2)) body.to = t2;
+    }
+    if (!dryRun && restoreTarget === 'replace') body.force = true;
+    return body;
+  };
+
+  /** INF-D : « Essai à blanc » — dry-run (aucune écriture), affiche le rapport. */
+  const runDryRun = async () => {
+    const b = backups.find((x) => x.file === restoreFile);
+    if (!b) return;
+    setBusy('restore');
+    setResult(null);
+    setRestoreReport(null);
+    try {
+      const r = await postInfluxAction('database/restore', buildRestoreBody(b, true));
+      setRestoreReport(r as unknown as RestoreReport);
+    } catch (err) {
+      setResult({ ok: false, msg: (err as Error).message });
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -274,16 +348,32 @@ export function InfluxActionsPanel({
     } else if (dialog === 'restore') {
       const b = backups.find((x) => x.file === restoreFile);
       if (b) {
+        const body = buildRestoreBody(b, false);
+        const targetDbLabel = restoreTarget === 'new-db' && restoreTargetDb ? restoreTargetDb : b.db;
+        const names = (b.tableList ?? []).map((x) => x.name);
+        const tablesLabel =
+          names.length > 0 && restoreTables.size > 0 && restoreTables.size < names.length
+            ? String(restoreTables.size)
+            : String(b.tables);
+        const details: Array<{ k: string; v: string }> = [
+          { k: t('influxdb.actions.backupFile'), v: b.file },
+          { k: t('influxdb.restore.target'), v: t(`influxdb.restore.target.${restoreTarget}`) },
+        ];
+        if (restoreTarget === 'new-db' && restoreTargetDb) {
+          details.push({ k: t('influxdb.restore.targetDb'), v: restoreTargetDb });
+        }
+        details.push({ k: t('influxdb.actions.tables'), v: tablesLabel });
+        if (restoreFrom || restoreTo) {
+          details.push({ k: t('influxdb.restore.range'), v: `${restoreFrom || '…'} → ${restoreTo || '…'}` });
+        }
         requestAction(
           'database/restore',
-          { file: b.file },
-          [
-            { k: t('influxdb.actions.backupFile'), v: b.file },
-            { k: t('influxdb.actions.db'), v: b.db },
-            { k: t('influxdb.actions.tables'), v: String(b.tables) },
-            { k: t('influxdb.actions.rows'), v: String(b.rows) },
-          ],
-          { file: b.file, db: b.db, tables: b.tables, rows: b.rows },
+          body,
+          details,
+          { file: b.file, db: targetDbLabel, tables: tablesLabel, rows: b.rows },
+          undefined,
+          // replace = destructif : impact dédié (sauvegarde de sécurité + drop).
+          restoreTarget === 'replace' ? 'influxdb.restore.replace.confirm' : undefined,
         );
       }
     } else if (dialog === 'drop-table') {
@@ -359,6 +449,27 @@ export function InfluxActionsPanel({
   const allSelected = expTables.length > 0 && expSelected.size === expTables.length;
   const someSelected = expSelected.size > 0 && !allSelected;
   const toggleAll = () => setExpSelected(allSelected ? new Set() : new Set(expTables));
+
+  // INF-D — valeurs dérivées de la sélection de tables (restauration).
+  const restoreAllNames = (backups.find((x) => x.file === restoreFile)?.tableList ?? []).map((t) => t.name);
+  const restoreAllSelected = restoreAllNames.length > 0 && restoreTables.size === restoreAllNames.length;
+  const restoreSomeSelected = restoreTables.size > 0 && !restoreAllSelected;
+  const toggleRestoreTable = (tbl: string) => {
+    setRestoreTables((prev) => {
+      const next = new Set(prev);
+      if (next.has(tbl)) next.delete(tbl);
+      else next.add(tbl);
+      return next;
+    });
+  };
+  const toggleRestoreAll = () => setRestoreTables(restoreAllSelected ? new Set() : new Set(restoreAllNames));
+  // INF-D — le formulaire de restauration est-il complet (fichier + tables + cible) ?
+  const restoreFormValid =
+    restoreFile !== '' &&
+    busy === null &&
+    !backupsLoading &&
+    !(restoreAllNames.length > 0 && restoreTables.size === 0) &&
+    !(restoreTarget === 'new-db' && restoreTargetDb.trim() === '');
 
   return (
     <Card className="border">
@@ -526,7 +637,10 @@ export function InfluxActionsPanel({
           </div>
         </Dialog>
 
-        {/* Dialog restaurer une base (attention) — réinjection line-protocol */}
+        {/* Dialog restaurer une base (attention) — réinjection line-protocol.
+            INF-D (plan 53) — restauration maîtrisée : cible (origine/nouvelle base/
+            remplacement), tables (manifeste + nb de lignes), plage, essai à blanc
+            + rapport, confirmation renforcée pour replace. */}
         <Dialog open={dialog === 'restore'} onClose={() => setDialog(null)} title={t('influxdb.actions.restore')}>
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">{t('influxdb.actions.restore.confirm')}</p>
@@ -537,7 +651,7 @@ export function InfluxActionsPanel({
               ) : backups.length === 0 ? (
                 <p className="text-xs text-muted-foreground">{t('influxdb.actions.backupsEmpty')}</p>
               ) : (
-                <Select value={restoreFile} onChange={(e) => setRestoreFile(e.target.value)} className="w-full">
+                <Select value={restoreFile} onChange={(e) => selectRestoreFile(e.target.value)} className="w-full">
                   {backups.map((b) => (
                     <option key={b.file} value={b.file}>
                       {b.file} — {b.db} ({b.createdAt.slice(0, 16).replace('T', ' ')})
@@ -546,11 +660,153 @@ export function InfluxActionsPanel({
                 </Select>
               )}
             </label>
+
+            {restoreFile !== '' && (
+              <>
+                {/* Cible de la restauration (D1). */}
+                <div className="space-y-1">
+                  <span className="text-sm text-muted-foreground">{t('influxdb.restore.target')}</span>
+                  <div className="flex flex-wrap gap-2">
+                    {RESTORE_TARGETS.map((tg) => (
+                      <label
+                        key={tg}
+                        className={`flex cursor-pointer items-center gap-2 rounded-md border px-3 py-1.5 text-sm transition-colors ${
+                          restoreTarget === tg ? 'border-primary bg-primary/10' : 'hover:bg-secondary/50'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="restoreTarget"
+                          checked={restoreTarget === tg}
+                          onChange={() => setRestoreTarget(tg)}
+                          className="h-3.5 w-3.5"
+                        />
+                        <span className="font-medium">{t(`influxdb.restore.target.${tg}`)}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+
+                {restoreTarget === 'new-db' && (
+                  <label className="block space-y-1 text-sm">
+                    <span className="text-muted-foreground">{t('influxdb.restore.targetDb')}</span>
+                    <Input value={restoreTargetDb} onChange={(e) => setRestoreTargetDb(e.target.value)} placeholder="restore_20261227" />
+                  </label>
+                )}
+
+                {restoreTarget === 'replace' && (
+                  <p className="rounded-md border border-crit/30 bg-crit/10 p-2 text-xs text-crit">
+                    {t('influxdb.restore.replace.confirm')}
+                  </p>
+                )}
+
+                {/* Tables à restaurer (cases depuis le manifeste + nb de lignes — D2). */}
+                {restoreAllNames.length > 0 && (
+                  <div className="space-y-1">
+                    <span className="text-sm text-muted-foreground">{t('influxdb.restore.tables')}</span>
+                    <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-md border p-2">
+                      <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-secondary/50">
+                        <input
+                          type="checkbox"
+                          checked={restoreAllSelected}
+                          ref={(el) => {
+                            if (el) el.indeterminate = restoreSomeSelected;
+                          }}
+                          onChange={toggleRestoreAll}
+                          className="h-3.5 w-3.5"
+                        />
+                        <span className="font-medium">{t('influxdb.restore.tables.all', { count: restoreAllNames.length })}</span>
+                      </label>
+                      <div className="my-1 border-t" />
+                      {restoreAllNames.map((name) => {
+                        const rows = backups.find((x) => x.file === restoreFile)?.tableList?.find((t2) => t2.name === name)?.rows;
+                        return (
+                          <label
+                            key={name}
+                            className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-secondary/50"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={restoreTables.has(name)}
+                              onChange={() => toggleRestoreTable(name)}
+                              className="h-3.5 w-3.5"
+                            />
+                            <span className="font-mono text-xs">{name}</span>
+                            {rows !== undefined && <span className="text-xs text-muted-foreground">({rows})</span>}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Plage de dates optionnelle [from, to) — epoch secondes (D3). */}
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="block space-y-1 text-sm">
+                    <span className="text-muted-foreground">{t('influxdb.restore.from')}</span>
+                    <Input type="datetime-local" value={restoreFrom} onChange={(e) => setRestoreFrom(e.target.value)} />
+                  </label>
+                  <label className="block space-y-1 text-sm">
+                    <span className="text-muted-foreground">{t('influxdb.restore.to')}</span>
+                    <Input type="datetime-local" value={restoreTo} onChange={(e) => setRestoreTo(e.target.value)} />
+                  </label>
+                </div>
+
+                {/* Rapport d'essai à blanc (D4/D5/D6). */}
+                {restoreReport && (
+                  <div className="space-y-1.5 rounded-md border p-2 text-xs">
+                    <p className="font-medium">{t('influxdb.restore.report.title')}</p>
+                    {restoreReport.tables.map((tb) => {
+                      const ignoredTotal = Object.values(tb.ignored).reduce((s, n) => s + (n ?? 0), 0);
+                      return (
+                        <div key={tb.table} className="space-y-0.5">
+                          <p className="font-mono">
+                            {tb.table}{' '}
+                            <span className={tb.schemaOk ? 'text-ok' : 'text-warn'}>
+                              {tb.schemaOk ? t('influxdb.restore.schemaOk') : t('influxdb.restore.schemaKo')}
+                            </span>
+                          </p>
+                          <p className="text-muted-foreground">
+                            {restoreReport.dryRun
+                              ? t('influxdb.restore.report.valid', { count: tb.valid })
+                              : t('influxdb.restore.report.written', { count: tb.written })}
+                            {' · '}
+                            {t('influxdb.restore.report.ignored', { count: ignoredTotal })}
+                            {tb.subSecondRows > 0 && <> · {t('influxdb.restore.subSecond', { count: tb.subSecondRows })}</>}
+                            {tb.emptyTagOmitted > 0 && <> · {t('influxdb.restore.emptyTagOmitted', { count: tb.emptyTagOmitted })}</>}
+                          </p>
+                          {Object.entries(tb.ignored)
+                            .filter(([, n]) => (n ?? 0) > 0)
+                            .map(([reason, n]) => (
+                              <p key={reason} className="pl-3 text-muted-foreground">
+                                — {t(`influxdb.restore.reason.${reason}`)} : {n}
+                              </p>
+                            ))}
+                        </div>
+                      );
+                    })}
+                    {restoreReport.warnings.length > 0 && (
+                      <div className="space-y-0.5 border-t pt-1 text-muted-foreground">
+                        {restoreReport.warnings.map((w, i) => (
+                          <p key={i}>⚠ {w}</p>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
+
             <div className="flex justify-end gap-2">
               <Button variant="outline" size="sm" onClick={() => setDialog(null)}>
                 {t('common.cancel')}
               </Button>
-              <Button size="sm" disabled={restoreFile === '' || busy !== null || backupsLoading} onClick={confirm}>
+              {restoreFile !== '' && (
+                <Button variant="outline" size="sm" disabled={!restoreFormValid} onClick={runDryRun}>
+                  {busy === 'restore' ? t('influxdb.actions.running') : t('influxdb.restore.dryRun')}
+                </Button>
+              )}
+              <Button size="sm" disabled={!restoreFormValid} onClick={confirm}>
                 {t('influxdb.actions.continue')}
               </Button>
             </div>
