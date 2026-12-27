@@ -836,6 +836,14 @@ export class InfluxArchiver {
       renameSync(part, full);
     } catch (err) {
       stream.destroy();
+      // createWriteStream ouvre le fd ASYNCHRONEMENTE : un unlinkSync immédiat
+      // peut tourner AVANT fs.open → le fichier est créé APRÈS la suppression
+      // (.part orphelin quand le process est sous charge CPU). On attend la
+      // fermeture complète du stream (fd relâché) avant de supprimer ;
+      // `closed` déjà vrai = 'close' déjà émis → suppression directe.
+      if (!stream.closed) {
+        await new Promise<void>((resolve) => stream.once('close', () => resolve()));
+      }
       try {
         unlinkSync(part);
       } catch {
@@ -896,6 +904,14 @@ export class InfluxArchiver {
       return true;
     } catch (err) {
       stream.destroy();
+      // createWriteStream ouvre le fd ASYNCHRONEMENTE : un unlinkSync immédiat
+      // peut tourner AVANT fs.open → le fichier est créé APRÈS la suppression
+      // (.part orphelin quand le process est sous charge CPU). On attend la
+      // fermeture complète du stream (fd relâché) avant de supprimer ;
+      // `closed` déjà vrai = 'close' déjà émis → suppression directe.
+      if (!stream.closed) {
+        await new Promise<void>((resolve) => stream.once('close', () => resolve()));
+      }
       try {
         unlinkSync(part);
       } catch {

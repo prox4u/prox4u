@@ -6132,11 +6132,65 @@ déploiement depuis /storage, chevron seul — tous ✓.
   depuis relance — mécanique couverte par 12 tests) ; chip « Dérive » timeline présent.
   **Polish attrapé en live** : le panneau « Fenêtres planifiées » affichait « Aucune
   fenêtre » pendant le fetch initial (faux état) → état vide seulement après chargement
-  (commit `a1c01a1`). Journal `events-*.jsonl` + badge « planifié » sur écart : attendus
-  au prochain tick dérive (~00:45, intervalle 6 h) — couverts par tests (7 shared +
-  4 poller + 2 engine). Reportés : **« DRF-D/E-V2 »** (comparer deux dates quelconques,
+  (commit `a1c01a1`). Journal `events-*.jsonl` + badge « planifié » sur écart : couverts
+  par tests (7 shared + 4 poller + 2 engine) **et vérifiés EN PROD le 27/12 22:18** —
+  acceptation `vm.105.description` (test-admin, commentaire dédié) → événement
+  `accepted` complet dans `GET /api/config-drift/events` + fichier
+  `data/config-drift/events-proxmox.jsonl` (mode 600, JSONL valide) + onglet
+  **Historique** de /drift ; écarts proxmox 41 → 40. Les scans 12:45 et
+  18:45/18:46 avaient tourné avec l'ANCIEN dist (journal commité 18:40, relance
+  19:21) — d'où l'absence de fichier ; prochain tick organique ~00:45 (delta vide
+  attendu → pas d'écriture, comportement CORRECT : seuls `appeared`/`resolved`/
+  `accepted` écrivent). **Plan 52 clos avec preuve live.** Reportés : **« DRF-D/E-V2 »** (comparer deux dates quelconques,
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
+
+## ✅ Fait — Quick wins 2026-12-27 : clôture empirique plan 52 (journal dérive DRF-E1) + fix race `.part` (archiver)
+
+> Deux quick wins approuvés en fin de session plan 53 — aucun ne change le
+> périmètre fonctionnel livré.
+
+### 1. Clôture plan 52 — journal d'événements de dérive vérifié EN PROD
+- Constat 22 h : aucun `data/config-drift/events-*.jsonl` — **cohérent, pas un
+  bug** : le code journal (DRF-E1, commit `ca5d901` 18:40) n'a tourné qu'après
+  la relance 19:21 ; les scans dérive 12:45 (25 écarts) et 18:45/18:46
+  (41/20 écarts) ont utilisé l'ANCIEN dist ; depuis, ni tick (intervalle 6 h —
+  prochain ~00:45) ni acceptation → aucune écriture possible.
+- Mécanique confirmée dans le code : écriture UNIQUEMENT (a) au tick de
+  réconciliation — `appeared`/`resolved` (delta prev vs current,
+  `emitDriftEvents` poller) — et (b) à l'acceptation — `accepted` (double
+  écriture, `DriftAcceptJournal` inchangé). Un tick sans delta n'écrit RIEN
+  (correct : pas de bruit).
+- **Preuve empirique (labo, 22:18)** : acceptation `vm.105.description`
+  (test-admin, commentaire « Vérif clôture plan 52 — journal d'événements de
+  dérive (labo) ») → ① `GET /api/config-drift/events` : 1 événement
+  `accepted` COMPLET (t/path/category/op/before/after/author/comment) ;
+  ② fichier `events-proxmox.jsonl` (249 o, mode **600**, JSONL valide,
+  gitignoré via data/) ; ③ onglet **Historique** de /drift : « 27/12/2026
+  22:18 · Accepté · Proxmox — 192.168.1.80 · +vm.105.description → site2 ·
+  par test-admin » — capture
+  `.playwright-mcp/drf-e1-journal-historique-cloture-plan52.png`. Effet de bord
+  propre : écarts proxmox 41 → **40** (écart intégré à la référence).
+  **Plan 52 clos avec preuve live** (en plus des 13 tests).
+
+### 2. Fix race `.part` — archiver InfluxDB (domaine INF-A, suivi plan 53)
+- Symptôme : test `backupDatabase : échec en cours → .part supprimé, ni ZIP ni
+  compagnon` FLAKY en suite complète (charge parallèle), vert en isolation.
+- Cause : `createWriteStream` ouvre le fd **asynchronement** — sur chemin
+  d'erreur précoce, `unlinkSync(part)` pouvait tourner AVANT `fs.open` → le
+  fichier est créé APRÈS la suppression → `.part` orphelin → assertion
+  `readdirSync` échouée. Bug réel de prod au passage (`.part` orphelin sous
+  contention CPU lors d'un backup/export en échec).
+- **Fix** (`packages/server/src/core/influx-archiver.ts`, les DEUX chemins
+  d'erreur — `streamZip` + `streamTextFile`) : après `stream.destroy()`,
+  attendre la fermeture COMPLÈTE du stream avant `unlinkSync(part)`
+  (`stream.closed` déjà vrai → suppression directe, sinon `once('close')` —
+  fd relâché) ; la rejection n'intervient plus qu'APRÈS le nettoyage → le test
+  devient déterministe.
+- Gates : server tsc **0** · archiver **10/10 runs × 50 tests** · suite server
+  complète **1329/1329** (78 fichiers, 6,6 s). Dist serveur rebuildé (22:24) ;
+  relance `prox4u.service` demandée à l'utilisateur (chemin d'erreur
+  backup/export uniquement — faible risque).
 
 ## ✅ Fait — Plan 53 INF-D : restauration maîtrisée InfluxDB (livré 2026-12-27)
 
