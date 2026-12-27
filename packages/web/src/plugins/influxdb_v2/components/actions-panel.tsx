@@ -351,10 +351,13 @@ export function InfluxActionsPanel({
         const body = buildRestoreBody(b, false);
         const targetDbLabel = restoreTarget === 'new-db' && restoreTargetDb ? restoreTargetDb : b.db;
         const names = (b.tableList ?? []).map((x) => x.name);
-        const tablesLabel =
-          names.length > 0 && restoreTables.size > 0 && restoreTables.size < names.length
-            ? String(restoreTables.size)
-            : String(b.tables);
+        const isSubset = names.length > 0 && restoreTables.size > 0 && restoreTables.size < names.length;
+        const tablesLabel = isSubset ? String(restoreTables.size) : String(b.tables);
+        // Lignes = somme des tables SÉLECTIONNÉES (pas le total du backup) — le
+        // message de confirmation doit refléter ce qui est réellement restauré.
+        const rowsLabel = isSubset
+          ? String((b.tableList ?? []).filter((x) => restoreTables.has(x.name)).reduce((s, x) => s + x.rows, 0))
+          : String(b.rows);
         const details: Array<{ k: string; v: string }> = [
           { k: t('influxdb.actions.backupFile'), v: b.file },
           { k: t('influxdb.restore.target'), v: t(`influxdb.restore.target.${restoreTarget}`) },
@@ -370,7 +373,7 @@ export function InfluxActionsPanel({
           'database/restore',
           body,
           details,
-          { file: b.file, db: targetDbLabel, tables: tablesLabel, rows: b.rows },
+          { file: b.file, db: targetDbLabel, tables: tablesLabel, rows: rowsLabel },
           undefined,
           // replace = destructif : impact dédié (sauvegarde de sécurité + drop).
           restoreTarget === 'replace' ? 'influxdb.restore.replace.confirm' : undefined,
