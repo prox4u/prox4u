@@ -6179,6 +6179,26 @@ déploiement depuis /storage, chevron seul — tous ✓.
   build · i18n 3046=3046. Reportés V2 : colonne HA du tableau, format disque
   lisible (bonus E4/E3), ligne pare-feu du widget (non collectée).
 
+## ✅ Fait — 2026-12-28 : plan 58 phase 7 P1 — chantier 58b INV-F2 livré (export XLS) — 58b CLÔTURÉ
+
+> `687b6ce` — shared pur `invToSpreadsheetML` + grille commune `invExportGrid`
+> (refactor `invToCsv` sans changement de sortie) + 4 tests ; web sélecteur
+> CSV/TXT/JSON/**XLS** + MIME `application/vnd.ms-excel` ; i18n 3047=3047 ;
+> notice inventaire FR/EN.
+
+- **Q1 respectée** : `.xls` = SpreadsheetML 2003 XML, zéro dépendance ; cellules
+  `ss:Type="String"` → formules neutralisées **structurellement** (aucun
+  `<Formula>`), échappement XML ; WYSIWYG = colonne écran + « Groupement » en
+  première + conformité en FIN (même grille que le CSV).
+- **Piège consigné** : clé i18n ajoutée → **rebuild shared OBLIGATOIRE** avant
+  rebuild web (le web importe `shared/dist`) — sinon la clé s'affiche brute
+  (vu en live 22:12, corrigé 22:13).
+- **Recette live** : sélecteur « XLS (Excel 2003) » + export réel →
+  `proxmox-inventory-2026-12-28-2213.xls` téléchargé, XML valide (12 lignes ×
+  15 colonnes, 0 formule, en-têtes FR) — capture `inf-o-01`.
+- Gates : shared 1527/1527 · server tsc 0 + 1416/1416 · web tsc 0 + 34/34 +
+  build · i18n 3047=3047.
+
 ## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.6 ALM-G livré (santé moteur + couverture) — PHASE 6 COMPLÈTE
 
 > ① `18e1450` shared+server + ② `3780d0b` web+docs + fix `116279c` whitelist,
