@@ -4,6 +4,69 @@ Toutes les versions notables de Prox4u sont documentées dans ce fichier.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/) ; le
 projet suit le [versionnement sémantique](https://semver.org/).
 
+## [1.1.0] — 2026-12-28
+
+Clôture des plans 14 → 58 (phases 1 → 7) : socle transverse, fiabilité des
+alarmes, restructurations modules v2, nouvelles métriques d'alarme et
+enrichissements VM / inventaire / résilience. Détail par chantier : `STATUS.md`
+et plans `14`→`58`.
+
+### Socle et structure
+
+- Socle transverse S1–S10 (plan 14) : store de documents, services worker K2,
+  tâches K3 + artefacts K4, bus mémoire, limiteurs, briques shared, composants UI ;
+- `hypervision_v5` : catalogue unique des cartes, réglages par carte, matrice
+  des nœuds, carte de chaleur, alertes groupées, table des endpoints (plans 15, 21→26).
+
+### Alarmes (Centreon NSCA)
+
+- Fiabilité : renvoi + heartbeat d'état, envoi deux phases, séparation
+  définition/état (plan 16) ; état **Inconnu** + remplacement de VM (plan 17) ;
+- KPIs honnêtes + fenêtres de maintenance (plan 29) ; deux niveaux
+  WARNING/CRIT + perfdata Nagios (plan 47) ;
+- Nouvelles métriques : `config_drift_critical`, PBS, `influx_*` (lag de
+  consolidation, source silencieuse, âge sauvegarde), `whatif_critical_exposed`,
+  duplication / packs / groupes (plan 57), compteurs santé 24 h (plan 57) ;
+- Tableau v2 `centreon-nsca_v2` (plan 32).
+
+### InfluxDB et sauvegardes
+
+- Flux disque sauvegarde/restauration/export + tâches système (plan 20) ;
+  garde-fous des actions destructives (plan 29) ;
+- Restauration maîtrisée : cibles, tables, plage, essai à blanc (plan 53) ;
+  politique de sauvegarde daily/weekly + vérification SHA-256 + copie externe
+  (plan 54) ; multi-instances : restauration routée par instance (plan 55) ;
+- Simulateur de rétention de sauvegardes PBS (plan 43).
+
+### VMs et inventaire
+
+- Widgets Résumé VM (tags/notes, disques, identité) + tableau 19 colonnes,
+  presets, vues sauvegardées, exports WYSIWYG (plan 51) ;
+- VMS-E : widget Protection, onglets Disques/Historique, comparaison 2–4 VMs
+  (plan 58a) ; VMS-F : rightsizing p95 + navigation J/K (plan 58e) ;
+- Inventaire : export XLS SpreadsheetML 2003 (plan 58b), exports programmés
+  worker K2/K3 keep 10 (plan 58c), snapshots journaliers keep 30 + diff (plan 58d).
+
+### Résilience et dérive
+
+- Dérive : vue tous clusters, cohérence inter-clusters, historique +
+  attribution, fenêtres planifiées (plan 52) ;
+- What-if : résilience RTO/RPO, scénario `backup_failure`, panne de nœud +
+  verdict PRA, réseau physique (plans 45/46) ;
+- Topologie : symétrie de migration à chaud, santé et redondance (plan 48).
+
+### Vue d'ensemble et santé
+
+- Volet Backup (plan 27) + pénalité Health Score « Backup » désactivée par
+  défaut (plan 28) ;
+- Carte « Résilience » N+1 capacitaire + risque groupé par endpoint (plan 49).
+
+### Shell et documentation
+
+- Contenu pleine largeur (zone morte du centrage supprimée), prose Docs
+  recentrée ;
+- Documentation bilingue FR/EN par module ; i18n 3075 clés.
+
 ## [1.0.0] — 2026-12-12
 
 Première version stable. Prox4u est une supervision **lecture seule** de
