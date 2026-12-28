@@ -14,7 +14,7 @@ import { Bookmark, Columns3, Download, RefreshCw, Search, ShieldAlert } from 'lu
 import { INV_EXTRA_COLUMNS, INV_SCREEN_COLUMNS, ProxmoxInventoryTable, type InvDisplayRow } from '../components/proxmox-inventory-table';
 import { datedFilename, downloadText } from '../../../lib/download';
 
-type ExportFmt = 'txt' | 'csv' | 'json';
+type ExportFmt = 'txt' | 'csv' | 'json' | 'xls';
 
 // --- Deep-link URL (INV-C C1) : recherche / filtres / tri Partagés dans l'URL ----------
 // Paramètres : `q`, `sort=<key>:<dir>`, `node`, `type`, `status`, `agent`, bornes
@@ -101,7 +101,7 @@ function groupFromParams(p: URLSearchParams): InvGroupBy | undefined {
  * (INV-A E10 lot 2).
  */
 function download(content: string, fmt: ExportFmt, base = 'proxmox-inventory') {
-  const mime = fmt === 'json' ? 'application/json' : fmt === 'csv' ? 'text/csv' : 'text/plain';
+  const mime = fmt === 'json' ? 'application/json' : fmt === 'csv' ? 'text/csv' : fmt === 'xls' ? 'application/vnd.ms-excel' : 'text/plain';
   downloadText(content, datedFilename(base, fmt), `${mime};charset=utf-8`);
 }
 
@@ -641,6 +641,7 @@ export function ProxmoxInventoryPage() {
             <option value="csv">{t('pxinv.export.csv')}</option>
             <option value="txt">{t('pxinv.export.txt')}</option>
             <option value="json">{t('pxinv.export.json')}</option>
+            <option value="xls">{t('pxinv.export.xls')}</option>
           </select>
           <select
             value={scope}

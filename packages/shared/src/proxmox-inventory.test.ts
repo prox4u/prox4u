@@ -10,6 +10,7 @@ import {
   INV_COLUMNS,
   invSummary,
   invToCsv,
+  invToSpreadsheetML,
   invToJson,
   invToFormat,
   invToTxt,
@@ -727,5 +728,41 @@ describe('exports', () => {
     expect(txt).toContain('INVENTAIRE PROXMOX — 1 VM(s)');
     expect(txt).toContain('[100] web');
     expect(txt).toContain('Hôte     : web-01');
+  });
+});
+
+describe('invToSpreadsheetML (58b INV-F2, plan 58 — .xls SpreadsheetML 2003)', () => {
+  it('structure : déclaration XML + mso-application + Workbook/Worksheet/Table + en-têtes', () => {
+    const xml = invToSpreadsheetML([inv({ vmid: 101, name: 'web' })]);
+    expect(xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>')).toBe(true);
+    expect(xml).toContain('<?mso-application progid="Excel.Sheet"?>');
+    expect(xml).toContain('<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"');
+    expect(xml).toContain('<Worksheet ss:Name="Inventaire"><Table>');
+    const firstRow = xml.match(/<Row>(.*?)<\/Row>/)![1];
+    expect(firstRow).toContain('>Nom<');
+    expect(firstRow).toContain('>VMID<');
+  });
+
+  it('cellules ss:Type="String" (formules neutralisées structurellement) + échappement XML', () => {
+    const xml = invToSpreadsheetML([inv({ vmid: 1, name: '=cmd|A', notes: '<&">' })]);
+    expect(xml).toContain('ss:Type="String"');
+    expect(xml).not.toContain('<Formula');
+    expect(xml).toContain('=cmd|A'); // texte littéral, SANS préfixe d'apostrophe
+    expect(xml).toContain('&lt;&amp;&quot;&gt;');
+  });
+
+  it('WYSIWYG : opts.columns suivi + colonne Groupement en première (conformité en FIN)', () => {
+    const cols = ['name'];
+    const xml = invToSpreadsheetML([inv({ vmid: 1, name: 'a', tags: ['t1'] })], { columns: cols, group: 'tag' });
+    const expected = INV_COLUMNS.filter((c) => c.key === 'compliance' || cols.includes(c.key)).length + 1;
+    const firstRow = xml.match(/<Row>(.*?)<\/Row>/)![1];
+    const cells = firstRow.match(/<Cell ss:Type="String">/g) ?? [];
+    expect(cells).toHaveLength(expected);
+    expect(firstRow.indexOf('Groupement')).toBeLessThan(firstRow.indexOf('>Nom<'));
+  });
+
+  it('invToFormat dispatche xls → SpreadsheetML', () => {
+    const xml = invToFormat('xls', [inv({ vmid: 1, name: 'a' })]);
+    expect(xml).toContain('<Workbook');
   });
 });

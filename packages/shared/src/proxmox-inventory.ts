@@ -906,6 +906,19 @@ export interface InvExportOpts {
 export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
   const locale: InvLocale = opts.locale ?? 'fr';
   const sep = locale === 'en' ? ',' : ';';
+  const { header, rows } = invExportGrid(vms, opts);
+  const lines = [header.map(csvCell).join(sep)];
+  for (const r of rows) lines.push(r.map(csvCell).join(sep));
+  return '\ufeff' + lines.join('\r\n');
+}
+
+/**
+ * 58b INV-F2 (plan 58, Q1 tranchée .xls) — grille commune CSV/XLS : en-têtes +
+ * lignes BRUTES (sans csvCell ni séparateur). Colonnes WYSIWYG (`opts.columns`,
+ * conformité en FIN) + colonne « Groupement » en première si `opts.group`.
+ */
+function invExportGrid(vms: InvVm[], opts: InvExportOpts = {}): { header: string[]; rows: string[][] } {
+  const locale: InvLocale = opts.locale ?? 'fr';
   const ctx: InvExportCtx = { endpointNames: opts.endpointNames, compliance: opts.compliance };
   // INV-F1.1 : l'export CSV suit le choix des colonnes écran (ordre INV_COLUMNS
   // conservé) ; la conformité reste TOUJOURS en FIN (audit). Absent → toutes.
@@ -932,19 +945,45 @@ export function invToCsv(vms: InvVm[], opts: InvExportOpts = {}): string {
     ...(opts.group ? [locale === 'en' ? 'Group' : 'Groupement'] : []),
     ...cols.map((c) => opts.labels?.[c.labelKey] ?? c.label[locale]),
   ];
-  const lines = [header.map(csvCell).join(sep)];
-  for (const v of vms) {
-    lines.push(
-      [
-        ...(opts.group ? [csvCell((groupLabels.get(v) ?? []).join(' | ') || NA)] : []),
-        ...cols.map((c) => {
-          const x = c.csv ? c.csv(v, ctx, locale) : c.get(v, ctx);
-          return csvCell(x == null ? NA : String(x));
-        }),
-      ].join(sep),
-    );
-  }
-  return '\ufeff' + lines.join('\r\n');
+  const rows = vms.map((v) => [
+    ...(opts.group ? [(groupLabels.get(v) ?? []).join(' | ') || NA] : []),
+    ...cols.map((c) => {
+      const x = c.csv ? c.csv(v, ctx, locale) : c.get(v, ctx);
+      return x == null ? NA : String(x);
+    }),
+  ]);
+  return { header, rows };
+}
+
+/** Échappement XML des cellules SpreadsheetML (58b INV-F2). */
+function xmlEsc(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * 58b INV-F2 (plan 58) — SpreadsheetML 2003 XML servi en `.xls` (Q1 tranchée :
+ * zéro dépendance, ouvre Excel/LibreOffice/Sheets). Les cellules sont
+ * `ss:Type="String"` : Excel/LibreOffice lisent le contenu comme TEXTE littéral
+ * (aucun élément `<Data ss:Type="…">` n'est évalué comme formule) — la
+ * neutralisation des formules est donc structurelle, pas par préfixe.
+ */
+export function invToSpreadsheetML(vms: InvVm[], opts: InvExportOpts = {}): string {
+  const locale: InvLocale = opts.locale ?? 'fr';
+  const { header, rows } = invExportGrid(vms, opts);
+  const row = (cells: string[]) => `<Row>${cells.map((s) => `<Cell ss:Type="String">${xmlEsc(s)}</Cell>`).join('')}</Row>`;
+  const body = [row(header), ...rows.map(row)].join('');
+  return (
+    '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<?mso-application progid="Excel.Sheet"?>\n' +
+    '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" ' +
+    'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
+    `<Worksheet ss:Name="${xmlEsc(locale === 'en' ? 'Inventory' : 'Inventaire')}"><Table>${body}</Table></Worksheet>` +
+    '</Workbook>'
+  );
 }
 
 /**
@@ -984,9 +1023,10 @@ export function invToJson(vms: InvVm[], opts: InvExportOpts = {}): string {
   return JSON.stringify(env, null, 2);
 }
 
-export function invToFormat(fmt: 'txt' | 'csv' | 'json', vms: InvVm[], opts: InvExportOpts = {}): string {
+export function invToFormat(fmt: 'txt' | 'csv' | 'json' | 'xls', vms: InvVm[], opts: InvExportOpts = {}): string {
   if (fmt === 'csv') return invToCsv(vms, opts);
   if (fmt === 'json') return invToJson(vms, opts);
+  if (fmt === 'xls') return invToSpreadsheetML(vms, opts);
   return invToTxt(vms, opts);
 }
 

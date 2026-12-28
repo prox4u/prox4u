@@ -1240,6 +1240,7 @@ export const en: Record<string, string> = {
   'pxinv.export.csv': 'CSV',
   'pxinv.export.txt': 'TXT',
   'pxinv.export.json': 'JSON',
+  'pxinv.export.xls': 'XLS (Excel 2003)',
   'pxinv.export.scope': 'Scope',
   'pxinv.export.scope.view': 'Filtered view',
   'pxinv.export.scope.all': 'Whole inventory',

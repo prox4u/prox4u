@@ -3,7 +3,7 @@
 A **consolidated inventory of the entire multi-endpoint fleet** : **one machine per row** (QEMU + LXC), cross-referencing live resources, guest agent data (real OS, disks, interfaces/IPs) and the Proxmox configuration (tags, notes).
 
 - **Who uses it** : the IT department / infra admin who needs a single, up-to-date view of the fleet (asset inventory, IP lookups, checking agent status).
-- **What it does** : Prox4u aggregates all machines from all Proxmox endpoints into a single table that can be filtered, sorted and exported (TXT / CSV / JSON).
+- **What it does** : Prox4u aggregates all machines from all Proxmox endpoints into a single table that can be filtered, sorted and exported (TXT / CSV / JSON / XLS).
 
 ---
 
@@ -36,7 +36,7 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 1. The **"Group by"** selector (toolbar) groups the table by **endpoint**, **node**, **OS family** or **tag**. Each group carries a **collapsible** header (chevron) showing the machine count and the totals (running machines, allocated RAM, cores, disk) ; a **"Subtotal"** row closes the group.
 2. The grouping is part of the **URL** (`?group=endpoint|node|os|tag`) — the view is shareable and captured by named views.
 3. Good to know : a **multi-tag** machine appears in **each** of its tag groups (the totals are therefore duplicated) ; **untagged** machines form the final **"Untagged"** group ; subtotals cover the **whole group** (not just the displayed page).
-4. **Exports follow the grouping** : the CSV adds a **"Group" column in first position** (always exported) ; the TXT groups the detail blocks per group with a **subtotal** per group ; the JSON records `groupBy` (rows stay flat).
+4. **Exports follow the grouping** : the CSV adds a **"Group" column in first position** (always exported) ; the TXT groups the detail blocks per group with a **subtotal** per group ; the JSON records `groupBy` (rows stay flat). The **XLS** follows the same grid as the CSV (screen columns, "Group" first, compliance last) with literal-text cells — formulas are neutralised by construction.
 
 ### 4. Cross-module links
 
@@ -44,9 +44,9 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 2. The **"Last backup"** column shows the age of the last backup file (same data as the Backups page) : warning tint from **48 h**, **"Never"** if no file, **"—"** for templates and when the information is unavailable. Hovering gives the date and size of the last backup.
 3. Both columns can be checked/unchecked in the **"Columns"** panel (like the others) and stay out of the exports (CSV/TXT/JSON keep their full structure).
 
-### 5. Exporting (CSV / TXT / JSON)
+### 5. Exporting (CSV / TXT / JSON / XLS)
 
-1. Choose the **format** : **CSV**, **TXT** or **JSON**.
+1. Choose the **format** : **CSV**, **TXT**, **JSON** or **XLS** (Excel 2003 — SpreadsheetML XML, opens in Excel and LibreOffice).
 2. Choose the **scope** : **Filtered view** (the whole view after search and filters, **all pages included** — default) or **Whole inventory** (the file named `…-complet-…` ignores the search and the filters).
 3. Click **Export**.
 4. The **CSV** follows the **UI language** : in French, `;` separator and **comma decimal numbers** (`94,6`) for French Excel ; in English, `,` separator and dot decimals (`94.6`). Localized values too (agent **actif/inactif** ↔ **active/inactive**, template **oui/non** ↔ **yes/no**). Plain-text "PVE agent" and human-readable "Uptime" columns (`12 d 07 h 20 m`), and "Host" = the endpoint **name**. Unknown numeric cells are **empty** (no `N/A`) so the columns stay summable.

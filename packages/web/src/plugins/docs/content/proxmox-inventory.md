@@ -3,7 +3,7 @@
 Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par ligne** (QEMU + LXC), croisant les ressources en direct, les données de l'agent invité (OS réel, disques, interfaces/IPs) et la configuration Proxmox (tags, notes).
 
 - **Qui s'en sert** : la DSI / l'admin infrastructure qui a besoin d'une vue unique et à jour du parc (inventaire d'actifs, recherche d'IPs, contrôle de l'état des agents).
-- **Ce que ça fait** : Prox4u agrège toutes les machines de tous les endpoints Proxmox dans une seule table filtrable, triable et exportable (TXT / CSV / JSON).
+- **Ce que ça fait** : Prox4u agrège toutes les machines de tous les endpoints Proxmox dans une seule table filtrable, triable et exportable (TXT / CSV / JSON / XLS).
 
 ---
 
@@ -36,7 +36,7 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 1. Le sélecteur **« Groupement »** (barre d'outils) regroupe le tableau par **endpoint**, par **nœud**, par **famille OS** ou par **tag**. Chaque groupe porte un en-tête **repliable** (chevron) affichant le nombre de machines et les totaux (machines en marche, RAM allouée, cœurs, disque) ; une ligne **« Sous-total »** clôture le groupe.
 2. Le groupement fait partie de l'**URL** (`?group=endpoint|node|os|tag`) — la vue est partageable et capturée par les vues nommées.
 3. À savoir : une machine **multi-tags** apparaît dans **chacun** de ses groupes de tag (les totaux sont donc dupliqués) ; les machines **sans tag** forment le groupe final **« Sans tag »** ; les sous-totaux portent sur le groupe **complet** (pas la seule page affichée).
-4. Les **exports suivent le groupement** : le CSV ajoute une colonne **« Groupement » en première position** (toujours exportée) ; le TXT regroupe le bloc détail par groupe avec un **sous-total** par groupe ; le JSON trace `groupBy` (les lignes restent plates).
+4. Les **exports suivent le groupement** : le CSV ajoute une colonne **« Groupement » en première position** (toujours exportée) ; le TXT regroupe le bloc détail par groupe avec un **sous-total** par groupe ; le JSON trace `groupBy` (les lignes restent plates). Le **XLS** suit la même grille que le CSV (colonnes écran, « Groupement » en première, conformité en FIN) avec des cellules en texte littéral — les formules sont neutralisées par construction.
 
 ### 4. Liens inter-modules
 
@@ -44,9 +44,9 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 2. La colonne **« Dernier backup »** affiche l'âge du dernier fichier de backup (mêmes données que la page Backups) : teinte avertissante à partir de **48 h**, **« Jamais »** si aucun fichier, **« — »** pour les templates et quand l'information est indisponible. Survoler donne la date et la taille du dernier backup.
 3. Les deux colonnes se cochent/décochent dans le panneau **« Colonnes »** (comme les autres) et restent hors des exports (CSV/TXT/JSON conservent leur structure complète).
 
-### 5. Exporter (CSV / TXT / JSON)
+### 5. Exporter (CSV / TXT / JSON / XLS)
 
-1. Choisissez le **format** : **CSV**, **TXT** ou **JSON**.
+1. Choisissez le **format** : **CSV**, **TXT**, **JSON** ou **XLS** (Excel 2003 — SpreadsheetML XML, s'ouvre dans Excel et LibreOffice).
 2. Choisissez la **portée** : **Vue filtrée** (toute la vue après recherche et filtres, **toutes pages confondues** — défaut) ou **Tout l'inventaire** (le fichier nommé `…-complet-…` ignore la recherche et les filtres).
 3. Cliquez sur **Exporter**.
 4. Le **CSV** suit la **langue de l'interface** : en français, séparateur `;` et **nombres à virgule décimale** (`94,6`) pour Excel FR ; en anglais, séparateur `,` et nombres à point (`94.6`). Les valeurs localisées aussi (agent **actif/inactif** ↔ **active/inactive**, template **oui/non** ↔ **yes/no**). Colonnes texte « Agent PVE » et « Uptime » lisible (`12 j 07 h 20 m`), et « Host » = **nom** de l'endpoint. Les cellules numériques inconnues sont **vides** (pas de `N/A`) pour rester sommables.
