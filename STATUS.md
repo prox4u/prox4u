@@ -6145,6 +6145,40 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-28 : plan 58 phase 7 P1 — chantier 58a VMS-E livré (détail VM enrichi) — 58a CLÔTURÉ
+
+> ① `976e755` E1+E3 (shared `vmProtectionSummary` + widget `vm-protection` +
+> `protection` dans `/api/vm-config` + onglet Disques) + ② `70fdefe` E2 onglet
+> Historique + ③ `cc22dbf` E4 comparaison + portage `bf93aed` + seed `84a2188`
+> + shell `517c66e`.
+
+- **E1** widget `vm-protection` (backup âge/échec vzdump, réplication, HA
+  `disabled`/`ignored`/absent, liens Backups/Dérive/Audit) — modèle pur shared
+  + 4 tests ; **E2** onglet Historique (timeline unifiée `/api/timeline?vmid=`,
+  tâches/alarmes/nœuds/dérives/admin) ; **E3** onglet Disques (`config.disks` +
+  `/api/vm-fs` 24 h + alerte > 90 % + lien `/storage?sel=`) ; **E4** comparaison
+  2–4 VMs (`?compare=ep/vmid,…`, colonne checkbox du tableau, panneau côte à
+  côte, divergences surlignées) ; **E5** clos par constat source `pve-console.ts`
+  (l'UI PVE classique n'a pas de deep-link fiable VM/nœud — hash dictionnaire
+  compressé ; le bouton Console web existant couvre « ouvrir dans PVE »).
+- **Piège famille consigné** : `vm-view_v4` est GELÉE 100 % en rollback
+  (`?v=vm-view_v4`), la canonique est **v5** — les 3 commits initiaux avaient
+  touché v4 → portage intégral `bf93aed` (v4 restaurée à `fd6ea29`).
+- **Piège seed consigné** : un widget neuf du catalogue est INVISIBLE pour un
+  user sans config stockée (`mergePageConfig` n'ajoute les widgets neufs qu'aux
+  configs existantes) → `vm-protection` ajouté au seed du layout Résumé v5
+  (`84a2188`).
+- **Demande utilisateur 2026-12-28** : zone morte du shell (centrage
+  `max-w-1400` ≈ 444 px/côté à 2560 px) supprimée (`517c66e`, contenu pleine
+  largeur) + prose docs recentrée `max-w-5xl`.
+- **Recette live v5** (relance 22:03) : Protection (Jamais / non répliquée /
+  inconnue / liens), Disques (rapide `vm-103-disk-0` + `/` rootfs 89 %),
+  Historique (vzstart/vzshutdown OK), Comparaison 2 VMs (divergences surlignées)
+  — captures `.playwright-mcp/inf-n-01→04`.
+- Gates : shared 1523/1523 · server tsc 0 + 1416/1416 · web tsc 0 + 34/34 +
+  build · i18n 3046=3046. Reportés V2 : colonne HA du tableau, format disque
+  lisible (bonus E4/E3), ligne pare-feu du widget (non collectée).
+
 ## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.6 ALM-G livré (santé moteur + couverture) — PHASE 6 COMPLÈTE
 
 > ① `18e1450` shared+server + ② `3780d0b` web+docs + fix `116279c` whitelist,
