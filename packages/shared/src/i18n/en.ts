@@ -1447,6 +1447,7 @@ export const en: Record<string, string> = {
   'alarm.metric.influx_consolidation_lag_min': 'Consolidation lag (min)',
   'alarm.metric.influx_source_silent': 'Minutes without written point (silent source)',
   'alarm.metric.config_drift_critical': 'Critical configuration drifts (count)',
+  'alarm.metric.whatif_critical_exposed': 'Critical VMs exposed (node failure)',
   'alarm.form.targetKind.influx': 'InfluxDB instance',
   'alarm.form.device': 'SMART disk',
   'alarm.form.device.hint': 'Monitored disk (Telegraf agent — smart_device table).',

@@ -312,6 +312,37 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     });
   });
 
+  // 6.5 WIF (plan 57) — provider `whatif_critical_exposed` (métrique d'alarme
+  // consommée par le moteur centreonnsca via ctx) : VMs CRITIQUES (facteur ≥ 3
+  // : tag critical / override) exposées down ou protection-lost au scénario
+  // panne de nœud — UNION par vmid sur tous les nœuds en panne. null =
+  // topologie indisponible (noData — jamais de faux 0).
+  ctx.whatIfCriticalExposed = async (endpointId: string): Promise<number | null> => {
+    const built = await topologyFor(endpointId, false);
+    if (!built) return null;
+    const results = rankWhatIfSpof(
+      {
+        scenario: 'node_failure',
+        endpointId,
+        vms: built.topo.vms,
+        storages: built.topo.storages,
+        haSids: built.topo.haSids,
+        haRules: built.topo.haRules,
+        replicatedVmids: built.topo.replicatedVmids,
+        physical: built.topo.physical,
+        criticality: config.getConfig(),
+      },
+      candidates(built.topo, 'node_failure'),
+    );
+    const exposed = new Set<number>();
+    for (const r of results) {
+      for (const o of r.outcomes) {
+        if ((o.kind === 'down' || o.kind === 'protection-lost') && o.criticality >= 3) exposed.add(o.vmid);
+      }
+    }
+    return exposed.size;
+  };
+
   app.get('/api/whatif/spof', async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
     const endpointId = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;

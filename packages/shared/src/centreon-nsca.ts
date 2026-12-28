@@ -150,6 +150,9 @@ export type MetricId =
   // 6.3 DRF (plan 57) — écartS critiques courants (driftSeverity 'crit', hors
   // planifiés ; les acceptés disparaissent de la baseline → déjà exclus).
   | 'config_drift_critical'
+  // 6.5 WIF (plan 57) — VMs critiques (facteur ≥ 3) exposées down/protection-
+  // lost au scénario panne de nœud (union par vmid sur tous les nœuds).
+  | 'whatif_critical_exposed'
   // A3 lot 2 (GitHub #66) — fraîcheur collecte prox4u + boucle de redémarrages.
   | 'snapshot_age'
   | 'restart_loop'
@@ -190,6 +193,7 @@ export const METRIC_IDS: MetricId[] = [
   'backup_coverage',
   'config_drift',
   'config_drift_critical',
+  'whatif_critical_exposed',
   'snapshot_age',
   'restart_loop',
   'influx_backup_age_hours',
@@ -237,6 +241,7 @@ const METRIC_UNITS: Record<MetricId, string> = {
   backup_coverage: '',
   config_drift: '',
   config_drift_critical: '',
+  whatif_critical_exposed: '',
   snapshot_age: 's',
   restart_loop: '',
   influx_backup_age_hours: 'h',
@@ -789,6 +794,7 @@ const METRIC_SHORT: Record<MetricId, string> = {
   backup_coverage: 'BACKUP-COVERAGE',
   config_drift: 'CONFIG-DRIFT',
   config_drift_critical: 'CONFIG-DRIFT-CRIT',
+  whatif_critical_exposed: 'WHATIF-EXPOSED',
   snapshot_age: 'SNAPSHOT-AGE',
   restart_loop: 'RESTART-LOOP',
   influx_backup_age_hours: 'INFLUX-BKP-AGE',
@@ -928,7 +934,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
 
 // INF-E (plan 54 — D9) : `influx_backup_age_hours` = valeur CONTINUE (comme
 // `backup_age`/`clock_drift`) — âge en HEURES de la dernière sauvegarde

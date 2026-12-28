@@ -1159,6 +1159,13 @@ export class AlarmEngine {
           );
           return drift.diffs.filter((d) => d.planned !== true && driftSeverity(d.path, d.category) === 'crit').length;
         }
+        case 'whatif_critical_exposed': {
+          // 6.5 WIF (plan 57) — VMs critiques (facteur ≥ 3) exposées
+          // down/protection-lost au scénario panne de nœud (union par vmid).
+          // Cible cluster uniquement (valeur par endpoint) ; null = noData.
+          if (rule.target.kind !== 'cluster') return null;
+          return await this.poller.getWhatIfCriticalExposed(rule.target.endpointId);
+        }
         case 'snapshot_age': {
           // Fraîcheur de la COLLECTE prox4u (A3 lot 2, GitHub #66) : âge (s)
           // du dernier snapshot réussi. L'endpoint DOWN fait vieillir la

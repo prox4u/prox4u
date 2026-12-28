@@ -167,6 +167,11 @@ export interface AppContext {
    * posé en production (index.ts) après construction de ctx.
    */
   consolidator?: InfluxConsolidator;
+  /**
+   * 6.5 WIF (plan 57) — provider `whatif_critical_exposed` posé par le module
+   * whatif à l'enregistrement (routes.ts) ; absent en mocks de tests → noData.
+   */
+  whatIfCriticalExposed?: (endpointId: string) => Promise<number | null>;
   /** runtime d'authentification (store data/auth.json, sessions, provider, journal d'audit) */
   auth: AuthContext;
   /** personnalisation d'interface par user (data/user-configs/<userId>.json) */
@@ -992,6 +997,21 @@ export class Poller implements CollectedData {
     } catch (err) {
       this.ctx.logger.warn(`poller : influx_source_silent indisponible (${(err as Error).message})`);
       this.silentCacheVal = null;
+      return null;
+    }
+  }
+
+  /**
+   * 6.5 WIF (plan 57) — délègue au provider what-if (module whatif) ; `null`
+   * = module absent / topologie indisponible (noData — jamais de faux 0).
+   */
+  async getWhatIfCriticalExposed(endpointId: string): Promise<number | null> {
+    const fn = this.ctx.whatIfCriticalExposed;
+    if (!fn) return null;
+    try {
+      return await fn(endpointId);
+    } catch (err) {
+      this.ctx.logger.warn(`poller : whatif_critical_exposed indisponible (${(err as Error).message})`);
       return null;
     }
   }

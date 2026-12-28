@@ -850,6 +850,9 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
   let influxSilentMin: number | null;
   let getInfluxConsolidationLagMin: ReturnType<typeof vi.fn>;
   let getInfluxSourceSilentMin: ReturnType<typeof vi.fn>;
+  /** 6.5 WIF (plan 57) — valeur de whatif_critical_exposed. */
+  let whatIfExposed: number | null;
+  let getWhatIfCriticalExposed: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -871,6 +874,8 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     influxSilentMin = null;
     getInfluxConsolidationLagMin = vi.fn(() => influxLagMin);
     getInfluxSourceSilentMin = vi.fn(async () => influxSilentMin);
+    whatIfExposed = null;
+    getWhatIfCriticalExposed = vi.fn(async () => whatIfExposed);
     multi = {
       endpoints: [
         {
@@ -892,6 +897,7 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
       getInfluxBackupAgeHours,
       getInfluxConsolidationLagMin,
       getInfluxSourceSilentMin,
+      getWhatIfCriticalExposed,
     } as unknown as Poller;
     engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
   });
@@ -1283,6 +1289,24 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     influxBackupAge = 72;
     await tick();
     expect(framesSent()).toHaveLength(1);
+  });
+
+  it('whatif_critical_exposed (cluster) : exposées > seuil → warn ; null → noData ; node → hors périmètre', async () => {
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    const rule = createEventRule('whatif_critical_exposed', clusterTarget, 0);
+    whatIfExposed = null; // topologie indisponible → noData
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+    whatIfExposed = 2; // 2 VMs critiques exposées > 0 → warn
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+    // Cible node → hors périmètre (garde kind avant échantillonnage) : seul
+    // l'appel de la règle cluster (+1) survient au tick suivant.
+    createEventRule('whatif_critical_exposed', nodeTarget, 0);
+    const before = getWhatIfCriticalExposed.mock.calls.length;
+    await tick();
+    expect(getWhatIfCriticalExposed.mock.calls.length).toBe(before + 1);
   });
 });
 
