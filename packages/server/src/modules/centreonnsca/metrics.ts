@@ -170,4 +170,9 @@ export const NODE_METRICS: MetricId[] = [
   'restart_loop',
 ];
 
-export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'task_failed_window', 'api_latency_ms', 'snapshot_age'];
+export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'task_failed_window', 'api_latency_ms', 'snapshot_age',
+  // INF-E (plan 54 — D9) : âge de la dernière sauvegarde InfluxDB réussie (h) —
+  // métrique serveur-GLOBALE, cible cluster uniquement (engine `eventMetricValue`),
+  // échantillonnée même endpoint down. Oubliée à ④ : la route de création
+  // (whitelist metric) la rejetait — vue en recette §5 étape 7.
+  'influx_backup_age_hours'];
