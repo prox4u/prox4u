@@ -72,6 +72,14 @@ export class InventoryExportWorker {
 
   /** Un tick — PUBLIC pour les tests. Ne lève jamais. */
   runTick(): void {
+    this.tryScheduledExport();
+    // 58d INV-F5 (plan 58) — snapshot journalier d'inventaire (indépendant de
+    // l'échéance d'export) : un par jour civil, purge 30 jours. Best-effort.
+    void this.writeHistorySnapshot();
+  }
+
+  /** Échéance d'export programmé — ne lève jamais. */
+  private tryScheduledExport(): void {
     try {
       const cfg = this.store.get();
       if (!cfg.enabled || cfg.intervalHours < 1) return;
@@ -85,9 +93,6 @@ export class InventoryExportWorker {
     } catch (err) {
       this.ctx.logger.warn(`exports programmés inventaire : tick en échec — ${(err as Error).message}`);
     }
-    // 58d INV-F5 (plan 58) — snapshot journalier d'inventaire (indépendant de
-    // l'échéance d'export) : un par jour civil, purge 30 jours. Best-effort.
-    void this.writeHistorySnapshot();
   }
 
   /** Snapshot du jour si absent — ne lève jamais. */
