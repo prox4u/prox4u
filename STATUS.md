@@ -6145,6 +6145,26 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.6 ALM-G livré (santé moteur + couverture) — PHASE 6 COMPLÈTE
+
+> ① `18e1450` shared+server + ② `3780d0b` web+docs + fix `116279c` whitelist,
+> poussés origin + github.
+
+- **G1 santé** : compteurs moteur buckets journaliers persistés
+  (`data/alarm-engine-health.json`, ring 48 h) : échecs envoi NSCA (chokepoint
+  mapLimit), ticks en échec, flaps (changements d'état par tick) ; métriques
+  `alarm_send_failures_24h` / `alarm_flaps_24h` (cible cluster, globales) ;
+  carte « Santé du moteur (24 h) » sur /alarms.
+- **G3 couverture** : `alarmCoverage` (shared pur, testé) : part VMs/nœuds
+  couverts par ≥1 règle active — carte + route `/api/alarms/engine-health`.
+- **G2 échantillons par règle + G4 cohérence Centreon + métrique noData 24 h** :
+  reportés V2 (consignés notice + plan 57 §8).
+- **Recette live** : engine-health 200 (couverture 9.1 % VMs 1/11, nœuds 0/3) ;
+  règle labo `alarm_flaps_24h` seuil −1 → warn (value 0), seuil 0 → warn
+  (value 1 — la règle s'auto-flappe, assumé labo Q5) ; capture `inf-m-01.png`.
+- **Gates** : shared 1519/1519 · server tsc 0 + 1416/1416 · web tsc 0 + 34/34
+  + build · i18n 3001=3001 · docs parité ## 14=14.
+
 ## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.1 ALM-F livré (duplication + packs + groupes)
 
 > ① `fc7126d` server F1 + ② `ed48aca` web/docs F1 + ③ `ab6a231` server F2 +
