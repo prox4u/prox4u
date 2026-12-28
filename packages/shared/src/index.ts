@@ -27,6 +27,38 @@ export type {
   NormalizedRestoreOptions,
   RestoreOptionsResult,
 } from './influx-restore.js';
+// INF-E (plan 54) — politique de sauvegarde : types + helpers purs
+// (normalisation D2, échéances D13, rétention D3b, état du groupe D7).
+export {
+  BACKUP_POLICY_SCHEDULES,
+  BACKUP_POLICY_DB_RE,
+  BACKUP_POLICY_TABLE_RE,
+  BACKUP_POLICY_TIME_RE,
+  BACKUP_KEEP_MAX_COUNT,
+  BACKUP_KEEP_MAX_DAYS,
+  BACKUP_POLICY_MAX_ENTRIES,
+  normalizeBackupPolicy,
+  HOUR_MS,
+  DAY_MS,
+  policyWindowMs,
+  backupStatusMarginMs,
+  nextPolicyRun,
+  retentionPruneCount,
+  resolveKeep,
+  BACKUP_GROUP_STATUSES,
+  deriveBackupStatus,
+} from './influx-backup-policy.js';
+export type {
+  BackupPolicySchedule,
+  BackupKeepPolicy,
+  BackupPolicyEntry,
+  BackupPolicyEntryInput,
+  BackupPolicyResult,
+  BackupGroupStatus,
+  BackupStatusInput,
+  BackupGroupState,
+  InfluxBackupStatusResponse,
+} from './influx-backup-policy.js';
 export { deriveQuorumState, deriveQdeviceState, qdeviceStateFromCorosync } from './quorum.js';
 export { extractNodeHaStates, extractHaProbe, isNodeInMaintenance, resolveNodeHa, HA_PROBE_UNAVAILABLE } from './node-ha.js';
 export { computePra, sitesFromTopology } from './pra.js';

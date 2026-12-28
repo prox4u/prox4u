@@ -17,6 +17,7 @@ import {
   evaluateAlarm,
   evaluateAlarmHysteresis,
   isSensorMetric,
+  EVENT_METRICS,
   METRIC_IDS,
   metricUnit,
   nscaCfgContent,
@@ -126,6 +127,10 @@ describe('METRIC_IDS', () => {
   it('inclut les 5 métriques capteurs (GitHub #4)', () => {
     for (const m of SENSOR_METRICS) expect(METRIC_IDS).toContain(m);
   });
+  it('inclut influx_backup_age_hours en métrique ÉVÉNEMENT (INF-E plan 54 — D9)', () => {
+    expect(METRIC_IDS).toContain('influx_backup_age_hours');
+    expect(EVENT_METRICS).toContain('influx_backup_age_hours');
+  });
 });
 
 describe('metricUnit (ALM-D — unité d\'affichage par métrique)', () => {
@@ -145,6 +150,7 @@ describe('metricUnit (ALM-D — unité d\'affichage par métrique)', () => {
     expect(metricUnit('api_latency_ms')).toBe('ms');
     expect(metricUnit('backup_age')).toBe('h');
     expect(metricUnit('replication_stale')).toBe('h');
+    expect(metricUnit('influx_backup_age_hours')).toBe('h'); // INF-E plan 54 — D9
   });
   it('réseau → B/s (octets/seconde, convention PVE netin/netout)', () => {
     expect(metricUnit('net_in_bps')).toBe('B/s');

@@ -149,7 +149,9 @@ export type MetricId =
   | 'config_drift'
   // A3 lot 2 (GitHub #66) — fraîcheur collecte prox4u + boucle de redémarrages.
   | 'snapshot_age'
-  | 'restart_loop';
+  | 'restart_loop'
+  // INF-E (plan 54) — âge (h) de la dernière sauvegarde automatique InfluxDB réussie.
+  | 'influx_backup_age_hours';
 
 export const METRIC_IDS: MetricId[] = [
   'cpu_pct',
@@ -181,6 +183,7 @@ export const METRIC_IDS: MetricId[] = [
   'config_drift',
   'snapshot_age',
   'restart_loop',
+  'influx_backup_age_hours',
 ];
 
 /**
@@ -224,6 +227,7 @@ const METRIC_UNITS: Record<MetricId, string> = {
   config_drift: '',
   snapshot_age: 's',
   restart_loop: '',
+  influx_backup_age_hours: 'h',
 };
 
 /** Unité d'affichage d'une métrique ('' = statut/comptage, pas d'unité). */
@@ -772,6 +776,7 @@ const METRIC_SHORT: Record<MetricId, string> = {
   config_drift: 'CONFIG-DRIFT',
   snapshot_age: 'SNAPSHOT-AGE',
   restart_loop: 'RESTART-LOOP',
+  influx_backup_age_hours: 'INFLUX-BKP-AGE',
 };
 
 // ---------------------------------------------------------------------------
@@ -906,7 +911,13 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'snapshot_age', 'restart_loop'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours'];
+
+// INF-E (plan 54 — D9) : `influx_backup_age_hours` = valeur CONTINUE (comme
+// `backup_age`/`clock_drift`) — âge en HEURES de la dernière sauvegarde
+// automatique InfluxDB réussie, MAILLON FAIBLE (max des groupes activés) ;
+// null si le planificateur est désactivé ou jamais de réussite (état noData).
+// Cible `kind=cluster` (valeur serveur-globale — identique pour toute cible).
 
 export function isEventMetric(metric: MetricId): boolean {
   return (EVENT_METRICS as MetricId[]).includes(metric);

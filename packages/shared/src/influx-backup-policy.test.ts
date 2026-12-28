@@ -1,0 +1,293 @@
+import { describe, expect, it } from 'vitest';
+import {
+  BACKUP_GROUP_STATUSES,
+  BACKUP_POLICY_SCHEDULES,
+  backupStatusMarginMs,
+  deriveBackupStatus,
+  DAY_MS,
+  HOUR_MS,
+  nextPolicyRun,
+  normalizeBackupPolicy,
+  policyWindowMs,
+  retentionPruneCount,
+  resolveKeep,
+} from './influx-backup-policy';
+
+/**
+ * INF-E (plan 54 — spec 07 §E/I6) — helpers PURS de la politique de sauvegarde :
+ * normalisation/validation des entrées (D2, cron → V2), échéances daily/weekly en
+ * heure LOCALE (D13 — TZ-indépendant : attentes construites avec les mêmes
+ * constructeurs Date locaux), rétention count/days (D3b — union = max), état du
+ * groupe (D7) et repli keep politique → global.
+ */
+
+const e = (over: Record<string, unknown> = {}): Record<string, unknown> => ({
+  db: 'consolidated',
+  schedule: 'daily',
+  time: '02:00',
+  ...over,
+});
+
+describe('normalizeBackupPolicy (D2 — validation + défauts)', () => {
+  it('tableau vide → OK (toutes les bases retombent sur l’intervalle global)', () => {
+    expect(normalizeBackupPolicy([])).toEqual({ entries: [] });
+  });
+
+  it('raw non-tableau → erreur', () => {
+    expect(normalizeBackupPolicy(null)).toHaveProperty('error');
+    expect(normalizeBackupPolicy({ entries: [] })).toHaveProperty('error');
+    expect(normalizeBackupPolicy('x')).toHaveProperty('error');
+  });
+
+  it('entrée daily valide → normalisée (enabled défaut true)', () => {
+    const r = normalizeBackupPolicy([e()]);
+    expect(r).toEqual({ entries: [{ db: 'consolidated', schedule: 'daily', time: '02:00', enabled: true }] });
+  });
+
+  it('enabled=false conservé', () => {
+    const r = normalizeBackupPolicy([e({ enabled: false })]);
+    expect('entries' in r && r.entries[0].enabled).toBe(false);
+  });
+
+  it('enabled non booléen → erreur', () => {
+    expect(normalizeBackupPolicy([e({ enabled: 'yes' })])).toHaveProperty('error');
+  });
+
+  it('db invalide (vide, traversée, 65 car., non-chaîne) → erreur', () => {
+    for (const db of ['', 'a/b', 'x'.repeat(65), 42, undefined]) {
+      expect(normalizeBackupPolicy([e({ db })])).toHaveProperty('error', `entrée #1 : \`db\` requis (1-64 car. : [a-zA-Z0-9_-])`);
+    }
+    expect(normalizeBackupPolicy([e({ db: 'ok-db_1' })])).toHaveProperty('entries');
+  });
+
+  it('db en double → erreur', () => {
+    const r = normalizeBackupPolicy([e(), e({ time: '03:00' })]);
+    expect(r).toHaveProperty('error');
+    expect((r as { error: string }).error).toContain('DOUBLE');
+  });
+
+  it('schedule cron → message DÉDIÉ « V2 » (D1)', () => {
+    const r = normalizeBackupPolicy([e({ schedule: 'cron' })]);
+    expect((r as { error: string }).error).toContain("cron");
+    expect((r as { error: string }).error).toContain('V2');
+  });
+
+  it('schedule invalide → erreur', () => {
+    expect(normalizeBackupPolicy([e({ schedule: 'hourly' })])).toHaveProperty('error');
+    expect(normalizeBackupPolicy([e({ schedule: undefined })])).toHaveProperty('error');
+  });
+
+  it('time invalide (25:00, 2:30, HH:MM, nombre) → erreur ; 00:00/23:59 OK', () => {
+    for (const time of ['25:00', '2:30', 'HH:MM', 200, '']) {
+      expect(normalizeBackupPolicy([e({ time })])).toHaveProperty('error');
+    }
+    expect(normalizeBackupPolicy([e({ time: '00:00' })])).toHaveProperty('entries');
+    expect(normalizeBackupPolicy([e({ time: '23:59' })])).toHaveProperty('entries');
+  });
+
+  it('weekly exige weekday 1-7 ; daily le RETIRE', () => {
+    expect(normalizeBackupPolicy([e({ schedule: 'weekly' })])).toHaveProperty('error');
+    for (const weekday of [0, 8, 1.5, '1']) {
+      expect(normalizeBackupPolicy([e({ schedule: 'weekly', weekday })])).toHaveProperty('error');
+    }
+    const ok = normalizeBackupPolicy([e({ schedule: 'weekly', weekday: 3, time: '04:30' })]);
+    expect(ok).toEqual({ entries: [{ db: 'consolidated', schedule: 'weekly', time: '04:30', weekday: 3, enabled: true }] });
+    // daily + weekday présent et invalide → erreur ; présent et valide → retiré
+    expect(normalizeBackupPolicy([e({ weekday: 9 })])).toHaveProperty('error');
+    const daily = normalizeBackupPolicy([e({ weekday: 2 })]);
+    expect('entries' in daily && daily.entries[0].weekday).toBeUndefined();
+  });
+
+  it('keep : count/days bornés, {} toléré (= absent), non-objet → erreur', () => {
+    expect(normalizeBackupPolicy([e({ keep: { count: 3 } })])).toEqual({
+      entries: [{ db: 'consolidated', schedule: 'daily', time: '02:00', keep: { count: 3 }, enabled: true }],
+    });
+    expect(normalizeBackupPolicy([e({ keep: { days: 14 } })])).toHaveProperty('entries');
+    expect(normalizeBackupPolicy([e({ keep: { count: 3, days: 14 } })])).toHaveProperty('entries');
+    expect(normalizeBackupPolicy([e({ keep: {} })])).toHaveProperty('entries'); // {} = équivalent absent
+    for (const keep of [{ count: 0 }, { count: 366 }, { count: 1.5 }, { days: 0 }, { days: 3651 }, 'x', []]) {
+      expect(normalizeBackupPolicy([e({ keep })])).toHaveProperty('error');
+    }
+  });
+
+  it('tables : liste non vide de noms valides, dédoubliquées ; absent = toutes', () => {
+    const r = normalizeBackupPolicy([e({ tables: ['zfs', 'cpu', 'zfs'] })]);
+    expect('entries' in r && r.entries[0].tables).toEqual(['zfs', 'cpu']);
+    for (const tables of [[], 'zfs', [''], ['a b'], ['x'.repeat(129)]]) {
+      expect(normalizeBackupPolicy([e({ tables })])).toHaveProperty('error');
+    }
+    expect(normalizeBackupPolicy([e()])).toHaveProperty('entries'); // absent = toutes
+  });
+
+  it('plus de 64 entrées → erreur', () => {
+    const many = Array.from({ length: 65 }, (_, i) => e({ db: `db${i}` }));
+    expect(normalizeBackupPolicy(many)).toHaveProperty('error');
+  });
+
+  it('entrée non-objet → erreur db explicite', () => {
+    expect(normalizeBackupPolicy(['x'])).toHaveProperty('error');
+    expect(normalizeBackupPolicy([null])).toHaveProperty('error');
+  });
+});
+
+describe('policyWindowMs + backupStatusMarginMs (D7)', () => {
+  it('fenêtres : daily 24 h, weekly 7 j', () => {
+    expect(policyWindowMs('daily')).toBe(DAY_MS);
+    expect(policyWindowMs('weekly')).toBe(7 * DAY_MS);
+  });
+
+  it('marge : max(1 h, 10 % fenêtre)', () => {
+    expect(backupStatusMarginMs(DAY_MS)).toBe(Math.round(DAY_MS * 0.1)); // 2,4 h > 1 h
+    expect(backupStatusMarginMs(7 * DAY_MS)).toBe(Math.round(0.7 * DAY_MS));
+    expect(backupStatusMarginMs(0)).toBe(HOUR_MS); // plancher 1 h
+  });
+});
+
+describe('nextPolicyRun (D13 — heure locale, TZ-indépendant)', () => {
+  const at = (y: number, mo: number, d: number, hh: number, mm: number) => new Date(y, mo, d, hh, mm, 0, 0).getTime();
+
+  it('daily : aujourd’hui si l’heure est future, sinon demain', () => {
+    const run = nextPolicyRun({ schedule: 'daily', time: '02:00' }, at(2026, 11, 27, 0, 30));
+    expect(run).toBe(at(2026, 11, 27, 2, 0));
+    const next = nextPolicyRun({ schedule: 'daily', time: '02:00' }, at(2026, 11, 27, 3, 0));
+    expect(next).toBe(at(2026, 11, 28, 2, 0));
+  });
+
+  it('daily : occurrence EXACTE = pas « après » → jour suivant (strictement >)', () => {
+    const from = at(2026, 11, 27, 2, 0);
+    expect(nextPolicyRun({ schedule: 'daily', time: '02:00' }, from)).toBe(at(2026, 11, 28, 2, 0));
+  });
+
+  it('daily : fin de mois + année civile', () => {
+    expect(nextPolicyRun({ schedule: 'daily', time: '02:00' }, at(2026, 11, 31, 23, 0))).toBe(at(2027, 0, 1, 2, 0));
+  });
+
+  it('daily : 29 février (2028 bissextile)', () => {
+    expect(nextPolicyRun({ schedule: 'daily', time: '02:00' }, at(2028, 1, 28, 23, 0))).toBe(at(2028, 1, 29, 2, 0));
+  });
+
+  it('weekly : jour + heure correspondants aujourd’hui → aujourd’hui ; passés → +7 j', () => {
+    // 27/12/2026 = dimanche (ISO 7)
+    const dow = new Date(2026, 11, 27).getDay();
+    expect(dow).toBe(0);
+    const future = nextPolicyRun({ schedule: 'weekly', time: '23:30', weekday: 7 }, at(2026, 11, 27, 22, 0));
+    expect(future).toBe(at(2026, 11, 27, 23, 30));
+    const passed = nextPolicyRun({ schedule: 'weekly', time: '02:00', weekday: 7 }, at(2026, 11, 27, 3, 0));
+    expect(passed).toBe(at(2027, 0, 3, 2, 0)); // dimanche suivant = 03/01/2027
+  });
+
+  it('weekly : mauvais jour → semaine prochaine (jour ISO correct)', () => {
+    // Depuis un lundi (ISO 1), weekly mardi (2) → mardi suivant
+    const from = at(2027, 0, 4, 12, 0); // 04/01/2027 = lundi
+    expect(new Date(from).getDay()).toBe(1);
+    const run = nextPolicyRun({ schedule: 'weekly', time: '05:00', weekday: 2 }, from);
+    expect(run).toBe(at(2027, 0, 5, 5, 0)); // mardi 05/01
+  });
+
+  it('monotonie : le résultat est toujours > fromMs et ≤ fromMs + 8 j', () => {
+    for (const schedule of BACKUP_POLICY_SCHEDULES) {
+      for (const time of ['00:00', '12:34', '23:59']) {
+        for (const weekday of [1, 4, 7]) {
+          const from = at(2026, 5, 15, 9, 17);
+          const run = nextPolicyRun({ schedule, time, weekday }, from);
+          expect(run).toBeGreaterThan(from);
+          expect(run).toBeLessThanOrEqual(from + 8 * DAY_MS);
+        }
+      }
+    }
+  });
+});
+
+describe('retentionPruneCount (D3b — union = max des suffixes)', () => {
+  const now = at0();
+  function at0() {
+    return new Date(2026, 11, 28, 12, 0).getTime();
+  }
+  const g = (...agesDays: number[]) => agesDays.map((a) => ({ createdAtMs: now - a * DAY_MS })); // trié DESC (plus récent d’abord)
+
+  it('keep absent / sans limite → 0', () => {
+    expect(retentionPruneCount(g(0, 1, 2), null, now)).toBe(0);
+    expect(retentionPruneCount(g(0, 1, 2), undefined, now)).toBe(0);
+    expect(retentionPruneCount(g(0, 1, 2), {}, now)).toBe(0);
+  });
+
+  it('count seul : position > count', () => {
+    expect(retentionPruneCount(g(0, 1, 2, 3, 4), { count: 3 }, now)).toBe(2);
+    expect(retentionPruneCount(g(0, 1), { count: 3 }, now)).toBe(0);
+    expect(retentionPruneCount([], { count: 3 }, now)).toBe(0);
+  });
+
+  it('days seul : âge strict (exactement days jours = CONSERVÉ)', () => {
+    // 5 sauvegardes : 1 j, 3 j, 7 j, 14 j, 30 j — days=7 → les 2 dernières (> 7 j)
+    expect(retentionPruneCount(g(1, 3, 7, 14, 30), { days: 7 }, now)).toBe(2);
+    // limite exacte : âge == days → conservé
+    expect(retentionPruneCount(g(0, 7), { days: 7 }, now)).toBe(0);
+  });
+
+  it('count ET days : union = MAX (les deux ordres)', () => {
+    // 10 entrées : 4 récentes (< 7 j), 6 anciennes → count=3 → 7 ; days=7 → 6 → max 7
+    const ages = [0, 1, 2, 3, 8, 9, 10, 11, 12, 13];
+    expect(retentionPruneCount(g(...ages), { count: 3, days: 7 }, now)).toBe(7);
+    // count=8 → 2 ; days=2 → 7 (les 7 plus vieilles > 2 j : âges 3,8..13) → max 7
+    expect(retentionPruneCount(g(...ages), { count: 8, days: 2 }, now)).toBe(7);
+  });
+
+  it('groupe vide → 0', () => {
+    expect(retentionPruneCount([], { count: 1, days: 1 }, now)).toBe(0);
+  });
+});
+
+describe('deriveBackupStatus (D7)', () => {
+  const now = new Date(2026, 11, 28, 12, 0).getTime();
+  const w = policyWindowMs('daily'); // 24 h + marge 2,4 h = 26,4 h
+
+  it('failed : dernière tentative échouée sans réussite depuis', () => {
+    expect(deriveBackupStatus({ lastSuccessAt: now - 2 * HOUR_MS, lastFailedAt: now - HOUR_MS, windowMs: w, nowMs: now })).toBe('failed');
+    expect(deriveBackupStatus({ lastSuccessAt: null, lastFailedAt: now - HOUR_MS, windowMs: w, nowMs: now })).toBe('failed');
+  });
+
+  it('réussite APRÈS l’échec → l’état suit la réussite (ok)', () => {
+    expect(deriveBackupStatus({ lastSuccessAt: now - 30 * 60_000, lastFailedAt: now - 2 * HOUR_MS, windowMs: w, nowMs: now })).toBe('ok');
+  });
+
+  it('never : jamais de réussite, pas d’échec tracé', () => {
+    expect(deriveBackupStatus({ lastSuccessAt: null, lastFailedAt: null, windowMs: w, nowMs: now })).toBe('never');
+  });
+
+  it('ok dans la fenêtre + marge ; late au-delà (sans échec)', () => {
+    expect(deriveBackupStatus({ lastSuccessAt: now - w, lastFailedAt: null, windowMs: w, nowMs: now })).toBe('ok');
+    expect(deriveBackupStatus({ lastSuccessAt: now - (w + backupStatusMarginMs(w)), lastFailedAt: null, windowMs: w, nowMs: now })).toBe('ok'); // borne exacte
+    expect(deriveBackupStatus({ lastSuccessAt: now - w - backupStatusMarginMs(w) - 1, lastFailedAt: null, windowMs: w, nowMs: now })).toBe('late');
+  });
+
+  it('late même avec un vieil échec ANTÉRIEUR à la réussite', () => {
+    // échec il y a 3 j, réussite il y a 2 j (fenêtre 24 h) → pas « failed » (réussite plus récente), âge 2 j → late
+    expect(deriveBackupStatus({ lastSuccessAt: now - 2 * DAY_MS, lastFailedAt: now - 3 * DAY_MS, windowMs: w, nowMs: now })).toBe('late');
+  });
+
+  it('liste stable des états', () => {
+    expect(BACKUP_GROUP_STATUSES).toEqual(['ok', 'failed', 'late', 'never']);
+  });
+});
+
+describe('resolveKeep (D2 — politique > global)', () => {
+  it('aucune entrée / keep absent → count global', () => {
+    expect(resolveKeep(null, 7)).toEqual({ count: 7 });
+    expect(resolveKeep({ db: 'x', schedule: 'daily', time: '02:00', enabled: true }, 7)).toEqual({ count: 7 });
+  });
+
+  it('keep.count politique → remplace le global', () => {
+    const entry = { db: 'x', schedule: 'daily' as const, time: '02:00', enabled: true, keep: { count: 14 } };
+    expect(resolveKeep(entry, 7)).toEqual({ count: 14 });
+  });
+
+  it('keep.days seul → count global + days', () => {
+    const entry = { db: 'x', schedule: 'daily' as const, time: '02:00', enabled: true, keep: { days: 30 } };
+    expect(resolveKeep(entry, 7)).toEqual({ count: 7, days: 30 });
+  });
+
+  it('les deux → conservés', () => {
+    const entry = { db: 'x', schedule: 'daily' as const, time: '02:00', enabled: true, keep: { count: 3, days: 14 } };
+    expect(resolveKeep(entry, 7)).toEqual({ count: 3, days: 14 });
+  });
+});
