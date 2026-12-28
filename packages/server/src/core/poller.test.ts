@@ -1074,6 +1074,14 @@ describe('getInfluxSourceSilentMin (INF-G plan 56)', () => {
     expect(await poller.getInfluxSourceSilentMin(now)).toBeCloseTo(3, 1);
     expect(await poller.getInfluxSourceSilentMin(now + 1000)).toBeCloseTo(3, 1); // cache → aucune requête de plus
     expect(calls).toHaveLength(3); // SHOW TABLES + 2 tables
+    // Table système IOx non interrogeable → échec individuel ignoré (l'autre
+    // table donne la valeur) — piège recette : distinct_caches/views plantent.
+    const partial = mk((sql) => {
+      if (sql === 'SHOW TABLES') return [{ table_name: 'sensors' }, { table_name: 'distinct_caches' }];
+      if (sql.includes('"distinct_caches"')) throw new Error('table not queryable');
+      return [{ max: recent }];
+    });
+    expect(await partial.getInfluxSourceSilentMin(now)).toBeCloseTo(3, 1);
     const failing = mk(() => [], true);
     expect(await failing.getInfluxSourceSilentMin(now + 10_000)).toBeNull();
     const empty = mk((sql) => (sql === 'SHOW TABLES' ? [{ name: 'sensors' }] : [{ max: null }]));

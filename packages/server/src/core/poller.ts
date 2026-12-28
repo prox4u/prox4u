@@ -959,10 +959,18 @@ export class Poller implements CollectedData {
         // — la 1re valeur est le CATALOGUE, pas le nom : table_name explicite.
         const name = row.table_name ?? Object.values(row)[0];
         if (typeof name !== 'string' || name === '') continue;
-        const rows = await this.ctx.influx.querySql<{ max: string | number | null }>(
-          this.ctx.config.influx.rawDb,
-          `SELECT max("time") AS max FROM "${name}"`,
-        );
+        // Tables système/catalogue IOx (distinct_caches, views, …) non
+        // interrogeables en max(time) → ÉCHEC INDIVIDUEL ignoré (le max des
+        // tables de données suffit ; si TOUTES échouent → null via maxTs).
+        let rows: Array<{ max: string | number | null }>;
+        try {
+          rows = await this.ctx.influx.querySql<{ max: string | number | null }>(
+            this.ctx.config.influx.rawDb,
+            `SELECT max("time") AS max FROM "${name}"`,
+          );
+        } catch {
+          continue;
+        }
         const raw = rows[0]?.max;
         const ts = typeof raw === 'string' ? Date.parse(raw) : typeof raw === 'number' ? raw : NaN;
         if (Number.isFinite(ts) && ts > maxTs) maxTs = ts;
