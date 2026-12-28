@@ -25,7 +25,7 @@ import type { CollectedData } from '../../core/collected-data.js';
 import type { AuthContext } from '../auth/runtime.js';
 import type { TimelineEventStore } from '../../core/timeline-store.js';
 import type { MaintenanceWindowStore } from '../maintenance/store.js';
-import { CLUSTER_METRICS, INFLUX_METRICS, NODE_METRICS, PBS_METRICS, VM_METRICS } from './metrics.js';
+import { CLUSTER_METRICS, GROUP_METRICS, INFLUX_METRICS, NODE_METRICS, PBS_METRICS, VM_METRICS } from './metrics.js';
 import { sendNsca } from './nsca.js';
 import { tryDeleteOrphanHost } from './orphan.js';
 import { deleteCenteronService, provisionService, type DeleteServiceResult } from './provision.js';
@@ -210,6 +210,10 @@ function validateRuleBody(body: Partial<AlarmRule>): {
   // endpointId non requis.
   if (body.target?.kind === 'influx' || body.target?.kind === 'pbs') {
     if (!body.target.label || (body.target.kind === 'pbs' && !body.target.serverId)) missing.push('target');
+  } else if (body.target?.kind === 'group') {
+    // 6.1 ALM-F (plan 57 F2) — groupe : groupId OBLIGATOIRE (identité),
+    // endpointId non requis.
+    if (!body.target.label || !body.target.groupId) missing.push('target');
   } else if (!body.target?.endpointId || !body.target.label) {
     missing.push('target');
   }
@@ -221,7 +225,8 @@ function validateRuleBody(body: Partial<AlarmRule>): {
       !(NODE_METRICS as MetricId[]).includes(body.metric) &&
       !(CLUSTER_METRICS as MetricId[]).includes(body.metric) &&
       !(INFLUX_METRICS as MetricId[]).includes(body.metric) &&
-      !(PBS_METRICS as MetricId[]).includes(body.metric))
+      !(PBS_METRICS as MetricId[]).includes(body.metric) &&
+      !(GROUP_METRICS as MetricId[]).includes(body.metric))
   ) {
     missing.push('metric');
   }
@@ -318,7 +323,9 @@ export function registerAlarmRoutes(
       stats: store.stats(statsDeps),
       config: maskConfig(store.getConfig()),
       envSecrets: store.envSecretFlags(),
-      metrics: { vm: VM_METRICS, node: NODE_METRICS, cluster: CLUSTER_METRICS, influx: INFLUX_METRICS, pbs: PBS_METRICS },
+      metrics: { vm: VM_METRICS, node: NODE_METRICS, cluster: CLUSTER_METRICS, influx: INFLUX_METRICS, pbs: PBS_METRICS, group: GROUP_METRICS },
+      // ALM-F (plan 57 F2) — groupes de règles (gestion + filtre du tableau).
+      groups: store.listGroups(),
       // ALM-D — noms de clusters + règles en maintenance (filtre du tableau v2).
       endpoints,
       maintenanceRuleIds,
@@ -622,6 +629,52 @@ export function registerAlarmRoutes(
     }
     auditAlarm(auth, req, 'alarm.pack-import', undefined, { count: createdCount, dryRun: body.dryRun === true });
     return reply.send({ created: createdCount, results });
+  });
+
+  // --- ALM-F (plan 57 F2) — groupes de règles (cible kind=group) ---
+
+  /** Liste des groupes. */
+  app.get('/api/alarms/groups', async (_req, reply) => {
+    reply.send({ groups: store.listGroups() });
+  });
+
+  /** Création d'un groupe (nom unique ; membres = ids de règles existantes). */
+  app.post('/api/alarms/groups', async (req, reply) => {
+    const body = req.body as { name?: string; endpointId?: string; ruleIds?: string[] };
+    const name = body.name?.trim() ?? '';
+    if (!name) return reply.code(400).send({ error: 'invalid', message: 'name requis' });
+    if (!Array.isArray(body.ruleIds)) return reply.code(400).send({ error: 'invalid', message: 'ruleIds[] requis' });
+    if (store.listGroups().some((g) => g.name.toLowerCase() === name.toLowerCase())) {
+      return reply.code(409).send({ error: 'group-name-exists' });
+    }
+    const ruleIds = body.ruleIds.filter((id) => store.ruleById(id) != null);
+    const group = store.createGroup(name, body.endpointId ?? '', ruleIds);
+    auditAlarm(auth, req, 'alarm.group-create', group.id, { name });
+    return reply.code(201).send({ group });
+  });
+
+  /** Mise à jour d'un groupe (nom / endpoint / membres). */
+  app.patch('/api/alarms/groups/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const body = req.body as { name?: string; endpointId?: string; ruleIds?: string[] };
+    const existing = store.groupById(id);
+    if (!existing) return reply.code(404).send({ error: 'group-not-found' });
+    if (body.ruleIds !== undefined && !Array.isArray(body.ruleIds)) return reply.code(400).send({ error: 'invalid', message: 'ruleIds[]' });
+    const patch: { name?: string; endpointId?: string; ruleIds?: string[] } = {};
+    if (body.name?.trim()) patch.name = body.name.trim();
+    if (body.endpointId !== undefined) patch.endpointId = body.endpointId;
+    if (body.ruleIds !== undefined) patch.ruleIds = body.ruleIds.filter((rid) => store.ruleById(rid) != null);
+    const group = store.updateGroup(id, patch);
+    auditAlarm(auth, req, 'alarm.group-update', id, patch);
+    return reply.send({ group });
+  });
+
+  /** Suppression d'un groupe (les règles membres ne sont PAS supprimées). */
+  app.delete('/api/alarms/groups/:id', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    if (!store.deleteGroup(id)) return reply.code(404).send({ error: 'group-not-found' });
+    auditAlarm(auth, req, 'alarm.group-delete', id, {});
+    return reply.send({ ok: true });
   });
 
   /** Édition d'une règle (y compris le toggle actif/inactif). */

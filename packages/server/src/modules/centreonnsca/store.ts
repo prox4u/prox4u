@@ -8,6 +8,7 @@ import {
   defaultCenteronConfig,
   isAlarmMuted,
   NO_DATA_SECONDS_DEFAULT,
+  type AlarmGroup,
   type AlarmRule,
   type AlarmRuntimeFile,
   type AlarmRuntimeState,
@@ -147,6 +148,8 @@ export class NscaStore {
       // Migration gestion des orphelins : `managedHosts` absent (fichier créé
       // avant) → défaut vide (aucun hôte auto-supprimable).
       if (!Array.isArray(f.managedHosts)) { f.managedHosts = []; migrated = true; }
+      // Migration ALM-F (plan 57 F2) : `groups` absent → défaut vide.
+      if (!Array.isArray(f.groups)) { f.groups = []; migrated = true; }
       this.file = f;
       if (migrated) this.persist();
       this.loadRuntime();
@@ -406,6 +409,46 @@ export class NscaStore {
   setMappings(mappings: VmMapping[]): void {
     this.data.mappings = mappings.map((m) => ({ ...m }));
     this.persist();
+  }
+
+  // ---------- Groupes de règles (ALM-F plan 57 F2 — cible kind=group) ----------
+
+  /** Groupes persistés (copies). */
+  listGroups(): AlarmGroup[] {
+    return (this.data.groups ?? []).map((g) => ({ ...g, ruleIds: [...g.ruleIds] }));
+  }
+
+  /** Groupe par id (undefined si absent). */
+  groupById(id: string): AlarmGroup | undefined {
+    return this.listGroups().find((g) => g.id === id);
+  }
+
+  /** Crée un groupe (id généré). Nom unique (409 côté routes). */
+  createGroup(name: string, endpointId: string, ruleIds: string[]): AlarmGroup {
+    const g: AlarmGroup = { id: newId('grp'), name, endpointId, ruleIds: [...ruleIds] };
+    this.data.groups = [...(this.data.groups ?? []), g];
+    this.persist();
+    return { ...g, ruleIds: [...g.ruleIds] };
+  }
+
+  /** Met à jour nom/endpoint/membres d'un groupe (undefined si absent). */
+  updateGroup(id: string, patch: Partial<Pick<AlarmGroup, 'name' | 'endpointId' | 'ruleIds'>>): AlarmGroup | undefined {
+    const list = this.data.groups ?? [];
+    const idx = list.findIndex((g) => g.id === id);
+    if (idx < 0) return undefined;
+    list[idx] = { ...list[idx], ...patch, ruleIds: patch.ruleIds ? [...patch.ruleIds] : list[idx].ruleIds };
+    this.data.groups = [...list];
+    this.persist();
+    return { ...list[idx], ruleIds: [...list[idx].ruleIds] };
+  }
+
+  /** Supprime un groupe (true si supprimé). */
+  deleteGroup(id: string): boolean {
+    const list = this.data.groups ?? [];
+    if (!list.some((g) => g.id === id)) return false;
+    this.data.groups = list.filter((g) => g.id !== id);
+    this.persist();
+    return true;
   }
 
   // ---------- Hôtes gérés (orphelins — auto-créés par Prox4u) ----------

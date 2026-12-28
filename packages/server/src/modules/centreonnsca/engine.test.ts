@@ -1343,7 +1343,7 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     expect(store.ruleById(ruleMaint.id)!.currentState).toBe('ok');
     // Cible cluster → hors périmètre (garde kind avant échantillonnage) :
     // delta d'appels identique AVANT et APRÈS l'ajout de la règle cluster
-    // (seules les 3 règles pbs échantillonnent).
+    // (seules les 3 règles pbs échantillonnent). — voir bloc pbs ci-dessus.
     const d1 = getPbsServers.mock.calls.length;
     await tick();
     const d2 = getPbsServers.mock.calls.length;
@@ -1353,6 +1353,36 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     const d4 = getPbsServers.mock.calls.length;
     expect(d2 - d1).toBe(3);
     expect(d4 - d2).toBe(3);
+  });
+
+  it('group_alarm_count : membres en warn/crit comptés ; ok ignoré ; groupe absent → noData ; autre kind → hors périmètre', async () => {
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    const m1 = createEventRule('cpu_pct', clusterTarget, 90);
+    const m2 = createEventRule('ram_pct', clusterTarget, 90);
+    const m3 = createEventRule('disk_pct', clusterTarget, 90);
+    // Membres INACTIFS (sinon réévalués à chaque tick → état écrasé + trames
+    // parasites) ; l'état runtime est posé à la main.
+    store.updateRule(m1.id, { active: false, currentState: 'warn' });
+    store.updateRule(m2.id, { active: false, currentState: 'crit' });
+    store.updateRule(m3.id, { active: false, currentState: 'ok' });
+    // m3 ok → ignoré.
+    const group = store.createGroup('g-lab', 'e1', [m1.id, m2.id, m3.id]);
+    const groupTarget: AlarmTarget = { kind: 'group', endpointId: '', label: 'g-lab', groupId: group.id };
+    createEventRule('group_alarm_count', groupTarget, 1); // 2 > 1 → warn
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('group_alarm_count = 2');
+    store.updateRule(m1.id, { currentState: 'ok' });
+    await tick();
+    expect(framesSent()).toHaveLength(2); // 1 ≤ 1 → récupération
+    // Groupe absent → null (noData).
+    store.deleteGroup(group.id);
+    const rule2 = createEventRule('group_alarm_count', { kind: 'group', endpointId: '', label: 'gone', groupId: 'grp_inexistant' }, 0);
+    void rule2;
+    const before = getWhatIfCriticalExposed.mock.calls.length;
+    await tick();
+    expect(framesSent()).toHaveLength(2); // pas de trame (noData)
+    expect(getWhatIfCriticalExposed.mock.calls.length).toBe(before); // ni appel whatif
   });
 });
 
@@ -2047,13 +2077,14 @@ describe('AlarmEngine — R1 renvoi différé + heartbeat d\'état (ALM-A.1)', (
   it('garde S10.1 (D2) : target.kind planned → aucune évaluation ; check hôte → UNKNOWN explicite', async () => {
     store.setConfig({ enabled: true, okHeartbeatSeconds: 0, stateHeartbeatSeconds: 0, hostCheckSeconds: 60 });
     // Règle « planned » (contractuelle S10 — pas encore implémentée).
-    // 6.2 BKP-A (plan 57) : pbs est passé LIVE — l'exemple planned restant
-    // est `group`.
+    // 6.2 BKP-A + 6.1 ALM-F (plan 57) : pbs et group sont passés LIVE —
+    // toutes les 6 sortes le sont ; l'exemple planned restant est une sorte
+    // INCONNUE (garde ALM-A : UNKNOWN explicite, jamais quorum).
     createRule({
-      name: 'Group future',
-      target: { kind: 'group' as never, endpointId: 'e1', label: 'grp1' },
+      name: 'Bogus future',
+      target: { kind: 'bogus' as never, endpointId: 'e1', label: 'bog1' },
       centreonHost: 'grp-host',
-      centreonService: 'Prox4u-Alarm-GRP',
+      centreonService: 'Prox4u-Alarm-BOGUS',
     });
     await tickAt(95, 0);
     // Aucune trame de SERVICE (jamais la branche cluster/quorum par défaut) ;

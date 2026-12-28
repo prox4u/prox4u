@@ -81,7 +81,7 @@ export function noDataReasonLabel(reason: NoDataReason | string): string {
 }
 
 /** Cible de la règle : une VM (vmid), un nœud Proxmox, ou le cluster (quorum). */
-export type TargetKind = 'vm' | 'node' | 'cluster' | 'influx' | 'pbs';
+export type TargetKind = 'vm' | 'node' | 'cluster' | 'influx' | 'pbs' | 'group';
 
 export interface AlarmTarget {
   kind: TargetKind;
@@ -93,6 +93,8 @@ export interface AlarmTarget {
   node?: string;
   /** id du serveur PBS supervisé si kind=pbs (identité — config `pbs`). */
   serverId?: string;
+  /** id du groupe si kind=group (ALM-F plan 57 F2 — store centreon-nsca). */
+  groupId?: string;
   /** Disque SMART (métriques smart_temp_c / smart_health) — ex. `/dev/sda`. */
   device?: string;
   /** Capteur lm-sensors (métrique sensor_temp_c) — chip (ex. `amdgpu-pci-2300`). */
@@ -159,6 +161,9 @@ export type MetricId =
   | 'pbs_backup_age_hours'
   | 'pbs_job_failures'
   | 'pbs_datastore_maintenance'
+  // 6.1 ALM-F (plan 57 F2) — compteur de membres EN ALARME d'un groupe
+  // (cible kind=group ; valeur agrégée, pas de collecte externe).
+  | 'group_alarm_count'
   // A3 lot 2 (GitHub #66) — fraîcheur collecte prox4u + boucle de redémarrages.
   | 'snapshot_age'
   | 'restart_loop'
@@ -203,6 +208,7 @@ export const METRIC_IDS: MetricId[] = [
   'pbs_backup_age_hours',
   'pbs_job_failures',
   'pbs_datastore_maintenance',
+  'group_alarm_count',
   'snapshot_age',
   'restart_loop',
   'influx_backup_age_hours',
@@ -254,6 +260,7 @@ const METRIC_UNITS: Record<MetricId, string> = {
   pbs_backup_age_hours: 'h',
   pbs_job_failures: '',
   pbs_datastore_maintenance: '',
+  group_alarm_count: '',
   snapshot_age: 's',
   restart_loop: '',
   influx_backup_age_hours: 'h',
@@ -610,6 +617,21 @@ export interface CentreonNscaFile {
    * des orphelins → migration défaut `[]`.
    */
   managedHosts: ManagedHost[];
+  /**
+   * ALM-F (plan 57 F2) — groupes de règles d'alarme (cible kind=group).
+   * Absent sur les fichiers créés avant → migration défaut `[]`.
+   */
+  groups?: AlarmGroup[];
+}
+
+/** ALM-F (plan 57 F2) — groupe de règles : cible agrégée d'une règle `group`. */
+export interface AlarmGroup {
+  id: string;
+  name: string;
+  /** endpoint Proxmox du groupe (filtre de la vue ; pas une identité machine). */
+  endpointId: string;
+  /** règles membres (ids) — l'état agrégé = pire état / compteur en alarme. */
+  ruleIds: string[];
 }
 
 export interface AlarmStats {
@@ -810,6 +832,7 @@ const METRIC_SHORT: Record<MetricId, string> = {
   pbs_backup_age_hours: 'PBS-BKP-AGE',
   pbs_job_failures: 'PBS-JOB-FAIL',
   pbs_datastore_maintenance: 'PBS-DS-MAINT',
+  group_alarm_count: 'GROUP-ALARM',
   snapshot_age: 'SNAPSHOT-AGE',
   restart_loop: 'RESTART-LOOP',
   influx_backup_age_hours: 'INFLUX-BKP-AGE',
@@ -949,7 +972,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'pbs_backup_age_hours', 'pbs_job_failures', 'pbs_datastore_maintenance', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'pbs_backup_age_hours', 'pbs_job_failures', 'pbs_datastore_maintenance', 'group_alarm_count', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
 
 // INF-E (plan 54 — D9) : `influx_backup_age_hours` = valeur CONTINUE (comme
 // `backup_age`/`clock_drift`) — âge en HEURES de la dernière sauvegarde

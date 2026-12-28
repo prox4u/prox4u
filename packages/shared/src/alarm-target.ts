@@ -86,11 +86,13 @@ export const TARGET_KIND_SPECS: Record<AlarmTargetKindV2, TargetKindSpec> = {
   },
   group: {
     kind: 'group',
-    owner: 'engine centreonnsca (état agrégé)',
-    hostCheck: 'état AGGÉGÉ d\'un groupe de règles (le groupe est la cible, pas une machine) — ALM-F ; timeline regroupée (S8.3)',
-    identity: ['endpointId', 'groupId'],
-    example: 'ep-proxmox/grp-web-prod',
-    status: 'planned',
+    // 6.1 ALM-F (plan 57 F2) — sorte PASSÉE LIVE : état AGGÉGÉ d'un groupe de
+    // règles (membre = règles du store ; métrique group_alarm_count).
+    owner: 'engine centreonnsca (état agrégé des membres — ALM-F plan 57)',
+    hostCheck: 'métrique group_alarm_count (membres en warn/crit) — le groupe est la cible, pas une machine',
+    identity: ['groupId'],
+    example: 'grp-web-prod (groupId seul)',
+    status: 'live',
   },
 };
 

@@ -8,12 +8,12 @@ import {
 } from './alarm-target';
 
 describe('alarm-target (socle S10.1 — contrat target.kind)', () => {
-  it('les 6 sortes documentées, 5 live + 1 planned (influx INF-G plan 56, pbs BKP-A plan 57)', () => {
+  it('les 6 sortes documentées, 6 live + 0 planned (influx INF-G, pbs BKP-A, group ALM-F)', () => {
     expect(Object.keys(TARGET_KIND_SPECS)).toEqual(['vm', 'node', 'cluster', 'pbs', 'influx', 'group']);
     const live = Object.values(TARGET_KIND_SPECS).filter((s) => s.status === 'live').map((s) => s.kind);
     const planned = Object.values(TARGET_KIND_SPECS).filter((s) => s.status === 'planned').map((s) => s.kind);
-    expect(live).toEqual(['vm', 'node', 'cluster', 'pbs', 'influx']);
-    expect(planned).toEqual(['group']);
+    expect(live).toEqual(['vm', 'node', 'cluster', 'pbs', 'influx', 'group']);
+    expect(planned).toEqual([]);
   });
 
   it('TargetKind existant ⊂ AlarmTargetKindV2 (rétrocompat — type intact)', () => {
@@ -34,7 +34,7 @@ describe('alarm-target (socle S10.1 — contrat target.kind)', () => {
     expect(TARGET_KIND_SPECS.node.identity).toEqual(['endpointId', 'node']);
     expect(TARGET_KIND_SPECS.cluster.identity).toEqual(['endpointId']);
     expect(TARGET_KIND_SPECS.pbs.identity).toEqual(['serverId']); // BKP-A plan 57 — serverId seul
-    expect(TARGET_KIND_SPECS.group.identity).toEqual(['endpointId', 'groupId']);
+    expect(TARGET_KIND_SPECS.group.identity).toEqual(['groupId']); // ALM-F plan 57 — groupId seul
     for (const s of Object.values(TARGET_KIND_SPECS)) {
       expect(s.example.length).toBeGreaterThan(0);
       expect(s.owner.length).toBeGreaterThan(0);
@@ -47,7 +47,7 @@ describe('alarm-target (socle S10.1 — contrat target.kind)', () => {
     expect(assertTargetKindHandled('cluster')).toBe('live');
     expect(assertTargetKindHandled('influx')).toBe('live'); // INF-G plan 56
     expect(assertTargetKindHandled('pbs')).toBe('live'); // BKP-A plan 57
-    expect(assertTargetKindHandled('group')).toBe('planned');
+    expect(assertTargetKindHandled('group')).toBe('live'); // ALM-F plan 57
     // sorte inconnue = « planned » (garde ALM-A : UNKNOWN explicite, jamais quorum)
     expect(assertTargetKindHandled('impossible')).toBe('planned');
   });

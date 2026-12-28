@@ -207,6 +207,41 @@ describe('registerAlarmRoutes', () => {
     expect(bad.statusCode).toBe(400);
   });
 
+  // --- 6.1 ALM-F (plan 57 F2) — groupes de règles ---
+  it('groupes : CRUD (201/409/404/patch/delete) + règle kind group (201, groupId requis)', async () => {
+    const created = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() });
+    const rid = created.json().rule.id;
+    const g = await app.inject({ method: 'POST', url: '/api/alarms/groups', payload: { name: 'grp-lab', endpointId: 'e1', ruleIds: [rid] } });
+    expect(g.statusCode).toBe(201);
+    const gid = g.json().group.id;
+    const dup = await app.inject({ method: 'POST', url: '/api/alarms/groups', payload: { name: 'grp-lab', endpointId: 'e1', ruleIds: [] } });
+    expect(dup.statusCode).toBe(409);
+    const list = await app.inject({ method: 'GET', url: '/api/alarms/groups' });
+    expect(list.json().groups).toHaveLength(1);
+    const patch = await app.inject({ method: 'PATCH', url: `/api/alarms/groups/${gid}`, payload: { name: 'grp-lab2' } });
+    expect(patch.json().group.name).toBe('grp-lab2');
+    const missing = await app.inject({ method: 'PATCH', url: '/api/alarms/groups/nope', payload: { name: 'x' } });
+    expect(missing.statusCode).toBe(404);
+    // Règle kind group : 201 avec groupId ; 400 sans.
+    const rule = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({ name: 'r-group', target: { kind: 'group', endpointId: '', label: 'grp-lab2', groupId: gid }, metric: 'group_alarm_count', centreonService: 'Prox4u-Alarm-GROUP-ALARM' }),
+    });
+    expect(rule.statusCode).toBe(201);
+    const noGid = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({ name: 'r-group2', target: { kind: 'group', endpointId: '', label: 'x' }, metric: 'group_alarm_count', centreonService: 'S-g2' }),
+    });
+    expect(noGid.statusCode).toBe(400);
+    expect(noGid.json().fields).toContain('target');
+    const del = await app.inject({ method: 'DELETE', url: `/api/alarms/groups/${gid}` });
+    expect(del.statusCode).toBe(200);
+    const del404 = await app.inject({ method: 'DELETE', url: `/api/alarms/groups/${gid}` });
+    expect(del404.statusCode).toBe(404);
+  });
+
   // --- 6.2 BKP-A (plan 57) — cible kind=pbs + whitelist PBS ---
   it('POST /api/alarms/rules → kind pbs : serverId requis + métrique PBS acceptée ; serverId manquant → 400', async () => {
     const res = await app.inject({

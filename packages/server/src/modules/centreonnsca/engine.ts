@@ -1124,6 +1124,16 @@ export class AlarmEngine {
         return null;
       }
     }
+    // 6.1 ALM-F (plan 57 F2) — groupe : agrégat des états membres.
+    // group_alarm_count = membres en warn/crit ; null = groupe absent ou
+    // groupId manquant (noData — jamais de faux 0).
+    if (rule.metric === 'group_alarm_count') {
+      if (rule.target.kind !== 'group' || !rule.target.groupId) return null;
+      const group = this.store.groupById(rule.target.groupId);
+      if (!group) return null;
+      const states = new Map(this.store.listRules().map((r) => [r.id, r.currentState]));
+      return group.ruleIds.filter((id) => states.get(id) === 'warn' || states.get(id) === 'crit').length;
+    }
     if (!ep?.snapshot) return null; // endpoint indisponible → pas d'échantillon
     try {
       switch (rule.metric) {

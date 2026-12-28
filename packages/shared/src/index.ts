@@ -468,6 +468,7 @@ export type {
   CentreonConfig,
   VmMapping,
   ManagedHost,
+  AlarmGroup,
   ProvisionStatus,
   NscaSendState,
   PendingResend,
