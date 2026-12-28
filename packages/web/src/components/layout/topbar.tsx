@@ -43,7 +43,12 @@ export function Topbar() {
   return (
     <header className="sticky top-0 z-20 border-b bg-card/95 backdrop-blur transition-colors print:hidden">
       {/* Grille 3 colonnes : recherche globale centrée au MILIEU du header (pas du space restant) */}
-      <div className="grid h-14 grid-cols-[1fr_minmax(240px,560px)_1fr] items-center gap-3 px-4">
+      {/* Champ de recherche plafonné (420 px) + colonne droite max-content :
+          les boutons de droite ne sont jamais écrasés/superposés au champ
+          (cause racine : track 1fr + min-w-0/justify-end débordant à gauche) ;
+          la colonne gauche (1fr, min-w-0) absorbe la contraction. Aucun
+          masquage (demande utilisateur 2026-12-28). */}
+      <div className="grid h-14 grid-cols-[1fr_minmax(0,420px)_max-content] items-center gap-3 px-4">
         <div className="flex min-w-0 items-center gap-3">
           {worst && minScore !== null && (
             <Badge tone={LABEL_TONE[worst]}>
