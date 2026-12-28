@@ -1061,7 +1061,14 @@ describe('getInfluxSourceSilentMin (INF-G plan 56)', () => {
     const calls: string[] = [];
     const poller = mk((sql) => {
       calls.push(sql);
-      if (sql === 'SHOW TABLES') return [{ name: 'sensors' }, { name: 'zfs' }];
+      // Format IOx réel de SHOW TABLES : 4 colonnes (la 1re = CATALOGUE, pas le
+      // nom — piège corrigé en recette : Object.values(row)[0] donnait 'public').
+      if (sql === 'SHOW TABLES') {
+        return [
+          { table_catalog: 'public', table_schema: 'iox', table_name: 'sensors', table_type: 'BASE TABLE' },
+          { table_catalog: 'public', table_schema: 'iox', table_name: 'zfs', table_type: 'BASE TABLE' },
+        ];
+      }
       return [{ max: sql.includes('"sensors"') ? recent : old }];
     });
     expect(await poller.getInfluxSourceSilentMin(now)).toBeCloseTo(3, 1);

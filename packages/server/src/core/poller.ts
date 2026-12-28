@@ -955,7 +955,9 @@ export class Poller implements CollectedData {
       const tables = await this.ctx.influx.querySql<Record<string, string | number | null>>(this.ctx.config.influx.rawDb, 'SHOW TABLES');
       let maxTs = -Infinity; // NaN eut cassé la comparaison `ts > maxTs` (toujours faux)
       for (const row of tables) {
-        const name = Object.values(row)[0];
+        // SHOW TABLES (IOx) : {table_catalog, table_schema, table_name, table_type}
+        // — la 1re valeur est le CATALOGUE, pas le nom : table_name explicite.
+        const name = row.table_name ?? Object.values(row)[0];
         if (typeof name !== 'string' || name === '') continue;
         const rows = await this.ctx.influx.querySql<{ max: string | number | null }>(
           this.ctx.config.influx.rawDb,
