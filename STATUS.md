@@ -6145,6 +6145,67 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-28 : plan 54 INF-E livré (politique de sauvegarde InfluxDB) — recette PARTIELLEMENT validée live
+
+> Plan figé `54-inf-e-politique-sauvegarde-detail.md` (Q1–Q5 « ok pour tout » +
+> exigence Q2 : copie externe JAMAIS bloquante). 7 commits + 2 correctifs recette,
+> tous poussés origin Gitea + mirror github. Add-only strict.
+
+**Commits** — ① `41d15c7` shared (types + purs + métrique alarme + i18n 66 clés) ·
+② `a8768fd` serveur (planificateur tick 60 s acteur `influx-backup-policy`, backoff
+30 min, `pruneGroup` AUTO uniquement, garde disque D8, sweep `.part`) ·
+③ `23d549f` serveur (sha256 EN FLUX `streamZip` → compagnon SEUL, `verifyBackup`
+lecteur ZIP streaming maison, `copyBackup` atomique ne lève JAMAIS,
+`applyPostBackupChain` best-effort) · ④ `8fd4d24` serveur (routes status/policy/verify,
+reschedule à chaud, cas moteur `influx_backup_age_hours` AVANT le garde snapshot) ·
+⑤ `32751e0` web (carte « Sauvegardes » + éditeur politique admin + docs §10 FR/EN) ·
+⑥ `2b6d3fc` serveur+web (import ZIP `@fastify/multipart@9.4.0` — manifeste interne
+REQUIS sinon 422 `not-a-prox4u-backup`, compagnon `imported:true` SANS auto) ·
+fix `e756363` (clé i18n `influxBackup.scope` manquante — bug préexistant lot 4a) ·
+fix `d443607` (**`pruneGroup` purgeait `keep.count` au lieu de `length−keep.count`** —
+désaccord de sémantique entre ① et ② : `retentionPruneCount` retourne le NOMBRE à
+purger, consommé comme index de slice ; + 3 tests directs `pruneGroup` — ils
+manquaient, seuls des mocks existaient, d'où le bug passé inaperçu aux gates) ·
+⑦ présent commit (STATUS + MASTER).
+
+**Gates** : shared 1516/1516 + build · serveur tsc 0 + 1396/1396 · web tsc 0 +
+34/34 + build · i18n 2949=2949 · docs parité FR/EN (6 sous-titres §10).
+
+**Recette live §5 (labo, dist déployé + 2 relances service utilisateur)** — VALIDÉ :
+1. Éditeur politique admin : consolidated daily 02:00 keep {count:3} + vérification
+   ON + copyDir → save → reschedule immédiat (journal « politique : 1 entrée(s)
+   (PUT admin) ») ; carte « Sauvegardes » : états par base, prochaine exécution,
+   badges vérification/copie, boutons admin Vérifier/Supprimer.
+2. Tick politique ≤ 60 s après save → tâche K3 (acteur `influx-backup-policy`,
+   progression par table) → **rétention après succès** → vérification enchaînée
+   (empreinte conforme · lignes 503 330/503 330) → copie OK dans copyDir. Fix
+   rétention prouvé live après `d443607` : 5 autos → keep 3 → « 2 purge(s) ».
+3. **Copie NON bloquante (exigence Q2) prouvée** : copyDir `/mnt/prox4u-recette-nope`
+   → EACCES mkdir → tâche RÉUSSIT, compagnon `copy.ok=false`, carte « En échec —
+   EACCES: permission denied… », journal warn « (sauvegarde conservée) » —
+   sauvegarde/rétention/vérification/cycle continuent.
+4. Captures : `.playwright-mcp/inf-e-01-admin-editeur.png` + `inf-e-02-carte-copie-ko.png`.
+
+**Reportés (reprise — détail plan 54 §8.4)** : reprise copie sur carte, bouton
+« Vérifier » + bit-flip, suppression manuelle 🟠, import ZIP + essai à blanc
+(boucle INF-D), alarme D9 optionnelle, nettoyage labo + décisions utilisateur.
+
+**Observations (non fixées, à arbitrer)** — (a) le backoff 30 min (`lastAttemptAt`)
+est posé après CHAQUE tentative Y COMPRIS RÉUSSIE (`influx-auto-backup.ts`), alors
+que le commentaire annonce « échec/garde récente » — inoffensif en config valide
+(échéances daily/weekly ou intervalle ≥ 1 h ne retombent jamais dans les 30 min
+d'une réussite) ; (b) une sauvegarde importée/manuelle n'apparaît dans AUCUNE
+ligne de la carte (seule la dernière AUTO par groupe porte les boutons) →
+suppression UI impossible pour elle (route DELETE OK) ; (c) `logs/server.log`
+périmé (24-12) — le service systemd loggue dans `journalctl -u prox4u.service`.
+
+**Labo à l'interruption** (NE PAS MODIFIER avant reprise) : politique consolidated
+daily **13:15** (heure de test) keep 3 + copyDir `data/influx-backup-copy-test` ;
+3 autos consolidated (12-27-1354, 12-28-1138, 12-28-1209) + manuelles intactes ;
+dossier copie : `…-113858.zip` + compagnon. Procédure de reprise : plan 54 §8.
+
+**Plan 54 INF-E LIVRÉ (recette partiellement validée — reprise §8.4).**
+
 ## ✅ Fait — Quick wins 2026-12-27 : clôture empirique plan 52 (journal dérive DRF-E1) + fix race `.part` (archiver)
 
 > Deux quick wins approuvés en fin de session plan 53 — aucun ne change le
