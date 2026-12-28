@@ -164,6 +164,17 @@ firewall/ACL/HA/storage + datacenter options). **Accepted** diffs (admin
 action) are applied to the baseline and thus excluded; **planned** diffs
 (active maintenance window) are excluded from both.
 
+## Engine health and coverage (ALM-G, plan 57)
+
+The /alarms page shows an "Engine health (24 h)" card: NSCA send failures,
+rule state changes (flaps), failed ticks, failed provisions, and fleet
+**coverage** (share of VMs and nodes covered by at least one active rule).
+Two alarm metrics expose these counters: `alarm_send_failures_24h` and
+`alarm_flaps_24h` (cluster target, global values). Counters persisted per day
+(`data/alarm-engine-health.json`, 48 h ring) — 24 h window = today + yesterday
+(bounded approximation). Deferred V2: 24 h noData metric, per-rule samples,
+Centreon consistency.
+
 ## Rule groups (ALM-F, plan 57)
 
 A **group** aggregates existing rules ("Groups" panel, admin); a **"Rule group"**

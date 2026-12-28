@@ -165,6 +165,17 @@ dont les **critiques uniquement** (catégories sécurité firewall/ACL/HA/stocka
 la baseline et donc exclus ; les écarts **planifiés** (fenêtre de maintenance
 active) sont exclus des deux.
 
+## Santé du moteur et couverture (ALM-G, plan 57)
+
+La page /alarms affiche une carte « Santé du moteur (24 h) » : échecs d'envoi
+NSCA, changements d'état des règles (flaps), ticks en échec, provisionnements
+en échec, et la **couverture** du parc (part des VMs et nœuds couverts par au
+moins une règle active). Deux métriques d'alarme exposent ces compteurs :
+`alarm_send_failures_24h` et `alarm_flaps_24h` (cible cluster, valeurs
+globales). Compteurs persistés par jour (`data/alarm-engine-health.json`,
+ring 48 h) — fenêtre 24 h = jour + veille (approximation bornée). Reportés V2 :
+métrique noData 24 h, échantillons par règle, cohérence Centreon.
+
 ## Groupes de règles (ALM-F, plan 57)
 
 Un **groupe** agrège des règles existantes (panneau « Groupes », admin) ; une

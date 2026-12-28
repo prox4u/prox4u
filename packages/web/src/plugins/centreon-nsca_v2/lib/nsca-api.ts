@@ -240,6 +240,13 @@ export const alarmsApi = {
     request<{ group: AlarmGroup }>('/api/alarms/groups', { method: 'POST', body: JSON.stringify(body) }),
   deleteGroup: (id: string) =>
     request<{ ok: boolean }>(`/api/alarms/groups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  /** 6.6 ALM-G (plan 57) — santé du moteur 24 h + couverture du parc. */
+  engineHealth: () =>
+    request<{
+      health: { sendFailures: number; flaps: number; tickFailures: number };
+      provFailures: number;
+      coverage: { vmsCovered: number; vmsTotal: number; nodesCovered: number; nodesTotal: number; vmPct: number };
+    }>('/api/alarms/engine-health'),
 };
 
 /**

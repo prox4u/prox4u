@@ -200,6 +200,8 @@ export function RulesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
   const [data, setData] = useState<AlarmList | null>(null);
+  // 6.6 ALM-G (plan 57) — santé du moteur 24 h + couverture (carte).
+  const [eh, setEh] = useState<Awaited<ReturnType<typeof alarmsApi.engineHealth>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
@@ -232,6 +234,7 @@ export function RulesPage() {
     try {
       setData(await alarmsApi.list());
       setError(null);
+      alarmsApi.engineHealth().then(setEh).catch(() => setEh(null));
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -883,6 +886,19 @@ export function RulesPage() {
             </>
           )}
         </div>
+
+        {eh && (
+          <div className="mb-3 flex flex-wrap items-center gap-4 rounded-lg border p-3 text-xs">
+            <span className="font-semibold">{t('alarm.engine.title')}</span>
+            <span>{t('alarm.engine.send', { n: eh.health.sendFailures })}</span>
+            <span>{t('alarm.engine.flaps', { n: eh.health.flaps })}</span>
+            <span>{t('alarm.engine.ticks', { n: eh.health.tickFailures })}</span>
+            <span>{t('alarm.engine.prov', { n: eh.provFailures })}</span>
+            <span className="text-muted-foreground">
+              {t('alarm.engine.coverage', { pct: eh.coverage.vmPct, c: eh.coverage.vmsCovered, t: eh.coverage.vmsTotal, nc: eh.coverage.nodesCovered, nt: eh.coverage.nodesTotal })}
+            </span>
+          </div>
+        )}
 
         {canManage && groupsOpen && (
           <div className="mb-3 rounded-lg border p-3">
