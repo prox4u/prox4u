@@ -1640,9 +1640,16 @@ export class InfluxArchiver {
       force?: boolean;
       /** INF-D — progression par table (task runner K3). */
       onTable?: (done: number, total: number, table: string) => void;
+      /** INF-F (plan 55 — D2) — override d'instance : null = global explicite, chaîne = shard, absent = manifeste. */
+      instance?: string | null;
+      /** INF-F (plan 55 — D1) — client injecté (tests) ; sinon résolu par le routeur de shards. */
+      client?: InfluxClient;
     },
   ): Promise<RestoreReport> {
-    const influx = this.ctx.influx;
+    // INF-F (plan 55 — D1/D2) : client d'écriture résolu APRÈS lecture du
+    // manifeste (instance du manifeste ou override `instance`) — bloc plus bas ;
+    // `let` car la résolution suit le manifeste.
+    let influx: InfluxClient;
     const signal = opts?.signal;
     const target: RestoreTarget = opts?.target ?? 'original';
     const dryRun = opts?.dryRun ?? false;
@@ -1674,6 +1681,21 @@ export class InfluxArchiver {
     if (!manifest) manifest = await this.extractManifestStreamed(full, signal);
     if (!manifest) throw new Error(`backup sans manifeste: ${file}`);
     const m = manifest; // const (narrowing capturé par les closures)
+    // INF-F (plan 55 — D1/D2) : la restauration est ROUTÉE vers l'instance
+    // nommée par le manifeste (shard) — historiquement figée sur le global
+    // (risque de misplaced data sur un backup shard). Override ADD-ONLY
+    // `instance` (null = global explicite) ; cible inconnue → erreur EXPLICITE
+    // (pas de repli silencieux — misplaced data pire qu'une erreur). Sharding
+    // dormant (manifeste sans endpointId, aucun shard) → global : comportement
+    // strictement inchangé (motif dormance INF-E).
+    const hasOverride = opts?.instance !== undefined;
+    const wanted = hasOverride ? (opts.instance as string | null) : (m.endpointId ?? null);
+    influx = (opts?.client ??
+      (wanted == null
+        ? this.ctx.influx
+        : shardClientsWithIds(this.ctx).find((x) => (x.endpointId ?? null) === wanted)?.client)) as InfluxClient;
+    if (!influx) throw new Error(`instance « ${wanted} » inconnue (shard retiré ?)`);
+    const reportInstance = wanted;
     // (2) Tables sélectionnées (D2) : null/absent = TOUTES ; sinon liste
     //     blanche contre le manifeste (dédoublonnée — nom hors manifeste → erreur).
     let selected: BackupTableManifest[];
@@ -1703,7 +1725,8 @@ export class InfluxArchiver {
     //     base d'origine (pattern INF-C), PUIS drop des tables sélectionnées —
     //     avant toute écriture. L'essai à blanc n'écrit rien → ignoré.
     if (target === 'replace' && !dryRun) {
-      const bk = await this.backupDatabase(m.db, { signal });
+      // INF-F : la sauvegarde de sécurité lit AUSSI l'instance effective (shard).
+      const bk = await this.backupDatabase(m.db, { signal, client: influx });
       warnings.push(`sauvegarde de sécurité créée : ${bk.file}`);
       for (const t of selected) {
         await influx.dropTable(m.db, t.name);
@@ -1889,6 +1912,7 @@ export class InfluxArchiver {
       db: targetDb,
       target,
       dryRun,
+      instance: reportInstance, // INF-F (plan 55 — D1) : instance effective (null = global)
       tables: selected.map((t) => {
         const c = counters.get(t.name);
         return {

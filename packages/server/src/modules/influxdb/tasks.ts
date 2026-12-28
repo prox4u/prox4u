@@ -242,6 +242,7 @@ export function registerInfluxDbTasks(ctx: AppContext): void {
       to: o.to,
       dryRun: o.dryRun,
       force: o.force,
+      instance: o.instance, // INF-F (plan 55 — D2) : undefined = instance du manifeste
       onTable: (done, total, table) => report({ current: done, total, label: table }),
     });
   });

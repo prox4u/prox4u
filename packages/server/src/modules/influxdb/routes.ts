@@ -1045,6 +1045,8 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (o.to !== null) params.to = o.to;
     if (o.dryRun) params.dryRun = true;
     if (o.force) params.force = true;
+    // INF-F (plan 55 — D2) : override d'instance add-only (undefined = manifeste).
+    if (o.instance !== undefined) params.instance = o.instance;
     const r = await submitAndWait(ctx, req, reply, 'influxdb.restore', params);
     if (r === WAIT_FAILED) return;
     // Rapport = SUPERSET (D8) : champs legacy (db, tables[].written/skipped)

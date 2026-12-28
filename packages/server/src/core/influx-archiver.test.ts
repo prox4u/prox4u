@@ -1857,3 +1857,134 @@ describe('InfluxArchiver.pruneGroup (INF-E plan 54 — D3b)', () => {
     ]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// INF-F (plan 55 — D1/D2) — restoreBackup ROUTÉ par instance : écriture vers
+// l'instance nommée par le manifeste (shard) ; override `instance` ; cible
+// inconnue → erreur EXPLICITE (pas de repli global silencieux) ; sharding
+// dormant (manifeste sans endpointId) → global (comportement inchangé).
+// ---------------------------------------------------------------------------
+
+describe('InfluxArchiver.restoreBackup routage (INF-F plan 55)', () => {
+  const T0 = 1767225600; // 2026-01-01T00:00:00Z
+  const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+  const ROWS: SqlRow[] = [{ time: iso(T0), node: 'n1', usage: 1.5 }];
+
+  /** Archiveur « source » (mock global alimenté) → ZIP + compagnon RÉELS. */
+  async function mkBackup(backupDir: string): Promise<string> {
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['cpu'],
+          tableSchema: async () => ({ time: 'time', tags: ['node'], fields: [{ name: 'usage', type: 'float64' }] }),
+          querySql: async (_db: string, sql: string) =>
+            sql.includes('"cpu"') ? [{ min: ROWS[0].time, max: ROWS[0].time }] : [{ min: null, max: null }],
+          forEachSqlChunk: async (
+            _db: string,
+            buildSql: (f: string, t: string) => string,
+            from: number,
+            to: number,
+            onChunk: (r: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            const data = buildSql('x', 'y').includes('"cpu"') ? ROWS : [];
+            if (data.length > 0) await onChunk(data, from, to);
+            return data.length;
+          },
+        },
+        backupDir,
+      ),
+    );
+    const r = await archiver.backupDatabase('raw');
+    return r.file;
+  }
+
+  /** Mock enregistreur d'écritures (createDatabase / writeLp). */
+  function recorder() {
+    const calls = { createDb: [] as string[], lp: 0 };
+    const client = {
+      createDatabase: async (db: string) => {
+        calls.createDb.push(db);
+      },
+      createTable: async () => undefined,
+      writeLp: async (_db: string, lines: string[]) => {
+        calls.lp += lines.length;
+      },
+    };
+    return { calls, client };
+  }
+
+  function ctxWith(globalClient: unknown, shards: Array<{ client: unknown; endpointId: string | null }>, backupDir: string) {
+    const ctx = makeCtx(dir, async () => [], globalClient as Record<string, unknown>, backupDir) as AppContext & {
+      influxShards?: unknown;
+    };
+    ctx.influxShards = { allWithIds: () => shards } as never; // mock (types router non exportés ici)
+    return ctx;
+  }
+
+  function setEndpoint(backupDir: string, file: string, endpointId: string | null): void {
+    const p = path.join(backupDir, `${file.slice(0, -'.zip'.length)}.manifest.json`);
+    const m = JSON.parse(readFileSync(p, 'utf8')) as Record<string, unknown>;
+    if (endpointId === null) delete m.endpointId;
+    else m.endpointId = endpointId;
+    writeFileSync(p, JSON.stringify(m));
+  }
+
+  it('manifeste shard → écriture vers le client SHARD (global intact), rapport instance = endpointId', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const file = await mkBackup(backupDir);
+    setEndpoint(backupDir, file, 'sh1');
+    const g = recorder();
+    const s = recorder();
+    const archiver = new InfluxArchiver(
+      ctxWith(g.client, [{ client: s.client, endpointId: 'sh1' }, { client: g.client, endpointId: null }], backupDir),
+    );
+    const res = await archiver.restoreBackup(file);
+    expect(res.instance).toBe('sh1');
+    expect(s.calls.createDb).toEqual(['raw']);
+    expect(s.calls.lp).toBe(1);
+    expect(g.calls.createDb).toEqual([]);
+    expect(g.calls.lp).toBe(0);
+  });
+
+  it('shard absent → erreur explicite « instance inconnue » (PAS de repli global silencieux)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const file = await mkBackup(backupDir);
+    setEndpoint(backupDir, file, 'sh1');
+    const g = recorder();
+    const archiver = new InfluxArchiver(ctxWith(g.client, [{ client: g.client, endpointId: null }], backupDir));
+    await expect(archiver.restoreBackup(file)).rejects.toThrow(/instance « sh1 » inconnue/);
+    expect(g.calls.createDb).toEqual([]);
+  });
+
+  it('override instance=null → global EXPLICITE même avec manifeste shard (Q2 sélecteur)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const file = await mkBackup(backupDir);
+    setEndpoint(backupDir, file, 'sh1');
+    const g = recorder();
+    const s = recorder();
+    const archiver = new InfluxArchiver(
+      ctxWith(g.client, [{ client: s.client, endpointId: 'sh1' }, { client: g.client, endpointId: null }], backupDir),
+    );
+    const res = await archiver.restoreBackup(file, { instance: null });
+    expect(res.instance).toBeNull();
+    expect(g.calls.createDb).toEqual(['raw']);
+    expect(s.calls.createDb).toEqual([]);
+  });
+
+  it('override cible inconnue → erreur ; manifeste sans endpointId → global (dormance)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const file = await mkBackup(backupDir);
+    const g = recorder();
+    const s = recorder();
+    const archiver = new InfluxArchiver(
+      ctxWith(g.client, [{ client: s.client, endpointId: 'sh1' }, { client: g.client, endpointId: null }], backupDir),
+    );
+    await expect(archiver.restoreBackup(file, { instance: 'sh2' })).rejects.toThrow(/instance « sh2 » inconnue/);
+    const res = await archiver.restoreBackup(file); // manifeste sans endpointId → global
+    expect(res.instance).toBeNull();
+    expect(g.calls.createDb).toEqual(['raw']);
+    expect(s.calls.createDb).toEqual([]);
+  });
+});

@@ -84,6 +84,11 @@ export interface RestoreReport {
   tables: RestoreTableReport[];
   /** Avertissements non bloquants (précision sous-seconde, backup de sécurité…). */
   warnings: string[];
+  /**
+   * INF-F (plan 55 — D1) — instance d'écriture EFFECTIVE : `endpointId` du
+   * manifeste (shard) ou de l'override ; `null` = instance globale. Add-only.
+   */
+  instance?: string | null;
 }
 
 /** Options de restauration brutes (corps POST — tout optionnel, add-only D8). */
@@ -95,6 +100,8 @@ export interface RestoreOptionsInput {
   to?: unknown;
   dryRun?: unknown;
   force?: unknown;
+  /** INF-F (plan 55 — D2) — override d'instance : undefined = manifeste, null = global explicite, string = shard. */
+  instance?: unknown;
 }
 
 /** Options normalisées (après `normalizeRestoreOptions` — défauts appliqués). */
@@ -110,6 +117,12 @@ export interface NormalizedRestoreOptions {
   to: number | null;
   dryRun: boolean;
   force: boolean;
+  /**
+   * INF-F (plan 55 — D2) — cible d'écriture override : `undefined` = instance
+   * du manifeste (défaut D1) ; `null` = instance globale explicite ; `string` =
+   * shard nommé (validé contre le routeur côté serveur — cible inconnue → erreur).
+   */
+  instance?: string | null;
 }
 
 /**
@@ -184,5 +197,20 @@ export function normalizeRestoreOptions(raw: unknown): RestoreOptionsResult {
   if (to !== null && (!Number.isFinite(to) || to < 0)) return { error: '`to` doit être un epoch secondes ≥ 0' };
   if (from !== null && to !== null && to <= from) return { error: '`to` doit être > `from` (intervalle [from, to))' };
 
-  return { options: { target, targetDb, tables, from, to, dryRun, force } };
+  // --- instance (INF-F plan 55 — D2, add-only) -------------------------------
+  // undefined = pas d'override (instance du manifeste) ; null = global explicite ;
+  // string = shard nommé (la validité « existe dans le routeur » est vérifiée
+  // côté serveur — la normalisation PURE ne connaît pas la config).
+  let instance: string | null | undefined;
+  if (o.instance !== undefined) {
+    if (o.instance === null) {
+      instance = null;
+    } else if (typeof o.instance === 'string' && o.instance.length > 0 && o.instance.length <= 128) {
+      instance = o.instance;
+    } else {
+      return { error: '`instance` doit être une chaîne non vide ou null' };
+    }
+  }
+
+  return { options: { target, targetDb, tables, from, to, dryRun, force, instance } };
 }
