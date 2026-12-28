@@ -1,6 +1,6 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2026-12-27**
+> **Dernière mise à jour : 2026-12-28**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
 
@@ -6144,6 +6144,41 @@ déploiement depuis /storage, chevron seul — tous ✓.
   `accepted` écrivent). **Plan 52 clos avec preuve live.** Reportés : **« DRF-D/E-V2 »** (comparer deux dates quelconques,
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
+
+## ✅ Fait — 2026-12-28 : plan 56 INF-G livré (alertes InfluxDB — cible `kind=influx`)
+
+> Plan figé `56-inf-g-alertes-influxdb-detail.md` (Q1 nouveau kind `influx` ·
+> Q2 max(time) raw global · Q3 lien docs · Q4 règles labo CONSERVÉES).
+> Commits ① `5c2e7b4` (shared+server) + ② `7d721b5` (web+i18n+docs) + 4 fixes
+> recette (`8b63e4f`, `ab91cdf`, `251419f`, `68b1533`), tous poussés origin
+> Gitea + mirror github. Add-only strict.
+
+- **Commit ① (shared+server)** : `TargetKind` + `'influx'` ; `TARGET_KIND_SPECS.influx`
+  PASSÉ live (le garde S10.1 `assertTargetKindHandled` ignorait les règles
+  influx — sorte « planned ») ; `MaintenanceTarget` étendu ; 2 métriques
+  événementielles `influx_consolidation_lag_min` (lagSec/60 du consolidateur) +
+  `influx_source_silent` (minutes depuis max(time) raw global, cache 5 min) ;
+  `influx_backup_age_hours` acceptée aussi sous kind influx (rétrocompat D9) ;
+  whitelist `INFLUX_METRICS` validée à la création (leçon a91ee4d) ; kind
+  influx : endpointId NON requis (label obligatoire).
+- **Commit ② (web+i18n+docs)** : RuleForm v2 option « Instance InfluxDB »
+  (endpoint masqué, sélecteur de métriques dédié) + correctif TYPE ONLY v1 ;
+  i18n 2967=2967 (clé `alarm.metric.influx_backup_age_hours` manquante depuis
+  plan 54 ajoutée) ; notice centreon-nsca FR/EN section « Règles InfluxDB ».
+- **Fixes recette (IOx)** : `FROM <base>` invalide → max(time) PAR table
+  (`8b63e4f` + `251419f` échec individuel ignoré — tables système IOx
+  non interrogeables) ; `SHOW TABLES` 1re colonne = CATALOGUE → `table_name`
+  explicite (`ab91cdf`) ; horodatages IOx sans fuseau forcés UTC (`68b1533` —
+  sinon +1 h en CET → faux « silence ») ; payload create/edit : branche influx
+  (`{kind:'influx', endpointId:'', label:nom}`) dans `8b63e4f`.
+- **Recette live** : règle lag créée via UI (kind influx, endpoint masqué,
+  service auto `INFLUX-CONS-LAG`) — PATCH seuil 0 → état **crit** prouvé
+  (value 9.25), seuil remis 30 → **ok** (value 5.5) ; règle silencieuse créée
+  via API → value 0 min → ok ; règle âge (cluster, D9) ok 2.5 h. Captures
+  `.playwright-mcp/inf-g2-01/02/03.png` (formulaire, table 3 règles live,
+  panneau détail + transitions CRIT↔OK). Règles labo CONSERVÉES (Q4).
+- **Gates** : shared 1517/1517 · server tsc 0 + 1406/1406 · web tsc 0 + 34/34
+  + build · i18n 2967=2967 · docs parité ## 9=9.
 
 ## ✅ Fait — 2026-12-28 : plan 55 INF-F livré (multi-instances InfluxDB — restauration routée par instance)
 
