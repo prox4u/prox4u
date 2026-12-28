@@ -72,6 +72,11 @@ interface Props {
    */
   selectedVm: { endpointId: string; vmid: number } | null;
   onSelectVm: (row: VmRow) => void;
+  /** 58a VMS-E E4 (plan 58) — cases à cocher pour la comparaison (2–4 VMs) ? */
+  selectable?: boolean;
+  /** Clés `endpointId/vmid` cochées. */
+  selectedIds?: string[];
+  onToggleSelect?: (key: string) => void;
   /**
    * VMS-D1 (plan 51) — ids de colonnes EFFECTIFS (ordre d'affichage), persistés
    * user-config (`vmTable.columns`). Absent = défauts (`vmTableDefaultColumns`).
@@ -132,6 +137,9 @@ const VmRowItem = memo(function VmRowItem({
   backupMap,
   rowRef,
   onSelect,
+  selectable,
+  checked,
+  onToggle,
 }: {
   row: VmRow;
   selected: boolean;
@@ -140,6 +148,10 @@ const VmRowItem = memo(function VmRowItem({
   backupMap: Map<string, number | null> | null;
   rowRef?: RefObject<HTMLTableRowElement>;
   onSelect: (row: VmRow) => void;
+  /** 58a VMS-E E4 (plan 58) — case à cocher de comparaison. */
+  selectable?: boolean;
+  checked?: boolean;
+  onToggle?: (key: string) => void;
 }) {
   const { t, i18n } = useTranslation();
   const v = row.vm;
@@ -155,6 +167,18 @@ const VmRowItem = memo(function VmRowItem({
       onClick={() => onSelect(row)}
       className={cn('cursor-pointer', selected && 'bg-accent')}
     >
+      {selectable && (
+        <TableCell>
+          <input
+            type="checkbox"
+            aria-label={t('vm.compare.action', { n: checked ? 1 : 0 })}
+            checked={checked ?? false}
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => onToggle?.(`${row.endpointId}/${v.vmid}`)}
+            className="h-3.5 w-3.5 accent-primary"
+          />
+        </TableCell>
+      )}
       {cols.map((colId) => (
         <TableCell
           key={colId}
@@ -196,6 +220,7 @@ export function VmTable(props: Props) {
     clusterSel = '', onClusterChange, nodefSel = '', onNodefChange, groupSel = '', onGroupChange,
     clusters = [], nodeOptions = [],
     sortKey, sortDir, onSortChange, selectedVm, onSelectVm,
+    selectable, selectedIds, onToggleSelect,
     columns, onColumnsChange, views, activeView = '', onApplyView, onSaveView, onDeleteView,
     preset, exportScope,
   } = props;
@@ -366,7 +391,7 @@ export function VmTable(props: Props) {
     [items, start, end],
   );
 
-  const colCount = effectiveCols.length;
+  const colCount = effectiveCols.length + (selectable ? 1 : 0);
 
   // --- VMS-D1 — sélecteur de colonnes (panneau ancré, persisté par la page) ---
   const [colsPanel, setColsPanel] = useState(false);
@@ -754,6 +779,7 @@ export function VmTable(props: Props) {
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
+              {selectable && <TableHead className="w-8" aria-label={t('vm.compare.column')} />}
               {effectiveCols.map((id) => headCell(COL_DEF.get(id)!))}
             </TableRow>
           </TableHeader>
@@ -793,6 +819,9 @@ export function VmTable(props: Props) {
                     backupMap={backupMap}
                     rowRef={selectedVm != null && selectedVm.endpointId === it.row.endpointId && selectedVm.vmid === it.row.vm.vmid ? selectedRowRef : undefined}
                     onSelect={onSelectVm}
+                    selectable={selectable}
+                    checked={selectable ? selectedIds?.includes(`${it.row.endpointId}/${it.row.vm.vmid}`) ?? false : false}
+                    onToggle={onToggleSelect}
                   />
                 ),
               )

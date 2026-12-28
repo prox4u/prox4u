@@ -18,6 +18,7 @@ import { Button } from '../../../components/ui/button';
 import { useMulti } from '../../../core/data/use-endpoint';
 import { useUserConfig } from '../../../store/user-config';
 import { VmTree, type TreeNodeInfo } from '../components/vm-tree';
+import { VmCompare, type CompareSpec } from '../components/vm-compare';
 import { VmTable, type VmRow } from '../components/vm-table';
 import { VmDetail } from '../components/vm-detail';
 import { NodeDetail } from '../components/node-detail';
@@ -82,6 +83,25 @@ export function VmViewPage() {
   const typeSel = searchParams.get('type') ?? '';
   const vmSel = searchParams.get('vm');
   const nodeSel = searchParams.get('node');
+  // 58a VMS-E E4 (plan 58) — comparaison 2–4 VMs (`?compare=ep/vmid,…`).
+  const compareSpecs: CompareSpec[] = (searchParams.get('compare') ?? '')
+    .split(',')
+    .map((x) => x.trim())
+    .filter((x) => x.includes('/'))
+    .map((x) => {
+      const [ep, vm] = x.split('/');
+      const vmid = Number(vm);
+      return { endpointId: ep, vmid };
+    })
+    .filter((x) => Number.isInteger(x.vmid) && x.vmid > 0)
+    .slice(0, 4);
+  // Sélection du tableau (cases à cocher — E4) : clés `ep/vmid`.
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const toggleSelect = useCallback(
+    (key: string) =>
+      setSelectedIds((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key].slice(0, 4))),
+    [],
+  );
   // VMS-B (B1) — filtres cluster / nœud / regroupement du tableau ; (B4) regroupement d'arbre.
   const clusterSel = searchParams.get('cluster') ?? '';
   const nodefSel = searchParams.get('nodef') ?? '';
@@ -446,6 +466,8 @@ export function VmViewPage() {
         <div className="flex h-[400px] items-center justify-center rounded-xl border text-sm text-muted-foreground">
           {t('vm.loading')}
         </div>
+      ) : compareSpecs.length >= 2 ? (
+        <VmCompare specs={compareSpecs} onClose={() => setParam('compare', null)} />
       ) : (
         <div className="flex items-start gap-3">
           <aside className="w-64 shrink-0 space-y-1.5 rounded-xl border bg-card p-2">
@@ -532,6 +554,25 @@ export function VmViewPage() {
             </div>
           ) : (
             <div className="min-w-0 flex-1">
+              {/* 58a VMS-E E4 (plan 58) — barre sélection/comparaison. */}
+              <div className="mb-2 flex items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  disabled={selectedIds.length < 2}
+                  onClick={() => setParam('compare', selectedIds.join(','))}
+                  className="rounded-lg border px-2 py-1 font-medium disabled:opacity-40"
+                >
+                  {t('vm.compare.action', { n: selectedIds.length })}
+                </button>
+                <button
+                  type="button"
+                  disabled={selectedIds.length === 0}
+                  onClick={() => void navigator.clipboard?.writeText(selectedIds.join('\n'))}
+                  className="rounded-lg border px-2 py-1 disabled:opacity-40"
+                >
+                  {t('vm.compare.copy')}
+                </button>
+              </div>
               <VmTable
                 rows={scopedRows}
                 query={query}
@@ -553,6 +594,9 @@ export function VmViewPage() {
                 onSortChange={handleSortChange}
                 selectedVm={lastVm}
                 onSelectVm={handleSelectVm}
+                selectable
+                selectedIds={selectedIds}
+                onToggleSelect={toggleSelect}
                 columns={vmColumns}
                 onColumnsChange={setVmTableColumns}
                 views={vmViews}
