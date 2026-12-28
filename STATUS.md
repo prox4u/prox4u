@@ -6145,6 +6145,20 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.5 WIF livré (`whatif_critical_exposed`)
+
+> ① `5ac04ff` shared+server + ② `5abee4a` docs, poussés origin + github.
+
+- **Métrique** `whatif_critical_exposed` : VMs critiques (facteur ≥ 3) exposées
+  down/protection-lost au scénario panne de nœud (union par vmid) ; provider
+  posé par le module whatif sur ctx (rankWhatIfSpof + cache topo 5 min) ;
+  cible cluster ; préfixe WHATIF-EXPOSED ; EVENT_METRICS 14.
+- **Recette live** : labo = 0 VM critique exposée → valeur 0 ok (simulateur
+  prouvé) ; PATCH seuil −1 → warn intermédiaire, retour 0 → ok ; capture
+  `inf-j-01.png` (libellé FR après rebuild web). Règle labo conservée (Q5).
+- **Piège consigné plan 57 §7-bis** : rebuild web obligatoire à chaque clé i18n.
+- **Gates** : shared 1517/1517 · server tsc 0 + 1409/1409 · docs parité 10=10.
+
 ## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.3 DRF livré (`config_drift_critical`)
 
 > Plan 57 FIGÉ (Q1–Q5 propositions retenues). Chantier 6.3 = ① `2f0ac6f`
