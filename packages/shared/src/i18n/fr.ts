@@ -2227,6 +2227,7 @@ export const fr: Record<string, string> = {
   'influxdb.tasks.title': 'Tâches système',
   'influxdb.tasks.empty': 'Aucune tâche — les actions lourdes (sauvegarde, restauration, export, archivage) apparaîtront ici.',
   'influxdb.tasks.kind.backup': 'Sauvegarde',
+  'influxdb.tasks.kind.backup.verify': 'Vérification de sauvegarde',
   'influxdb.tasks.kind.restore': 'Restauration',
   'influxdb.tasks.kind.export': 'Export',
   'influxdb.tasks.kind.archiveRun': 'Archivage',

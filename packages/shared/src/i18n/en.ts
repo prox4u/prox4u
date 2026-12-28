@@ -2226,6 +2226,7 @@ export const en: Record<string, string> = {
   'influxdb.tasks.title': 'System tasks',
   'influxdb.tasks.empty': 'No task yet — heavy actions (backup, restore, export, archiving) will appear here.',
   'influxdb.tasks.kind.backup': 'Backup',
+  'influxdb.tasks.kind.backup.verify': 'Backup verification',
   'influxdb.tasks.kind.restore': 'Restore',
   'influxdb.tasks.kind.export': 'Export',
   'influxdb.tasks.kind.archiveRun': 'Archiving',
