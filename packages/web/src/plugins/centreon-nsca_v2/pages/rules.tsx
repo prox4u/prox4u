@@ -220,6 +220,11 @@ export function RulesPage() {
   const [history, setHistory] = useState<AlarmRuleHistoryEvent[] | null>(null);
   // Panneau « Colonnes ».
   const [colsOpen, setColsOpen] = useState(false);
+  // ALM-F (plan 57 F2) — gestion des groupes de règles.
+  const [groupsOpen, setGroupsOpen] = useState(false);
+  const [newGroupName, setNewGroupName] = useState('');
+  const [newGroupEp, setNewGroupEp] = useState('');
+  const [newGroupRules, setNewGroupRules] = useState<string[]>([]);
   const [columns, setColumns] = useState<AlarmColumnKey[]>(loadAlarmColumns);
 
   // --- Données GET + repli polling 30 s SUSPENDU onglet caché (WS = primaire) ---
@@ -551,6 +556,30 @@ export function RulesPage() {
     ]);
     downloadText(csv, datedFilename('alarm-rules', 'csv'), 'text/csv;charset=utf-8');
   }
+  // --- ALM-F (plan 57 F2) — gestion des groupes ---
+  async function doCreateGroup(): Promise<void> {
+    const name = newGroupName.trim();
+    if (!name) return;
+    try {
+      await alarmsApi.createGroup({ name, endpointId: newGroupEp, ruleIds: newGroupRules });
+      setFlash(t('alarm.groups.created'));
+      setNewGroupName('');
+      setNewGroupRules([]);
+      void load();
+    } catch (e) {
+      setFlash(t('alarm.groups.err', { msg: (e as Error).message }));
+    }
+  }
+  async function doDeleteGroup(id: string): Promise<void> {
+    try {
+      await alarmsApi.deleteGroup(id);
+      setFlash(t('alarm.groups.deleted'));
+      void load();
+    } catch (e) {
+      setFlash(t('alarm.groups.err', { msg: (e as Error).message }));
+    }
+  }
+
   // --- ALM-F (plan 57 F1) — duplication + packs import/export ---
   async function doDuplicate(r: AlarmRule): Promise<void> {
     try {
@@ -827,6 +856,10 @@ export function RulesPage() {
           <Button variant="outline" size="md" onClick={exportJson}>{t('alarm.export.json')}</Button>
           {canManage && (
             <>
+              {/* ALM-F (plan 57 F2) — gestion des groupes (panneau). */}
+              <Button variant="outline" size="md" onClick={() => setGroupsOpen((v) => !v)} aria-expanded={groupsOpen}>
+                {t('alarm.groups.title')}
+              </Button>
               {/* ALM-F (plan 57 F1) — packs import/export (admin). */}
               <Button variant="outline" size="md" onClick={() => void doPackExport()}>
                 <Download className="h-3.5 w-3.5" /> {t('alarm.pack.export')}
@@ -850,6 +883,50 @@ export function RulesPage() {
             </>
           )}
         </div>
+
+        {canManage && groupsOpen && (
+          <div className="mb-3 rounded-lg border p-3">
+            <div className="mb-2 text-xs font-semibold">{t('alarm.groups.title')}</div>
+            {(data?.groups ?? []).length === 0 && (
+              <div className="mb-2 text-xs text-muted-foreground">{t('alarm.groups.empty')}</div>
+            )}
+            <ul className="mb-2 space-y-1">
+              {(data?.groups ?? []).map((g) => (
+                <li key={g.id} className="flex items-center gap-2 text-xs">
+                  <span className="font-medium">{g.name}</span>
+                  <span className="text-muted-foreground">{t('alarm.groups.count', { n: g.ruleIds.length })}</span>
+                  <Button variant="ghost" size="sm" title={t('alarm.groups.delete')} onClick={() => void doDeleteGroup(g.id)}>
+                    <Trash2 className="h-3.5 w-3.5 text-crit" />
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                value={newGroupName}
+                onChange={(e) => setNewGroupName(e.target.value)}
+                placeholder={t('alarm.groups.name')}
+                className="h-8 rounded-lg border bg-background px-2 text-xs"
+              />
+              <select value={newGroupEp} onChange={(e) => setNewGroupEp(e.target.value)} className="h-8 rounded-lg border bg-background px-2 text-xs">
+                {(data?.endpoints ?? []).map((ep) => (
+                  <option key={ep.id} value={ep.id}>{ep.name}</option>
+                ))}
+              </select>
+              <select
+                multiple
+                value={newGroupRules}
+                onChange={(e) => setNewGroupRules(Array.from(e.target.selectedOptions).map((o) => o.value))}
+                className="h-24 min-w-40 rounded-lg border bg-background px-2 text-xs"
+              >
+                {(data?.rules ?? []).map((r) => (
+                  <option key={r.id} value={r.id}>{r.name}</option>
+                ))}
+              </select>
+              <Button variant="outline" size="md" onClick={() => void doCreateGroup()}>{t('alarm.groups.create')}</Button>
+            </div>
+          </div>
+        )}
       </div>
 
       {flash && (

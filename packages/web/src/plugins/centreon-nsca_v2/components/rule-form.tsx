@@ -17,10 +17,12 @@ import type { MetricIdList } from '../lib/types';
 
 export interface RuleFormValues {
   name: string;
-  kind: 'vm' | 'node' | 'cluster' | 'influx' | 'pbs';
+  kind: 'vm' | 'node' | 'cluster' | 'influx' | 'pbs' | 'group';
   endpointId: string;
   /** 6.2 BKP-A (plan 57) — serveur PBS si kind=pbs. */
   serverId: string;
+  /** 6.1 ALM-F (plan 57 F2) — groupe si kind=group. */
+  groupId: string;
   vmid: number | null;
   node: string;
   metric: MetricId | '';
@@ -80,6 +82,9 @@ interface Props {
   metricsPbs: MetricIdList;
   /** 6.2 BKP-A (plan 57) — serveurs PBS supervisés (targets.pbs). */
   pbsServers: Array<{ id: string; name: string }>;
+  /** 6.1 ALM-F (plan 57 F2) — groupes (data.groups) + métriques group. */
+  groups: Array<{ id: string; name: string }>;
+  metricsGroup: MetricIdList;
   /** Cibles capteurs (GitHub #4) — `null` si InfluxDB indisponible. */
   sensorTargets?: AlarmSensorTargets | null;
   onSubmit: (values: RuleFormValues) => Promise<void>;
@@ -96,7 +101,7 @@ const SEVERITIES: AlarmSeverity[] = ['warn', 'crit', 'unknown'];
  * - service Centreon : defaultServiceName(métrique, nom de règle) — recalculé
  *   à chaque changement de métrique/nom, mais reste édit manuellement.
  */
-export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, metricsVm, metricsNode, metricsCluster, metricsInflux, metricsPbs, pbsServers, sensorTargets, onSubmit, onCancel, submitLabel }: Props) {
+export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, metricsVm, metricsNode, metricsCluster, metricsInflux, metricsPbs, pbsServers, groups, metricsGroup, sensorTargets, onSubmit, onCancel, submitLabel }: Props) {
   const { t } = useTranslation();
   const [values, setValues] = useState<RuleFormValues>(() =>
     initial
@@ -105,6 +110,7 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           kind: initial.target.kind,
           endpointId: initial.target.endpointId,
           serverId: initial.target.serverId ?? '',
+          groupId: initial.target.groupId ?? '',
           vmid: initial.target.vmid ?? null,
           node: initial.target.node ?? '',
           metric: initial.metric,
@@ -134,6 +140,7 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           kind: 'vm',
           endpointId: vms[0]?.endpointId ?? nodes[0]?.endpointId ?? clusters[0]?.endpointId ?? '',
           serverId: '',
+          groupId: '',
           vmid: vms[0]?.vmid ?? null,
           node: nodes[0]?.node ?? '',
           metric: 'cpu_pct',
@@ -198,7 +205,9 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           ? metricsInflux // INF-G (plan 56) — métriques serveur-globales
           : values.kind === 'pbs'
             ? metricsPbs // 6.2 BKP-A (plan 57) — métriques PBS
-            : metricsCluster;
+            : values.kind === 'group'
+              ? metricsGroup // 6.1 ALM-F (plan 57 F2) — métriques group
+              : metricsCluster;
 
   // Métriques capteurs (GitHub #4) : identifiants requis par la métrique courante
   // (device / chip+feature / unit / pool) — vide si métrique non capteur.
@@ -308,14 +317,26 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
             <option value="influx">{t('alarm.form.targetKind.influx')}</option>
             {/* 6.2 BKP-A (plan 57) — serveurs PBS : identité serverId seul. */}
             <option value="pbs">{t('alarm.form.targetKind.pbs')}</option>
+            {/* 6.1 ALM-F (plan 57 F2) — groupes : identité groupId seul. */}
+            <option value="group">{t('alarm.form.targetKind.group')}</option>
           </Select>
         </label>
-        {values.kind !== 'influx' && values.kind !== 'pbs' && (
+        {values.kind !== 'influx' && values.kind !== 'pbs' && values.kind !== 'group' && (
           <label className="flex flex-col gap-1 text-xs font-medium">
             {t('alarm.form.endpoint')}
             <Select value={values.endpointId} onChange={(e) => set('endpointId', e.target.value)}>
               {endpointIds.map((id) => (
                 <option key={id} value={id}>{id}</option>
+              ))}
+            </Select>
+          </label>
+        )}
+        {values.kind === 'group' && (
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            {t('alarm.form.group')}
+            <Select value={values.groupId} onChange={(e) => set('groupId', e.target.value)}>
+              {groups.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}</option>
               ))}
             </Select>
           </label>

@@ -1,4 +1,5 @@
 import type {
+  AlarmGroup,
   AlarmRule,
   AlarmStats,
   CentreonConfig,
@@ -132,7 +133,9 @@ export interface AlarmList {
   stats: AlarmStats;
   config: CentreonConfig;
   envSecrets: CentreonEnvSecrets;
-  metrics: { vm: MetricId[]; node: MetricId[]; cluster: MetricId[]; influx: MetricId[]; pbs: MetricId[] };
+  metrics: { vm: MetricId[]; node: MetricId[]; cluster: MetricId[]; influx: MetricId[]; pbs: MetricId[]; group: MetricId[] };
+  /** ALM-F (plan 57 F2) — groupes de règles (gestion + règles kind=group). */
+  groups: AlarmGroup[];
   /**
    * ALM-D (plan 32 vague 2) — noms de clusters par endpoint (K6 : CollectedData
    * côté serveur, repli id si le snapshot est absent) — colonne « Cluster »
@@ -231,6 +234,12 @@ export const alarmsApi = {
   config: () => request<AlarmConfigPayload>('/api/alarms/config'),
   saveConfig: (payload: { config?: Partial<CentreonConfig> & { nsca?: Partial<CentreonConfig['nsca']> }; pollers?: CentreonPoller[]; mappings?: VmMapping[] }) =>
     request<{ ok: boolean }>('/api/alarms/config', { method: 'PUT', body: JSON.stringify(payload) }),
+
+  /** ALM-F (plan 57 F2) — groupes de règles. */
+  createGroup: (body: { name: string; endpointId: string; ruleIds: string[] }) =>
+    request<{ group: AlarmGroup }>('/api/alarms/groups', { method: 'POST', body: JSON.stringify(body) }),
+  deleteGroup: (id: string) =>
+    request<{ ok: boolean }>(`/api/alarms/groups/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 };
 
 /**

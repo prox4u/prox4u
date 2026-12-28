@@ -164,6 +164,12 @@ firewall/ACL/HA/storage + datacenter options). **Accepted** diffs (admin
 action) are applied to the baseline and thus excluded; **planned** diffs
 (active maintenance window) are excluded from both.
 
+## Rule groups (ALM-F, plan 57)
+
+A **group** aggregates existing rules ("Groups" panel, admin); a **"Rule group"**
+rule watches the `group_alarm_count` counter (members in WARNING/CRIT — op ">"
+threshold typically 0). Deleting a group does NOT delete its rules.
+
 ## Duplication and packs (ALM-F, plan 57)
 
 Each rule can be **duplicated** (copy button — new name "X (copie)", same

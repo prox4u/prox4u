@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link, useParams } from 'react-router-dom';
-import type { AlarmRule, CentreonPoller, MetricId } from '@prox4u/shared';
+import type { AlarmGroup, AlarmRule, CentreonPoller, MetricId } from '@prox4u/shared';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { alarmsApi, buildNodeTarget, type AlarmTargets } from '../lib/nsca-api';
@@ -18,8 +18,10 @@ export function EditRulePage() {
   const { id } = useParams<{ id: string }>();
   const [rule, setRule] = useState<AlarmRule | null>(null);
   const [targets, setTargets] = useState<AlarmTargets | null>(null);
+  // ALM-F (plan 57 F2) — groupes (GET /api/alarms) pour le sélecteur du form.
+  const [groups, setGroups] = useState<AlarmGroup[]>([]);
   const [pollers, setPollers] = useState<CentreonPoller[]>([]);
-  const [metrics, setMetrics] = useState<{ vm: MetricIdList; node: MetricIdList; cluster: MetricIdList; influx: MetricIdList; pbs: MetricIdList }>({ vm: [], node: [], cluster: [], influx: [], pbs: [] });
+  const [metrics, setMetrics] = useState<{ vm: MetricIdList; node: MetricIdList; cluster: MetricIdList; influx: MetricIdList; pbs: MetricIdList; group: MetricIdList }>({ vm: [], node: [], cluster: [], influx: [], pbs: [], group: [] });
   // Édition réservée (guard serveur) : admin OU membres ALARM_ACTION_GROUPS.
   // Drapeau `canManage` de GET /api/alarms — accès direct par URL sans droit → encart.
   const [canManage, setCanManage] = useState(false);
@@ -32,8 +34,9 @@ export function EditRulePage() {
     try {
       const [list, tgt] = await Promise.all([alarmsApi.list(), alarmsApi.targets()]);
       setPollers(list.pollers);
-      setMetrics({ vm: list.metrics.vm, node: list.metrics.node, cluster: list.metrics.cluster ?? [], influx: list.metrics.influx ?? [], pbs: list.metrics.pbs ?? [] });
+      setMetrics({ vm: list.metrics.vm, node: list.metrics.node, cluster: list.metrics.cluster ?? [], influx: list.metrics.influx ?? [], pbs: list.metrics.pbs ?? [], group: list.metrics.group ?? [] });
       setCanManage(list.canManage);
+      setGroups(list.groups ?? []);
       setTargets(tgt);
       setRule(list.rules.find((r) => r.id === id) ?? null);
     } catch (e) {
@@ -67,7 +70,10 @@ export function EditRulePage() {
             : // 6.2 BKP-A (plan 57) — cible PBS : identité serverId seul.
               values.kind === 'pbs'
               ? { kind: 'pbs', endpointId: '', serverId: values.serverId, label: values.name.trim() || values.serverId }
-              : { kind: 'cluster', endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
+              : // 6.1 ALM-F (plan 57 F2) — cible groupe : groupId seul.
+                values.kind === 'group'
+                ? { kind: 'group', endpointId: '', groupId: values.groupId, label: values.name.trim() || values.groupId }
+                : { kind: 'cluster', endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
       metric: values.metric as MetricId,
       operator: values.operator,
       threshold: Number(values.threshold),
@@ -137,6 +143,8 @@ export function EditRulePage() {
             metricsCluster={metrics.cluster}
             metricsInflux={metrics.influx}
               metricsPbs={metrics.pbs}
+              metricsGroup={metrics.group}
+              groups={groups}
               pbsServers={targets?.pbs ?? []}
             sensorTargets={targets?.sensors ?? null}
             onSubmit={onSubmit}

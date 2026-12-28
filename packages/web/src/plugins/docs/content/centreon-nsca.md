@@ -165,6 +165,13 @@ dont les **critiques uniquement** (catégories sécurité firewall/ACL/HA/stocka
 la baseline et donc exclus ; les écarts **planifiés** (fenêtre de maintenance
 active) sont exclus des deux.
 
+## Groupes de règles (ALM-F, plan 57)
+
+Un **groupe** agrège des règles existantes (panneau « Groupes », admin) ; une
+règle de type **« Groupe de règles »** surveille le compteur `group_alarm_count`
+(membres en WARNING/CRIT — op « > » seuil typique 0). Supprimer un groupe ne
+supprime PAS ses règles.
+
 ## Duplication et packs (ALM-F, plan 57)
 
 Chaque règle peut être **dupliquée** (bouton copier — nouveau nom « X (copie) »,
