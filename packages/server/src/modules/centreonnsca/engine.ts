@@ -15,6 +15,7 @@ import {
   isSensorMetric,
   nscaPerfdata,
   nscaReturnCode,
+  pbsSummary,
   noDataReasonLabel,
   renderOutput,
   resolveSensorThresholds,
@@ -1095,6 +1096,29 @@ export class AlarmEngine {
       if (rule.target.kind !== 'influx') return null;
       try {
         return await this.poller.getInfluxSourceSilentMin(now);
+      } catch (err) {
+        this.logger.warn(`alarm-engine : métrique « ${rule.metric} » indisponible (${(err as Error).message})`);
+        return null;
+      }
+    }
+    // 6.2 BKP-A (plan 57) — serveurs PBS supervisés : cible `pbs` uniquement,
+    // serverId requis ; AVANT le garde `ep.snapshot` (endpointId vide pour
+    // pbs). null = collecte en erreur / serveur absent (noData).
+    if (
+      rule.metric === 'pbs_backup_age_hours' ||
+      rule.metric === 'pbs_job_failures' ||
+      rule.metric === 'pbs_datastore_maintenance'
+    ) {
+      if (rule.target.kind !== 'pbs' || !rule.target.serverId) return null;
+      try {
+        const servers = await this.poller.getPbsServers();
+        const s = servers.find((x) => x.id === rule.target.serverId);
+        if (!s || s.error != null) return null;
+        if (rule.metric === 'pbs_backup_age_hours') return pbsSummary(s, Math.floor(now / 1000)).oldestAgeHours;
+        if (rule.metric === 'pbs_job_failures') {
+      return s.jobs.filter((j) => !j.disabled && j.lastRunState != null && j.lastRunState !== 'OK').length;
+        }
+        return s.datastores.filter((d) => d.maintenanceMode != null).length;
       } catch (err) {
         this.logger.warn(`alarm-engine : métrique « ${rule.metric} » indisponible (${(err as Error).message})`);
         return null;

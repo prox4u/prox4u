@@ -19,7 +19,7 @@ export function CreateRulePage() {
   const { t } = useTranslation();
   const [targets, setTargets] = useState<AlarmTargets | null>(null);
   const [pollers, setPollers] = useState<CentreonPoller[]>([]);
-  const [metrics, setMetrics] = useState<{ vm: MetricIdList; node: MetricIdList; cluster: MetricIdList; influx: MetricIdList }>({ vm: [], node: [], cluster: [], influx: [] });
+  const [metrics, setMetrics] = useState<{ vm: MetricIdList; node: MetricIdList; cluster: MetricIdList; influx: MetricIdList; pbs: MetricIdList }>({ vm: [], node: [], cluster: [], influx: [], pbs: [] });
   // Création réservée (guard serveur) : admin OU membres ALARM_ACTION_GROUPS.
   // Drapeau `canManage` de GET /api/alarms — accès direct par URL sans droit → encart.
   const [canManage, setCanManage] = useState(false);
@@ -33,7 +33,7 @@ export function CreateRulePage() {
     try {
       const [list, tgt] = await Promise.all([alarmsApi.list(), alarmsApi.targets()]);
       setPollers(list.pollers);
-      setMetrics({ vm: list.metrics.vm, node: list.metrics.node, cluster: list.metrics.cluster ?? [], influx: list.metrics.influx ?? [] });
+      setMetrics({ vm: list.metrics.vm, node: list.metrics.node, cluster: list.metrics.cluster ?? [], influx: list.metrics.influx ?? [], pbs: list.metrics.pbs ?? [] });
       setCanManage(list.canManage);
       setTargets(tgt);
     } catch (e) {
@@ -73,7 +73,10 @@ export function CreateRulePage() {
             // endpointId NON requis (label = nom de la règle).
             values.kind === 'influx'
             ? { kind: 'influx' as const, endpointId: '', label: values.name.trim() || 'InfluxDB' }
-            : { kind: 'cluster' as const, endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
+            : // 6.2 BKP-A (plan 57) — cible PBS : identité serverId seul.
+              values.kind === 'pbs'
+              ? { kind: 'pbs' as const, endpointId: '', serverId: values.serverId, label: values.name.trim() || values.serverId }
+              : { kind: 'cluster' as const, endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
       metric: values.metric as MetricId,
       operator: values.operator,
       threshold,
@@ -182,6 +185,8 @@ export function CreateRulePage() {
               metricsNode={metrics.node}
               metricsCluster={metrics.cluster}
               metricsInflux={metrics.influx}
+              metricsPbs={metrics.pbs}
+              pbsServers={targets?.pbs ?? []}
               sensorTargets={targets?.sensors ?? null}
               onSubmit={onSubmit}
               submitLabel={t('alarm.form.submit')}

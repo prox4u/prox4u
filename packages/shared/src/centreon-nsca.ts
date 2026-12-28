@@ -81,7 +81,7 @@ export function noDataReasonLabel(reason: NoDataReason | string): string {
 }
 
 /** Cible de la règle : une VM (vmid), un nœud Proxmox, ou le cluster (quorum). */
-export type TargetKind = 'vm' | 'node' | 'cluster' | 'influx';
+export type TargetKind = 'vm' | 'node' | 'cluster' | 'influx' | 'pbs';
 
 export interface AlarmTarget {
   kind: TargetKind;
@@ -91,6 +91,8 @@ export interface AlarmTarget {
   vmid?: number;
   /** nom du nœud si kind=node. */
   node?: string;
+  /** id du serveur PBS supervisé si kind=pbs (identité — config `pbs`). */
+  serverId?: string;
   /** Disque SMART (métriques smart_temp_c / smart_health) — ex. `/dev/sda`. */
   device?: string;
   /** Capteur lm-sensors (métrique sensor_temp_c) — chip (ex. `amdgpu-pci-2300`). */
@@ -153,6 +155,10 @@ export type MetricId =
   // 6.5 WIF (plan 57) — VMs critiques (facteur ≥ 3) exposées down/protection-
   // lost au scénario panne de nœud (union par vmid sur tous les nœuds).
   | 'whatif_critical_exposed'
+  // 6.2 BKP-A (plan 57) — serveurs PBS supervisés (cible kind=pbs).
+  | 'pbs_backup_age_hours'
+  | 'pbs_job_failures'
+  | 'pbs_datastore_maintenance'
   // A3 lot 2 (GitHub #66) — fraîcheur collecte prox4u + boucle de redémarrages.
   | 'snapshot_age'
   | 'restart_loop'
@@ -194,6 +200,9 @@ export const METRIC_IDS: MetricId[] = [
   'config_drift',
   'config_drift_critical',
   'whatif_critical_exposed',
+  'pbs_backup_age_hours',
+  'pbs_job_failures',
+  'pbs_datastore_maintenance',
   'snapshot_age',
   'restart_loop',
   'influx_backup_age_hours',
@@ -242,6 +251,9 @@ const METRIC_UNITS: Record<MetricId, string> = {
   config_drift: '',
   config_drift_critical: '',
   whatif_critical_exposed: '',
+  pbs_backup_age_hours: 'h',
+  pbs_job_failures: '',
+  pbs_datastore_maintenance: '',
   snapshot_age: 's',
   restart_loop: '',
   influx_backup_age_hours: 'h',
@@ -795,6 +807,9 @@ const METRIC_SHORT: Record<MetricId, string> = {
   config_drift: 'CONFIG-DRIFT',
   config_drift_critical: 'CONFIG-DRIFT-CRIT',
   whatif_critical_exposed: 'WHATIF-EXPOSED',
+  pbs_backup_age_hours: 'PBS-BKP-AGE',
+  pbs_job_failures: 'PBS-JOB-FAIL',
+  pbs_datastore_maintenance: 'PBS-DS-MAINT',
   snapshot_age: 'SNAPSHOT-AGE',
   restart_loop: 'RESTART-LOOP',
   influx_backup_age_hours: 'INFLUX-BKP-AGE',
@@ -934,7 +949,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'pbs_backup_age_hours', 'pbs_job_failures', 'pbs_datastore_maintenance', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
 
 // INF-E (plan 54 — D9) : `influx_backup_age_hours` = valeur CONTINUE (comme
 // `backup_age`/`clock_drift`) — âge en HEURES de la dernière sauvegarde

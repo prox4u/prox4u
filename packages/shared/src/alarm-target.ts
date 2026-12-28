@@ -64,11 +64,14 @@ export const TARGET_KIND_SPECS: Record<AlarmTargetKindV2, TargetKindSpec> = {
   },
   pbs: {
     kind: 'pbs',
-    owner: 'module pbs (données publiées)',
-    hostCheck: 'santé serveur PBS (joignable, datastores en erreur) → UP/DOWN/UNKNOWN — Backup A',
-    identity: ['endpointId', 'serverId'],
-    example: 'ep-proxmox/PBS-lent',
-    status: 'planned',
+    // 6.2 BKP-A (plan 57) — sorte PASSÉE LIVE : serveurs PBS supervisés
+    // (config `pbs`, collecte 15 min) — identité = serverId seul (endpointId
+    // non requis, les serveurs PBS ne sont pas attachés à un endpoint).
+    owner: 'poller (clients PBS — collecte 15 min, BKP-A plan 57)',
+    hostCheck: 'métriques pbs_* (âge backup, jobs en échec, datastores en maintenance)',
+    identity: ['serverId'],
+    example: 'PBS-lab (serverId seul)',
+    status: 'live',
   },
   influx: {
     kind: 'influx',

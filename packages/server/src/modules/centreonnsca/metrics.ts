@@ -176,6 +176,9 @@ export const NODE_METRICS: MetricId[] = [
 /** INF-G (plan 56, MASTER 6.4) — métriques serveur-GLOBALES InfluxDB (cible `kind=influx`). */
 export const INFLUX_METRICS: MetricId[] = ['influx_consolidation_lag_min', 'influx_source_silent', 'influx_backup_age_hours'];
 
+/** 6.2 BKP-A (plan 57) — métriques des serveurs PBS supervisés (cible `kind=pbs`). */
+export const PBS_METRICS: MetricId[] = ['pbs_backup_age_hours', 'pbs_job_failures', 'pbs_datastore_maintenance'];
+
 export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'task_failed_window', 'api_latency_ms', 'snapshot_age',
   // INF-E (plan 54 — D9) : âge de la dernière sauvegarde InfluxDB réussie (h) —
   // métrique serveur-GLOBALE, cible cluster uniquement (engine `eventMetricValue`),

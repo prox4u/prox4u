@@ -853,6 +853,9 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
   /** 6.5 WIF (plan 57) — valeur de whatif_critical_exposed. */
   let whatIfExposed: number | null;
   let getWhatIfCriticalExposed: ReturnType<typeof vi.fn>;
+  /** 6.2 BKP-A (plan 57) — serveurs PBS mockés. */
+  let pbsServers: unknown[];
+  let getPbsServers: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -876,6 +879,8 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     getInfluxSourceSilentMin = vi.fn(async () => influxSilentMin);
     whatIfExposed = null;
     getWhatIfCriticalExposed = vi.fn(async () => whatIfExposed);
+    pbsServers = [];
+    getPbsServers = vi.fn(async () => pbsServers);
     multi = {
       endpoints: [
         {
@@ -898,6 +903,7 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
       getInfluxConsolidationLagMin,
       getInfluxSourceSilentMin,
       getWhatIfCriticalExposed,
+      getPbsServers,
     } as unknown as Poller;
     engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
   });
@@ -1307,6 +1313,46 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     const before = getWhatIfCriticalExposed.mock.calls.length;
     await tick();
     expect(getWhatIfCriticalExposed.mock.calls.length).toBe(before + 1);
+  });
+
+  it('pbs_* (kind pbs) : âge/jobs/maintenance au-dessus du seuil → warn ; error → noData ; récup ; autre kind → hors périmètre', async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const pbsTarget: AlarmTarget = { kind: 'pbs', endpointId: '', label: 'PBS labo', serverId: 'pbs1' };
+    const ruleAge = createEventRule('pbs_backup_age_hours', pbsTarget, 48);
+    const ruleJobs = createEventRule('pbs_job_failures', pbsTarget, 0);
+    const ruleMaint = createEventRule('pbs_datastore_maintenance', pbsTarget, 0);
+    pbsServers = [{
+      id: 'pbs1', name: 'PBS labo', url: 'https://pbs:8007', fetchedAtSec: nowSec, error: null,
+      datastores: [{ name: 's', path: null, comment: null, gcSchedule: null, maintenanceMode: 'offline', totalBytes: null, usedBytes: null, availBytes: null, guests: [{ backupType: 'snapshot', backupId: '1', lastBackupAtSec: nowSec - 72 * 3600, backupCount: 1, comment: null }] }],
+      jobs: [{ kind: 'backup', id: 'j1', store: 's', schedule: null, disabled: false, lastRunState: 'FAILED', lastRunEndtimeSec: null, nextRunSec: null }],
+      tasks: [], forecasts: [],
+    }];
+    await tick();
+    expect(framesSent()).toHaveLength(3); // 72>48 + 1>0 + 1>0
+    // Collecte en erreur → null (noData) : plus de transition (état gelé).
+    pbsServers = [{ ...(pbsServers[0] as object), error: 'down' }];
+    await tick();
+    expect(framesSent()).toHaveLength(3);
+    // Tout sain → récupérations (0 ≤ seuils ; guest FRAIS pour un âge mesuré,
+    // datastore vide = oldest null = noData).
+    pbsServers = [{ id: 'pbs1', name: 'PBS labo', url: 'https://pbs:8007', fetchedAtSec: nowSec, error: null, datastores: [{ name: 's', path: null, comment: null, gcSchedule: null, maintenanceMode: null, totalBytes: null, usedBytes: null, availBytes: null, guests: [{ backupType: 'snapshot', backupId: '1', lastBackupAtSec: nowSec, backupCount: 1, comment: null }] }], jobs: [], tasks: [], forecasts: [] }];
+    await tick();
+    expect(framesSent()).toHaveLength(6);
+    expect(store.ruleById(ruleAge.id)!.currentState).toBe('ok');
+    expect(store.ruleById(ruleJobs.id)!.currentState).toBe('ok');
+    expect(store.ruleById(ruleMaint.id)!.currentState).toBe('ok');
+    // Cible cluster → hors périmètre (garde kind avant échantillonnage) :
+    // delta d'appels identique AVANT et APRÈS l'ajout de la règle cluster
+    // (seules les 3 règles pbs échantillonnent).
+    const d1 = getPbsServers.mock.calls.length;
+    await tick();
+    const d2 = getPbsServers.mock.calls.length;
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    createEventRule('pbs_job_failures', clusterTarget, 0);
+    await tick();
+    const d4 = getPbsServers.mock.calls.length;
+    expect(d2 - d1).toBe(3);
+    expect(d4 - d2).toBe(3);
   });
 });
 
@@ -2001,23 +2047,25 @@ describe('AlarmEngine — R1 renvoi différé + heartbeat d\'état (ALM-A.1)', (
   it('garde S10.1 (D2) : target.kind planned → aucune évaluation ; check hôte → UNKNOWN explicite', async () => {
     store.setConfig({ enabled: true, okHeartbeatSeconds: 0, stateHeartbeatSeconds: 0, hostCheckSeconds: 60 });
     // Règle « planned » (contractuelle S10 — pas encore implémentée).
+    // 6.2 BKP-A (plan 57) : pbs est passé LIVE — l'exemple planned restant
+    // est `group`.
     createRule({
-      name: 'PBS future',
-      target: { kind: 'pbs' as never, endpointId: 'e1', label: 'pbs1' },
-      centreonHost: 'pbs-host',
-      centreonService: 'Prox4u-Alarm-PBS',
+      name: 'Group future',
+      target: { kind: 'group' as never, endpointId: 'e1', label: 'grp1' },
+      centreonHost: 'grp-host',
+      centreonService: 'Prox4u-Alarm-GRP',
     });
     await tickAt(95, 0);
     // Aucune trame de SERVICE (jamais la branche cluster/quorum par défaut) ;
     // le check hôte (échu dès T0 : hostLastSend vide) part en UNKNOWN.
     expect(framesSent()).toHaveLength(1);
-    expect(framesSent()[0]).toContain('pbs-host\t3\t');
+    expect(framesSent()[0]).toContain('grp-host\t3\t');
     expect(framesSent()[0]).toContain('pas encore géré');
     expect(store.listRules()[0].currentState).toBe('ok');
     // Tick suivant : toujours aucune trame de service, check hôte périodique.
     await tickAt(95, 60_000);
     expect(framesSent()).toHaveLength(2);
-    expect(framesSent()[1]).toContain('pbs-host\t3\t');
+    expect(framesSent()[1]).toContain('grp-host\t3\t');
   });
 });
 

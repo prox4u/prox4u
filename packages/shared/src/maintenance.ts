@@ -48,7 +48,8 @@ export interface MaintenanceWindow {
 export interface MaintenanceTarget {
   // INF-G (plan 56) : `influx` = métriques serveur-globales (pas de scope
   // node/vm applicable ; scope cluster/rule s'appliquent tels quels).
-  kind: 'vm' | 'node' | 'cluster' | 'influx';
+  // 6.2 BKP-A (plan 57) : `pbs` = idem (serveurs PBS sans scope node/vm).
+  kind: 'vm' | 'node' | 'cluster' | 'influx' | 'pbs';
   endpointId: string;
   vmid?: number;
   node?: string;

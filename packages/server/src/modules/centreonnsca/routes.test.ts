@@ -174,6 +174,28 @@ describe('registerAlarmRoutes', () => {
     expect(bad.json().fields).toContain('metric');
   });
 
+  // --- 6.2 BKP-A (plan 57) — cible kind=pbs + whitelist PBS ---
+  it('POST /api/alarms/rules → kind pbs : serverId requis + métrique PBS acceptée ; serverId manquant → 400', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({
+        name: 'r-pbs',
+        target: { kind: 'pbs', endpointId: '', serverId: 'pbs1', label: 'PBS labo' },
+        metric: 'pbs_job_failures',
+        centreonService: 'Prox4u-Alarm-PBS-JOB-FAIL',
+      }),
+    });
+    expect(res.statusCode).toBe(201);
+    const noServer = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({ name: 'r-pbs2', target: { kind: 'pbs', endpointId: '', label: 'X' }, metric: 'pbs_job_failures', centreonService: 'S-pbs2' }),
+    });
+    expect(noServer.statusCode).toBe(400);
+    expect(noServer.json().fields).toContain('target');
+  });
+
   it('POST /api/alarms/rules → 409 si nom déjà pris', async () => {
     await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() });
     const res = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() });

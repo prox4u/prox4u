@@ -80,6 +80,8 @@ export interface AlarmTargets {
   vms: TargetVm[];
   nodes: TargetNode[];
   clusters: TargetCluster[];
+  /** 6.2 BKP-A (plan 57) — serveurs PBS supervisés (dropdown du formulaire). */
+  pbs: Array<{ id: string; name: string }>;
   mappings: { key: string; host: string }[];
   /** Cibles capteurs (GitHub #4) — `null` si InfluxDB indisponible. */
   sensors: AlarmSensorTargets | null;
@@ -130,7 +132,7 @@ export interface AlarmList {
   stats: AlarmStats;
   config: CentreonConfig;
   envSecrets: CentreonEnvSecrets;
-  metrics: { vm: MetricId[]; node: MetricId[]; cluster: MetricId[]; influx: MetricId[] };
+  metrics: { vm: MetricId[]; node: MetricId[]; cluster: MetricId[]; influx: MetricId[]; pbs: MetricId[] };
   /**
    * ALM-D (plan 32 vague 2) — noms de clusters par endpoint (K6 : CollectedData
    * côté serveur, repli id si le snapshot est absent) — colonne « Cluster »

@@ -25,7 +25,7 @@ import type { CollectedData } from '../../core/collected-data.js';
 import type { AuthContext } from '../auth/runtime.js';
 import type { TimelineEventStore } from '../../core/timeline-store.js';
 import type { MaintenanceWindowStore } from '../maintenance/store.js';
-import { CLUSTER_METRICS, INFLUX_METRICS, NODE_METRICS, VM_METRICS } from './metrics.js';
+import { CLUSTER_METRICS, INFLUX_METRICS, NODE_METRICS, PBS_METRICS, VM_METRICS } from './metrics.js';
 import { sendNsca } from './nsca.js';
 import { tryDeleteOrphanHost } from './orphan.js';
 import { deleteCenteronService, provisionService, type DeleteServiceResult } from './provision.js';
@@ -222,7 +222,7 @@ export function registerAlarmRoutes(
       stats: store.stats(statsDeps),
       config: maskConfig(store.getConfig()),
       envSecrets: store.envSecretFlags(),
-      metrics: { vm: VM_METRICS, node: NODE_METRICS, cluster: CLUSTER_METRICS, influx: INFLUX_METRICS },
+      metrics: { vm: VM_METRICS, node: NODE_METRICS, cluster: CLUSTER_METRICS, influx: INFLUX_METRICS, pbs: PBS_METRICS },
       // ALM-D — noms de clusters + règles en maintenance (filtre du tableau v2).
       endpoints,
       maintenanceRuleIds,
@@ -264,7 +264,12 @@ export function registerAlarmRoutes(
         sensors = null; // InfluxDB indisponible → le formulaire l'indique
       }
     }
-    return { vms, nodes, clusters, mappings: [...mappings.entries()].map(([k, host]) => ({ key: k, host })), sensors };
+    // 6.2 BKP-A (plan 57) — serveurs PBS supervisés (dropdown du formulaire ;
+    // cache poller 15 min ; [] si collecte impossible / mock partiel).
+    const pbs = collected.getPbsServers
+      ? (await collected.getPbsServers(false).catch(() => [])).map((s) => ({ id: s.id, name: s.name }))
+      : [];
+    return { vms, nodes, clusters, pbs, mappings: [...mappings.entries()].map(([k, host]) => ({ key: k, host })), sensors };
   });
 
   /**
@@ -306,7 +311,11 @@ export function registerAlarmRoutes(
     if (!body.name?.trim()) missing.push('name');
     // INF-G (plan 56 — D1) : kind=influx = métrique serveur-GLOBALE → endpointId
     // NON requis (le label reste obligatoire — nom d'affichage du check).
-    if (body.target?.kind === 'influx' ? !body.target.label : !body.target?.endpointId || !body.target.label) {
+    // 6.2 BKP-A (plan 57) : kind=pbs → serverId OBLIGATOIRE (identité),
+    // endpointId non requis.
+    if (body.target?.kind === 'influx' || body.target?.kind === 'pbs') {
+      if (!body.target.label || (body.target.kind === 'pbs' && !body.target.serverId)) missing.push('target');
+    } else if (!body.target?.endpointId || !body.target.label) {
       missing.push('target');
     }
     if (body.target?.kind === 'vm' && body.target.vmid === undefined) missing.push('target.vmid');
@@ -316,7 +325,8 @@ export function registerAlarmRoutes(
       (!(VM_METRICS as MetricId[]).includes(body.metric) &&
         !(NODE_METRICS as MetricId[]).includes(body.metric) &&
         !(CLUSTER_METRICS as MetricId[]).includes(body.metric) &&
-        !(INFLUX_METRICS as MetricId[]).includes(body.metric))
+        !(INFLUX_METRICS as MetricId[]).includes(body.metric) &&
+        !(PBS_METRICS as MetricId[]).includes(body.metric))
     ) {
       missing.push('metric');
     }
