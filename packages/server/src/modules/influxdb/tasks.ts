@@ -9,7 +9,7 @@ import { repairInfluxWal, restartInflux } from './repair.js';
  * Tâches système InfluxDB (plan 20, lot 20.4 — INF-A, I2) : PREMIER
  * consommateur du socle K3 (`TaskStore` / `TaskRunner` / `ArtifactStore`).
  *
- * Six handlers, enregistrés auprès du TaskRunner (`registerInfluxDbTasks`,
+ * Seven handlers, enregistrés auprès du TaskRunner (`registerInfluxDbTasks`,
  * appelé depuis `registerInfluxDbModule`) — les quatre premiers dans la
  * whitelist générique `INFLUX_TASK_KINDS` :
  *  - `influxdb.backup`      { db, endpointId?, tables?, auto? } → backupDatabase
@@ -21,6 +21,8 @@ import { repairInfluxWal, restartInflux } from './repair.js';
  *                           → restoreBackup (signal 20.2 ; options INF-D plan 53)
  *  - `influxdb.export`      { tables, from, to, format }    → buildTablesZip + artefact K4 (putFile)
  *  - `influxdb.archive.run` { }                             → runNow
+ *  - `influxdb.backup.verify` { file } (INF-E plan 54 — D4 : HORS whitelist,
+ *                                  admin strict, route /api/admin/influx-backup/verify)
  *  - `influxdb.restart`     { }   (chantier 30 — HORS whitelist : admin strict,
  *                                  routes /actions/restart uniquement)
  *  - `influxdb.repair`      { }   (chantier 30 — idem, /actions/repair)
@@ -198,6 +200,22 @@ export function registerInfluxDbTasks(ctx: AppContext): void {
     // bloquant (la tâche garde son résultat de sauvegarde).
     await applyPostBackupChain(ctx, archiver, r.file);
     return r;
+  });
+
+  // INF-E (plan 54 — D4) — vérification d'une sauvegarde (tâche K3) : HORS
+  // whitelist utilisateur (INFLUX_TASK_KINDS inchangée) — route admin
+  // POST /api/admin/influx-backup/verify seule, comme restart/repair. Relit
+  // le ZIP EN FLUX (empreinte SHA-256 + lignes CSV vs manifeste — jamais
+  // readFileSync, piège 4) ; résultat persisté dans le compagnon.
+  runner.register('influxdb.backup.verify', async ({ task, signal }: TaskHandlerContext) => {
+    const archiver = requireArchiver(ctx);
+    const file = paramsOf(task).file;
+    if (typeof file !== 'string' || !BACKUP_FILE_RE.test(file)) {
+      throw new Error('paramètres invalides : file');
+    }
+    const v = await archiver.verifyBackup(file, { signal });
+    archiver.updateBackupCompanion(file, { verify: { at: new Date().toISOString(), ok: v.ok, note: v.note } });
+    return v;
   });
 
   runner.register('influxdb.restore', async ({ task, report, signal }: TaskHandlerContext) => {

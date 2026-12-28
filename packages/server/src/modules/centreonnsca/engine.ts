@@ -1063,6 +1063,20 @@ export class AlarmEngine {
    * Erreur → null + log.
    */
   private async eventMetricValue(rule: AlarmRule, ep: EndpointSnapshot | undefined, now: number): Promise<number | null> {
+    // INF-E (plan 54 — D9) : `influx_backup_age_hours` est une métrique
+    // serveur-GLOBALE (les sauvegardes InfluxDB ne dépendent PAS d'un endpoint
+    // PVE) — échantillonnée MÊME endpoint down (pas de snapshot requis), cible
+    // cluster uniquement (valeur identique pour toute cible cluster — D9).
+    // null = planificateur désactivé ou jamais de réussite (état noData).
+    if (rule.metric === 'influx_backup_age_hours') {
+      if (rule.target.kind !== 'cluster') return null;
+      try {
+        return this.poller.getInfluxBackupAgeHours(now);
+      } catch (err) {
+        this.logger.warn(`alarm-engine : métrique « ${rule.metric} » indisponible (${(err as Error).message})`);
+        return null;
+      }
+    }
     if (!ep?.snapshot) return null; // endpoint indisponible → pas d'échantillon
     try {
       switch (rule.metric) {

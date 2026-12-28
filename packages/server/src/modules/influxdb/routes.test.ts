@@ -1750,6 +1750,42 @@ describe('POST/GET /api/influxdb/tasks (lot 20.4 — socle K3)', () => {
     await app.close();
   });
 
+  it('INF-E : kind influxdb.backup.verify HORS whitelist utilisateur → 400 bad-kind (route admin seule)', async () => {
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup.verify', params: { file: 'backup-raw-2026-11-25-190000.zip' } },
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().code).toBe('bad-kind');
+    await app.close();
+  });
+
+  it('INF-E : handler influxdb.backup.verify (submit direct) → verifyBackup + résultat persisté dans le compagnon', async () => {
+    const ctx = makeCtx();
+    const app = await boot(ctx, admin);
+    const runner = ctx.tasksRunner!;
+    const task = runner.submit('influxdb.backup.verify', { file: 'backup-raw-2026-11-25-190000.zip' }, 'u1');
+    const done = await waitTask(ctx.tasks as JsonTaskStore, task.id);
+    expect(done.status).toBe('succeeded');
+    expect(done.result).toMatchObject({ ok: true, sha256Match: true });
+    const arch = ctx.archiver as unknown as {
+      verifyBackup: ReturnType<typeof vi.fn>;
+      updateBackupCompanion: ReturnType<typeof vi.fn>;
+    };
+    expect(arch.verifyBackup).toHaveBeenCalledWith('backup-raw-2026-11-25-190000.zip', expect.objectContaining({ signal: expect.anything() }));
+    expect(arch.updateBackupCompanion).toHaveBeenCalledTimes(1);
+    expect(arch.updateBackupCompanion.mock.calls[0]![0]).toBe('backup-raw-2026-11-25-190000.zip');
+    expect(arch.updateBackupCompanion.mock.calls[0]![1]).toMatchObject({ verify: { ok: true } });
+    // Paramètre invalide → tâche failed (validation DANS le handler — contrat K3).
+    const bad = runner.submit('influxdb.backup.verify', { file: 'bad name' }, 'u1');
+    const doneBad = await waitTask(ctx.tasks as JsonTaskStore, bad.id);
+    expect(doneBad.status).toBe('failed');
+    expect(doneBad.error).toContain('file');
+    await app.close();
+  });
+
   it('kind inconnu → 400 bad-kind ; params invalides → tâche failed (message)', async () => {
     const ctx = makeCtx();
     const app = await boot(ctx, admin);

@@ -1188,7 +1188,7 @@ export class InfluxArchiver {
    * ZIP corrompu / sans manifeste → ignoré. Tri date décroissante. Défensif :
    * dossier absent → [].
    */
-  listBackups(): Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string }> {
+  listBackups(): Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string; verify?: { at: string; ok: boolean; note?: string }; copy?: { dir: string; at: string; ok: boolean; error?: string } }> {
     const backupDir = this.ctx.config.influx.backupDir;
     let entries: string[] = [];
     try {
@@ -1196,7 +1196,7 @@ export class InfluxArchiver {
     } catch {
       return [];
     }
-    const out: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string }> = [];
+    const out: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string; verify?: { at: string; ok: boolean; note?: string }; copy?: { dir: string; at: string; ok: boolean; error?: string } }> = [];
     for (const f of entries) {
       if (!/^backup-[\w.-]+\.zip$/.test(f)) continue;
       const full = path.join(backupDir, f);
@@ -1248,6 +1248,10 @@ export class InfluxArchiver {
         // Lot 4a — add-only : drapeaux auto/shard (la purge s'en sert).
         ...(manifest.auto ? { auto: true } : {}),
         ...(manifest.endpointId ? { endpointId: manifest.endpointId } : {}),
+        // INF-E (plan 54 — D4/D5) — add-only : états verify/copie relayés
+        // (carte « Sauvegardes » — GET /api/influx-backup/status, D7).
+        ...(manifest.verify ? { verify: manifest.verify } : {}),
+        ...(manifest.copy ? { copy: manifest.copy } : {}),
       });
     }
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));

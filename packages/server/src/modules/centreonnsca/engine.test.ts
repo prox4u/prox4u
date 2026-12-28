@@ -842,6 +842,9 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
   let getEndpointTasks: ReturnType<typeof vi.fn>;
   let getEndpointReplications: ReturnType<typeof vi.fn>;
   let getEndpointBackups: ReturnType<typeof vi.fn>;
+  /** INF-E (plan 54 — D9) — valeur de la métrique globale influx_backup_age_hours. */
+  let influxBackupAge: number | null;
+  let getInfluxBackupAgeHours: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -857,6 +860,8 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     getEndpointTasks = vi.fn(async () => tasks);
     getEndpointReplications = vi.fn(async () => replications);
     getEndpointBackups = vi.fn(async () => backups);
+    influxBackupAge = null;
+    getInfluxBackupAgeHours = vi.fn(() => influxBackupAge);
     multi = {
       endpoints: [
         {
@@ -870,7 +875,13 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
         },
       ],
     } as unknown as MultiDashboardSnapshot;
-    const poller = { getMulti: () => multi, getEndpointTasks, getEndpointReplications, getEndpointBackups } as unknown as Poller;
+    const poller = {
+      getMulti: () => multi,
+      getEndpointTasks,
+      getEndpointReplications,
+      getEndpointBackups,
+      getInfluxBackupAgeHours,
+    } as unknown as Poller;
     engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
   });
 
@@ -1176,6 +1187,44 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     backups = { jobs: [], states: [backupState(), backupState({ vmid: 102, node: 'pve2' }), backupState({ vmid: 103, node: 'pve2' })], storagesScanned: ['local'], fetchedAt: Date.now() };
     await tick();
     expect(framesSent()).toHaveLength(1); // 3 > 2
+  });
+
+  // --- INF-E (plan 54 — D9) : influx_backup_age_hours (métrique GLOBALE) ---
+
+  it('influx_backup_age_hours (cluster) : âge > seuil → alarme puis récupération ; null → noData (pas d\'échantillon)', async () => {
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    const rule = createEventRule('influx_backup_age_hours', clusterTarget, 48);
+    influxBackupAge = null; // désactivé / jamais de réussite → noData
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+    influxBackupAge = 72; // 72 h > 48 h → warn
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t1\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+    influxBackupAge = 12; // 12 h < 48 h → récupération
+    await tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('influx_backup_age_hours : cible non-cluster → hors périmètre ; endpoint DOWN → quand même échantillonné (métrique serveur-globale)', async () => {
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    createEventRule('influx_backup_age_hours', nodeTarget, 48);
+    influxBackupAge = 72;
+    await tick();
+    expect(framesSent()).toHaveLength(0); // node → null (D9 — cible cluster uniquement)
+    expect(getInfluxBackupAgeHours).not.toHaveBeenCalled();
+    // Cluster + endpoint absent du multi (DOWN) → la métrique GLOBALE est quand
+    // même échantillonnée (pas de snapshot requis — D9).
+    createEventRule('influx_backup_age_hours', clusterTarget, 48);
+    const savedMulti = multi;
+    multi = { endpoints: [] } as unknown as MultiDashboardSnapshot;
+    await tick();
+    expect(framesSent()).toHaveLength(1); // 72 > 48 malgré ep absent
+    multi = savedMulti;
   });
 });
 

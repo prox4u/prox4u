@@ -964,3 +964,70 @@ describe('Poller config-drift DRF-E2 — marquage « planifié » (fenêtres de 
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// INF-E (plan 54 — D9) : getInfluxBackupAgeHours — âge max (h) des groupes
+// actifs (maillon faible), null = noData (désactivé / jamais de réussite)
+// ---------------------------------------------------------------------------
+
+describe('Poller.getInfluxBackupAgeHours (INF-E plan 54 — D9)', () => {
+  const NOW = Date.parse('2026-12-28T12:00:00Z');
+  const hoursAgo = (h: number): string => new Date(NOW - h * 3_600_000).toISOString();
+
+  function makePollerWith(
+    backups: Array<Record<string, unknown>>,
+    over: { cfgEnabled?: boolean; policies?: Array<Record<string, unknown>>; noArchiver?: boolean } = {},
+  ): Poller {
+    const ctx = {
+      endpoints: [],
+      influxBackupStore: { get: () => ({ enabled: over.cfgEnabled ?? true, intervalHours: 24, keepPerDb: 7 }) },
+      influxBackupPolicy: { get: () => over.policies ?? [] },
+      archiver: over.noArchiver ? undefined : { listBackups: () => backups },
+    } as unknown as AppContext;
+    return new Poller(ctx, {} as AppContext['hub']);
+  }
+
+  const auto = (db: string, ageH: number, endpointId?: string): Record<string, unknown> => ({
+    file: `backup-${db}-${ageH}h.zip`,
+    db,
+    createdAt: hoursAgo(ageH),
+    size: 1,
+    tables: 1,
+    rows: 1,
+    tableList: [],
+    auto: true,
+    ...(endpointId ? { endpointId } : {}),
+  });
+
+  it('maillon faible : max des dernières réussites PAR GROUPE (manuelles exclues, doublons → plus récente)', () => {
+    const p = makePollerWith([
+      auto('raw', 2),
+      auto('raw', 50), // plus ancienne du MÊME groupe → écrasée par la récente (2 h)
+      auto('consolidated', 30),
+      { ...auto('rrd', 1), auto: undefined }, // manuelle → hors métrique
+    ]);
+    expect(p.getInfluxBackupAgeHours(NOW)).toBe(30);
+  });
+
+  it('shards : groupes par (endpointId, db) — la dernière réussite la plus vieille gagne', () => {
+    const p = makePollerWith([auto('raw', 3), auto('raw', 40, 'ep-a')]);
+    expect(p.getInfluxBackupAgeHours(NOW)).toBe(40);
+  });
+
+  it('désactivé (enabled:false — interrupteur maître) → null (noData)', () => {
+    const p = makePollerWith([auto('raw', 50)], { cfgEnabled: false });
+    expect(p.getInfluxBackupAgeHours(NOW)).toBeNull();
+  });
+
+  it('jamais de réussite auto / archiver absent → null (noData)', () => {
+    expect(makePollerWith([]).getInfluxBackupAgeHours(NOW)).toBeNull();
+    expect(makePollerWith([auto('raw', 5)], { noArchiver: true }).getInfluxBackupAgeHours(NOW)).toBeNull();
+  });
+
+  it('politique enabled:false → groupe EXCLU du maillon faible', () => {
+    const p = makePollerWith([auto('raw', 2), auto('consolidated', 50)], {
+      policies: [{ db: 'consolidated', schedule: 'daily', time: '02:00', enabled: false }],
+    });
+    expect(p.getInfluxBackupAgeHours(NOW)).toBe(2);
+  });
+});

@@ -1,9 +1,19 @@
-import { existsSync, unlinkSync } from 'node:fs';
+import { existsSync, statfsSync, unlinkSync } from 'node:fs';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../../core/poller.js';
 import type { InfluxBackupConfig } from '../../core/influx-auto-backup.js';
+import { shardClientsWithIds } from '../../core/influx-shards.js';
+import { TaskBusyError } from '../../core/task-store.js';
 import { BACKUP_FILE_RE } from './tasks.js';
+import {
+  deriveBackupStatus,
+  nextPolicyRun,
+  normalizeBackupPolicy,
+  policyWindowMs,
+  type BackupGroupState,
+  type InfluxBackupStatusResponse,
+} from '@prox4u/shared';
 
 /**
  * Chantier 31 lot 4a — administration des sauvegardes automatiques InfluxDB.
@@ -19,6 +29,13 @@ import { BACKUP_FILE_RE } from './tasks.js';
  *    + `verifyAfterBackup` (D4) et `copyDir` (D5) add-only.
  *  - POST /api/admin/influx-backup/delete → suppression manuelle d'une
  *    sauvegarde (D6 — sync, audit `influxBackup.delete`).
+ *  - GET /api/influx-backup/status → état carte « Sauvegardes » (D7 — PAS
+ *    admin : toute session ; états purs shared `deriveBackupStatus`).
+ *  - GET/PUT /api/admin/influx-backup/policy → politique par base (D2 —
+ *    validation shared `normalizeBackupPolicy`, reschedule à chaud, audit
+ *    `influxBackup.policy.update`).
+ *  - POST /api/admin/influx-backup/verify → tâche K3 `influxdb.backup.verify`
+ *    (D4 — hors whitelist utilisateur, comme restart/repair).
  *
  * Périmètre couvert par un cycle (rappel UI) : instance globale + CHAQUE shard
  * (shardClientsWithIds) × ses bases raw/agg/rrd ; la purge (keepPerDb) ne
@@ -151,5 +168,205 @@ export function registerInfluxBackupAdminRoutes(app: FastifyInstance, ctx: AppCo
     }
     ctx.logger.info(`sauvegarde InfluxDB : suppression manuelle de « ${file} »`);
     return { deleted: file };
+  });
+
+  /**
+   * INF-E (plan 54 — D7) — état de la carte « Sauvegardes ». PAS admin (toute
+   * session — guard transversal) : l'état est une lecture, les ACTIONS
+   * (verify/delete/policy) restent admin. Par (instance, base) : dernière
+   * sauvegarde AUTO (manifestes disque — source de vérité), état PUR
+   * {@link deriveBackupStatus} (ok/failed/late/never — échecs tracés dans
+   * l'historique K3 TaskStore, repli disque-seul si purgé), prochaine
+   * exécution, état verify/copie de la dernière sauvegarde ; + systèmes de
+   * fichiers (backupDir + copyDir si configuré) ; + état du planificateur.
+   */
+  app.get('/api/influx-backup/status', async (_req, reply) => {
+    const store = ctx.influxBackupStore;
+    const archiver = ctx.archiver;
+    if (!store || !archiver) {
+      return reply.code(503).send({ error: 'unavailable', message: 'store/archiver des sauvegardes non monté' });
+    }
+    const cfg = store.get();
+    const policies = new Map((ctx.influxBackupPolicy?.get() ?? []).map((e) => [e.db, e]));
+    const now = Date.now();
+
+    // Dernière sauvegarde AUTO par groupe (manifestes compagnons — même source
+    // que le planificateur) ; verify/copy relayés (D4/D5).
+    type LastAuto = { file: string; createdAt: string; size: number; tables: number; rows: number; createdAtMs: number; verify?: BackupGroupState['verify']; copy?: BackupGroupState['copy'] };
+    const lastByGroup = new Map<string, LastAuto>();
+    for (const b of archiver.listBackups()) {
+      if (b.auto !== true) continue; // manuelles/importées → hors carte « état des sauvegardes auto »
+      const t = Date.parse(b.createdAt);
+      if (!Number.isFinite(t)) continue;
+      const key = `${b.endpointId ?? ''}|${b.db}`;
+      const cur = lastByGroup.get(key);
+      if (!cur || t > cur.createdAtMs) {
+        lastByGroup.set(key, {
+          file: b.file,
+          createdAt: b.createdAt,
+          size: b.size,
+          tables: b.tables,
+          rows: b.rows,
+          createdAtMs: t,
+          verify: b.verify,
+          copy: b.copy,
+        });
+      }
+    }
+
+    // Dernière tentative ÉCHOUÉE par groupe (historique K3 TaskStore — D7).
+    // Repli disque-seul si les vieilles tâches ont été purgées (documenté).
+    const lastFailedByGroup = new Map<string, number>();
+    for (const task of ctx.tasks?.list({ status: 'failed', kind: 'influxdb.backup', limit: 200 }) ?? []) {
+      const p = (task.params && typeof task.params === 'object' ? task.params : {}) as Record<string, unknown>;
+      if (typeof p.db !== 'string') continue;
+      const t = task.finishedAt ? Date.parse(task.finishedAt) : NaN;
+      if (!Number.isFinite(t)) continue;
+      const key = `${typeof p.endpointId === 'string' ? p.endpointId : ''}|${p.db}`;
+      const cur = lastFailedByGroup.get(key);
+      if (cur == null || t > cur) lastFailedByGroup.set(key, t);
+    }
+
+    // Groupes = même énumération que le planificateur (instances × bases).
+    const groups: BackupGroupState[] = [];
+    for (const { client, endpointId } of shardClientsWithIds(ctx)) {
+      for (const db of [...new Set([client.rawDb, client.aggDb, client.rrdDb])]) {
+        const key = `${endpointId ?? ''}|${db}`;
+        const entry = policies.get(db) ?? null;
+        const last = lastByGroup.get(key) ?? null;
+        const lastSuccessAt = last?.createdAtMs ?? null;
+        const lastFailedAt = lastFailedByGroup.get(key) ?? null;
+        const windowMs = entry ? policyWindowMs(entry.schedule) : cfg.intervalHours * 3_600_000;
+        const status = deriveBackupStatus({ lastSuccessAt, lastFailedAt, windowMs, nowMs: now });
+        // Prochaine exécution (D7) — null = planificateur inactif. Échéance
+        // déjà passée (late/never) ou jamais sauvegardé → le prochain tick
+        // (≤ 60 s) la soumet : on affiche « maintenant » plutôt qu'un passé.
+        let nextRunAt: number | null = null;
+        if (cfg.enabled && ctx.influx?.enabled) {
+          const computed = entry
+            ? lastSuccessAt != null
+              ? nextPolicyRun(entry, lastSuccessAt)
+              : now
+            : lastSuccessAt != null
+              ? lastSuccessAt + windowMs
+              : now;
+          nextRunAt = computed > now ? computed : now;
+        }
+        groups.push({
+          endpointId,
+          db,
+          last: last ? { file: last.file, createdAt: last.createdAt, size: last.size, tables: last.tables, rows: last.rows } : null,
+          lastSuccessAt,
+          lastFailedAt,
+          status,
+          nextRunAt,
+          policy: entry,
+          verify: last?.verify ?? null,
+          copy: last?.copy ?? null,
+        });
+      }
+    }
+
+    // Systèmes de fichiers (D7) : statfs sur backupDir (+ copyDir si configuré
+    // et distinct). Dossier absent/illisible → sauté (défensif — carte sans
+    // l'entrée disque plutôt qu'une réponse en échec).
+    const disks: Array<{ path: string; free: number; total: number }> = [];
+    for (const p of [ctx.config.influx.backupDir, cfg.copyDir]) {
+      if (!p || disks.some((d) => d.path === p)) continue;
+      try {
+        const s = statfsSync(p);
+        disks.push({ path: p, free: Number(s.bavail) * Number(s.bsize), total: Number(s.blocks) * Number(s.bsize) });
+      } catch {
+        // dossier absent/illisible — défensif
+      }
+    }
+
+    const st = ctx.autoBackup?.getState();
+    const payload: InfluxBackupStatusResponse = {
+      groups,
+      disks,
+      scheduler: {
+        enabled: st?.enabled ?? cfg.enabled,
+        running: st?.running ?? false,
+        intervalHours: st?.intervalHours ?? cfg.intervalHours,
+        keepPerDb: st?.keepPerDb ?? cfg.keepPerDb,
+        verifyAfterBackup: st?.verifyAfterBackup === true,
+        copyDir: st?.copyDir ?? cfg.copyDir ?? null,
+        lastRunAt: st?.lastRunAt ?? null,
+        lastResult: st?.lastResult ?? null,
+      },
+      fetchedAt: now,
+    };
+    return payload;
+  });
+
+  // ---------------------------------------------------------------------------
+  // INF-E (plan 54 — D2) — politique de sauvegarde PAR BASE (admin)
+  // ---------------------------------------------------------------------------
+
+  /** Entrées courantes de data/influx-backup-policy.json (+ chemin — éditeur). */
+  app.get('/api/admin/influx-backup/policy', async (_req, reply) => {
+    const policy = ctx.influxBackupPolicy;
+    if (!policy) return reply.code(503).send({ error: 'unavailable', message: 'store de politique non monté' });
+    return { entries: policy.get(), file: policy.getPath() };
+  });
+
+  /**
+   * Remplace la politique (PUT admin) : validation via {@link normalizeBackupPolicy}
+   * (shared — bornes, `cron` → message V2 dédié, `weekday` requis si weekly, dbs
+   * en DOUBLE refusés), persistance atomique, RESCHEDULE À CHAUD du
+   * planificateur (piège 13 — pattern PUT influx-backup), audit HMAC
+   * `influxBackup.policy.update` (avant/après). Corps : `{ entries: [...] }` ou
+   * le tableau nu.
+   */
+  app.put('/api/admin/influx-backup/policy', async (req, reply) => {
+    const policy = ctx.influxBackupPolicy;
+    if (!policy) return reply.code(503).send({ error: 'unavailable', message: 'store de politique non monté' });
+    const body = typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? (req.body as Record<string, unknown>) : null;
+    const raw = body && 'entries' in body ? body.entries : req.body;
+    const norm = normalizeBackupPolicy(raw);
+    if ('error' in norm) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-influx-backup-policy', message: norm.error });
+    }
+    const before = policy.get();
+    policy.set(norm.entries);
+    // Application immédiate : échéances/rétention recalculées au prochain tick.
+    ctx.autoBackup?.reschedule();
+    const actorId = req.authUser?.id;
+    if (actorId) {
+      const username = ctx.auth.store.userById(actorId)?.username ?? actorId;
+      ctx.auth.audit.append({ id: actorId, username }, 'influxBackup.policy.update', 'influx-backup-policy.json', { before, after: norm.entries });
+    }
+    ctx.logger.info(`politique de sauvegarde InfluxDB : ${norm.entries.length} entrée(s) (PUT admin)`);
+    return { entries: policy.get(), file: policy.getPath() };
+  });
+
+  /**
+   * INF-E (plan 54 — D4) — vérification d'une sauvegarde comme tâche K3
+   * `influxdb.backup.verify` (HORS whitelist utilisateur — route admin seule,
+   * comme restart/repair) : le handler relit le ZIP EN FLUX (empreinte +
+   * lignes), persiste le résultat dans le compagnon. 202 { id, task } ;
+   * 409 si une tâche est déjà active (verrou K3).
+   */
+  app.post('/api/admin/influx-backup/verify', async (req, reply) => {
+    const runner = ctx.tasksRunner;
+    if (!runner) return reply.code(503).send({ error: 'unavailable', code: 'tasks-missing' });
+    const body = typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? (req.body as Record<string, unknown>) : null;
+    const file = body?.file;
+    if (typeof file !== 'string' || !BACKUP_FILE_RE.test(file)) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-file', message: '`file` invalide (format backup-….zip attendu)' });
+    }
+    if (!existsSync(path.join(ctx.config.influx.backupDir, file))) {
+      return reply.code(404).send({ error: 'not-found', code: 'file-not-found' });
+    }
+    try {
+      const task = runner.submit('influxdb.backup.verify', { file }, req.authUser?.id);
+      return reply.code(202).send({ id: task.id, task });
+    } catch (err) {
+      if (err instanceof TaskBusyError) {
+        return reply.code(409).send({ error: 'busy', code: 'busy', active: { id: err.active.id, kind: err.active.kind } });
+      }
+      throw err;
+    }
   });
 }

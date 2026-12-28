@@ -907,6 +907,48 @@ export class Poller implements CollectedData {
   }
 
   /**
+   * INF-E (plan 54 — D9) — âge MAX (heures) de la dernière sauvegarde
+   * AUTOMATIQUE réussie InfluxDB, parmi les groupes (instance × base) dont la
+   * sauvegarde est ACTIVÉE — le « maillon faible » (mauvaise nouvelle : si un
+   * groupe est en retard, l'alarme tombe). Valeur serveur-GLOBALE (les
+   * sauvegardes InfluxDB ne dépendent PAS d'un endpoint PVE) — identique pour
+   * toute cible cluster.
+   *
+   * `null` (état noData, jamais d'alarme) : planificateur désactivé
+   * (`enabled:false` — interrupteur maître) OU jamais de réussite automatique
+   * (aucun manifeste `auto` sur disque). Les groupes SANS réussite ne
+   * contribuent pas (âge indéfini — l'état carte `never` les couvre) ; une
+   * entrée de politique `enabled:false` EXCLUT son groupe.
+   *
+   * Source : manifestes compagnons sur DISQUE (via `listBackups` — même source
+   * de vérité que le planificateur, survit aux redémarrages). Consommé par
+   * `eventMetricValue` (métrique `influx_backup_age_hours`).
+   */
+  getInfluxBackupAgeHours(now = Date.now()): number | null {
+    const cfg = this.ctx.influxBackupStore?.get();
+    if (!cfg?.enabled) return null; // interrupteur maître éteint → noData
+    const policies = new Map((this.ctx.influxBackupPolicy?.get() ?? []).map((e) => [e.db, e]));
+    // Dernière réussite AUTO par groupe (le plus récent gagne).
+    const lastByGroup = new Map<string, number>();
+    for (const b of this.ctx.archiver?.listBackups() ?? []) {
+      if (b.auto !== true) continue; // manuelles/importées → hors métrique
+      const entry = policies.get(b.db);
+      if (entry && entry.enabled === false) continue; // groupe désactivé par politique
+      const t = Date.parse(b.createdAt);
+      if (!Number.isFinite(t)) continue;
+      const key = `${b.endpointId ?? ''}|${b.db}`;
+      const cur = lastByGroup.get(key);
+      if (cur == null || t > cur) lastByGroup.set(key, t);
+    }
+    let maxAgeH: number | null = null;
+    for (const t of lastByGroup.values()) {
+      const ageH = (now - t) / 3_600_000;
+      if (maxAgeH == null || ageH > maxAgeH) maxAgeH = ageH;
+    }
+    return maxAgeH; // null = jamais de réussite (noData)
+  }
+
+  /**
    * Serveurs PBS supervisés (section `pbs` de clusters.json, piste B2,
    * GitHub #70) — collecte complète (datastores + capacity + guests + jobs
    * prune/sync/verify + forecast + tâches) avec cache 15 min par serveur.
