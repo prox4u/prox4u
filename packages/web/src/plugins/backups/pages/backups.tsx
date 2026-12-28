@@ -289,8 +289,7 @@ export function BackupsPage() {
               }, { replace: true })} placeholder={t('backups.search')} className="pl-9" />
             </div>
 
-            <div className="rounded-xl border bg-card">
-              <div className="border-b px-4 py-2 text-sm font-medium">{t('backups.vms.title')}</div>
+            <CollapsibleSection title={t('backups.vms.title')} labels={sectionLabels} defaultOpen>
               {(ep.vms ?? []).length === 0 ? (
                 <div className="p-4 text-xs text-muted-foreground">{t('backups.vms.empty')}</div>
               ) : (
@@ -346,7 +345,7 @@ export function BackupsPage() {
                   </TableBody>
                 </Table>
               )}
-            </div>
+            </CollapsibleSection>
 
             {/* BKP-E : section repliable — les jobs PVE restent OUVERTS par défaut
                 (liste courte et opérationnelle, plan 03 §E étape 3) + compteur. */}

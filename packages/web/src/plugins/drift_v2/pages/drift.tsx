@@ -598,10 +598,13 @@ export function DriftPage() {
               comptage par cluster). Résumé enrichi add-only : serveur avant relance
               → compteurs gravité « — » (total seul). */}
       {summaryData != null && clusterRows.length > 0 && (
-        <Card className="no-print">
-          <CardContent className="p-0">
-            <div className="border-b px-3 py-2 text-xs font-semibold text-foreground">{t('drift.clusters.title')}</div>
-            <div className="overflow-x-auto">
+        <CollapsibleSection
+          title={<span className="text-xs font-semibold text-foreground">{t('drift.clusters.title')}</span>}
+          defaultOpen
+          className="no-print"
+          labels={sectionLabels}
+        >
+          <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -661,8 +664,7 @@ export function DriftPage() {
               <span className="text-[11px] text-muted-foreground">{t('drift.clusters.hint')}</span>
               <span className="text-[11px] text-muted-foreground">{t('drift.exclude.active', { n: (summaryData.exclusions ?? []).length })}</span>
             </div>
-          </CardContent>
-        </Card>
+        </CollapsibleSection>
       )}
 
       {/* DRF-E2 (plan 52 — D10) — panneau « Fenêtres planifiées » : fenêtres de
