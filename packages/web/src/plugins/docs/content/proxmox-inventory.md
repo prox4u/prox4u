@@ -44,7 +44,11 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 2. La colonne **« Dernier backup »** affiche l'âge du dernier fichier de backup (mêmes données que la page Backups) : teinte avertissante à partir de **48 h**, **« Jamais »** si aucun fichier, **« — »** pour les templates et quand l'information est indisponible. Survoler donne la date et la taille du dernier backup.
 3. Les deux colonnes se cochent/décochent dans le panneau **« Colonnes »** (comme les autres) et restent hors des exports (CSV/TXT/JSON conservent leur structure complète).
 
-### 5. Exporter (CSV / TXT / JSON / XLS)
+### 5. Exports programmés (INV-F6)
+
+Le panneau **« Exports programmés »** (sous les KPIs) configure un export automatique : activation, intervalle en heures (1–720), format (CSV/JSON/XLS) et bouton **« Exporter maintenant »**. Les artefacts sont conservés dans `data/inventory-exports/` (**keep 10**, les plus anciens purgés) et listés avec lien de téléchargement. La tâche apparaît dans le **Task center** (acteur `inventory-export`) ; un échec ne bloque jamais le reste.
+
+### 6. Exporter (CSV / TXT / JSON / XLS)
 
 1. Choisissez le **format** : **CSV**, **TXT**, **JSON** ou **XLS** (Excel 2003 — SpreadsheetML XML, s'ouvre dans Excel et LibreOffice).
 2. Choisissez la **portée** : **Vue filtrée** (toute la vue après recherche et filtres, **toutes pages confondues** — défaut) ou **Tout l'inventaire** (le fichier nommé `…-complet-…` ignore la recherche et les filtres).
@@ -54,14 +58,14 @@ Inventaire **consolidé de tout le parc multi-endpoints** : **une machine par li
 6. Le **JSON** est une **enveloppe auditable** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — les filtres et le tri de la vue exportée sont tracés dans le fichier.
 7. Le bouton **Rafraîchir** force un **recompute côté serveur** (au-delà du cache de 5 min ; un anti-abus limite les refresh forcés à un tous les 30 s par endpoint). En pied de page, la mention **« Données du … »** indique l'âge **réel** des données (le plus ancien calcul parmi les endpoints), pas l'heure de la réponse. Un endpoint indisponible n'est plus silencieux : un **bandeau** l'indique et la dernière valeur connue est servie si elle existe.
 
-### 6. Colonnes et vues personnalisées
+### 7. Colonnes et vues personnalisées
 
 1. Le bouton **« Colonnes »** affiche une liste à cocher des colonnes écran (22 colonnes d'inventaire + **« Dernier backup »** et **« Liens »** — la colonne **Nom** reste toujours visible). **Par défaut** (première visite), seules **16 colonnes lisibles** sont affichées — le reste se recoche ici à la demande. Le choix est **persisté** dans votre navigateur et **l'export CSV suit le choix** (les colonnes « Problèmes », « Dernier backup » et « Liens » ne sont jamais exportées ; TXT et JSON gardent leur structure complète).
 2. Les panneaux **« Colonnes »** et **« Vues »** s'ouvrent **sous le bouton qui les déclenche** et restent entièrement visibles (jamais rognés sous le menu de gauche, même en fenêtre étroite) ; **Échap** ou un clic en dehors les ferme.
 3. Le bouton **« Vues »** gère vos **vues nommées** (« Prod Windows », « Agents KO »…) : chaque vue mémorise **l'état de vue complet** — recherche, filtres, tri, filtre Problèmes, groupement et colonnes. **Appliquer** une vue restaure cet état (et l'URL) ; **Enregistrer** capture l'état courant ; la croix supprime. Jusqu'à 20 vues, par navigateur.
 4. Lisibilité : la colonne **OS** tient sur une ligne (avec noyau et architecture en sous-ligne) ; la colonne **Notes** tronque le texte long — survolez-la pour lire la note complète.
 
-### 7. Contrôles de conformité (Problèmes)
+### 8. Contrôles de conformité (Problèmes)
 
 Le bouton **« Problèmes (n) »** (en-tête) liste les machines présentant au moins un écart ; la vue est **partageable** (`?issues=1`). Chaque ligne concernée porte un badge (🔴 critique / 🟠 avertissement + compte) dont l'infobulle détaille les écarts :
 

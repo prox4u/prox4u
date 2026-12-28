@@ -1,4 +1,6 @@
 import type { FastifyInstance } from 'fastify';
+import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import {
   type AgentFsUsage,
   type InvInterface,
@@ -14,6 +16,11 @@ import {
 } from '@prox4u/shared';
 import type { AppContext, EndpointRuntime, Poller } from '../../core/poller.js';
 import { AGENT_CONCURRENCY, mapLimit } from '../../core/prox4u-client.js';
+// 58c INV-F6 (plan 58) — exports programmés (worker K2 + tâche K3 + routes).
+import { INVENTORY_EXPORT_ACTOR, listExportArtifacts } from '../../core/inventory-export-worker.js';
+import { INV_EXPORT_KEEP, type InvExportFormat } from '../../core/inventory-export-schedule.js';
+import { TaskBusyError } from '../../core/task-store.js';
+import { registerProxInventoryTasks } from './tasks.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 const MB = 1024 * 1024;
@@ -144,7 +151,8 @@ function buildInvVm(
  * N. En régime établi (le poller a chauffé les caches en background), ce sont des lectures de
  * cache → quasi instantané. Best-effort : une VM arrêtée ou sans agent renvoie null / [].
  */
-async function computeInventory(ep: EndpointRuntime): Promise<ProxmoxInventoryEndpoint> {
+/** Exporté (58c INV-F6) : la tâche K3 `inventory.export` réutilise la collecte. */
+export async function computeInventory(ep: EndpointRuntime): Promise<ProxmoxInventoryEndpoint> {
   const vms = await ep.source.getResources();
   const out: InvVm[] = [];
   await mapLimit(vms, AGENT_CONCURRENCY, async (v) => {
@@ -176,6 +184,58 @@ export function registerProxInventory(app: FastifyInstance, ctx: AppContext, _po
   const inflight = new Map<string, Promise<ProxmoxInventoryEndpoint>>();
   /** Horodatage du dernier refresh forcé par endpoint (throttle REFRESH_MIN_INTERVAL_MS). */
   const lastForced = new Map<string, number>();
+
+  // 58c INV-F6 (plan 58) — exports programmés : config add-only + artefacts +
+  // lancement manuel (admin strict), tâche K3 enregistrée si le runner existe.
+  const sched = ctx.invExportSchedule;
+  const expDir = ctx.invExportDir;
+  if (sched && expDir) {
+    registerProxInventoryTasks(ctx, sched, expDir);
+    app.get('/api/inventory-exports/schedule', async (req, reply) => {
+      if (!req.authUser) return reply.code(401).send({ error: 'unauthenticated' });
+      reply.send(sched.get());
+    });
+    app.put('/api/inventory-exports/schedule', async (req, reply) => {
+      const u = req.authUser;
+      if (!u || u.role !== 'admin') return reply.code(403).send({ error: 'admin-only' });
+      const body = (req.body ?? {}) as Record<string, unknown>;
+      reply.send(
+        sched.set({
+          enabled: body.enabled === undefined ? undefined : body.enabled === true,
+          intervalHours: body.intervalHours === undefined ? undefined : Number(body.intervalHours),
+          format: body.format === undefined ? undefined : (String(body.format) as InvExportFormat),
+        }),
+      );
+    });
+    app.post('/api/inventory-exports/run', async (req, reply) => {
+      const u = req.authUser;
+      if (!u || u.role !== 'admin') return reply.code(403).send({ error: 'admin-only' });
+      const runner = ctx.tasksRunner;
+      if (!runner?.isStarted()) return reply.code(503).send({ error: 'task runner non démarré' });
+      try {
+        const task = runner.submit('inventory.export', { auto: false }, INVENTORY_EXPORT_ACTOR);
+        reply.code(202).send({ ok: true, taskId: task.id });
+      } catch (err) {
+        reply.code(err instanceof TaskBusyError ? 409 : 500).send({ error: (err as Error).message });
+      }
+    });
+    app.get('/api/inventory-exports', async (req, reply) => {
+      if (!req.authUser) return reply.code(401).send({ error: 'unauthenticated' });
+      reply.send({ artifacts: listExportArtifacts(expDir), keep: INV_EXPORT_KEEP });
+    });
+    app.get('/api/inventory-exports/file', async (req, reply) => {
+      if (!req.authUser) return reply.code(401).send({ error: 'unauthenticated' });
+      const q = req.query as { name?: string };
+      const name = q.name ?? '';
+      if (!/^inventory-[\w.-]+\.(csv|json|xls)$/.test(name)) return reply.code(400).send({ error: 'nom invalide' });
+      const file = path.join(expDir, name);
+      if (!existsSync(file)) return reply.code(404).send({ error: 'inconnu' });
+      const ext = name.endsWith('.csv') ? 'text/csv' : name.endsWith('.json') ? 'application/json' : 'application/vnd.ms-excel';
+      reply.header('Content-Type', `${ext};charset=utf-8`);
+      reply.header('Content-Disposition', `attachment; filename="${name}"`);
+      reply.send(readFileSync(file));
+    });
+  }
 
   /** Lance (ou rejoint) le calcul d'un endpoint ; met le cache à jour au succès. */
   const startCompute = (ep: EndpointRuntime): Promise<ProxmoxInventoryEndpoint> => {

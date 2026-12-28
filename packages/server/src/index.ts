@@ -10,6 +10,9 @@ import { loadConfig, resolveEndpointTls } from './core/config.js';
 import { InfluxClient } from './core/influx.js';
 import { InfluxShardRouter, InfluxShardStore } from './core/influx-shards.js';
 import { InfluxAutoBackup, InfluxBackupConfigStore } from './core/influx-auto-backup.js';
+// 58c INV-F6 (plan 58) — exports programmés d'inventaire (config + worker K2).
+import { InventoryExportScheduleStore } from './core/inventory-export-schedule.js';
+import { InventoryExportWorker } from './core/inventory-export-worker.js';
 import { InfluxBackupPolicyStore, sweepStaleParts } from './core/influx-backup-policy.js';
 import { InfluxConsolidator } from './core/influx-consolidator.js';
 import { InfluxArchiver } from './core/influx-archiver.js';
@@ -352,6 +355,15 @@ async function main(): Promise<void> {
   // INF-B/B1 : le consolidateur est exposé aux routes (GET /api/influxdb
   // `consolidation`) — même pattern que ctx.archiver (créé après ctx, posé dessus).
   ctx.consolidator = consolidator;
+  // 58c INV-F6 (plan 58) — exports d'inventaire programmés : config add-only
+  // (hot-reload mtime) + worker K2 (tick 60 s) + artefacts data/inventory-exports/.
+  const invExportStore = new InventoryExportScheduleStore(path.join(path.dirname(config.authFile), 'inventory-export-schedule.json'), logger);
+  invExportStore.init();
+  const invExportDir = path.join(path.dirname(config.authFile), 'inventory-exports');
+  ctx.invExportSchedule = invExportStore;
+  ctx.invExportDir = invExportDir;
+  const invExportWorker = new InventoryExportWorker(ctx, invExportStore, invExportDir);
+  invExportWorker.start();
   // L'archiver a besoin de ctx (config/logger/influx) et ctx doit le contenir
   // (routes d'actions) → on le crée après ctx puis on le pose dessus.
   const archiver = new InfluxArchiver(ctx);

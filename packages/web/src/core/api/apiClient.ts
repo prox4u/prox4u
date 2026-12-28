@@ -378,6 +378,42 @@ export function fetchTasks(endpoint?: string, window?: string): Promise<TasksRes
   return getJson<TasksResponse>(`/api/tasks${suffix}`);
 }
 
+// 58c INV-F6 (plan 58) — exports d'inventaire programmés (config + artefacts).
+export interface InvExportSchedule {
+  enabled: boolean;
+  intervalHours: number;
+  format: 'csv' | 'json' | 'xls';
+}
+export interface InvExportArtifact {
+  name: string;
+  size: number;
+  mtimeMs: number;
+}
+
+export function fetchInvExportSchedule(): Promise<InvExportSchedule> {
+  return getJson<InvExportSchedule>('/api/inventory-exports/schedule');
+}
+
+export function listInvExportArtifacts(): Promise<{ artifacts: InvExportArtifact[]; keep: number }> {
+  return getJson('/api/inventory-exports');
+}
+
+export async function putInvExportSchedule(body: Partial<InvExportSchedule>): Promise<InvExportSchedule> {
+  const res = await fetch('/api/inventory-exports/schedule', {
+    method: 'PUT',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error(`schedule → HTTP ${res.status}`);
+  return (await res.json()) as InvExportSchedule;
+}
+
+export async function runInvExportNow(): Promise<{ ok: boolean; taskId: string }> {
+  const res = await fetch('/api/inventory-exports/run', { method: 'POST' });
+  if (!res.ok) throw new Error(`run → HTTP ${res.status}`);
+  return (await res.json()) as { ok: boolean; taskId: string };
+}
+
 /**
  * CVE par nœud via debsecan (F2, GitHub #56) — tables Telegraf node_cve +
  * cve_packages (script exec prox4u-telegraf-cve.sh, throttle 6 h côté nœud).

@@ -44,7 +44,11 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 2. The **"Last backup"** column shows the age of the last backup file (same data as the Backups page) : warning tint from **48 h**, **"Never"** if no file, **"—"** for templates and when the information is unavailable. Hovering gives the date and size of the last backup.
 3. Both columns can be checked/unchecked in the **"Columns"** panel (like the others) and stay out of the exports (CSV/TXT/JSON keep their full structure).
 
-### 5. Exporting (CSV / TXT / JSON / XLS)
+### 5. Scheduled exports (INV-F6)
+
+The **"Scheduled exports"** panel (under the KPIs) configures an automatic export: enable, interval in hours (1–720), format (CSV/JSON/XLS) and an **"Export now"** button. Artifacts are kept in `data/inventory-exports/` (**keep 10**, oldest pruned) and listed with a download link. The task appears in the **Task center** (actor `inventory-export`); a failure never blocks anything else.
+
+### 6. Exporting (CSV / TXT / JSON / XLS)
 
 1. Choose the **format** : **CSV**, **TXT**, **JSON** or **XLS** (Excel 2003 — SpreadsheetML XML, opens in Excel and LibreOffice).
 2. Choose the **scope** : **Filtered view** (the whole view after search and filters, **all pages included** — default) or **Whole inventory** (the file named `…-complet-…` ignores the search and the filters).
@@ -54,14 +58,14 @@ A **consolidated inventory of the entire multi-endpoint fleet** : **one machine 
 6. The **JSON** is an **auditable envelope** : `{ generatedAt, locale, filters, sort, count, endpoints, rows }` — the filters and the sort applied to the exported view are recorded in the file.
 7. The **Refresh** button forces a **server-side recompute** (beyond the 5-minute cache ; an anti-abus guard limits forced refreshes to one per 30 s per endpoint). At the bottom of the page, **"Data as of …"** shows the **real** age of the data (the oldest computation across endpoints), not the response time. An unavailable endpoint is no longer silent : a **banner** reports it and the last known value is served if available.
 
-### 6. Custom columns and views
+### 7. Custom columns and views
 
 1. The **"Columns"** button opens a checklist of the screen columns (22 inventory columns + **"Last backup"** and **"Links"** — the **Name** column always stays visible). **By default** (first visit), only **16 readable columns** are shown — re-check the rest here on demand. The choice is **persisted** in your browser and **the CSV export follows it** (the "Problems" column is always exported ; "Last backup" and "Links" are never exported ; TXT and JSON keep their full structure).
 2. The **"Columns"** and **"Views"** panels open **under the button that triggers them** and stay fully visible (never clipped under the left menu, even in a narrow window) ; **Escape** or an outside click closes them.
 3. The **"Views"** button manages your **named views** ("Prod Windows", "Broken agents"…) : each view memorises the **complete view state** — search, filters, sort, Problems filter, grouping and columns. **Applying** a view restores that state (and the URL) ; **Save** captures the current state ; the cross deletes it. Up to 20 views, per browser.
 4. Readability : the **OS** column stays on one line (kernel and architecture on a sub-line) ; the **Notes** column truncates long text — hover it to read the full note.
 
-### 7. Compliance checks (Problems)
+### 8. Compliance checks (Problems)
 
 The **"Problems (n)"** button (header) lists the machines with at least one deviation ; the view is **shareable** (`?issues=1`). Each affected row carries a badge (🔴 critical / 🟠 warning + count) whose tooltip details the deviations :
 

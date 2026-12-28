@@ -92,6 +92,8 @@ import { buildLine, querySchemaTolerant, type InfluxClient } from './influx.js';
 import { shardFor, type InfluxShardRouter, type InfluxShardStore } from './influx-shards.js';
 import type { InfluxArchiver } from './influx-archiver.js';
 import type { InfluxAutoBackup, InfluxBackupConfigStore } from './influx-auto-backup.js';
+// 58c INV-F6 (plan 58) — exports programmés d'inventaire (store + worker K2).
+import type { InventoryExportScheduleStore } from './inventory-export-schedule.js';
 import type { InfluxBackupPolicyStore } from './influx-backup-policy.js';
 import type { InfluxConsolidator } from './influx-consolidator.js';
 import type { WsHub } from './ws-hub.js';
@@ -308,6 +310,13 @@ export interface AppContext {
    * startWorkerServices (jamais en rôle edge, K2). Optionnel (mocks).
    */
   tasksRunner?: TaskRunner;
+  /**
+   * 58c INV-F6 (plan 58) — store config des exports d'inventaire programmés
+   * (`data/inventory-export-schedule.json`) + répertoire des artefacts
+   * (`data/inventory-exports/`). Optionnel (mocks de tests).
+   */
+  invExportSchedule?: InventoryExportScheduleStore;
+  invExportDir?: string;
   /**
    * Store d'artefacts (K4 — S2) : data/artifacts/ (fichiers produits par les
    * tâches — ZIP, exports, rapports). Lu par GET /api/jobs/:id/artifact et

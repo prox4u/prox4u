@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { BackupGuestState, BackupsEndpointData, InvFilter, InvGroup, InvGroupBy, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
 import { INV_COLUMNS, filterInvRows, fmtSize, groupInvRows, invCompliance, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
-import { fetchBackups, fetchProxmoxInventory } from '../../../core/api/apiClient';
+import { fetchBackups, fetchProxmoxInventory, fetchInvExportSchedule, listInvExportArtifacts, putInvExportSchedule, runInvExportNow, type InvExportSchedule, type InvExportArtifact } from '../../../core/api/apiClient';
 import { AnchoredPanel } from '../../../components/ui/anchored-panel';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -248,6 +248,24 @@ export function ProxmoxInventoryPage() {
   const [data, setData] = useState<ProxmoxInventoryResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  // 58c INV-F6 (plan 58) — exports programmés : config + artefacts.
+  const [sched, setSched] = useState<InvExportSchedule | null>(null);
+  const [arts, setArts] = useState<InvExportArtifact[]>([]);
+  const reloadSched = useCallback(() => {
+    fetchInvExportSchedule().then(setSched).catch(() => {});
+    listInvExportArtifacts().then((r) => setArts(r.artifacts)).catch(() => {});
+  }, []);
+  useEffect(() => {
+    reloadSched();
+  }, [reloadSched]);
+  const saveSched = (patch: Partial<InvExportSchedule>) => {
+    putInvExportSchedule(patch).then(setSched).catch(() => {});
+  };
+  const runNow = () => {
+    runInvExportNow()
+      .then(() => window.setTimeout(reloadSched, 4000))
+      .catch(() => {});
+  };
 
   // Deep-link (INV-C C1) : recherche / filtres / tri DÉRIVÉS DE L'URL (pattern
   // storage — `replace: true`, défaut = paramètre supprimé). `fmt`/`scope` restent
@@ -700,6 +718,69 @@ export function ProxmoxInventoryPage() {
           </Card>
         ))}
       </div>
+
+      {/* 58c INV-F6 (plan 58) — exports programmés : config add-only + artefacts. */}
+      <details className="rounded-xl border bg-card p-3">
+        <summary className="cursor-pointer text-xs font-semibold">{t('pxinv.sched.title')}</summary>
+        {sched && (
+          <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+            <label className="inline-flex items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={sched.enabled}
+                onChange={(e) => saveSched({ enabled: e.target.checked })}
+                className="h-3.5 w-3.5 accent-primary"
+              />
+              {t('pxinv.sched.enabled')}
+            </label>
+            <label className="inline-flex items-center gap-1.5">
+              {t('pxinv.sched.interval')}
+              <input
+                type="number"
+                min={1}
+                max={720}
+                defaultValue={sched.intervalHours}
+                onBlur={(e) => saveSched({ intervalHours: Number(e.target.value) })}
+                className="h-7 w-16 rounded-md border bg-background px-1.5 tabular-nums"
+              />
+            </label>
+            <label className="inline-flex items-center gap-1.5">
+              {t('pxinv.sched.format')}
+              <select
+                value={sched.format}
+                onChange={(e) => saveSched({ format: e.target.value as 'csv' | 'json' | 'xls' })}
+                className="h-7 rounded-md border bg-background px-1.5"
+              >
+                <option value="csv">CSV</option>
+                <option value="json">JSON</option>
+                <option value="xls">XLS</option>
+              </select>
+            </label>
+            <Button variant="outline" size="sm" onClick={runNow}>
+              {t('pxinv.sched.run')}
+            </Button>
+          </div>
+        )}
+        <div className="mt-2 space-y-1">
+          {arts.length === 0 ? (
+            <div className="text-[11px] text-muted-foreground">{t('pxinv.sched.empty')}</div>
+          ) : (
+            arts.map((a) => (
+              <div key={a.name} className="flex items-center justify-between gap-2 text-[11px]">
+                <a
+                  href={`/api/inventory-exports/file?name=${encodeURIComponent(a.name)}`}
+                  className="truncate text-primary hover:underline"
+                >
+                  {a.name}
+                </a>
+                <span className="shrink-0 tabular-nums text-muted-foreground">
+                  {fmtSize(a.size)} · {new Date(a.mtimeMs).toLocaleString()}
+                </span>
+              </div>
+            ))
+          )}
+        </div>
+      </details>
 
       {error && (
         <div className="rounded-xl border border-crit/40 bg-crit/10 p-3 text-sm text-crit">
