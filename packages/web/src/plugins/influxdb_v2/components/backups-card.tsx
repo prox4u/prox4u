@@ -64,7 +64,7 @@ interface Props {
 export function InfluxBackupsCard({ isAdmin }: Props) {
   const { t, i18n } = useTranslation();
   const [data, setData] = useState<InfluxBackupStatusResponse | null>(null);
-  const [backups, setBackups] = useState<Array<{ db: string; endpointId?: string }>>([]);
+  const [backups, setBackups] = useState<Awaited<ReturnType<typeof fetchInfluxBackups>>['backups']>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   /** groupKey → epoch ms de la soumission (vérification en cours, compagnon pas encore écrit). */
@@ -368,6 +368,87 @@ export function InfluxBackupsCard({ isAdmin }: Props) {
                 </tbody>
               </table>
             </div>
+
+            {/* INF-E (recette §8.4 — décision utilisateur 2026-12-28) : autres
+                sauvegardes (manuelles + importées) — JAMAIS purgées par la
+                rétention (seules les AUTO le sont), listées ici avec leur
+                suppression manuelle (route DELETE admin, même confirmation 🟠). */}
+            {(() => {
+              const others = backups.filter((b) => b.auto !== true);
+              if (others.length === 0) return null;
+              return (
+                <section className="space-y-1.5">
+                  <p className="flex items-center gap-1.5 text-xs font-medium">
+                    {t('influxdb.backups.others.title')}
+                    <Badge tone="default">{others.length}</Badge>
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">{t('influxdb.backups.others.hint')}</p>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="text-muted-foreground">
+                        <tr className="border-b">
+                          <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.others.file')}</th>
+                          <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.db')}</th>
+                          <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.others.origin')}</th>
+                          <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.others.date')}</th>
+                          <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.size')}</th>
+                          {isAdmin && <th className="py-1.5 font-medium" aria-label={t('influxdb.backups.delete')} />}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {others.map((b) => {
+                          const key = `other|${b.file}`;
+                          const imported = b.file.startsWith('backup-import-');
+                          return (
+                            <tr key={b.file} className="border-b border-dashed last:border-0 align-top">
+                              <td className="max-w-64 truncate py-2 pr-3" title={b.file}>{b.file}</td>
+                              <td className="py-2 pr-3">
+                                <span className="font-medium">{b.db}</span>
+                                {b.endpointId && <span className="ml-1 text-muted-foreground">({b.endpointId})</span>}
+                              </td>
+                              <td className="py-2 pr-3">
+                                <Badge tone="default">{imported ? t('influxdb.backups.others.imported') : t('influxdb.backups.others.manual')}</Badge>
+                              </td>
+                              <td className="py-2 pr-3 text-muted-foreground">{fmtDate(b.createdAt)}</td>
+                              <td className="py-2 pr-3 text-muted-foreground">{fmtBytes(b.size)}</td>
+                              {isAdmin && (
+                                <td className="py-2">
+                                  {confirmDel?.key !== key && (
+                                    <div className="flex justify-end">
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        onClick={() => setConfirmDel({ key, file: b.file })}
+                                        title={t('influxdb.backups.delete')}
+                                      >
+                                        <Trash2 className="h-3.5 w-3.5" aria-hidden /> {t('influxdb.backups.delete')}
+                                      </Button>
+                                    </div>
+                                  )}
+                                  {confirmDel?.key === key && (
+                                    <div className="space-y-1.5 rounded-lg border border-warn/40 bg-warn/10 p-2 text-right">
+                                      <p className="text-[11px]">{t('influxdb.backups.delete.confirm', { file: confirmDel.file })}</p>
+                                      <div className="flex justify-end gap-1">
+                                        <Button variant="ghost" size="sm" disabled={deleting} onClick={() => setConfirmDel(null)}>
+                                          ✕
+                                        </Button>
+                                        <Button variant="default" size="sm" disabled={deleting} onClick={() => void doDelete(confirmDel.file)}>
+                                          {deleting ? '…' : t('influxdb.backups.delete')}
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  )}
+                                </td>
+                              )}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </section>
+              );
+            })()}
 
             {/* Espace disque (D7 — backupDir + copyDir) */}
             {data.disks.length > 0 && (

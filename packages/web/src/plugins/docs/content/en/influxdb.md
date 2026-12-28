@@ -204,6 +204,9 @@ backup policy per **(instance, database)**: last successful **automatic**
 backup (date, size, tables/rows), derived state (**OK / failed / late /
 never**), next run, effective schedule, **verification** and **external
 copy** states, disk space (backup folder + copy folder) and last cycle summary.
+An **"Other backups (manual and imported)"** section lists below the
+**non-automatic** backups (never pruned by retention), with their origin
+(manual / imported) and manual deletion (built-in 🟠 confirmation).
 
 #### Per-database policy (admin)
 

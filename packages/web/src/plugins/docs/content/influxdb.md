@@ -213,6 +213,10 @@ de sauvegarde automatique par **(instance, base)** : dernière sauvegarde
 (**OK / en échec / en retard / jamais**), prochaine exécution, planification
 effective, états de **vérification** et de **copie externe**, espace disque
 (dossier de sauvegarde + dossier de copie) et résumé du dernier cycle.
+Une section **« Autres sauvegardes (manuelles et importées) »** liste en
+dessous les sauvegardes **non automatiques** (jamais purgées par la rétention),
+avec leur origine (manuelle / importée) et leur suppression manuelle
+(confirmation 🟠 intégrée).
 
 #### Politique par base (admin)
 
