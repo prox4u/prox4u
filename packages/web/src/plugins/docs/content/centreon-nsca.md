@@ -165,6 +165,12 @@ dont les **critiques uniquement** (catégories sécurité firewall/ACL/HA/stocka
 la baseline et donc exclus ; les écarts **planifiés** (fenêtre de maintenance
 active) sont exclus des deux.
 
+**« VMs critiques exposées »** (`whatif_critical_exposed`, plan 57) : nombre de
+VMs **critiques** (facteur de criticité ≥ 3 — tag `critical` ou surcharge
+admin) qui seraient **down** ou en **perte de protection** si un nœud du
+cluster tombait (scénario what-if panne de nœud, union par VM sur tous les
+nœuds). `null` = topologie indisponible (état Inconnu, jamais de faux 0).
+
 ## Ce qui se passe en fond
 
 Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue les règles actives :

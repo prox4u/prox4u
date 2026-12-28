@@ -164,6 +164,12 @@ firewall/ACL/HA/storage + datacenter options). **Accepted** diffs (admin
 action) are applied to the baseline and thus excluded; **planned** diffs
 (active maintenance window) are excluded from both.
 
+**"Critical VMs exposed"** (`whatif_critical_exposed`, plan 57): number of
+**critical** VMs (criticality factor ≥ 3 — `critical` tag or admin override)
+that would be **down** or **protection-lost** if a node of the cluster failed
+(node-failure what-if scenario, union per VM over all nodes). `null` =
+topology unavailable (Unknown state, never a fake 0).
+
 ## What happens in the background
 
 Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active rules :
