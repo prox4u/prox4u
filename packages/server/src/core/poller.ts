@@ -972,7 +972,15 @@ export class Poller implements CollectedData {
           continue;
         }
         const raw = rows[0]?.max;
-        const ts = typeof raw === 'string' ? Date.parse(raw) : typeof raw === 'number' ? raw : NaN;
+        // IOx renvoie les horodatages SANS suffixe de fuseau (toujours UTC en
+        // stockage) — Date.parse les prendrait pour des heures LOCALES (piège
+        // recette : +1 h en CET → faux « silence »). On force UTC.
+        const ts =
+          typeof raw === 'string'
+            ? Date.parse(/(?:Z|[+-]\d{2}:?\d{2})$/.test(raw) ? raw : `${raw}Z`)
+            : typeof raw === 'number'
+              ? raw
+              : NaN;
         if (Number.isFinite(ts) && ts > maxTs) maxTs = ts;
       }
       if (!Number.isFinite(maxTs)) {

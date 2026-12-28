@@ -1082,6 +1082,10 @@ describe('getInfluxSourceSilentMin (INF-G plan 56)', () => {
       return [{ max: recent }];
     });
     expect(await partial.getInfluxSourceSilentMin(now)).toBeCloseTo(3, 1);
+    // Horodatage IOx SANS suffixe de fuseau (stockage UTC) → forcé UTC — sans
+    // ça Date.parse prend l'heure locale (+1 h en CET → faux « silence »).
+    const noTz = mk((sql) => (sql === 'SHOW TABLES' ? [{ table_name: 'cpu' }] : [{ max: new Date(now - 10 * 60_000).toISOString().slice(0, -1) }]));
+    expect(await noTz.getInfluxSourceSilentMin(now)).toBeCloseTo(10, 1);
     const failing = mk(() => [], true);
     expect(await failing.getInfluxSourceSilentMin(now + 10_000)).toBeNull();
     const empty = mk((sql) => (sql === 'SHOW TABLES' ? [{ name: 'sensors' }] : [{ max: null }]));
