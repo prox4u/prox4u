@@ -6145,6 +6145,22 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.3 DRF livré (`config_drift_critical`)
+
+> Plan 57 FIGÉ (Q1–Q5 propositions retenues). Chantier 6.3 = ① `2f0ac6f`
+> shared+server + ② `69cbf07` docs, poussés origin + github. Add-only strict.
+
+- **Métrique** `config_drift_critical` : écarts courants `driftSeverity === 'crit'`
+  (sécurité firewall/ACL/HA/storage + options dc), planned exclus (comme
+  `config_drift`), acceptés exclus de fait (appliqués à la baseline) ; cibles
+  cluster ET node ; préfixe `CONFIG-DRIFT-CRIT` ; EVENT_METRICS 13.
+- **Recette live** : labo = 15 écarts crit non planifiés → règle seuil 0 →
+  **warn** value 15 ; PATCH seuil 20 → ok ; retour 0 → warn (transitions
+  prouvées) ; capture `inf-i-01.png` (libellé FR après rebuild web — clé i18n
+  ajoutée au ①, bundle web rebuildé). Règle labo conservée (Q5).
+- **Gates** : shared 1517/1517 · server tsc 0 + 1408/1408 · web build ·
+  docs parité ## 10=10.
+
 ## ✅ Fait — 2026-12-28 : plan 56 INF-G livré (alertes InfluxDB — cible `kind=influx`)
 
 > Plan figé `56-inf-g-alertes-influxdb-detail.md` (Q1 nouveau kind `influx` ·
