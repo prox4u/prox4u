@@ -1247,6 +1247,7 @@ export const en: Record<string, string> = {
   'pxinv.sched.format': 'Format',
   'pxinv.sched.run': 'Export now',
   'pxinv.sched.empty': 'No artifact yet',
+  'pxinv.sched.jobs': 'Recent tasks',
   'pxinv.export.scope': 'Scope',
   'pxinv.export.scope.view': 'Filtered view',
   'pxinv.export.scope.all': 'Whole inventory',

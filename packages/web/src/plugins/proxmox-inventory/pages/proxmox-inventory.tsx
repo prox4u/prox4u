@@ -3,7 +3,7 @@ import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { BackupGuestState, BackupsEndpointData, InvFilter, InvGroup, InvGroupBy, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
 import { INV_COLUMNS, filterInvRows, fmtSize, groupInvRows, invCompliance, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
-import { fetchBackups, fetchProxmoxInventory, fetchInvExportSchedule, listInvExportArtifacts, putInvExportSchedule, runInvExportNow, type InvExportSchedule, type InvExportArtifact } from '../../../core/api/apiClient';
+import { fetchBackups, fetchProxmoxInventory, fetchInvExportSchedule, listInvExportArtifacts, putInvExportSchedule, runInvExportNow, listInvExportJobs, type InvExportSchedule, type InvExportArtifact, type InvExportJob } from '../../../core/api/apiClient';
 import { AnchoredPanel } from '../../../components/ui/anchored-panel';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -251,9 +251,11 @@ export function ProxmoxInventoryPage() {
   // 58c INV-F6 (plan 58) — exports programmés : config + artefacts.
   const [sched, setSched] = useState<InvExportSchedule | null>(null);
   const [arts, setArts] = useState<InvExportArtifact[]>([]);
+  const [jobs, setJobs] = useState<InvExportJob[]>([]);
   const reloadSched = useCallback(() => {
     fetchInvExportSchedule().then(setSched).catch(() => {});
     listInvExportArtifacts().then((r) => setArts(r.artifacts)).catch(() => {});
+    listInvExportJobs().then((r) => setJobs(r.jobs)).catch(() => {});
   }, []);
   useEffect(() => {
     reloadSched();
@@ -762,6 +764,31 @@ export function ProxmoxInventoryPage() {
           </div>
         )}
         <div className="mt-2 space-y-1">
+          {jobs.length > 0 && (
+            <div className="text-[11px] font-medium text-muted-foreground">{t('pxinv.sched.jobs')}</div>
+          )}
+          {jobs.map((j) => (
+            <div key={j.id} className="flex items-center justify-between gap-2 text-[11px]">
+              <span className="truncate">
+                <span
+                  className={
+                    j.status === 'succeeded'
+                      ? 'text-ok'
+                      : j.status === 'failed'
+                        ? 'text-crit'
+                        : 'text-muted-foreground'
+                  }
+                >
+                  {j.status}
+                </span>
+                {j.actor ? ` · ${j.actor}` : ''}
+                {j.result?.rows != null ? ` · ${j.result.rows} VMs` : ''}
+              </span>
+              <span className="shrink-0 tabular-nums text-muted-foreground">
+                {j.finishedAt ? new Date(j.finishedAt).toLocaleString() : ''}
+              </span>
+            </div>
+          ))}
           {arts.length === 0 ? (
             <div className="text-[11px] text-muted-foreground">{t('pxinv.sched.empty')}</div>
           ) : (

@@ -414,6 +414,18 @@ export async function runInvExportNow(): Promise<{ ok: boolean; taskId: string }
   return (await res.json()) as { ok: boolean; taskId: string };
 }
 
+/** Tâches K3 `inventory.export` récentes (module jobs — mêmes champs qu'InfluxDB). */
+export interface InvExportJob {
+  id: string;
+  status: string;
+  actor?: string;
+  finishedAt?: string;
+  result?: { rows?: number; file?: string };
+}
+export function listInvExportJobs(): Promise<{ jobs: InvExportJob[] }> {
+  return getJson('/api/jobs?kind=inventory.export&limit=5');
+}
+
 /**
  * CVE par nœud via debsecan (F2, GitHub #56) — tables Telegraf node_cve +
  * cve_packages (script exec prox4u-telegraf-cve.sh, throttle 6 h côté nœud).
