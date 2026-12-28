@@ -202,6 +202,76 @@ sauvegarde**. Pour la limiter au minimum :
   brutale…) n'est pas corrigée — en cas de récidive, diagnostiquer l'hôte ;
   le redémarrage/la réparation ne ciblent que l'instance **globale** configurée
   (les shards se gèrent comme des instances distinctes).
+  *Politiques par base, rétention, vérification SHA-256, copie externe et
+  suppression : voir la [§10 — Sauvegardes automatiques & politique par base](#10-sauvegardes-automatiques--politique-par-base).*
+
+### 10. Sauvegardes automatiques & politique par base
+
+La carte **« Sauvegardes »** (page InfluxDB) rapporte l'état de la politique
+de sauvegarde automatique par **(instance, base)** : dernière sauvegarde
+**automatique** réussie (date, taille, tables/lignes), état dérivé
+(**OK / en échec / en retard / jamais**), prochaine exécution, planification
+effective, états de **vérification** et de **copie externe**, espace disque
+(dossier de sauvegarde + dossier de copie) et résumé du dernier cycle.
+
+#### Politique par base (admin)
+
+Onglet **Administration → « InfluxDB » → « Politique par base »** : une base
+listée suit **SA politique** — elle est **exclue de l'intervalle global** (pas
+de double sauvegarde) ; les bases non listées conservent **l'intervalle
+global** :
+
+- **Planification** : `daily` (chaque jour à HH:MM) ou `weekly` (chaque
+  **jour de semaine** à HH:MM) — **heure locale du serveur** ; `cron` n'est
+  pas pris en charge (rejeté avec un message explicite) ;
+- **Rétention** : **nombre** (1–365) et/ou **jours** (1–3650) — vide = repli
+  sur la conservation globale ; les deux se cumulant, **le plus strict purge** ;
+  seules les sauvegardes **automatiques** sont purgées (manuelles, importées
+  et anciennes ne le sont **jamais**) ;
+- **Tables** : sous-ensemble optionnel (cases cochées chargées depuis la base) —
+  le manifeste ne liste que le réellement sauvegardé ;
+- **Activée** : désactive temporairement une entrée sans la supprimer.
+
+La rétention s'exécute **après chaque sauvegarde réussie** (automatique
+**ou manuelle**), **jamais après un échec**.
+
+#### Intégrité SHA-256 & vérification
+
+Chaque nouvelle sauvegarde porte l'**empreinte SHA-256** du ZIP final dans son
+**manifeste compagnon** (`.manifest.json` — le manifeste interne au ZIP ne
+peut pas contenir sa propre empreinte). Deux façons de vérifier :
+
+- le bouton **« Vérifier »** (carte, admin) ou l'enchaînement automatique
+  **« Vérifier automatiquement après chaque sauvegarde »** (config globale) :
+  le ZIP est **relu en flux** (empreinte + comptage des lignes CSV vs
+  manifeste) — tâche système, annulable ; résultat (OK/échec + détail) persisté
+  dans le compagnon et affiché sur la carte. Les vieilles sauvegardes
+  **sans empreinte** : **contrôle des lignes seul** ;
+- l'alarme Centreon **`influx_backup_age_hours`** : âge (en heures) de la
+  dernière sauvegarde réussie des groupes **activés** — le maillon faible
+  (valeur serveur globale, cible cluster).
+
+#### Copie externe (jamais bloquante)
+
+Le champ **« Dossier de copie externe »** (ou l'env `INFLUX_BACKUP_COPY_DIR`,
+ex. montage NFS) : après chaque sauvegarde réussie (+ vérification si
+activée), le ZIP et son compagnon sont copiés **atomiquement** (`.tmp-` →
+rename). **Tout échec est non bloquant** (cible absente, permissions, disque
+plein) : état « copie en échec — motif » sur la carte + journal en avertissement,
+**sauvegarde/rétention/vérification continuent normalement**. Vide = copie
+désactivée.
+
+#### Suppression manuelle & garde-fous
+
+- **« Supprimer »** (carte, admin) : suppression irréversible d'une sauvegarde
+  (ZIP + compagnon), avec **confirmation intégrée** et avertissement s'il
+  s'agit de la **dernière** sauvegarde de la base — tracée dans l'audit admin
+  (`influxBackup.delete`) ;
+- **garde d'espace disque** : avant toute planification, si l'espace libre est
+  inférieur à `max(2 GiB, 1,25 × dernière sauvegarde)`, le groupe est **sauté**
+  (état sur la carte, pas de tâche en échec) ;
+- **fichiers `.part` orphelins** : les fichiers tronqués de plus de 10 minutes
+  sont supprimés au démarrage du worker.
 
 ---
 

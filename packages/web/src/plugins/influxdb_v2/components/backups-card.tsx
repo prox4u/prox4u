@@ -1,0 +1,344 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { ArchiveRestore, HardDrive, ShieldCheck, Trash2 } from 'lucide-react';
+import { Badge } from '../../../components/ui/badge';
+import { Button } from '../../../components/ui/button';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
+import { Skeleton } from '../../../components/ui/skeleton';
+import type { BackupGroupState, InfluxBackupStatusResponse } from '@prox4u/shared';
+import { fetchInfluxBackups } from '../../../core/api/apiClient';
+import { influxBackupApi } from '../../influxdb/lib/influx-backup-api';
+import { fetchInfluxBackupStatus } from '../lib/influx-backup-status-api';
+import { useVisibilityInterval } from '../lib/use-visibility-interval';
+
+/**
+ * INF-E (plan 54 — D7) — carte « Sauvegardes » de la page InfluxDB v2 :
+ * état PAR (instance, base) de la politique de sauvegarde InfluxDB —
+ * dernière sauvegarde AUTO (âge/taille), état dérivé (OK / en échec / en
+ * retard / jamais), prochaine exécution, planification effective (politique
+ * daily/weekly ou intervalle global), état de VÉRIFICATION (D4) et de la
+ * COPIE externe (D5), espace disque (backupDir + copyDir) et résumé du
+ * dernier cycle.
+ *
+ * Actions admin : « Vérifier » (tâche K3 `influxdb.backup.verify` sur la
+ * dernière sauvegarde auto du groupe) et « Supprimer » (D6 — confirmation
+ * 🟠 intégrée, avertissement si DERNIÈRE sauvegarde de la base).
+ *
+ * Lecture : GET /api/influx-backup/status (toute session) — polling 5 min
+ * gated par la visibilité de l'onglet (+ refresh 10 s tant qu'une
+ * vérification soumise n'est pas reflectée dans le compagnon).
+ */
+
+/** Polling de l'état (D7 — 5 min, onglet visible uniquement). */
+const POLL_MS = 5 * 60_000;
+/** Refresh rapproché tant qu'une vérification attend son compagnon. */
+const PENDING_POLL_MS = 10_000;
+/** Une vérification « pending » au-delà de 10 min est abandonnée (tâche perdue). */
+const PENDING_MAX_MS = 10 * 60_000;
+
+const groupKey = (g: Pick<BackupGroupState, 'endpointId' | 'db'>): string => `${g.endpointId ?? ''}|${g.db}`;
+
+function fmtBytes(n: number): string {
+  if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(1)} GiB`;
+  if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MiB`;
+  if (n >= 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${n} o`;
+}
+
+type Tone = 'default' | 'ok' | 'warn' | 'crit';
+
+function statusTone(status: BackupGroupState['status']): Tone {
+  if (status === 'ok') return 'ok';
+  if (status === 'failed') return 'crit';
+  if (status === 'late') return 'warn';
+  return 'default';
+}
+
+interface Props {
+  /** Boutons Vérifier/Supprimer (routes admin strict — D4/D6). */
+  isAdmin: boolean;
+}
+
+export function InfluxBackupsCard({ isAdmin }: Props) {
+  const { t, i18n } = useTranslation();
+  const [data, setData] = useState<InfluxBackupStatusResponse | null>(null);
+  const [backups, setBackups] = useState<Array<{ db: string; endpointId?: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  /** groupKey → epoch ms de la soumission (vérification en cours, compagnon pas encore écrit). */
+  const [verifyPending, setVerifyPending] = useState<Record<string, number>>({});
+  /** Confirmation 🟠 intégrée (pattern R8) : { key, file }. */
+  const [confirmDel, setConfirmDel] = useState<{ key: string; file: string } | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const load = useCallback(async () => {
+    try {
+      const [status, list] = await Promise.all([fetchInfluxBackupStatus(), fetchInfluxBackups()]);
+      setData(status);
+      setBackups(list.backups);
+      // Pending résolus quand le compagnon porte une vérification POSTÉRIEURE
+      // à la soumission (tolérance 2 s — horloges) ; abandonnés au-delà de 10 min.
+      setVerifyPending((m) => {
+        const now = Date.now();
+        const next: Record<string, number> = {};
+        for (const [key, at] of Object.entries(m)) {
+          if (now - at > PENDING_MAX_MS) continue;
+          const g = status.groups.find((x) => groupKey(x) === key);
+          const verifiedAt = g?.verify ? Date.parse(g.verify.at) : NaN;
+          if (!(Number.isFinite(verifiedAt) && verifiedAt >= at - 2000)) next[key] = at;
+        }
+        return next;
+      });
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+  useVisibilityInterval(load, POLL_MS);
+
+  // Refresh rapproché tant qu'une vérification est en attente de reflet.
+  const pendingCount = Object.keys(verifyPending).length;
+  useEffect(() => {
+    if (pendingCount === 0) return;
+    const id = setInterval(() => void load(), PENDING_POLL_MS);
+    return () => clearInterval(id);
+  }, [pendingCount, load]);
+
+  async function doVerify(key: string, file: string) {
+    setError(null);
+    try {
+      await influxBackupApi.verifyBackup(file);
+      setVerifyPending((m) => ({ ...m, [key]: Date.now() }));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  async function doDelete(file: string) {
+    setDeleting(true);
+    setError(null);
+    try {
+      await influxBackupApi.deleteBackup(file);
+      setConfirmDel(null);
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setDeleting(false);
+    }
+  }
+
+  /** Nombre de sauvegardes (toutes origines) du groupe — avertissement « dernière ». */
+  const countFor = (g: BackupGroupState): number =>
+    backups.filter((b) => b.db === g.db && (b.endpointId ?? '') === (g.endpointId ?? '')).length;
+
+  const scheduleLabel = (g: BackupGroupState, hours: number): string => {
+    const p = g.policy;
+    if (!p) return t('influxdb.backups.policy.global', { hours });
+    if (p.schedule === 'daily') return t('influxdb.backups.policy.daily', { time: p.time });
+    return t('influxdb.backups.policy.weekly', { weekday: t(`influxdb.weekday.${p.weekday ?? 1}`), time: p.time });
+  };
+
+  const lang = i18n.language;
+  const fmtDate = (iso: string) => new Date(iso).toLocaleString(lang === 'fr' ? 'fr-FR' : 'en-GB');
+
+  return (
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
+          <ArchiveRestore className="h-4 w-4 text-muted-foreground" aria-hidden />
+          {t('influxdb.backups.title')}
+        </span>
+      }
+    >
+      <div className="space-y-3 p-4">
+        <p className="text-xs text-muted-foreground">{t('influxdb.backups.hint')}</p>
+
+        {error && (
+          <p role="alert" className="rounded-lg border border-crit/30 bg-crit/10 px-3 py-2 text-xs text-crit">
+            {error}
+          </p>
+        )}
+
+        {loading && !data ? (
+          <Skeleton className="h-40 w-full" />
+        ) : data ? (
+          <>
+            {/* Planificateur */}
+            <div className="flex flex-wrap items-center gap-2">
+              {!data.scheduler.enabled && (
+                <Badge tone="warn">{t('influxdb.backups.scheduler.disabled')}</Badge>
+              )}
+              {data.scheduler.lastResult && (
+                <span className="text-xs text-muted-foreground">
+                  {t('influxdb.backups.scheduler.lastResult', {
+                    files: data.scheduler.lastResult.files,
+                    pruned: data.scheduler.lastResult.pruned,
+                    errors: data.scheduler.lastResult.errors.length,
+                  })}
+                </span>
+              )}
+            </div>
+
+            {/* Aucun backup auto (partout) → bandeau premier cycle en attente */}
+            {data.groups.every((g) => g.last === null) && (
+              <p className="rounded-lg border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">
+                {t('influxdb.backups.empty')}
+              </p>
+            )}
+
+            {/* Groupes (instance × base) */}
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-muted-foreground">
+                  <tr className="border-b">
+                    <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.db')}</th>
+                    <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.schedule')}</th>
+                    <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.status')}</th>
+                    <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.last')}</th>
+                    <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.size')}</th>
+                    <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.next')}</th>
+                    <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.verify')}</th>
+                    <th className="py-1.5 pr-3 font-medium">{t('influxdb.backups.copy')}</th>
+                    {isAdmin && <th className="py-1.5 font-medium" aria-label={t('influxdb.backups.delete')} />}
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.groups.map((g) => {
+                    const key = groupKey(g);
+                    const pending = verifyPending[key] != null;
+                    return (
+                      <tr key={key} className="border-b border-dashed last:border-0 align-top">
+                        <td className="py-2 pr-3">
+                          <span className="font-medium">{g.db}</span>
+                          {g.endpointId && <span className="ml-1 text-muted-foreground">({g.endpointId})</span>}
+                        </td>
+                        <td className="py-2 pr-3 text-muted-foreground">{scheduleLabel(g, data.scheduler.intervalHours)}</td>
+                        <td className="py-2 pr-3">
+                          <Badge tone={statusTone(g.status)}>{t(`influxdb.backups.status.${g.status}`)}</Badge>
+                        </td>
+                        <td className="py-2 pr-3 text-muted-foreground">
+                          {g.last ? (
+                            <>
+                              <span className="block text-foreground">{fmtDate(g.last.createdAt)}</span>
+                              <span>
+                                {g.last.tables} tables · {g.last.rows} lignes
+                              </span>
+                            </>
+                          ) : (
+                            '—'
+                          )}
+                        </td>
+                        <td className="py-2 pr-3 text-muted-foreground">{g.last ? fmtBytes(g.last.size) : '—'}</td>
+                        <td className="py-2 pr-3 text-muted-foreground">
+                          {g.nextRunAt != null ? fmtDate(new Date(g.nextRunAt).toISOString()) : '—'}
+                        </td>
+                        <td className="py-2 pr-3">
+                          {pending ? (
+                            <Badge tone="warn">{t('influxdb.backups.verify.running')}</Badge>
+                          ) : g.verify ? (
+                            g.verify.ok && (g.verify.note ?? '').includes('empreinte absente') ? (
+                              <Badge tone="warn">{t('influxdb.backups.verify.noHash')}</Badge>
+                            ) : g.verify.ok ? (
+                              <Badge tone="ok">{t('influxdb.backups.verify.ok', { date: fmtDate(g.verify.at) })}</Badge>
+                            ) : (
+                              <Badge tone="crit">{t('influxdb.backups.verify.ko', { date: fmtDate(g.verify.at), note: g.verify.note ?? '' })}</Badge>
+                            )
+                          ) : g.last ? (
+                            <span className="text-muted-foreground">{t('influxdb.backups.verify.never')}</span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                        <td className="py-2 pr-3">
+                          {g.copy ? (
+                            g.copy.ok ? (
+                              <Badge tone="ok">{t('influxdb.backups.copy.ok', { date: fmtDate(g.copy.at) })}</Badge>
+                            ) : (
+                              <Badge tone="crit">{t('influxdb.backups.copy.ko', { error: g.copy.error ?? '' })}</Badge>
+                            )
+                          ) : (
+                            <span className="text-muted-foreground">{t('influxdb.backups.copy.none')}</span>
+                          )}
+                        </td>
+                        {isAdmin && (
+                          <td className="py-2">
+                            {g.last && confirmDel?.key !== key && (
+                              <div className="flex justify-end gap-1">
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={pending}
+                                  onClick={() => void doVerify(key, g.last!.file)}
+                                  title={t('influxdb.backups.verify')}
+                                >
+                                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> {t('influxdb.backups.verify')}
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={() => setConfirmDel({ key, file: g.last!.file })}
+                                  title={t('influxdb.backups.delete')}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" aria-hidden /> {t('influxdb.backups.delete')}
+                                </Button>
+                              </div>
+                            )}
+                            {g.last && confirmDel?.key === key && (
+                              <div className="space-y-1.5 rounded-lg border border-warn/40 bg-warn/10 p-2 text-right">
+                                <p className="text-[11px]">{t('influxdb.backups.delete.confirm', { file: confirmDel.file })}</p>
+                                {countFor(g) <= 1 && (
+                                  <p className="text-[11px] font-medium text-crit">{t('influxdb.backups.delete.last')}</p>
+                                )}
+                                <div className="flex justify-end gap-1">
+                                  <Button variant="ghost" size="sm" disabled={deleting} onClick={() => setConfirmDel(null)}>
+                                    ✕
+                                  </Button>
+                                  <Button
+                                    variant="default"
+                                    size="sm"
+                                    disabled={deleting}
+                                    onClick={() => void doDelete(confirmDel.file)}
+                                  >
+                                    {deleting ? '…' : t('influxdb.backups.delete')}
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Espace disque (D7 — backupDir + copyDir) */}
+            {data.disks.length > 0 && (
+              <section className="space-y-1">
+                <p className="flex items-center gap-1.5 text-xs font-medium">
+                  <HardDrive className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+                  {t('influxdb.backups.disk')}
+                </p>
+                {data.disks.map((d) => (
+                  <p key={d.path} className="truncate text-[11px] text-muted-foreground" title={d.path}>
+                    {d.path} — {t('influxdb.backups.disk.free', { free: fmtBytes(d.free), total: fmtBytes(d.total) })}
+                  </p>
+                ))}
+              </section>
+            )}
+          </>
+        ) : (
+          <p className="text-xs text-muted-foreground">{t('common.error')}</p>
+        )}
+      </div>
+    </CollapsibleSection>
+  );
+}

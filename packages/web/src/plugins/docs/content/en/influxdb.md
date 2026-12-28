@@ -194,6 +194,73 @@ possible loss covers data written since the **last backup**. To minimize it:
 - **Out of scope**: the root cause of a corruption (disk, abrupt power loss…) is
   not fixed — if it recurs, diagnose the host; restart/repair only target the
   configured **global** instance (shards are managed as separate instances).
+  *Per-database policies, retention, SHA-256 verification, external copy and
+  deletion: see [§10 — Automatic backups & per-database policy](#10-automatic-backups--per-database-policy).*
+
+### 10. Automatic backups & per-database policy
+
+The **"Backups" card** (InfluxDB page) reports the state of the automatic
+backup policy per **(instance, database)**: last successful **automatic**
+backup (date, size, tables/rows), derived state (**OK / failed / late /
+never**), next run, effective schedule, **verification** and **external
+copy** states, disk space (backup folder + copy folder) and last cycle summary.
+
+#### Per-database policy (admin)
+
+**Administration → "InfluxDB" → "Per-database policy"** tab: a listed database
+follows **its own policy** — it is **excluded from the global interval** (no
+double backup); unlisted databases keep the **global interval**:
+
+- **Schedule**: `daily` (every day at HH:MM) or `weekly` (every **weekday** at
+  HH:MM) — **server local time**; `cron` is not supported (rejected with an
+  explicit message);
+- **Retention**: **count** (1–365) and/or **days** (1–3650) — empty = fall back
+  to the global retention; when both combine, **the strictest prunes**; only
+  **automatic** backups are purged (manual, imported and legacy ones are
+  **never**);
+- **Tables**: optional subset (checkboxes loaded from the database) — the
+  manifest lists only what was actually saved;
+- **Enabled**: temporarily disables an entry without removing it.
+
+Retention runs **after every successful backup** (automatic **or manual**),
+**never after a failure**.
+
+#### SHA-256 integrity & verification
+
+Each new backup carries the **SHA-256 fingerprint** of the final ZIP in its
+**companion manifest** (`.manifest.json` — the manifest inside the ZIP cannot
+contain its own fingerprint). Two ways to verify:
+
+- the **"Verify" button** (card, admin) or the automatic chain **"Verify
+  automatically after each backup"** (global config): the ZIP is **re-read in
+  streaming** (fingerprint + CSV row count vs manifest) — system task,
+  cancellable; result (OK/failed + detail) persisted in the companion and
+  shown on the card. Older backups **without fingerprint**: **row count check
+  only**;
+- the Centreon alarm **`influx_backup_age_hours`**: age (in hours) of the last
+  successful backup of **enabled** groups — the weak link (server-global value,
+  cluster target).
+
+#### External copy (never blocking)
+
+The **"External copy folder"** field (or the `INFLUX_BACKUP_COPY_DIR` env
+variable, e.g. an NFS mount): after each successful backup (+ verification if
+enabled), the ZIP and its companion are copied **atomically** (`.tmp-` →
+rename). **Any failure is non-blocking** (target missing, permissions, full
+disk): "copy failed — reason" state on the card + warning log, **backup /
+retention / verification continue normally**. Empty = copy disabled.
+
+#### Manual deletion & safeguards
+
+- **"Delete"** (card, admin): irreversible removal of a backup (ZIP +
+  companion), with **built-in confirmation** and a warning when it is the
+  **last** backup of the database — traced in the admin audit
+  (`influxBackup.delete`);
+- **disk space guard**: before any scheduling, if free space is below
+  `max(2 GiB, 1.25 × last backup)`, the group is **skipped** (state on the
+  card, no failed task);
+- **orphan `.part` files**: truncated files older than 10 minutes are removed
+  at worker startup.
 
 ---
 

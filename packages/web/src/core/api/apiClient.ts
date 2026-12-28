@@ -786,6 +786,10 @@ export function fetchInfluxBackups(): Promise<{
     rows: number;
     /** INF-D (plan 53) — noms + nb de lignes PAR table (cases à cocher du dialogue). */
     tableList?: Array<{ name: string; rows: number }>;
+    /** Lot 4a — drapeau « sauvegarde automatique » (INF-E carte « Sauvegardes »). */
+    auto?: boolean;
+    /** Lot 4a — endpoint du shard (absent = instance globale). */
+    endpointId?: string;
   }>;
 }> {
   return getJson('/api/influxdb/backups');

@@ -17,6 +17,7 @@ import { InfluxRepairCard } from '../components/repair-card';
 import { InfluxTasksCard } from '../components/tasks-card';
 import { InfluxConsolidationCard } from '../components/consolidation-card';
 import { InfluxFreshnessCard } from '../components/freshness-card';
+import { InfluxBackupsCard } from '../components/backups-card';
 import { Skeleton } from '../../../components/ui/skeleton';
 
 /**
@@ -89,6 +90,9 @@ export function InfluxDbPage() {
           <InfluxConsolidationCard consolidation={data.consolidation ?? null} />
           <InfluxFreshnessCard />
           <InfluxSizingCard />
+          {/* INF-E (plan 54 — D7) — carte « Sauvegardes » : état par (instance, base)
+              de la politique de sauvegarde (actions admin : vérifier/supprimer). */}
+          <InfluxBackupsCard isAdmin={isAdmin} />
           <InfluxActionsPanel
             canAct={data.canAct}
             enabled={data.enabled}
