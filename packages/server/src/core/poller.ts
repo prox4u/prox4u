@@ -94,6 +94,8 @@ import type { InfluxArchiver } from './influx-archiver.js';
 import type { InfluxAutoBackup, InfluxBackupConfigStore } from './influx-auto-backup.js';
 // 58c INV-F6 (plan 58) — exports programmés d'inventaire (store + worker K2).
 import type { InventoryExportScheduleStore } from './inventory-export-schedule.js';
+// 58d INV-F5 (plan 58) — journal des snapshots d'inventaire.
+import type { InventoryHistoryStore } from './inventory-history.js';
 import type { InfluxBackupPolicyStore } from './influx-backup-policy.js';
 import type { InfluxConsolidator } from './influx-consolidator.js';
 import type { WsHub } from './ws-hub.js';
@@ -317,6 +319,8 @@ export interface AppContext {
    */
   invExportSchedule?: InventoryExportScheduleStore;
   invExportDir?: string;
+  /** 58d INV-F5 (plan 58) — journal `data/inventory-history.jsonl`. Optionnel. */
+  invHistory?: InventoryHistoryStore;
   /**
    * Store d'artefacts (K4 — S2) : data/artifacts/ (fichiers produits par les
    * tâches — ZIP, exports, rapports). Lu par GET /api/jobs/:id/artifact et

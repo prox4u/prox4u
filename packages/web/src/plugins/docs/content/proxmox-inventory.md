@@ -144,3 +144,12 @@ Par défaut, l'export porte sur la **vue filtrée** (lignes affichées). Pour ex
 
 **Les données semblent anciennes ?**
 L'inventaire est mis en cache **5 minutes** par endpoint, et la page affiche l'âge réel des données (« Données du … »). Cliquez sur **Rafraîchir** pour forcer un **recompute** (limité à un refresh forcé tous les 30 s par endpoint — anti-abus). Si un endpoint est indisponible, un bandeau le signale et la dernière valeur connue est servie en attendant.
+
+### 9. Historique (INV-F5)
+
+Un **snapshot journalier** du parc (une entrée par jour civil, **keep 30 jours** —
+`data/inventory-history.jsonl`) est écrit par le worker des exports programmés.
+Le panneau **« Historique »** permet de choisir deux jours (A = veille, B = jour)
+et affiche le **diff** (machines ajoutées / supprimées / modifiées avec les champs
+changés) + les KPIs du parc (total / VMs / LXC). Le diff est calculé côté client
+par la fonction pure shared `inventoryDiff`.

@@ -1,7 +1,9 @@
 import { readdirSync, statSync } from 'node:fs';
 import path from 'node:path';
+import type { InvHistorySnapshot } from '@prox4u/shared';
 import type { AppContext } from './poller.js';
 import type { InventoryExportScheduleStore } from './inventory-export-schedule.js';
+import { inventoryHistoryDue, type InventoryHistoryStore } from './inventory-history.js';
 
 /**
  * 58c INV-F6 (plan 58) — worker K2 des exports d'inventaire programmés : tick
@@ -51,6 +53,9 @@ export class InventoryExportWorker {
     private ctx: AppContext,
     private store: InventoryExportScheduleStore,
     private exportDir: string,
+    /** 58d INV-F6→F5 — snapshot journalier d'inventaire (même worker/acteur). */
+    private history?: InventoryHistoryStore,
+    private collectHistory?: () => Promise<InvHistorySnapshot>,
   ) {}
 
   start(): void {
@@ -79,6 +84,23 @@ export class InventoryExportWorker {
       this.ctx.logger.info('exports programmés inventaire : tâche soumise (tick)');
     } catch (err) {
       this.ctx.logger.warn(`exports programmés inventaire : tick en échec — ${(err as Error).message}`);
+    }
+    // 58d INV-F5 (plan 58) — snapshot journalier d'inventaire (indépendant de
+    // l'échéance d'export) : un par jour civil, purge 30 jours. Best-effort.
+    void this.writeHistorySnapshot();
+  }
+
+  /** Snapshot du jour si absent — ne lève jamais. */
+  async writeHistorySnapshot(): Promise<void> {
+    if (!this.history || !this.collectHistory) return;
+    try {
+      const snaps = this.history.read();
+      if (!inventoryHistoryDue(Date.now(), snaps)) return;
+      const snap = await this.collectHistory();
+      this.history.appendAndPrune(snap);
+      this.ctx.logger.info(`historique inventaire : snapshot écrit (${snap.machines.length} machines)`);
+    } catch (err) {
+      this.ctx.logger.warn(`historique inventaire : snapshot en échec — ${(err as Error).message}`);
     }
   }
 }

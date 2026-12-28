@@ -25,7 +25,7 @@ import type {
   VmNetResponse,
   ZfsArcResponse,
 } from '@prox4u/shared';
-import type { InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossesResponse, InfluxResourcesResponse } from '@prox4u/shared';
+import type { InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossesResponse, InfluxResourcesResponse, InvHistorySnapshot } from '@prox4u/shared';
 import type {
   WhatIfScenario,
   WhatIfElement,
@@ -424,6 +424,21 @@ export interface InvExportJob {
 }
 export function listInvExportJobs(): Promise<{ jobs: InvExportJob[] }> {
   return getJson('/api/jobs?kind=inventory.export&limit=5');
+}
+
+// 58d INV-F5 (plan 58) — historique d'inventaire (méta par jour + snapshot).
+export interface InvHistoryMeta {
+  at: number;
+  day: string;
+  total: number;
+  qemu: number;
+  lxc: number;
+}
+export function fetchInvHistoryMeta(): Promise<{ snapshots: InvHistoryMeta[] }> {
+  return getJson('/api/inventory-history');
+}
+export function fetchInvHistorySnapshot(day: string): Promise<{ snapshot: InvHistorySnapshot | null }> {
+  return getJson(`/api/inventory-history/snapshot?day=${encodeURIComponent(day)}`);
 }
 
 /**

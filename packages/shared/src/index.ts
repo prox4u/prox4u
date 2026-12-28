@@ -179,6 +179,8 @@ export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, Vm
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
 export { DEFAULT_INV_FILTER, filterInvRows, invSearchHay, sortInvRows, invSummary, invTotalDiskMb, fmtSize, fmtUptime, invFilterSummary, INV_COLUMNS, invToTxt, invToCsv, invToSpreadsheetML, invToJson, invToFormat, invCompliance, invWorstSeverity, groupInvRows, osFamilyFromId, ostypeFamily, osPrettyFromOstype, osDisplay, archLabel } from './proxmox-inventory.js';
+// 58d INV-F5 (plan 58) — historique d'inventaire (diff pur + KPIs).
+export { inventoryDiff, invHistoryKpis, type InvHistoryMachine, type InvHistorySnapshot, type InvHistoryDiff, type InvHistoryChange, type InvHistoryKpis } from './inventory-history.js';
 export type { InvDisk, InvInterface, InvVm, ProxmoxInventoryEndpoint, ProxmoxInventoryResponse, InvFilter, InvSortKey, InvSortDir, InvSummary, InvExportOpts, InvColumnDef, InvExportCtx, InvLocale, InvFinding, InvFindingCode, InvComplianceResult, InvGroupBy, InvGroup, InvGroupTotals } from './proxmox-inventory.js';
 export { osEolInfo, OS_EOL_TABLE } from './os-eol.js';
 export type { OsEolInfo, OsEolStatus } from './os-eol.js';

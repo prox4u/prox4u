@@ -2,8 +2,8 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'rea
 import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import type { BackupGuestState, BackupsEndpointData, InvFilter, InvGroup, InvGroupBy, InvLocale, InvSortDir, InvSortKey, InvVm, ProxmoxInventoryResponse } from '@prox4u/shared';
-import { INV_COLUMNS, filterInvRows, fmtSize, groupInvRows, invCompliance, invSearchHay, invSummary, invToFormat, sortInvRows } from '@prox4u/shared';
-import { fetchBackups, fetchProxmoxInventory, fetchInvExportSchedule, listInvExportArtifacts, putInvExportSchedule, runInvExportNow, listInvExportJobs, type InvExportSchedule, type InvExportArtifact, type InvExportJob } from '../../../core/api/apiClient';
+import { INV_COLUMNS, filterInvRows, fmtSize, groupInvRows, invCompliance, invHistoryKpis, invSearchHay, invSummary, invToFormat, inventoryDiff, sortInvRows, type InvHistorySnapshot } from '@prox4u/shared';
+import { fetchBackups, fetchProxmoxInventory, fetchInvExportSchedule, listInvExportArtifacts, putInvExportSchedule, runInvExportNow, listInvExportJobs, fetchInvHistoryMeta, fetchInvHistorySnapshot, type InvExportSchedule, type InvExportArtifact, type InvExportJob, type InvHistoryMeta } from '../../../core/api/apiClient';
 import { AnchoredPanel } from '../../../components/ui/anchored-panel';
 import { Button } from '../../../components/ui/button';
 import { Card, CardContent } from '../../../components/ui/card';
@@ -252,6 +252,39 @@ export function ProxmoxInventoryPage() {
   const [sched, setSched] = useState<InvExportSchedule | null>(null);
   const [arts, setArts] = useState<InvExportArtifact[]>([]);
   const [jobs, setJobs] = useState<InvExportJob[]>([]);
+  // 58d INV-F5 (plan 58) — historique : snapshots journaliers + diff.
+  const [histMeta, setHistMeta] = useState<InvHistoryMeta[]>([]);
+  const [histDayA, setHistDayA] = useState('');
+  const [histDayB, setHistDayB] = useState('');
+  const [histA, setHistA] = useState<InvHistorySnapshot | null>(null);
+  const [histB, setHistB] = useState<InvHistorySnapshot | null>(null);
+  useEffect(() => {
+    fetchInvHistoryMeta()
+      .then((r) => {
+        setHistMeta(r.snapshots);
+        setHistDayA((d) => d || r.snapshots[1]?.day || '');
+        setHistDayB((d) => d || r.snapshots[0]?.day || '');
+      })
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!histDayA) {
+      setHistA(null);
+      return;
+    }
+    fetchInvHistorySnapshot(histDayA)
+      .then((r) => setHistA(r.snapshot))
+      .catch(() => setHistA(null));
+  }, [histDayA]);
+  useEffect(() => {
+    if (!histDayB) {
+      setHistB(null);
+      return;
+    }
+    fetchInvHistorySnapshot(histDayB)
+      .then((r) => setHistB(r.snapshot))
+      .catch(() => setHistB(null));
+  }, [histDayB]);
   const reloadSched = useCallback(() => {
     fetchInvExportSchedule().then(setSched).catch(() => {});
     listInvExportArtifacts().then((r) => setArts(r.artifacts)).catch(() => {});
@@ -807,6 +840,76 @@ export function ProxmoxInventoryPage() {
             ))
           )}
         </div>
+      </details>
+
+      {/* 58d INV-F5 (plan 58) — historique : diff journalier (A = veille, B = jour). */}
+      <details className="rounded-xl border bg-card p-3">
+        <summary className="cursor-pointer text-xs font-semibold">{t('pxinv.hist.title')}</summary>
+        {histMeta.length === 0 ? (
+          <div className="mt-2 text-[11px] text-muted-foreground">{t('pxinv.hist.empty')}</div>
+        ) : (
+          <>
+            <div className="mt-2 flex flex-wrap items-center gap-3 text-xs">
+              <label className="inline-flex items-center gap-1.5">
+                {t('pxinv.hist.dayA')}
+                <select
+                  value={histDayA}
+                  onChange={(e) => setHistDayA(e.target.value)}
+                  className="h-7 rounded-md border bg-background px-1.5"
+                >
+                  {histMeta.map((m) => (
+                    <option key={m.day} value={m.day}>
+                      {m.day}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="inline-flex items-center gap-1.5">
+                {t('pxinv.hist.dayB')}
+                <select
+                  value={histDayB}
+                  onChange={(e) => setHistDayB(e.target.value)}
+                  className="h-7 rounded-md border bg-background px-1.5"
+                >
+                  {histMeta.map((m) => (
+                    <option key={m.day} value={m.day}>
+                      {m.day}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <span className="tabular-nums text-muted-foreground">
+                {t('pxinv.hist.total')} {invHistoryKpis(histB).total} · {t('pxinv.hist.qemu')} {invHistoryKpis(histB).qemu} ·{' '}
+                {t('pxinv.hist.lxc')} {invHistoryKpis(histB).lxc}
+              </span>
+            </div>
+            {(() => {
+              const d = inventoryDiff(histA, histB);
+              if (d.added.length === 0 && d.removed.length === 0 && d.changed.length === 0) {
+                return <div className="mt-2 text-[11px] text-muted-foreground">{t('pxinv.hist.same')}</div>;
+              }
+              return (
+                <div className="mt-2 space-y-1 text-[11px]">
+                  {d.added.map((m) => (
+                    <div key={`a${m.vmid}`} className="text-ok">
+                      + {m.name} (#{m.vmid})
+                    </div>
+                  ))}
+                  {d.removed.map((m) => (
+                    <div key={`r${m.vmid}`} className="text-crit">
+                      − {m.name} (#{m.vmid})
+                    </div>
+                  ))}
+                  {d.changed.map((c) => (
+                    <div key={`c${c.vmid}`} className="text-warn">
+                      ~ {c.after.name} (#{c.vmid}) : {c.fields.join(', ')}
+                    </div>
+                  ))}
+                </div>
+              );
+            })()}
+          </>
+        )}
       </details>
 
       {error && (

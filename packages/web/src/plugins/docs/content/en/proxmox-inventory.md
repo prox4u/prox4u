@@ -144,3 +144,12 @@ By default, the export covers the **filtered view** (displayed rows). To export 
 
 **The data looks stale?**
 The inventory is **cached for 5 minutes** per endpoint, and the page shows the real age of the data ("Data as of …"). Click **Refresh** to force a **recompute** (limited to one forced refresh per 30 s per endpoint — anti-abus). If an endpoint is unavailable, a banner reports it and the last known value is served in the meantime.
+
+### 9. History (INV-F5)
+
+A **daily snapshot** of the fleet (one entry per civil day, **keep 30 days** —
+`data/inventory-history.jsonl`) is written by the scheduled-exports worker. The
+**"History"** panel lets you pick two days (A = previous, B = current) and shows
+the **diff** (machines added / removed / changed with the changed fields) + fleet
+KPIs (total / VMs / LXC). The diff is computed client-side by the pure shared
+function `inventoryDiff`.

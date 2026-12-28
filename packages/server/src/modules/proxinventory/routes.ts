@@ -19,6 +19,9 @@ import { AGENT_CONCURRENCY, mapLimit } from '../../core/prox4u-client.js';
 // 58c INV-F6 (plan 58) — exports programmés (worker K2 + tâche K3 + routes).
 import { INVENTORY_EXPORT_ACTOR, listExportArtifacts } from '../../core/inventory-export-worker.js';
 import { INV_EXPORT_KEEP, type InvExportFormat } from '../../core/inventory-export-schedule.js';
+// 58d INV-F5 (plan 58) — historique d'inventaire (meta + snapshot par jour).
+import { dayKey } from '../../core/inventory-history.js';
+import { invHistoryKpis } from '@prox4u/shared';
 import { TaskBusyError } from '../../core/task-store.js';
 import { registerProxInventoryTasks } from './tasks.js';
 
@@ -234,6 +237,25 @@ export function registerProxInventory(app: FastifyInstance, ctx: AppContext, _po
       reply.header('Content-Type', `${ext};charset=utf-8`);
       reply.header('Content-Disposition', `attachment; filename="${name}"`);
       reply.send(readFileSync(file));
+    });
+  }
+
+  // 58d INV-F5 (plan 58) — historique : méta par jour civil + snapshot complet
+  // à la demande (le diff est calculé côté client via `inventoryDiff` shared).
+  const hist = ctx.invHistory;
+  if (hist) {
+    app.get('/api/inventory-history', async (req, reply) => {
+      if (!req.authUser) return reply.code(401).send({ error: 'unauthenticated' });
+      const snapshots = hist.read().map((s) => ({ at: s.at, day: dayKey(s.at), ...invHistoryKpis(s) }));
+      reply.send({ snapshots });
+    });
+    app.get('/api/inventory-history/snapshot', async (req, reply) => {
+      if (!req.authUser) return reply.code(401).send({ error: 'unauthenticated' });
+      const q = req.query as { day?: string };
+      const day = typeof q.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(q.day) ? q.day : '';
+      if (!day) return reply.code(400).send({ error: 'day (YYYY-MM-DD) requis' });
+      const snap = hist.read().find((s) => dayKey(s.at) === day) ?? null;
+      reply.send({ snapshot: snap });
     });
   }
 

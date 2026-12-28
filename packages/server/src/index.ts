@@ -13,6 +13,9 @@ import { InfluxAutoBackup, InfluxBackupConfigStore } from './core/influx-auto-ba
 // 58c INV-F6 (plan 58) — exports programmés d'inventaire (config + worker K2).
 import { InventoryExportScheduleStore } from './core/inventory-export-schedule.js';
 import { InventoryExportWorker } from './core/inventory-export-worker.js';
+// 58d INV-F5 (plan 58) — snapshot journalier d'inventaire (worker K2).
+import { InventoryHistoryStore } from './core/inventory-history.js';
+import { computeInventory } from './modules/proxinventory/routes.js';
 import { InfluxBackupPolicyStore, sweepStaleParts } from './core/influx-backup-policy.js';
 import { InfluxConsolidator } from './core/influx-consolidator.js';
 import { InfluxArchiver } from './core/influx-archiver.js';
@@ -362,7 +365,16 @@ async function main(): Promise<void> {
   const invExportDir = path.join(path.dirname(config.authFile), 'inventory-exports');
   ctx.invExportSchedule = invExportStore;
   ctx.invExportDir = invExportDir;
-  const invExportWorker = new InventoryExportWorker(ctx, invExportStore, invExportDir);
+  const invHistoryStore = new InventoryHistoryStore(path.join(path.dirname(config.authFile), 'inventory-history.jsonl'));
+  ctx.invHistory = invHistoryStore;
+  const invExportWorker = new InventoryExportWorker(ctx, invExportStore, invExportDir, invHistoryStore, async () => {
+    const machines = [];
+    for (const ep of ctx.endpoints) {
+      const inv = await computeInventory(ep);
+      for (const v of inv.vms) machines.push({ vmid: v.vmid, name: v.name, node: v.node, type: v.type, status: v.status });
+    }
+    return { at: Date.now(), machines };
+  });
   invExportWorker.start();
   // L'archiver a besoin de ctx (config/logger/influx) et ctx doit le contenir
   // (routes d'actions) → on le crée après ctx puis on le pose dessus.
