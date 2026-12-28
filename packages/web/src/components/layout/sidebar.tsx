@@ -35,13 +35,14 @@ export function Sidebar() {
         <PluginMenu />
       </nav>
 
-      {/* Mascotte Prox4u — sous le menu, au-dessus de l'indicateur LIVE */}
+      {/* Mascotte Prox4u — sous le menu, au-dessus de l'indicateur LIVE ;
+          réduite de 50 % (demande utilisateur 2026-12-28), centrée. */}
       <div className="px-3 pb-3">
         <img
           src="/images/robot-cosy-sidebar.webp"
           alt=""
           aria-hidden
-          className="h-auto w-full rounded-lg border border-border"
+          className="mx-auto h-auto w-1/2 rounded-lg border border-border"
         />
       </div>
 
