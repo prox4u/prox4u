@@ -175,6 +175,8 @@ export { buildStorageVolumes } from './storage-volumes.js';
 export type { StorageVolumesResult, LunSizes } from './storage-volumes.js';
 export type { StorageRow, StorageRowAll, StorageVmRef, StorageKind, StorageInventoryFilter, StorageInventoryEndpoint, StorageInventoryResponse, StorageHierarchyGroup, StorageSortKey, StorageSortDir, StorageSort, DatastorePoint, DatastoreForecastPolicy, DatastoreHistoryEntry, DatastoreHistoryResponse, DatastoreRange } from './storage-inventory.js';
 export { applyVmPreset, buildVmTree, buildVmTreeByPool, buildVmTreeByTag, DEFAULT_VM_FILTER, filterVmRows, filterVmRowsWithEp, findVmMatches, groupVmRowsWithEp, isVmPresetId, parseVmSearch, poolTagBranchVms, psiWorstOf, sortVmRows, sortVmRowsByBackup, sortVmRowsWithEp, vmExportToCsv, vmExportToJson, vmTreeFingerprint, vmTreeMatches, vmTableDefaultColumns, VM_BACKUP_STALE_HOURS, VM_PRESET_VIEWS, VM_SNAPSHOT_STALE_DAYS, VM_TABLE_COLUMNS, VM_TABLE_COLUMN_IDS } from './vm-view.js';
+// 58e VMS-F F1 (plan 58) — dimensionnement VM (pur).
+export { vmRightsizing, type VmRightsizingAlloc, type VmRightsizingResult } from './vm-rightsizing.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';

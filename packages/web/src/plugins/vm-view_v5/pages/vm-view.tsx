@@ -6,12 +6,15 @@ import {
   buildVmTree,
   buildVmTreeByPool,
   buildVmTreeByTag,
+  DEFAULT_VM_FILTER,
+  filterVmRowsWithEp,
   findVmMatches,
   isNodeInMaintenance,
   isVmPresetId,
   MAX_VM_VIEWS,
   parseVmRef,
   poolTagBranchVms,
+  sortVmRowsWithEp,
   vmTreeFingerprint,
 } from '@prox4u/shared';
 import { Button } from '../../../components/ui/button';
@@ -399,6 +402,50 @@ export function VmViewPage() {
     [endpoints, selectedRow],
   );
 
+  // 58e VMS-F F2 (plan 58) — ordre D'AFFICHAGE (filtre + tri shared, même
+  // pipeline que VmTable) pour la navigation VM précédente/suivante (boutons +
+  // J/K). Preset/backup exclus du repli (cas limite documenté STATUS 58e).
+  const neighborOrder = useMemo<VmRow[]>(() => {
+    let base = scopedRows;
+    if (nodefSel) {
+      const sep = nodefSel.indexOf('/');
+      if (sep > 0) {
+        const epId = nodefSel.slice(0, sep);
+        const nodeName = nodefSel.slice(sep + 1);
+        base = base.filter((r) => r.endpointId === epId && r.vm.node === nodeName);
+      }
+    }
+    const filtered = filterVmRowsWithEp(base, query, {
+      ...DEFAULT_VM_FILTER,
+      cluster: clusterSel || 'all',
+      status: (statusSel || 'all') as typeof DEFAULT_VM_FILTER.status,
+      type: (typeSel || 'all') as typeof DEFAULT_VM_FILTER.type,
+    });
+    // « lastBackup » n'est pas triable par le cœur shared (donnée /api/backups
+    // du tableau) → repli « name » pour l'ordre de navigation (cas limite).
+    return sortVmRowsWithEp(filtered, sortKey === 'lastBackup' ? 'name' : sortKey, sortDir);
+  }, [scopedRows, nodefSel, query, clusterSel, statusSel, typeSel, sortKey, sortDir]);
+  const navIdx = selectedRow
+    ? neighborOrder.findIndex((r) => r.endpointId === selectedRow.endpointId && r.vm.vmid === selectedRow.vm.vmid)
+    : -1;
+  const navPrev = navIdx > 0 ? neighborOrder[navIdx - 1] : null;
+  const navNext = navIdx >= 0 && navIdx < neighborOrder.length - 1 ? neighborOrder[navIdx + 1] : null;
+  const navTo = useCallback((r: VmRow | null) => {
+    if (r) setParam('vm', `${r.endpointId}/${r.vm.vmid}`);
+  }, [setParam]);
+  // Raccourcis J/K (VMS-F F2) — détail ouvert uniquement, hors champs de saisie.
+  useEffect(() => {
+    if (!vmSel) return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'j') navTo(navNext);
+      else if (e.key === 'k') navTo(navPrev);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [vmSel, navPrev, navNext, navTo]);
+
   // Nœud détaillé : recherche dans le snapshot (indépendante des filtres du tableau).
   const selectedNode = useMemo(() => {
     if (!nodeSel) return null;
@@ -507,6 +554,8 @@ export function VmViewPage() {
                 tab={searchParams.get('tab') ?? undefined}
                 onTabChange={(tb) => setParam('tab', tb === 'summary' ? null : tb)}
                 onClose={() => setParam('vm', null)}
+                onNavPrev={navPrev ? () => navTo(navPrev) : undefined}
+                onNavNext={navNext ? () => navTo(navNext) : undefined}
               />
             </div>
           ) : selectedNode ? (

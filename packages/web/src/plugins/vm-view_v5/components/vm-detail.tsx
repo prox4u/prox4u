@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Container, MonitorSmartphone, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ChevronLeft, ChevronRight, Container, MonitorSmartphone, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { VmDetailResponse, VmSummary, WidgetItem } from '@prox4u/shared';
-import { addWidget, matchAgentNetsByMac, mergePageConfig, psiSeverity, pveConsoleUrl, removeWidget, vmProtectionSummary } from '@prox4u/shared';
+import { addWidget, matchAgentNetsByMac, mergePageConfig, psiSeverity, pveConsoleUrl, removeWidget, vmProtectionSummary, vmRightsizing, type VmRightsizingResult } from '@prox4u/shared';
 import { VmDisksTab } from './vm-disks-tab';
 import { VmHistoryTab } from './vm-history-tab';
-import { fetchCapacity, fetchVmDetail } from '../../../core/api/apiClient';
+import { fetchCapacity, fetchVmDetail, fetchVmMetrics } from '../../../core/api/apiClient';
 import type { CapacityResponse } from '../../../core/api/types';
 import { CapacityChartBody } from '../../hypervision_v4/components/capacity-chart';
 // VMS-C2 (plan 51) — rendu Markdown SÛR (marked + DOMPurify) pour la description
@@ -44,6 +44,9 @@ interface Props {
   tab?: string;
   onTabChange: (tab: string) => void;
   onClose: () => void;
+  /** 58e VMS-F F2 (plan 58) — navigation VM précédente/suivante de la liste filtrée. */
+  onNavPrev?: () => void;
+  onNavNext?: () => void;
 }
 
 type Tab = 'summary' | 'monitor' | 'config' | 'network' | 'snapshots' | 'disks' | 'history';
@@ -160,7 +163,55 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
  * rechargé au montage, via le bouton « Actualiser », toutes les 5 min et quand
  * l'état / le nœud de la VM change. Pied : « temps réel » ≠ « configuration lue à ».
  */
-export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpdated, liveVm, tab, onTabChange, onClose }: Props) {
+/**
+ * 58e VMS-F F1 (plan 58) — corps du widget « Rightsizing » : p95 CPU/RAM sur
+ * 30 jours (`fetchVmMetrics`) vs allocation → verdict + suggestion (shared pur
+ * `vmRightsizing`). Repli noData si Influx absent / VM récente.
+ */
+function RightsizingBody({ endpointId, vmid, cores, memBytes }: { endpointId: string; vmid: number; cores: number; memBytes: number }) {
+  const { t } = useTranslation();
+  const [res, setRes] = useState<VmRightsizingResult | null>(null);
+  useEffect(() => {
+    let on = true;
+    fetchVmMetrics(endpointId, vmid, 'month')
+      .then((r) => {
+        if (on) setRes(vmRightsizing(r.points, { cores, memBytes }));
+      })
+      .catch(() => {
+        if (on) setRes(null);
+      });
+    return () => {
+      on = false;
+    };
+  }, [endpointId, vmid, cores, memBytes]);
+  if (res == null) return <PanelBody><span className="text-xs text-muted-foreground">{t('vm.rs.loading')}</span></PanelBody>;
+  if (res.verdict === 'noData') {
+    return <PanelBody><span className="text-xs text-muted-foreground">{t('vm.rs.nodata')}</span></PanelBody>;
+  }
+  const tone = res.verdict === 'oversized' ? 'text-warn' : res.verdict === 'undersized' ? 'text-crit' : 'text-ok';
+  return (
+    <PanelBody>
+      <Row label={t('vm.rs.verdict')}>
+        <span className={`font-semibold ${tone}`}>
+          {t(res.verdict === 'oversized' ? 'vm.rs.over' : res.verdict === 'undersized' ? 'vm.rs.under' : 'vm.rs.ok')}
+        </span>
+      </Row>
+      <Row label={t('vm.rs.cpu')}>{res.cpuP95 != null ? `${res.cpuP95.toFixed(0)} %` : '—'}</Row>
+      <Row label={t('vm.rs.mem')}>
+        {res.memP95 != null ? formatBytes(res.memP95) : '—'}
+        {res.memP95 != null && memBytes > 0 ? ` / ${formatBytes(memBytes)}` : ''}
+      </Row>
+      {res.suggestion && (
+        <Row label={t('vm.rs.sugg')}>
+          {res.suggestion.cores != null ? t('vm.rs.cores', { n: res.suggestion.cores }) : ''}
+          {res.suggestion.memBytes != null ? ` · ${formatBytes(res.suggestion.memBytes)}` : ''}
+        </Row>
+      )}
+    </PanelBody>
+  );
+}
+
+export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpdated, liveVm, tab, onTabChange, onClose, onNavPrev, onNavNext }: Props) {
   const { t } = useTranslation();
   const [data, setData] = useState<VmDetailResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -649,6 +700,22 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
         },
       },
       {
+        // 58e VMS-F F1 (plan 58) — dimensionnement (p95 30 j vs allocation).
+        id: 'vm-rightsizing',
+        title: t('vm.rs.title'),
+        default: { w: 4, h: 3 },
+        minW: 3,
+        minH: 2,
+        render: () => (
+          <RightsizingBody
+            endpointId={endpointId}
+            vmid={vmid}
+            cores={cores}
+            memBytes={vm?.maxmemBytes ?? vm?.memBytes ?? 0}
+          />
+        ),
+      },
+      {
         id: 'capacity-cpu',
         title: t('capacity.titleCpu'),
         default: { w: 4, h: 4 },
@@ -692,6 +759,8 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
       { widgetId: 'vm-pressure', x: 4, y: 6, w: 4, h: 3 },
       // 58a VMS-E E1 (plan 58) — état de protection (backup/réplication/HA).
       { widgetId: 'vm-protection', x: 8, y: 6, w: 4, h: 3 },
+      // 58e VMS-F F1 (plan 58) — rightsizing.
+      { widgetId: 'vm-rightsizing', x: 0, y: 13, w: 4, h: 3 },
       { widgetId: 'capacity-cpu', x: 0, y: 9, w: 4, h: 4 },
       { widgetId: 'capacity-ram', x: 4, y: 9, w: 4, h: 4 },
       { widgetId: 'capacity-disk', x: 8, y: 9, w: 4, h: 4 },
@@ -733,6 +802,28 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
         >
           <ArrowLeft className="h-4 w-4" />
         </button>
+        {(onNavPrev || onNavNext) && (
+          <div className="flex items-center gap-0.5">
+            <button
+              onClick={onNavPrev}
+              disabled={!onNavPrev}
+              title={t('vm.nav.prev')}
+              aria-label={t('vm.nav.prev')}
+              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-30"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </button>
+            <button
+              onClick={onNavNext}
+              disabled={!onNavNext}
+              title={t('vm.nav.next')}
+              aria-label={t('vm.nav.next')}
+              className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-30"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/15 text-primary">
           <VmIcon className="h-5 w-5" />
         </div>
