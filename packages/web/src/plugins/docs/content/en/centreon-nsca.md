@@ -164,6 +164,16 @@ firewall/ACL/HA/storage + datacenter options). **Accepted** diffs (admin
 action) are applied to the baseline and thus excluded; **planned** diffs
 (active maintenance window) are excluded from both.
 
+## PBS servers (BKP-A, plan 57)
+
+Target kind **"PBS server"**: supervised PBS servers (config `pbs` section,
+15-min collection) — identity = server only (no endpointId). Three metrics:
+**"Age (h) of the oldest PBS backup"** (`pbs_backup_age_hours`, weakest link
+across datastores); **"Failed PBS jobs"** (`pbs_job_failures`, enabled jobs
+whose last run is not OK); **"PBS datastores in maintenance"**
+(`pbs_datastore_maintenance`). `null` = collection error or absent server
+(Unknown state, never a fake OK).
+
 **"Critical VMs exposed"** (`whatif_critical_exposed`, plan 57): number of
 **critical** VMs (criticality factor ≥ 3 — `critical` tag or admin override)
 that would be **down** or **protection-lost** if a node of the cluster failed

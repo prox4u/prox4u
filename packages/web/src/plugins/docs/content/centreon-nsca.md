@@ -165,6 +165,16 @@ dont les **critiques uniquement** (catégories sécurité firewall/ACL/HA/stocka
 la baseline et donc exclus ; les écarts **planifiés** (fenêtre de maintenance
 active) sont exclus des deux.
 
+## Serveurs PBS (BKP-A, plan 57)
+
+Type de cible **« Serveur PBS »** : les serveurs PBS supervisés (section `pbs`
+de la config, collecte 15 min) — identité = serveur seul (pas d'endpointId).
+Trois métriques : **« Âge (h) du backup PBS le plus vieux »** (`pbs_backup_age_hours`,
+maillon faible tous datastores) ; **« Jobs PBS en échec »** (`pbs_job_failures`,
+jobs activés dont le dernier run n'est pas OK) ; **« Datastores PBS en
+maintenance »** (`pbs_datastore_maintenance`). `null` = collecte en erreur ou
+serveur absent (état Inconnu, jamais de faux OK).
+
 **« VMs critiques exposées »** (`whatif_critical_exposed`, plan 57) : nombre de
 VMs **critiques** (facteur de criticité ≥ 3 — tag `critical` ou surcharge
 admin) qui seraient **down** ou en **perte de protection** si un nœud du
