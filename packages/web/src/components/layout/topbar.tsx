@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import type { Lang } from '@prox4u/shared';
 import { setLang } from '../../i18n';
 import { useMulti } from '../../core/data/use-endpoint';
-import { useDashboard } from '../../core/data/dashboard';
+
 import { useTheme } from '../../store/theme';
 import { useLayout } from '../../store/layout';
 import { useCustomizablePage } from '../../core/widgets/customizable-page';
@@ -20,7 +20,7 @@ const LABEL_TONE: Record<HealthLabel, 'ok' | 'warn' | 'crit'> = { nominal: 'ok',
 export function Topbar() {
   const { t, i18n } = useTranslation();
   const multi = useMulti();
-  const wsConnected = useDashboard((s) => s.wsConnected);
+
   const theme = useTheme((s) => s.theme);
   const toggleTheme = useTheme((s) => s.toggle);
   const resetLayout = useLayout((s) => s.resetLayout);
@@ -63,13 +63,9 @@ export function Topbar() {
         <GlobalSearch />
 
         <div className="flex min-w-0 items-center justify-end gap-2">
-          <span className="mr-1 flex items-center gap-1.5 text-[11px] tracking-wide text-muted-foreground">
-            <span
-              className={`h-1.5 w-1.5 rounded-full ${wsConnected ? 'animate-pulse bg-ok' : 'bg-crit'}`}
-              title={wsConnected ? t('topbar.live') : t('topbar.reconnecting')}
-            />
-            {wsConnected ? t('topbar.live') : t('topbar.reconnecting')}
-          </span>
+          {/* Indicateur « LIVE » retiré de la topbar (demande utilisateur
+              2026-12-28) : doublon de l'indicateur WebSocket en bas de
+              sidebar (sidebar.tsx) — un seul emplacement. */}
           <Button variant="outline" size="sm" onClick={() => setLang(i18n.language === 'fr' ? ('en' as Lang) : ('fr' as Lang))}>
             <Globe className="h-3.5 w-3.5" />
             {i18n.language.toUpperCase()}
