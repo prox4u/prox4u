@@ -36,13 +36,18 @@ interface Props {
    */
   selectedVm: { endpointId: string; vmid: number } | null;
   onSelectVm: (row: VmRow) => void;
+  /** 58a VMS-E E4 (plan 58) — cases à cocher pour la comparaison (2–4 VMs) ? */
+  selectable?: boolean;
+  /** Clés `endpointId/vmid` cochées. */
+  selectedIds?: string[];
+  onToggleSelect?: (key: string) => void;
 }
 
 const STATUS_TONE = { running: 'ok', paused: 'warn', stopped: 'default', unknown: 'default' } as const;
 
 export function VmTable(props: Props) {
   const { t } = useTranslation();
-  const { rows, query, onQueryChange, statusSel, onStatusChange, typeSel, onTypeChange, sortKey, sortDir, onSortChange, selectedVm, onSelectVm } = props;
+  const { rows, query, onQueryChange, statusSel, onStatusChange, typeSel, onTypeChange, sortKey, sortDir, onSortChange, selectedVm, onSelectVm, selectable, selectedIds, onToggleSelect } = props;
 
   // V5 (19.3) — au retour du détail, faire défiler jusqu'à la ligne surlignée
   // (TableRow est forwardRef depuis 19.3).
@@ -133,6 +138,7 @@ export function VmTable(props: Props) {
         <Table>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
+              {selectable && <TableHead className="w-8" aria-label={t('vm.compare.column')} />}
               {header(t('vm.col.name'), 'name')}
               {header(t('vm.col.id'), 'vmid', 'w-16')}
               {header(t('vm.col.node'), 'node')}
@@ -147,7 +153,7 @@ export function VmTable(props: Props) {
           <TableBody>
             {filtered.length === 0 ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={9} className="py-10 text-center text-xs text-muted-foreground">
+                <TableCell colSpan={selectable ? 10 : 9} className="py-10 text-center text-xs text-muted-foreground">
                   {t('vm.empty')}
                 </TableCell>
               </TableRow>
@@ -162,6 +168,18 @@ export function VmTable(props: Props) {
                     onClick={() => onSelectVm(row)}
                     className={cn('cursor-pointer', selected && 'bg-accent')}
                   >
+                    {selectable && (
+                      <TableCell>
+                        <input
+                          type="checkbox"
+                          aria-label={t('vm.compare.action', { n: selectedIds?.length ?? 0 })}
+                          checked={selectedIds?.includes(`${row.endpointId}/${v.vmid}`) ?? false}
+                          onClick={(e) => e.stopPropagation()}
+                          onChange={() => onToggleSelect?.(`${row.endpointId}/${v.vmid}`)}
+                          className="h-3.5 w-3.5 accent-primary"
+                        />
+                      </TableCell>
+                    )}
                     <TableCell className="font-medium">{v.name}</TableCell>
                     <TableCell className="tabular-nums text-muted-foreground">{v.vmid}</TableCell>
                     <TableCell className="text-muted-foreground">{v.node}</TableCell>
