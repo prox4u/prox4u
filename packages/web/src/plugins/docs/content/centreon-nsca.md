@@ -154,6 +154,17 @@ Chaque métrique : état **Inconnu** explicite sur `null` (jamais de faux OK),
 trames + perfdata Nagios standards, historique des actions via le panneau
 détail. Règles du labo conservées après recette (décision plan 56 Q4).
 
+## Écarts de configuration (DRF, plans 50/52/57)
+
+Deux métriques événementielles suivent la dérive de configuration :
+**« Dérive de configuration »** (`config_drift`) = nombre total d'écarts vs
+baseline (cible nœud = écarts de config VM attribués au nœud) ;
+**« Écarts critiques de configuration »** (`config_drift_critical`, plan 57) =
+dont les **critiques uniquement** (catégories sécurité firewall/ACL/HA/stockage
++ options datacenter). Les écarts **acceptés** (action admin) sont appliqués à
+la baseline et donc exclus ; les écarts **planifiés** (fenêtre de maintenance
+active) sont exclus des deux.
+
 ## Ce qui se passe en fond
 
 Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue les règles actives :

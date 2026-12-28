@@ -154,6 +154,16 @@ Each metric: explicit **Unknown** state on `null` (never a fake OK), standard
 frames + Nagios perfdata, action history via the detail panel. Lab rules kept
 after recipe (plan 56 Q4 decision).
 
+## Configuration drift (DRF, plans 50/52/57)
+
+Two event metrics track configuration drift: **"Configuration drift"**
+(`config_drift`) = total count of diffs vs baseline (node target = VM config
+diffs attributed to the node); **"Critical configuration drifts"**
+(`config_drift_critical`, plan 57) = **critical only** (security categories
+firewall/ACL/HA/storage + datacenter options). **Accepted** diffs (admin
+action) are applied to the baseline and thus excluded; **planned** diffs
+(active maintenance window) are excluded from both.
+
 ## What happens in the background
 
 Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active rules :
