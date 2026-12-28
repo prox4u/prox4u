@@ -273,6 +273,16 @@ désactivée.
 - **fichiers `.part` orphelins** : les fichiers tronqués de plus de 10 minutes
   sont supprimés au démarrage du worker.
 
+#### Import d'une sauvegarde externe
+
+Le bouton **« Importer une sauvegarde »** (carte, admin) téléverse un ZIP
+Prox4u (manifeste interne **requis** — un ZIP sans manifeste Prox4u est refusé) :
+le fichier est streamé sur le serveur (jamais chargé en mémoire), renommé
+`backup-import-…zip` et marqué **importé** — il n'est **jamais purgé**
+automatiquement et reste **restaurable** comme une sauvegarde classique.
+Taille bornée (4 Go) ; chaque import est tracé dans l'audit admin
+(`influxBackup.import`).
+
 ---
 
 ## Ce qui se passe en fond

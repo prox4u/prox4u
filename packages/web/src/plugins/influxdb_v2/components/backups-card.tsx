@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArchiveRestore, HardDrive, ShieldCheck, Trash2 } from 'lucide-react';
+import { ArchiveRestore, HardDrive, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { CollapsibleSection } from '../../../components/ui/collapsible-section';
@@ -21,8 +21,10 @@ import { useVisibilityInterval } from '../lib/use-visibility-interval';
  * dernier cycle.
  *
  * Actions admin : « Vérifier » (tâche K3 `influxdb.backup.verify` sur la
- * dernière sauvegarde auto du groupe) et « Supprimer » (D6 — confirmation
- * 🟠 intégrée, avertissement si DERNIÈRE sauvegarde de la base).
+ * dernière sauvegarde auto du groupe), « Supprimer » (D6 — confirmation
+ * 🟠 intégrée, avertissement si DERNIÈRE sauvegarde de la base) et
+ * « Importer une sauvegarde » (D10 — ZIP externe streamé, manifeste interne
+ * Prox4u REQUIS, jamais purgé).
  *
  * Lecture : GET /api/influx-backup/status (toute session) — polling 5 min
  * gated par la visibilité de l'onglet (+ refresh 10 s tant qu'une
@@ -70,6 +72,10 @@ export function InfluxBackupsCard({ isAdmin }: Props) {
   /** Confirmation 🟠 intégrée (pattern R8) : { key, file }. */
   const [confirmDel, setConfirmDel] = useState<{ key: string; file: string } | null>(null);
   const [deleting, setDeleting] = useState(false);
+  /** INF-E (D10) — import d'une sauvegarde ZIP externe (admin). */
+  const [importing, setImporting] = useState(false);
+  const [importMsg, setImportMsg] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   const load = useCallback(async () => {
     try {
@@ -134,6 +140,22 @@ export function InfluxBackupsCard({ isAdmin }: Props) {
     }
   }
 
+  /** INF-E (D10) — import d'un ZIP de sauvegarde externe (admin). */
+  async function doImport(file: File) {
+    setImporting(true);
+    setError(null);
+    setImportMsg(null);
+    try {
+      const res = await influxBackupApi.importBackup(file);
+      setImportMsg(t('influxdb.backups.import.done', { file: res.imported }));
+      await load();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setImporting(false);
+    }
+  }
+
   /** Nombre de sauvegardes (toutes origines) du groupe — avertissement « dernière ». */
   const countFor = (g: BackupGroupState): number =>
     backups.filter((b) => b.db === g.db && (b.endpointId ?? '') === (g.endpointId ?? '')).length;
@@ -185,6 +207,33 @@ export function InfluxBackupsCard({ isAdmin }: Props) {
                 </span>
               )}
             </div>
+
+            {/* INF-E (D10) — import d'une sauvegarde ZIP externe (admin) */}
+            {isAdmin && (
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".zip"
+                  className="hidden"
+                  aria-label={t('influxdb.backups.import')}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = ''; // ré-import du MÊME fichier possible
+                    if (f) void doImport(f);
+                  }}
+                />
+                <Button variant="outline" size="sm" disabled={importing} onClick={() => fileRef.current?.click()} title={t('influxdb.backups.import.hint')}>
+                  <Upload className="h-3.5 w-3.5" aria-hidden /> {importing ? '…' : t('influxdb.backups.import')}
+                </Button>
+                <span className="text-[11px] text-muted-foreground">{t('influxdb.backups.import.hint')}</span>
+              </div>
+            )}
+            {importMsg && (
+              <p role="status" className="rounded-lg border border-ok/30 bg-ok/10 px-3 py-2 text-xs text-ok">
+                {importMsg}
+              </p>
+            )}
 
             {/* Aucun backup auto (partout) → bandeau premier cycle en attente */}
             {data.groups.every((g) => g.last === null) && (

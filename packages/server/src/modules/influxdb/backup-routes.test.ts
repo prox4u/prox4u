@@ -1,11 +1,14 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { strToU8, zipSync } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { AppContext } from '../../core/poller.js';
 import { InfluxBackupConfigStore } from '../../core/influx-auto-backup.js';
 import { InfluxBackupPolicyStore } from '../../core/influx-backup-policy.js';
+import { InfluxArchiver } from '../../core/influx-archiver.js';
 import { TaskBusyError } from '../../core/task-store.js';
 import { registerInfluxBackupAdminRoutes } from './backup-routes.js';
 
@@ -49,7 +52,7 @@ function makeCtx(
     /** INF-E (plan 54 — D2/D7) — store de politique (réel ou stub). */
     policy?: PolicyStub | null;
     /** INF-E (D7) — archiver (listBackups pour l'état carte). */
-    archiver?: { listBackups: () => Array<Record<string, unknown>> } | null;
+    archiver?: unknown;
     /** INF-E (D7) — TaskStore (list des tâches failed pour l'état carte). */
     tasks?: { list: (filter?: unknown) => Array<Record<string, unknown>> } | null;
     /** INF-E (D7) — routeurs de shards (shardClientsWithIds). */
@@ -563,5 +566,193 @@ describe('POST /api/admin/influx-backup/verify (INF-E plan 54 — D4)', () => {
     const res2 = await app2.inject({ method: 'POST', url: '/api/admin/influx-backup/verify', payload: { file: 'backup-raw-v.zip' } });
     expect(res2.statusCode).toBe(503);
     await app2.close();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// INF-E (plan 54 — D10, commit ⑥) : import d'une sauvegarde ZIP externe
+// (multipart streamé — manifeste interne REQUIS — jamais purgé — audit)
+// ---------------------------------------------------------------------------
+
+const BOUNDARY = '----prox4u-import-test-boundary';
+
+/** Corps multipart/form-data minimal — un seul champ fichier « file ». */
+function multipartBody(bytes: Buffer, fileName = 'copie-externe.zip'): Buffer {
+  return Buffer.concat([
+    Buffer.from(
+      `--${BOUNDARY}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: application/zip\r\n\r\n`,
+    ),
+    bytes,
+    Buffer.from(`\r\n--${BOUNDARY}--\r\n`),
+  ]);
+}
+
+/** ZIP de sauvegarde Prox4u factice (manifeste + 1 CSV) — octets réels. */
+function backupZip(manifest: unknown): Buffer {
+  return Buffer.from(
+    zipSync({
+      'manifest.json': strToU8(JSON.stringify(manifest)),
+      'cpu.csv': strToU8('time,usage\n2026-01-01T00:00:00Z,1.5\n'),
+    }),
+  );
+}
+
+const VALID_MANIFEST = {
+  db: 'raw',
+  createdAt: '2026-12-20T00:00:00.000Z',
+  influxVersion: '3.11.5',
+  tables: [{ name: 'cpu', rows: 1, time: 'time', tags: [], fields: [{ name: 'usage', type: 'float64' }] }],
+};
+
+/** Archiver RÉEL — readZipManifest ne touche pas ctx (mémoire bornée). */
+function realArchiver(backupDir: string): InfluxArchiver {
+  return new InfluxArchiver({ config: { influx: { backupDir } }, logger } as unknown as AppContext);
+}
+
+const injectImport = (app: FastifyInstance, payload: Buffer, contentType = `multipart/form-data; boundary=${BOUNDARY}`) =>
+  app.inject({ method: 'POST', url: '/api/admin/influx-backup/import', headers: { 'content-type': contentType }, payload });
+
+describe('POST /api/admin/influx-backup/import (INF-E plan 54 — D10)', () => {
+  it('ZIP Prox4u valide → 200 + nom normalisé + compagnon imported (SANS auto) + sha256 + audit', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { ctx } = makeCtx({ backupDir, archiver: realArchiver(backupDir) });
+    const app = await boot(ctx);
+    const res = await injectImport(app, multipartBody(backupZip(VALID_MANIFEST)));
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { imported: string; db: string; size: number; tables: number; rows: number };
+    expect(body.imported).toMatch(/^backup-import-\d{8}-\d{6}\.zip$/);
+    expect(body.db).toBe('raw');
+    expect(body.tables).toBe(1);
+    expect(body.rows).toBe(1);
+    expect(body.size).toBeGreaterThan(0);
+    // Fichier final + aucun résidu .import-*.part.
+    const full = path.join(backupDir, body.imported);
+    expect(existsSync(full)).toBe(true);
+    expect(readdirSync(backupDir).filter((f) => f.startsWith('.import-'))).toHaveLength(0);
+    // Compagnon : imported/importedAt/sha256 — SANS drapeau auto (jamais purgé D3b).
+    const companion = JSON.parse(readFileSync(path.join(backupDir, `${body.imported.slice(0, -'.zip'.length)}.manifest.json`), 'utf8')) as Record<string, unknown>;
+    expect(companion.imported).toBe(true);
+    expect(typeof companion.importedAt).toBe('string');
+    expect(Number.isFinite(Date.parse(companion.importedAt as string))).toBe(true);
+    expect(companion.sha256).toBe(createHash('sha256').update(readFileSync(full)).digest('hex'));
+    expect(companion.auto).toBeUndefined(); // héritage neutralisé (manifeste source sans auto ici)
+    expect(companion.db).toBe('raw');
+    expect(companion.tables).toEqual(VALID_MANIFEST.tables);
+    // Audit HMAC.
+    const audit = ctx.auth.audit.append as unknown as ReturnType<typeof vi.fn>;
+    expect(audit).toHaveBeenCalledTimes(1);
+    const [actor, action, target, details] = audit.mock.calls[0]!;
+    expect(action).toBe('influxBackup.import');
+    expect(target).toBe(body.imported);
+    expect(details).toMatchObject({ file: body.imported, db: 'raw', size: body.size });
+    expect(typeof (details as { sha256: string }).sha256).toBe('string');
+    expect(actor).toMatchObject({ id: 'u1' });
+    await app.close();
+  });
+
+  it('manifeste source avec auto:true + verify/copy → neutralisés dans le compagnon (jamais purgé, état vierge)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { ctx } = makeCtx({ backupDir, archiver: realArchiver(backupDir) });
+    const app = await boot(ctx);
+    const res = await injectImport(
+      app,
+      multipartBody(
+        backupZip({
+          ...VALID_MANIFEST,
+          auto: true,
+          endpointId: 'ep-a',
+          verify: { at: '2026-12-21T00:00:00.000Z', ok: true },
+          copy: { dir: '/mnt/x', at: '2026-12-21T00:00:01.000Z', ok: true },
+        }),
+      ),
+    );
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { imported: string };
+    const companion = JSON.parse(readFileSync(path.join(backupDir, `${body.imported.slice(0, -'.zip'.length)}.manifest.json`), 'utf8')) as Record<string, unknown>;
+    expect(companion.auto).toBeUndefined();
+    expect(companion.verify).toBeUndefined();
+    expect(companion.copy).toBeUndefined();
+    expect(companion.endpointId).toBe('ep-a'); // fidèle à la source (groupe carte)
+    await app.close();
+  });
+
+  it('ZIP sans manifest.json → 422 not-a-prox4u-backup + aucun résidu .part', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { ctx } = makeCtx({ backupDir, archiver: realArchiver(backupDir) });
+    const app = await boot(ctx);
+    const zipNoManifest = Buffer.from(zipSync({ 'cpu.csv': strToU8('time,usage\n2026-01-01T00:00:00Z,1.5\n') }));
+    const res = await injectImport(app, multipartBody(zipNoManifest, 'au-cours.zip'));
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toMatchObject({ code: 'not-a-prox4u-backup' });
+    expect(readdirSync(backupDir).filter((f) => f.startsWith('.import-'))).toHaveLength(0);
+    expect(readdirSync(backupDir).filter((f) => f.endsWith('.zip'))).toHaveLength(0);
+    await app.close();
+  });
+
+  it('manifeste invalide (forme) ou JSON corrompu → 422 ; ZIP poubelle → 422', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { ctx } = makeCtx({ backupDir, archiver: realArchiver(backupDir) });
+    const app = await boot(ctx);
+    // tables non-tableau → forme inattendue.
+    const badShape = await injectImport(app, multipartBody(backupZip({ db: 'raw', createdAt: '2026-12-20T00:00:00.000Z', tables: 'non' })));
+    expect(badShape.statusCode).toBe(422);
+    // manifest.json = JSON corrompu.
+    const corrupt = Buffer.from(zipSync({ 'manifest.json': strToU8('{ pas du JSON') }));
+    const badJson = await injectImport(app, multipartBody(corrupt));
+    expect(badJson.statusCode).toBe(422);
+    // ZIP complet de poubelle (pas de structure ZIP).
+    const garbage = await injectImport(app, multipartBody(Buffer.from('ci nest surtout pas un ZIP')));
+    expect(garbage.statusCode).toBe(422);
+    expect(readdirSync(backupDir).filter((f) => f.startsWith('.import-'))).toHaveLength(0);
+    await app.close();
+  });
+
+  it('pas de champ fichier / corps non multipart → 400 bad-import', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { ctx } = makeCtx({ backupDir, archiver: realArchiver(backupDir) });
+    const app = await boot(ctx);
+    // Multipart valide MAIS sans champ fichier (champ texte seul) → req.file() undefined.
+    const noFile = Buffer.from(`--${BOUNDARY}\r\nContent-Disposition: form-data; name="note"\r\n\r\nbonjour\r\n--${BOUNDARY}--\r\n`);
+    const res1 = await injectImport(app, noFile);
+    expect(res1.statusCode).toBe(400);
+    expect(res1.json()).toMatchObject({ code: 'bad-import' });
+    // Corps JSON (non multipart) → InvalidMultipartContentTypeError → 400 bad-import.
+    const res2 = await app.inject({ method: 'POST', url: '/api/admin/influx-backup/import', payload: { file: 'backup-x.zip' } });
+    expect(res2.statusCode).toBe(400);
+    expect(res2.json()).toMatchObject({ code: 'bad-import' });
+    expect(readdirSync(backupDir).filter((f) => f.startsWith('.import-'))).toHaveLength(0);
+    await app.close();
+  });
+
+  it('archiver absent → 503 archiver-missing', async () => {
+    const { ctx } = makeCtx(); // archiver absent par défaut
+    const app = await boot(ctx);
+    const res = await injectImport(app, multipartBody(backupZip(VALID_MANIFEST)));
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toMatchObject({ code: 'archiver-missing' });
+    await app.close();
+  });
+
+  it('collision de nom (même seconde — horloge figée) → suffixe -2, les deux cohabitent', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] }); // seuls Date simulés — le stream I/O reste réel
+    try {
+      vi.setSystemTime(new Date('2026-12-28T10:30:00'));
+      const backupDir = path.join(dir, 'backups');
+      const { ctx } = makeCtx({ backupDir, archiver: realArchiver(backupDir) });
+      const app = await boot(ctx);
+      const r1 = await injectImport(app, multipartBody(backupZip(VALID_MANIFEST)));
+      const r2 = await injectImport(app, multipartBody(backupZip({ ...VALID_MANIFEST, db: 'consolidated' })));
+      expect(r1.statusCode).toBe(200);
+      expect(r2.statusCode).toBe(200);
+      const b1 = r1.json() as { imported: string };
+      const b2 = r2.json() as { imported: string };
+      expect(b1.imported).toBe('backup-import-20261228-103000.zip');
+      expect(b2.imported).toBe('backup-import-20261228-103000-2.zip');
+      expect(existsSync(path.join(backupDir, b1.imported))).toBe(true);
+      expect(existsSync(path.join(backupDir, b2.imported))).toBe(true);
+      await app.close();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

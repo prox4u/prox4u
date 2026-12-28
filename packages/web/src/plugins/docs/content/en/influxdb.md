@@ -262,6 +262,15 @@ retention / verification continue normally**. Empty = copy disabled.
 - **orphan `.part` files**: truncated files older than 10 minutes are removed
   at worker startup.
 
+#### Importing an external backup
+
+The **"Import a backup"** button (card, admin) uploads a Prox4u ZIP (internal
+manifest **required** — a ZIP without a Prox4u manifest is rejected): the file
+is streamed to the server (never loaded into memory), renamed `backup-import-…zip`
+and marked **imported** — it is **never automatically purged** and remains
+**restorable** like a regular backup. Size-limited (4 GB); every import is
+traced in the admin audit (`influxBackup.import`).
+
 ---
 
 ## What happens in the background

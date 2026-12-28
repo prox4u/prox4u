@@ -54,6 +54,15 @@ export interface InfluxBackupVerifyResponse {
   task: { id: string; kind: string; status: string };
 }
 
+/** INF-E (D10) — réponse de POST /api/admin/influx-backup/import. */
+export interface InfluxBackupImportResponse {
+  imported: string;
+  db: string;
+  size: number;
+  tables: number;
+  rows: number;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -118,5 +127,29 @@ export const influxBackupApi = {
       method: 'POST',
       body: JSON.stringify({ file }),
     });
+  },
+
+  /**
+   * INF-E (D10) — import d'une sauvegarde ZIP externe (multipart/form-data).
+   * PAS de Content-Type explicite : le navigateur pose
+   * `multipart/form-data; boundary=…` lui-même (FormData). Le serveur stream
+   * vers backupDir, exige le manifeste interne Prox4u (sinon 422), ne purge
+   * JAMAIS l'import. Réponse 200 { imported, db, size, tables, rows }.
+   */
+  async importBackup(file: File): Promise<InfluxBackupImportResponse> {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    const res = await fetch('/api/admin/influx-backup/import', { method: 'POST', body: form });
+    if (!res.ok) {
+      let message = `${res.status}`;
+      try {
+        const body = (await res.json()) as { message?: string; error?: string };
+        message = body.message ?? body.error ?? message;
+      } catch {
+        // corps illisible — le code HTTP suffit
+      }
+      throw Object.assign(new Error(message), { status: res.status });
+    }
+    return (await res.json()) as InfluxBackupImportResponse;
   },
 };

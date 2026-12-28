@@ -1,6 +1,10 @@
-import { existsSync, statfsSync, unlinkSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, renameSync, statSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { FastifyInstance } from 'fastify';
+import multipart from '@fastify/multipart';
 import type { AppContext } from '../../core/poller.js';
 import type { InfluxBackupConfig } from '../../core/influx-auto-backup.js';
 import { shardClientsWithIds } from '../../core/influx-shards.js';
@@ -36,6 +40,9 @@ import {
  *    `influxBackup.policy.update`).
  *  - POST /api/admin/influx-backup/verify → tâche K3 `influxdb.backup.verify`
  *    (D4 — hors whitelist utilisateur, comme restart/repair).
+ *  - POST /api/admin/influx-backup/import → import d'une sauvegarde ZIP
+ *    externe (D10 — multipart streamé, manifeste interne REQUIS, jamais
+ *    purgé, audit `influxBackup.import`).
  *
  * Périmètre couvert par un cycle (rappel UI) : instance globale + CHAQUE shard
  * (shardClientsWithIds) × ses bases raw/agg/rrd ; la purge (keepPerDb) ne
@@ -100,6 +107,12 @@ function parsePayload(
 }
 
 export function registerInfluxBackupAdminRoutes(app: FastifyInstance, ctx: AppContext): void {
+  // INF-E (plan 54 — D10, commit ⑥) — upload multipart pour l'import de
+  // sauvegarde. Streaming (jamais le ZIP en mémoire — piège 4) ; plafond 4 Go
+  // (max labo 532 Mo × marge). `throwFileSizeLimit` défaut true → l'excès de
+  // taille lève FST_REQ_FILE_TOO_LARGE (413), attrapé par la route.
+  void app.register(multipart, { limits: { fileSize: 4 * 1024 * 1024 * 1024 } });
+
   app.get('/api/admin/influx-backup', async (_req, reply) => {
     const store = ctx.influxBackupStore;
     if (!store) return reply.code(503).send({ error: 'unavailable', message: 'store des sauvegardes non monté' });
@@ -367,6 +380,113 @@ export function registerInfluxBackupAdminRoutes(app: FastifyInstance, ctx: AppCo
         return reply.code(409).send({ error: 'busy', code: 'busy', active: { id: err.active.id, kind: err.active.kind } });
       }
       throw err;
+    }
+  });
+
+  /**
+   * INF-E (plan 54 — D10, commit ⑥) — import d'une sauvegarde ZIP externe
+   * (admin strict — préfixe /api/admin). Téléversement borné 4 Go (max labo
+   * 532 Mo), STREAMÉ vers `<backupDir>/.import-<ts>.part` (jamais en mémoire —
+   * piège 4) avec empreinte SHA-256 calculée AU PASSAGE (Transform parallèle —
+   * octets reçus = octets du fichier final).
+   *
+   * Le manifeste INTERNE `manifest.json` est REQUIS (toutes les sauvegardes
+   * Prox4u l'ont — v1 comprises) : relu EN FLUX via
+   * {@link InfluxArchiver.readZipManifest} (mémoire bornée) et validé de forme
+   * — sinon 422 `not-a-prox4u-backup` (« import réservé aux sauvegardes
+   * Prox4u »). Puis nom normalisé `backup-import-<yyyymmdd-HHMMSS>.zip`
+   * (collision → suffixe -2, -3…) → rename → compagnon
+   * `{...manifest, imported:true, importedAt, sha256}` SANS le drapeau `auto`
+   * (sémantique D3b : JAMAIS purgé par la rétention) — verify/copy hérités
+   * retirés (état vierge pour ce fichier). Audit HMAC `influxBackup.import`.
+   *
+   * Route SYNCHRONE (traitement serveur léger — l'upload est client-borné).
+   * Erreurs : taille > plafond → 413 `file-too-large` ; tout autre échec
+   * (multipart invalide, flux coupé, disque) → 400 `bad-import` ; le `.part`
+   * est TOUJOURS nettoyé en cas d'échec (piège 11 : atterrit DIRECTEMENT dans
+   * backupDir — pas de dossier intermédiaire).
+   */
+  app.post('/api/admin/influx-backup/import', async (req, reply) => {
+    const archiver = ctx.archiver;
+    if (!archiver) return reply.code(503).send({ error: 'unavailable', code: 'archiver-missing' });
+    const backupDir = ctx.config.influx.backupDir;
+    const part = path.join(backupDir, `.import-${Date.now()}.part`);
+    try {
+      mkdirSync(backupDir, { recursive: true });
+      const data = await req.file();
+      if (!data) {
+        return reply.code(400).send({ error: 'invalid', code: 'bad-import', message: 'aucun fichier (champ multipart « file » attendu)' });
+      }
+      // Stream → .part + hash parallèle (chaque octet reçu est hashé au passage).
+      const hash = createHash('sha256');
+      const hasher = new Transform({
+        transform(chunk: Buffer, _enc, cb) {
+          hash.update(chunk);
+          cb(null, chunk);
+        },
+      });
+      const out = createWriteStream(part);
+      await pipeline(data.file, hasher, out);
+      const sha256 = hash.digest('hex');
+
+      // Manifeste interne REQUIS (validation de forme — mémoire bornée).
+      const manifest = await archiver.readZipManifest(part);
+      if (!manifest) {
+        unlinkSync(part);
+        return reply
+          .code(422)
+          .send({ error: 'invalid', code: 'not-a-prox4u-backup', message: 'manifest.json interne absent ou invalide — import réservé aux sauvegardes Prox4u' });
+      }
+
+      // Nom normalisé (BACKUP_FILE_RE compatible) + collision → -2, -3…
+      const now = new Date();
+      const p2 = (n: number): string => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${p2(now.getMonth() + 1)}${p2(now.getDate())}-${p2(now.getHours())}${p2(now.getMinutes())}${p2(now.getSeconds())}`;
+      let file = `backup-import-${stamp}.zip`;
+      for (let n = 2; existsSync(path.join(backupDir, file)); n++) {
+        file = `backup-import-${stamp}-${n}.zip`;
+      }
+      renameSync(part, path.join(backupDir, file));
+
+      // Compagnon — importé, JAMAIS purgé (auto retiré), état verify/copy vierge.
+      const { auto: _auto, verify: _verify, copy: _copy, ...rest } = manifest;
+      const iso = now.toISOString();
+      try {
+        writeFileSync(
+          path.join(backupDir, `${file.slice(0, -'.zip'.length)}.manifest.json`),
+          JSON.stringify({ ...rest, imported: true, importedAt: iso, sha256 }, null, 2),
+        );
+      } catch (err) {
+        // Best-effort (le ZIP final est la preuve — listBackups migre paresseusement).
+        ctx.logger.warn(`sauvegarde InfluxDB : compagnon d'import non écrit (${(err as Error).message})`);
+      }
+
+      const size = statSync(path.join(backupDir, file)).size;
+      const actorId = req.authUser?.id;
+      if (actorId) {
+        const username = ctx.auth.store.userById(actorId)?.username ?? actorId;
+        ctx.auth.audit.append({ id: actorId, username }, 'influxBackup.import', file, { file, db: manifest.db, size, sha256 });
+      }
+      ctx.logger.info(`sauvegarde InfluxDB : import « ${file} » (base « ${manifest.db} », ${size} o, ${manifest.tables.length} tables)`);
+      return {
+        imported: file,
+        db: manifest.db,
+        size,
+        tables: manifest.tables.length,
+        rows: manifest.tables.reduce((s, t) => s + (Number(t.rows) || 0), 0),
+      };
+    } catch (err) {
+      // Nettoyage systématique du .part (aucun résidu en cas d'échec).
+      try {
+        unlinkSync(part);
+      } catch {
+        // absent (échec avant création / déjà renommé)
+      }
+      const code = (err as { code?: string }).code;
+      if (code === 'FST_REQ_FILE_TOO_LARGE') {
+        return reply.code(413).send({ error: 'invalid', code: 'file-too-large', message: 'fichier trop volumineux (plafond 4 Go)' });
+      }
+      return reply.code(400).send({ error: 'invalid', code: 'bad-import', message: (err as Error).message ?? 'import en échec' });
     }
   });
 }

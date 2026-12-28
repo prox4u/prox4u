@@ -329,57 +329,124 @@ async function countEntryRows(full: string, dataOffset: number, method: number, 
 }
 
 /**
+ * Inf-E (plan 54 — commit ⑥) — entrée du répertoire central ZIP, résolue :
+ * offset des données compressées (en-tête local 30 o + nom + extra lu).
+ */
+interface ZipCentralEntry {
+  name: string;
+  /** 0 = store (octets bruts), 8 = deflate. */
+  method: number;
+  /** Taille des données COMPRESSÉES (plage à lire entre dataOffset et +compSize). */
+  compSize: number;
+  dataOffset: number;
+}
+
+/**
+ * Inf-E (plan 54 — commit ⑥) — parse le répertoire central d'un ZIP via son
+ * EOCD (scan en arrière des 64 derniers Ko) et résout l'offset des données de
+ * CHAQUE entrée (en-tête local vérifié). Mémoire bornée : EOCD + central
+ * directory (≤ 64 Mo) + en-têtes locaux. Lève sur ZIP illisible/corrompu ou
+ * ZIP64 (non pris en charge — les backups Prox4u sont < 4 Go).
+ */
+function readZipCentral(fd: number): ZipCentralEntry[] {
+  const { size } = fstatSync(fd);
+  // EOCD : signature PK\x05\x06, 22 octets + commentaire (≤ 65535) → scan
+  // en arrière dans les 64 derniers Ko (bornes : min(taille, 65557)).
+  const tailLen = Math.min(size, 65_557);
+  const tail = Buffer.alloc(tailLen);
+  readSync(fd, tail, 0, tailLen, size - tailLen);
+  let eocd = -1;
+  for (let i = tailLen - 22; i >= 0; i--) {
+    if (tail.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('ZIP invalide : répertoire central introuvable (EOCD)');
+  const total = tail.readUInt16LE(eocd + 10);
+  const cdSize = tail.readUInt32LE(eocd + 12);
+  const cdOffset = tail.readUInt32LE(eocd + 16);
+  if (cdOffset === 0xffffffff || cdSize === 0xffffffff) throw new Error('ZIP64 non pris en charge');
+  if (cdSize > 64 * 1024 * 1024 || cdOffset + cdSize > size) throw new Error('ZIP invalide : répertoire central incohérent');
+  const cd = Buffer.alloc(cdSize);
+  readSync(fd, cd, 0, cdSize, cdOffset);
+  const entries: ZipCentralEntry[] = [];
+  let pos = 0;
+  for (let n = 0; n < total; n++) {
+    if (pos + 46 > cd.length || cd.readUInt32LE(pos) !== 0x02014b50) break;
+    const method = cd.readUInt16LE(pos + 10);
+    const compSize = cd.readUInt32LE(pos + 20);
+    const nameLen = cd.readUInt16LE(pos + 28);
+    const extraLen = cd.readUInt16LE(pos + 30);
+    const commentLen = cd.readUInt16LE(pos + 32);
+    const localOffset = cd.readUInt32LE(pos + 42);
+    const name = cd.toString('utf8', pos + 46, pos + 46 + nameLen);
+    pos += 46 + nameLen + extraLen + commentLen;
+    // En-tête local (30 o + nom + extra) → début des données compressées.
+    const lh = Buffer.alloc(30);
+    readSync(fd, lh, 0, 30, localOffset);
+    if (lh.readUInt32LE(0) !== 0x04034b50) throw new Error(`ZIP invalide : en-tête local absent pour « ${name} »`);
+    entries.push({ name, method, compSize, dataOffset: localOffset + 30 + lh.readUInt16LE(26) + lh.readUInt16LE(28) });
+  }
+  return entries;
+}
+
+/**
+ * Inf-E (plan 54 — commit ⑥) — lit une entrée ZIP dans un Buffer PLAFONNÉ à
+ * `maxBytes` (défaut 4 MiB — manifeste d'import). Méthodes 8 (deflate —
+ * createInflateRaw) et 0 (store) ; LÈVE si l'entrée dépasse le plafond (entrée
+ * démesurée → refus franc). Mémoire bornée à maxBytes.
+ */
+async function readEntryBytes(full: string, entry: ZipCentralEntry, maxBytes = 4 * 1024 * 1024): Promise<Buffer> {
+  if (entry.compSize === 0) return Buffer.alloc(0);
+  if (entry.compSize > maxBytes) throw new Error(`entrée « ${entry.name} » trop volumineuse (> ${maxBytes} o)`);
+  if (entry.method !== 8 && entry.method !== 0) throw new Error(`méthode ZIP non supportée (${entry.method}) pour « ${entry.name} »`);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  await new Promise<void>((resolve, reject) => {
+    const rs = createReadStream(full, { start: entry.dataOffset, end: entry.dataOffset + entry.compSize - 1 });
+    rs.once('error', reject);
+    const push = (buf: string | Buffer): void => {
+      const b = typeof buf === 'string' ? Buffer.from(buf) : buf;
+      total += b.length;
+      if (total > maxBytes) {
+        // Plafond DÉPASSÉ en décompression (entrée compacts→démesurée) : refus.
+        reject(new Error(`entrée « ${entry.name} » trop volumineuse (> ${maxBytes} o)`));
+        rs.destroy();
+        return;
+      }
+      chunks.push(b);
+    };
+    if (entry.method === 0) {
+      rs.on('data', push);
+      rs.once('end', () => resolve());
+      return;
+    }
+    const inflator = createInflateRaw();
+    inflator.on('data', push);
+    inflator.once('error', reject);
+    inflator.once('end', () => resolve());
+    rs.pipe(inflator);
+  });
+  return Buffer.concat(chunks);
+}
+
+/**
  * Compte les lignes CSV (toutes entrées `.csv`, en-têtes exclus) d'un ZIP de
- * sauvegarde SANS jamais le charger en mémoire : répertoire central via EOCD
- * (scan des 64 derniers Ko + lecture par position), puis décompression en flux
- * de chaque entrée. Lève sur ZIP illisible/corrompu (caller → note « lignes
- * illisibles »). Mémoire bornée : EOCD + central directory + 1 morceau d'entrée.
+ * sauvegarde SANS jamais le charger en mémoire : répertoire central via
+ * {@link readZipCentral} (EOCD + lecture par position), puis décompression en
+ * flux de chaque entrée. Lève sur ZIP illisible/corrompu (caller → note
+ * « lignes illisibles »). Mémoire bornée : EOCD + central directory + 1 morceau.
  */
 async function countZipCsvRows(full: string, signal?: AbortSignal): Promise<number> {
   const fd = openSync(full, 'r');
   try {
-    const { size } = fstatSync(fd);
-    // EOCD : signature PK\x05\x06, 22 octets + commentaire (≤ 65535) → scan
-    // en arrière dans les 64 derniers Ko (bornes : min(taille, 65557)).
-    const tailLen = Math.min(size, 65_557);
-    const tail = Buffer.alloc(tailLen);
-    readSync(fd, tail, 0, tailLen, size - tailLen);
-    let eocd = -1;
-    for (let i = tailLen - 22; i >= 0; i--) {
-      if (tail.readUInt32LE(i) === 0x06054b50) {
-        eocd = i;
-        break;
-      }
-    }
-    if (eocd < 0) throw new Error('ZIP invalide : répertoire central introuvable (EOCD)');
-    const total = tail.readUInt16LE(eocd + 10);
-    const cdSize = tail.readUInt32LE(eocd + 12);
-    const cdOffset = tail.readUInt32LE(eocd + 16);
-    if (cdOffset === 0xffffffff || cdSize === 0xffffffff) throw new Error('ZIP64 non pris en charge');
-    if (cdSize > 64 * 1024 * 1024 || cdOffset + cdSize > size) throw new Error('ZIP invalide : répertoire central incohérent');
-    const cd = Buffer.alloc(cdSize);
-    readSync(fd, cd, 0, cdSize, cdOffset);
     let rows = 0;
-    let pos = 0;
-    for (let n = 0; n < total; n++) {
-      if (pos + 46 > cd.length || cd.readUInt32LE(pos) !== 0x02014b50) break;
-      const method = cd.readUInt16LE(pos + 10);
-      const compSize = cd.readUInt32LE(pos + 20);
-      const nameLen = cd.readUInt16LE(pos + 28);
-      const extraLen = cd.readUInt16LE(pos + 30);
-      const commentLen = cd.readUInt16LE(pos + 32);
-      const localOffset = cd.readUInt32LE(pos + 42);
-      const name = cd.toString('utf8', pos + 46, pos + 46 + nameLen);
-      pos += 46 + nameLen + extraLen + commentLen;
-      if (!name.endsWith('.csv')) continue; // manifest.json etc. — hors comptage
-      if (method !== 8 && method !== 0) throw new Error(`méthode ZIP non supportée (${method}) pour « ${name} »`);
+    for (const entry of readZipCentral(fd)) {
+      if (!entry.name.endsWith('.csv')) continue; // manifest.json etc. — hors comptage
+      if (entry.method !== 8 && entry.method !== 0) throw new Error(`méthode ZIP non supportée (${entry.method}) pour « ${entry.name} »`);
       if (signal?.aborted) throw new Error('vérification annulée');
-      // En-tête local (30 o + nom + extra) → début des données compressées.
-      const lh = Buffer.alloc(30);
-      readSync(fd, lh, 0, 30, localOffset);
-      if (lh.readUInt32LE(0) !== 0x04034b50) throw new Error(`ZIP invalide : en-tête local absent pour « ${name} »`);
-      const dataOffset = localOffset + 30 + lh.readUInt16LE(26) + lh.readUInt16LE(28);
-      rows += await countEntryRows(full, dataOffset, method, compSize);
+      rows += await countEntryRows(full, entry.dataOffset, entry.method, entry.compSize);
     }
     return rows;
   } finally {
@@ -1438,6 +1505,36 @@ export class InfluxArchiver {
       renameSync(tmp, companion);
     } catch (err) {
       this.ctx.logger.warn(`archiver : compagnon non mis à jour (${(err as Error).message})`);
+    }
+  }
+
+  /**
+   * Inf-E (plan 54 — commit ⑥, D10) — lit le `manifest.json` INTERNE d'un ZIP
+   * de sauvegarde (entrée « manifest.json », méthodes 8/0, ≤ 4 MiB) et valide
+   * sa forme minimale (db/createdAt/tables[]). Retourne `null` sur TOUT échec
+   * (fichier absent, ZIP illisible, entrée absente, JSON invalide, forme
+   * inattendue) — la route d'import convertit en 422 `not-a-prox4u-backup`.
+   *
+   * Mémoire bornée : EOCD + central directory + l'entrée manifeste seule
+   * (JAMAIS le ZIP complet — piège 4 : raw labo 532 Mo). Consommé par la route
+   * POST /api/admin/influx-backup/import (validation REQUEISE avant l'acceptation).
+   */
+  async readZipManifest(full: string): Promise<BackupManifest | null> {
+    let fd: number | null = null;
+    try {
+      if (!existsSync(full)) return null;
+      fd = openSync(full, 'r');
+      const entry = readZipCentral(fd).find((e) => e.name === 'manifest.json');
+      if (!entry) return null;
+      const manifest = JSON.parse((await readEntryBytes(full, entry)).toString('utf8')) as BackupManifest;
+      if (typeof manifest?.db !== 'string' || typeof manifest?.createdAt !== 'string' || !Array.isArray(manifest?.tables)) {
+        return null; // JSON valide mais forme inattendue → pas une sauvegarde Prox4u
+      }
+      return manifest;
+    } catch {
+      return null;
+    } finally {
+      if (fd !== null) closeSync(fd);
     }
   }
 
