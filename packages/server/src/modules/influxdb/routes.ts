@@ -1063,7 +1063,11 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
       ...(o.target !== 'original' ? { target: o.target } : {}),
       ...(o.dryRun ? { dryRun: true } : {}),
     });
-    return { ok: true, db: res.db, tables: res.tables, target: res.target, dryRun: res.dryRun, warnings: res.warnings };
+    // INF-F (plan 55 — D1) : l'instance d'écriture EFFECTIVE voyage dans la
+    // réponse (add-only ; undefined strié à la sérialisation → contrat legacy
+    // inchangé ; null = globale explicite). Sans ce champ le dialogue web
+    // retombait sur « Instance globale » quelle que soit la cible routée.
+    return { ok: true, db: res.db, tables: res.tables, target: res.target, dryRun: res.dryRun, warnings: res.warnings, instance: res.instance };
   });
 
   app.post('/api/influxdb/actions/database/drop', async (req, reply) => {

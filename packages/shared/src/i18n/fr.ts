@@ -2215,7 +2215,7 @@ export const fr: Record<string, string> = {
   'influxdb.restore.instance.manifest': 'Instance du manifeste (défaut)',
   'influxdb.restore.instance.global': 'Instance globale',
   'influxdb.restore.instance.hint': 'L’écriture suit l’override choisi ; sinon l’instance nommée dans le manifeste du backup.',
-  'influxdb.restore.instance.confirm': 'Écrire dans « {instance} » au lieu de l’instance du manifeste (« {file} ») ?',
+  'influxdb.restore.instance.confirm': 'Écrire dans « {{instance}} » au lieu de l’instance du manifeste (« {{file}} ») ?',
   'influxdb.restore.report.instance': 'Instance d’écriture',
   'influxdb.actions.dropDb.whatBackup': 'Crée d’abord une sauvegarde complète de la base « {{db}} » dans le dossier de sauvegardes, puis la supprime définitivement avec toutes ses tables.',
   'influxdb.actions.dropDb.impactBackup': 'Irréversible pour la base, mais une copie de sécurité est conservée sur le serveur (restaurable).',

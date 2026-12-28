@@ -2214,7 +2214,7 @@ export const en: Record<string, string> = {
   'influxdb.restore.instance.manifest': 'Manifest instance (default)',
   'influxdb.restore.instance.global': 'Global instance',
   'influxdb.restore.instance.hint': 'Writes follow the chosen override; otherwise the instance named in the backup manifest.',
-  'influxdb.restore.instance.confirm': 'Write to “{instance}” instead of the manifest instance (“{file}”)?',
+  'influxdb.restore.instance.confirm': 'Write to “{{instance}}” instead of the manifest instance (“{{file}}”)?',
   'influxdb.restore.report.instance': 'Write instance',
   'influxdb.actions.dropDb.whatBackup': 'First creates a full backup of the « {{db}} » database in the backup directory, then permanently drops it with all its tables.',
   'influxdb.actions.dropDb.impactBackup': 'Irreversible for the database, but a safety copy is kept on the server (restorable).',

@@ -139,6 +139,8 @@ interface MockOpts {
     target?: string;
     dryRun?: boolean;
     warnings?: string[];
+    /** INF-F (plan 55 — D1) — instance d'écriture effective (relais de la réponse). */
+    instance?: string | null;
   };
   /** erreur levée par archiver.restoreBackup (mock) */
   restoreError?: Error;
@@ -1274,6 +1276,30 @@ describe('POST /api/influxdb/actions/*', () => {
       { file: 'backup-raw-2026-11-25-190000.zip', db: 'raw', tables: 1, rows: 5 },
     );
     await app.close();
+  });
+
+  // INF-F (plan 55 — D1, recette) : l'instance d'écriture EFFECTIVE du rapport
+  // doit voyager dans la réponse HTTP (sinon le dialogue web retombait sur
+  // « Instance globale » quelle que soit la cible routée par le manifeste).
+  it('database/restore : réponse transmet instance (shard / globale null)', async () => {
+    const ctx = makeCtx({ restoreResult: { db: 'consolidated', tables: [], instance: 'clusterproxmox' } });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/restore',
+      payload: { file: 'backup-clusterproxmox-consolidated-2026-12-28-183842.zip', dryRun: true },
+    });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().instance).toBe('clusterproxmox');
+    await app.close();
+    const ctx2 = makeCtx({ restoreResult: { db: 'consolidated', tables: [], instance: null } });
+    const app2 = await boot(ctx2, admin);
+    const res2 = await app2.inject({
+      method: 'POST', url: '/api/influxdb/actions/database/restore',
+      payload: { file: 'backup-consolidated-2026-12-28-182540.zip' },
+    });
+    expect(res2.statusCode).toBe(200);
+    expect(res2.json().instance).toBeNull();
+    await app2.close();
   });
 
   it('database/restore : fichier invalide (slash / pattern) → 400 bad-file', async () => {
