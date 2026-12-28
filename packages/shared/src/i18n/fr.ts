@@ -1840,6 +1840,7 @@ export const fr: Record<string, string> = {
   'influxBackup.intervalHint': '1 à 720 (défaut 24). Fenêtre de perte ≤ intervalle en cas de WAL corrompu.',
   'influxBackup.keepPerDb': 'Conservation (par base)',
   'influxBackup.keepHint': 'Sauvegardes automatiques conservées par (instance, base) — les plus anciens sont purgés.',
+  'influxBackup.scope': 'Périmètre couvert par un cycle : instance globale + chaque shard × leurs bases raw/agg/rrd.',
   'influxBackup.save': 'Enregistrer',
   'influxBackup.saved': 'Configuration enregistrée — planificateur reprogrammé immédiatement.',
   'influxBackup.error': 'Erreur : {{msg}}',

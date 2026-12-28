@@ -1839,6 +1839,7 @@ export const en: Record<string, string> = {
   'influxBackup.intervalHint': '1 to 720 (default 24). Loss window ≤ interval on corrupt WAL.',
   'influxBackup.keepPerDb': 'Retention (per database)',
   'influxBackup.keepHint': 'Automatic backups kept per (instance, database) — oldest are purged.',
+  'influxBackup.scope': 'Scope covered by one cycle: the global instance + each shard × their raw/agg/rrd databases.',
   'influxBackup.save': 'Save',
   'influxBackup.saved': 'Configuration saved — scheduler rescheduled immediately.',
   'influxBackup.error': 'Error: {{msg}}',
