@@ -17,7 +17,7 @@ import type { MetricIdList } from '../lib/types';
 
 export interface RuleFormValues {
   name: string;
-  kind: 'vm' | 'node' | 'cluster';
+  kind: 'vm' | 'node' | 'cluster' | 'influx';
   endpointId: string;
   vmid: number | null;
   node: string;
@@ -72,6 +72,8 @@ interface Props {
   metricsVm: MetricIdList;
   metricsNode: MetricIdList;
   metricsCluster: MetricIdList;
+  /** INF-G (plan 56) — métriques serveur-globales InfluxDB (cible kind=influx). */
+  metricsInflux: MetricIdList;
   /** Cibles capteurs (GitHub #4) — `null` si InfluxDB indisponible. */
   sensorTargets?: AlarmSensorTargets | null;
   onSubmit: (values: RuleFormValues) => Promise<void>;
@@ -88,7 +90,7 @@ const SEVERITIES: AlarmSeverity[] = ['warn', 'crit', 'unknown'];
  * - service Centreon : defaultServiceName(métrique, nom de règle) — recalculé
  *   à chaque changement de métrique/nom, mais reste édit manuellement.
  */
-export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, metricsVm, metricsNode, metricsCluster, sensorTargets, onSubmit, onCancel, submitLabel }: Props) {
+export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, metricsVm, metricsNode, metricsCluster, metricsInflux, sensorTargets, onSubmit, onCancel, submitLabel }: Props) {
   const { t } = useTranslation();
   const [values, setValues] = useState<RuleFormValues>(() =>
     initial
@@ -179,7 +181,14 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
   );
   const vmsForEndpoint = vms.filter((v) => v.endpointId === values.endpointId);
   const nodesForEndpoint = nodes.filter((n) => n.endpointId === values.endpointId);
-  const metrics = values.kind === 'vm' ? metricsVm : values.kind === 'node' ? metricsNode : metricsCluster;
+  const metrics =
+    values.kind === 'vm'
+      ? metricsVm
+      : values.kind === 'node'
+        ? metricsNode
+        : values.kind === 'influx'
+          ? metricsInflux // INF-G (plan 56) — métriques serveur-globales
+          : metricsCluster;
 
   // Métriques capteurs (GitHub #4) : identifiants requis par la métrique courante
   // (device / chip+feature / unit / pool) — vide si métrique non capteur.
@@ -280,20 +289,25 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
         </label>
         <label className="flex flex-col gap-1 text-xs font-medium">
           {t('alarm.form.targetKind')}
-          <Select value={values.kind} onChange={(e) => set('kind', e.target.value as 'vm' | 'node' | 'cluster')}>
+          <Select value={values.kind} onChange={(e) => set('kind', e.target.value as RuleFormValues['kind'])}>
             <option value="vm">{t('alarm.form.targetKind.vm')}</option>
             <option value="node">{t('alarm.form.targetKind.node')}</option>
             <option value="cluster">{t('alarm.form.targetKind.cluster')}</option>
+            {/* INF-G (plan 56) — métriques InfluxDB serveur-globales : pas
+                d'endpointId requis (masqué ci-dessous). */}
+            <option value="influx">{t('alarm.form.targetKind.influx')}</option>
           </Select>
         </label>
-        <label className="flex flex-col gap-1 text-xs font-medium">
-          {t('alarm.form.endpoint')}
-          <Select value={values.endpointId} onChange={(e) => set('endpointId', e.target.value)}>
-            {endpointIds.map((id) => (
-              <option key={id} value={id}>{id}</option>
-            ))}
-          </Select>
-        </label>
+        {values.kind !== 'influx' && (
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            {t('alarm.form.endpoint')}
+            <Select value={values.endpointId} onChange={(e) => set('endpointId', e.target.value)}>
+              {endpointIds.map((id) => (
+                <option key={id} value={id}>{id}</option>
+              ))}
+            </Select>
+          </label>
+        )}
         {values.kind === 'vm' ? (
           <label className="flex flex-col gap-1 text-xs font-medium">
             {t('alarm.form.vm')}

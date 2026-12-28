@@ -136,6 +136,24 @@ En plus des métriques VM / nœud / cluster (API Proxmox), vous pouvez créer de
 
 ---
 
+## Règles InfluxDB — cible « Instance InfluxDB » (INF-G, plan 56)
+
+Type de cible **« Instance InfluxDB »** : métriques **serveur-globales** (aucun
+endpointId requis — le nom d'affichage suffit). Trois métriques :
+
+- **Âge (h) de la dernière sauvegarde InfluxDB réussie** (`influx_backup_age_hours`,
+  plan 54) — maillon faible (max des groupes activés) ; `null` = planificateur
+  éteint ou jamais de réussite (état Inconnu, pas de fausse récupération) ;
+- **Retard de consolidation (min)** (`influx_consolidation_lag_min`) — retard de
+  l'agrégation 5 min ; `null` = jamais consolidé (démarrage à froid) ;
+- **Minutes sans point écrit** (`influx_source_silent`) — silence de la source
+  d'écriture (Telegraf + poller) sur la base raw globale, cache 5 min ;
+  `null` = requête en échec.
+
+Chaque métrique : état **Inconnu** explicite sur `null` (jamais de faux OK),
+trames + perfdata Nagios standards, historique des actions via le panneau
+détail. Règles du labo conservées après recette (décision plan 56 Q4).
+
 ## Ce qui se passe en fond
 
 Prox4u tourne un **moteur d'alarme** qui, toutes les **15 secondes**, évalue les règles actives :

@@ -130,7 +130,7 @@ export interface AlarmList {
   stats: AlarmStats;
   config: CentreonConfig;
   envSecrets: CentreonEnvSecrets;
-  metrics: { vm: MetricId[]; node: MetricId[]; cluster: MetricId[] };
+  metrics: { vm: MetricId[]; node: MetricId[]; cluster: MetricId[]; influx: MetricId[] };
   /**
    * ALM-D (plan 32 vague 2) — noms de clusters par endpoint (K6 : CollectedData
    * côté serveur, repli id si le snapshot est absent) — colonne « Cluster »

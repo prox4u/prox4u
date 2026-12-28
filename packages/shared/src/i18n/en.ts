@@ -1443,6 +1443,10 @@ export const en: Record<string, string> = {
   // A3 lot 2 (GitHub #66)
   'alarm.metric.snapshot_age': 'Age of last successful snapshot (s)',
   'alarm.metric.restart_loop': 'Restart loop (1 = ≥ 2 restarts over 1 h)',
+  'alarm.metric.influx_backup_age_hours': 'Age (h) of the last successful InfluxDB backup',
+  'alarm.metric.influx_consolidation_lag_min': 'Consolidation lag (min)',
+  'alarm.metric.influx_source_silent': 'Minutes without written point (silent source)',
+  'alarm.form.targetKind.influx': 'InfluxDB instance',
   'alarm.form.device': 'SMART disk',
   'alarm.form.device.hint': 'Monitored disk (Telegraf agent — smart_device table).',
   'alarm.form.chip': 'Chip',

@@ -136,6 +136,24 @@ In addition to the VM / node / cluster metrics (Proxmox API), you can create rul
 
 ---
 
+## InfluxDB rules — "InfluxDB instance" target (INF-G, plan 56)
+
+Target kind **"InfluxDB instance"**: **server-global** metrics (no endpointId
+required — the display label suffices). Three metrics:
+
+- **Age (h) of the last successful InfluxDB backup** (`influx_backup_age_hours`,
+  plan 54) — weakest link (max over enabled groups); `null` = scheduler off or
+  never succeeded (Unknown state, never a fake recovery);
+- **Consolidation lag (min)** (`influx_consolidation_lag_min`) — lag of the
+  5-min aggregation; `null` = never consolidated (cold start);
+- **Minutes without a written point** (`influx_source_silent`) — write-source
+  silence (Telegraf + poller) on the global raw database, 5-min cache;
+  `null` = query failure.
+
+Each metric: explicit **Unknown** state on `null` (never a fake OK), standard
+frames + Nagios perfdata, action history via the detail panel. Lab rules kept
+after recipe (plan 56 Q4 decision).
+
 ## What happens in the background
 
 Prox4u runs an **alarm engine** that, every **15 seconds**, evaluates the active rules :

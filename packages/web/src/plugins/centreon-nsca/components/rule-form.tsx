@@ -9,6 +9,10 @@ import {
   type AlarmSeverity,
   type CentreonPoller,
   type MetricId,
+  // INF-G (plan 56) : l'union shared a gagné 'influx' — v1 (gelée pour
+  // rollback) n'expose pas la sorte dans son UI, mais son type de valeurs
+  // doit rester assignable depuis AlarmRule (correctif TYPE ONLY).
+  type TargetKind,
 } from '@prox4u/shared';
 import { Button } from '../../../components/ui/button';
 import { Input, Select } from '../../../components/ui/input';
@@ -17,7 +21,9 @@ import type { MetricIdList } from '../lib/types';
 
 export interface RuleFormValues {
   name: string;
-  kind: 'vm' | 'node' | 'cluster';
+  // INF-G (plan 56) : union shared élargie à 'influx' — type only (v1 gelée :
+  // l'UI n'expose pas la sorte, seule l'assignabilité depuis AlarmRule compte).
+  kind: TargetKind;
   endpointId: string;
   vmid: number | null;
   node: string;

@@ -19,7 +19,7 @@ export function EditRulePage() {
   const [rule, setRule] = useState<AlarmRule | null>(null);
   const [targets, setTargets] = useState<AlarmTargets | null>(null);
   const [pollers, setPollers] = useState<CentreonPoller[]>([]);
-  const [metrics, setMetrics] = useState<{ vm: MetricIdList; node: MetricIdList; cluster: MetricIdList }>({ vm: [], node: [], cluster: [] });
+  const [metrics, setMetrics] = useState<{ vm: MetricIdList; node: MetricIdList; cluster: MetricIdList; influx: MetricIdList }>({ vm: [], node: [], cluster: [], influx: [] });
   // Édition réservée (guard serveur) : admin OU membres ALARM_ACTION_GROUPS.
   // Drapeau `canManage` de GET /api/alarms — accès direct par URL sans droit → encart.
   const [canManage, setCanManage] = useState(false);
@@ -32,7 +32,7 @@ export function EditRulePage() {
     try {
       const [list, tgt] = await Promise.all([alarmsApi.list(), alarmsApi.targets()]);
       setPollers(list.pollers);
-      setMetrics({ vm: list.metrics.vm, node: list.metrics.node, cluster: list.metrics.cluster ?? [] });
+      setMetrics({ vm: list.metrics.vm, node: list.metrics.node, cluster: list.metrics.cluster ?? [], influx: list.metrics.influx ?? [] });
       setCanManage(list.canManage);
       setTargets(tgt);
       setRule(list.rules.find((r) => r.id === id) ?? null);
@@ -129,6 +129,7 @@ export function EditRulePage() {
             metricsVm={metrics.vm}
             metricsNode={metrics.node}
             metricsCluster={metrics.cluster}
+            metricsInflux={metrics.influx}
             sensorTargets={targets?.sensors ?? null}
             onSubmit={onSubmit}
             onCancel={() => window.location.assign('/alarms')}
