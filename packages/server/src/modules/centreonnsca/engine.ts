@@ -1069,9 +1069,31 @@ export class AlarmEngine {
     // cluster uniquement (valeur identique pour toute cible cluster — D9).
     // null = planificateur désactivé ou jamais de réussite (état noData).
     if (rule.metric === 'influx_backup_age_hours') {
-      if (rule.target.kind !== 'cluster') return null;
+      // INF-G (plan 56) : accepted sous `cluster` (règle D9 historique) ET
+      // `influx` (kind dédié — Q1 plan 56).
+      if (rule.target.kind !== 'cluster' && rule.target.kind !== 'influx') return null;
       try {
         return this.poller.getInfluxBackupAgeHours(now);
+      } catch (err) {
+        this.logger.warn(`alarm-engine : métrique « ${rule.metric} » indisponible (${(err as Error).message})`);
+        return null;
+      }
+    }
+    // INF-G (plan 56 — D2) : retard de consolidation + silence de la source —
+    // métriques serveur-GLOBALES, cible `influx` uniquement (Q1) ; null = noData.
+    if (rule.metric === 'influx_consolidation_lag_min') {
+      if (rule.target.kind !== 'influx') return null;
+      try {
+        return this.poller.getInfluxConsolidationLagMin();
+      } catch (err) {
+        this.logger.warn(`alarm-engine : métrique « ${rule.metric} » indisponible (${(err as Error).message})`);
+        return null;
+      }
+    }
+    if (rule.metric === 'influx_source_silent') {
+      if (rule.target.kind !== 'influx') return null;
+      try {
+        return await this.poller.getInfluxSourceSilentMin(now);
       } catch (err) {
         this.logger.warn(`alarm-engine : métrique « ${rule.metric} » indisponible (${(err as Error).message})`);
         return null;

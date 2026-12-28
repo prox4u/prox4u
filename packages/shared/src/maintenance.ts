@@ -46,7 +46,9 @@ export interface MaintenanceWindow {
 
 /** Cible d'un prédicat — forme PLATE (mêmes règles d'identité que l'engine). */
 export interface MaintenanceTarget {
-  kind: 'vm' | 'node' | 'cluster';
+  // INF-G (plan 56) : `influx` = métriques serveur-globales (pas de scope
+  // node/vm applicable ; scope cluster/rule s'appliquent tels quels).
+  kind: 'vm' | 'node' | 'cluster' | 'influx';
   endpointId: string;
   vmid?: number;
   node?: string;

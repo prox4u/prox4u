@@ -8,12 +8,12 @@ import {
 } from './alarm-target';
 
 describe('alarm-target (socle S10.1 — contrat target.kind)', () => {
-  it('les 6 sortes documentées, 3 live + 3 planned', () => {
+  it('les 6 sortes documentées, 4 live + 2 planned (influx passé live par INF-G plan 56)', () => {
     expect(Object.keys(TARGET_KIND_SPECS)).toEqual(['vm', 'node', 'cluster', 'pbs', 'influx', 'group']);
     const live = Object.values(TARGET_KIND_SPECS).filter((s) => s.status === 'live').map((s) => s.kind);
     const planned = Object.values(TARGET_KIND_SPECS).filter((s) => s.status === 'planned').map((s) => s.kind);
-    expect(live).toEqual(['vm', 'node', 'cluster']);
-    expect(planned).toEqual(['pbs', 'influx', 'group']);
+    expect(live).toEqual(['vm', 'node', 'cluster', 'influx']);
+    expect(planned).toEqual(['pbs', 'group']);
   });
 
   it('TargetKind existant ⊂ AlarmTargetKindV2 (rétrocompat — type intact)', () => {
@@ -45,6 +45,7 @@ describe('alarm-target (socle S10.1 — contrat target.kind)', () => {
   it('assertTargetKindHandled : live / planned (contrat réservé) / inconnu → planned', () => {
     expect(assertTargetKindHandled('vm')).toBe('live');
     expect(assertTargetKindHandled('cluster')).toBe('live');
+    expect(assertTargetKindHandled('influx')).toBe('live'); // INF-G plan 56
     expect(assertTargetKindHandled('pbs')).toBe('planned');
     expect(assertTargetKindHandled('group')).toBe('planned');
     // sorte inconnue = « planned » (garde ALM-A : UNKNOWN explicite, jamais quorum)

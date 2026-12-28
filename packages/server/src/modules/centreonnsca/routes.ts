@@ -25,7 +25,7 @@ import type { CollectedData } from '../../core/collected-data.js';
 import type { AuthContext } from '../auth/runtime.js';
 import type { TimelineEventStore } from '../../core/timeline-store.js';
 import type { MaintenanceWindowStore } from '../maintenance/store.js';
-import { CLUSTER_METRICS, NODE_METRICS, VM_METRICS } from './metrics.js';
+import { CLUSTER_METRICS, INFLUX_METRICS, NODE_METRICS, VM_METRICS } from './metrics.js';
 import { sendNsca } from './nsca.js';
 import { tryDeleteOrphanHost } from './orphan.js';
 import { deleteCenteronService, provisionService, type DeleteServiceResult } from './provision.js';
@@ -222,7 +222,7 @@ export function registerAlarmRoutes(
       stats: store.stats(statsDeps),
       config: maskConfig(store.getConfig()),
       envSecrets: store.envSecretFlags(),
-      metrics: { vm: VM_METRICS, node: NODE_METRICS, cluster: CLUSTER_METRICS },
+      metrics: { vm: VM_METRICS, node: NODE_METRICS, cluster: CLUSTER_METRICS, influx: INFLUX_METRICS },
       // ALM-D — noms de clusters + règles en maintenance (filtre du tableau v2).
       endpoints,
       maintenanceRuleIds,
@@ -304,14 +304,19 @@ export function registerAlarmRoutes(
     const body = req.body as Partial<AlarmRule>;
     const missing: string[] = [];
     if (!body.name?.trim()) missing.push('name');
-    if (!body.target?.endpointId || !body.target.label) missing.push('target');
+    // INF-G (plan 56 — D1) : kind=influx = métrique serveur-GLOBALE → endpointId
+    // NON requis (le label reste obligatoire — nom d'affichage du check).
+    if (body.target?.kind === 'influx' ? !body.target.label : !body.target?.endpointId || !body.target.label) {
+      missing.push('target');
+    }
     if (body.target?.kind === 'vm' && body.target.vmid === undefined) missing.push('target.vmid');
     if (body.target?.kind === 'node' && !body.target.node) missing.push('target.node');
     if (
       !body.metric ||
       (!(VM_METRICS as MetricId[]).includes(body.metric) &&
         !(NODE_METRICS as MetricId[]).includes(body.metric) &&
-        !(CLUSTER_METRICS as MetricId[]).includes(body.metric))
+        !(CLUSTER_METRICS as MetricId[]).includes(body.metric) &&
+        !(INFLUX_METRICS as MetricId[]).includes(body.metric))
     ) {
       missing.push('metric');
     }

@@ -924,6 +924,50 @@ export class Poller implements CollectedData {
    * de vérité que le planificateur, survit aux redémarrages). Consommé par
    * `eventMetricValue` (métrique `influx_backup_age_hours`).
    */
+  /**
+   * INF-G (plan 56, MASTER 6.4) — retard de CONSOLIDATION en minutes
+   * (`lagSec` / 60 du consolidateur). `null` = noData (jamais consolidé —
+   * pas de faux « à jour »). Consommé par `eventMetricValue`.
+   */
+  getInfluxConsolidationLagMin(): number | null {
+    const lagSec = this.ctx.consolidator?.getState().lagSec ?? null;
+    return lagSec == null ? null : lagSec / 60;
+  }
+
+  /** Cache 5 min de `getInfluxSourceSilentMin` (évite une requête par tick 15 s). */
+  private silentCacheAt = 0;
+  private silentCacheVal: number | null = null;
+
+  /**
+   * INF-G (plan 56, MASTER 6.4) — minutes DEPUIS le dernier point de la base
+   * raw globale (`max("time")`) : silence de la source d'écriture (Telegraf +
+   * poller couverts d'un coup, Q2). Cache 5 min ; requête en échec ou base
+   * vide → `null` (noData — jamais de fausse récupération).
+   */
+  async getInfluxSourceSilentMin(now = Date.now()): Promise<number | null> {
+    if (now - this.silentCacheAt < 300_000) return this.silentCacheVal;
+    this.silentCacheAt = now;
+    if (!this.ctx.influx.enabled) return null;
+    try {
+      const rows = await this.ctx.influx.querySql<{ max: string | number | null }>(
+        this.ctx.config.influx.rawDb,
+        `SELECT max("time") AS max FROM "${this.ctx.config.influx.rawDb}"`,
+      );
+      const raw = rows[0]?.max;
+      const ts = typeof raw === 'string' ? Date.parse(raw) : typeof raw === 'number' ? raw : NaN;
+      if (!Number.isFinite(ts)) {
+        this.silentCacheVal = null;
+        return null;
+      }
+      this.silentCacheVal = Math.max(0, (now - ts) / 60_000);
+      return this.silentCacheVal;
+    } catch (err) {
+      this.ctx.logger.warn(`poller : influx_source_silent indisponible (${(err as Error).message})`);
+      this.silentCacheVal = null;
+      return null;
+    }
+  }
+
   getInfluxBackupAgeHours(now = Date.now()): number | null {
     const cfg = this.ctx.influxBackupStore?.get();
     if (!cfg?.enabled) return null; // interrupteur maître éteint → noData

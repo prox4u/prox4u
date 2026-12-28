@@ -845,6 +845,11 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
   /** INF-E (plan 54 — D9) — valeur de la métrique globale influx_backup_age_hours. */
   let influxBackupAge: number | null;
   let getInfluxBackupAgeHours: ReturnType<typeof vi.fn>;
+  /** INF-G (plan 56) — valeurs des métriques globales lag consolidation / silence source. */
+  let influxLagMin: number | null;
+  let influxSilentMin: number | null;
+  let getInfluxConsolidationLagMin: ReturnType<typeof vi.fn>;
+  let getInfluxSourceSilentMin: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
     vi.useFakeTimers();
@@ -862,6 +867,10 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     getEndpointBackups = vi.fn(async () => backups);
     influxBackupAge = null;
     getInfluxBackupAgeHours = vi.fn(() => influxBackupAge);
+    influxLagMin = null;
+    influxSilentMin = null;
+    getInfluxConsolidationLagMin = vi.fn(() => influxLagMin);
+    getInfluxSourceSilentMin = vi.fn(async () => influxSilentMin);
     multi = {
       endpoints: [
         {
@@ -881,6 +890,8 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
       getEndpointReplications,
       getEndpointBackups,
       getInfluxBackupAgeHours,
+      getInfluxConsolidationLagMin,
+      getInfluxSourceSilentMin,
     } as unknown as Poller;
     engine = new AlarmEngine(store, poller, dir, logger, 3_600_000);
   });
@@ -1225,6 +1236,53 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     await tick();
     expect(framesSent()).toHaveLength(1); // 72 > 48 malgré ep absent
     multi = savedMulti;
+  });
+
+  // --- INF-G (plan 56, MASTER 6.4) : lag consolidation + silence source ---
+
+  it('influx_consolidation_lag_min (kind influx) : lag > seuil → warn puis récup ; null → noData ; autre kind → hors périmètre', async () => {
+    const influxTarget: AlarmTarget = { kind: 'influx', endpointId: '', label: 'InfluxDB' };
+    const rule = createEventRule('influx_consolidation_lag_min', influxTarget, 30);
+    influxLagMin = null; // jamais consolidé → noData (pas de faux « à jour »)
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+    influxLagMin = 45; // 45 min > 30 → warn
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t1\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+    influxLagMin = 5; // récupération
+    await tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+    // Cible node → hors périmètre (métrique serveur-globale, kind influx seul).
+    createEventRule('influx_consolidation_lag_min', nodeTarget, 30);
+    await tick();
+    // 4 ticks : la règle influx est échantillonnée à CHAQUE tick (null, 45, 5, 5) ;
+    // la règle « node » n'ajoute AUCUN appel (garde kind avant échantillonnage
+    // → sinon 5 appels).
+    expect(getInfluxConsolidationLagMin).toHaveBeenCalledTimes(4);
+  });
+
+  it('influx_source_silent (kind influx) : silence > seuil → warn ; null → noData', async () => {
+    const influxTarget: AlarmTarget = { kind: 'influx', endpointId: '', label: 'InfluxDB' };
+    const rule = createEventRule('influx_source_silent', influxTarget, 15);
+    influxSilentMin = null; // requête en échec / base vide → noData
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+    influxSilentMin = 20; // 20 min sans point > 15 → warn
+    await tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(store.ruleById(rule.id)!.currentState).toBe('warn');
+  });
+
+  it('influx_backup_age_hours : kind influx accepté (Q1 rétro-compat D9)', async () => {
+    const influxTarget: AlarmTarget = { kind: 'influx', endpointId: '', label: 'InfluxDB' };
+    createEventRule('influx_backup_age_hours', influxTarget, 48);
+    influxBackupAge = 72;
+    await tick();
+    expect(framesSent()).toHaveLength(1);
   });
 });
 

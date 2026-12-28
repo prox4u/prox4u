@@ -151,6 +151,29 @@ describe('registerAlarmRoutes', () => {
     expect(res.json().fields).toContain('name');
   });
 
+  // --- INF-G (plan 56, MASTER 6.4) — cible kind=influx + whitelist INFLUX ---
+  it('POST /api/alarms/rules → kind influx : endpointId non requis + métrique INFLUX acceptée', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({
+        name: 'r-influx',
+        target: { kind: 'influx', endpointId: '', label: 'InfluxDB' },
+        metric: 'influx_consolidation_lag_min',
+        centreonService: 'Prox4u-Alarm-CONS-LAG',
+      }),
+    });
+    expect(res.statusCode).toBe(201);
+    // Métrique hors whitelist → 400 `metric` (leçon plan 55 a91ee4d).
+    const bad = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({ name: 'r-bof', target: { kind: 'influx', endpointId: '', label: 'X' }, metric: 'bof', centreonService: 'S-bof' }),
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().fields).toContain('metric');
+  });
+
   it('POST /api/alarms/rules → 409 si nom déjà pris', async () => {
     await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() });
     const res = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() });

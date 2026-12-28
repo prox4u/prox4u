@@ -72,11 +72,14 @@ export const TARGET_KIND_SPECS: Record<AlarmTargetKindV2, TargetKindSpec> = {
   },
   influx: {
     kind: 'influx',
-    owner: 'module influxdb (données publiées)',
-    hostCheck: 'instance InfluxDB 3 Core supervisée (joignable, consolidation) → UP/DOWN/UNKNOWN — INF-B',
-    identity: ['endpointId'],
-    example: 'ep-proxmox (instance unique supervisée)',
-    status: 'planned',
+    // INF-G (plan 56, MASTER 6.4) — sorte PASSÉE LIVE : métriques serveur-
+    // GLOBALES InfluxDB (lag consolidation, silence source, âge backup) —
+    // endpointId non requis (identité = label seul).
+    owner: 'poller (métriques serveur-globales InfluxDB — INF-G plan 56)',
+    hostCheck: 'pas de check hôte propre — métriques influx_* (lag consolidation, silence source, âge backup)',
+    identity: [],
+    example: 'instance InfluxDB globale (sans endpointId)',
+    status: 'live',
   },
   group: {
     kind: 'group',

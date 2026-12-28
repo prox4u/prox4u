@@ -81,7 +81,7 @@ export function noDataReasonLabel(reason: NoDataReason | string): string {
 }
 
 /** Cible de la règle : une VM (vmid), un nœud Proxmox, ou le cluster (quorum). */
-export type TargetKind = 'vm' | 'node' | 'cluster';
+export type TargetKind = 'vm' | 'node' | 'cluster' | 'influx';
 
 export interface AlarmTarget {
   kind: TargetKind;
@@ -151,7 +151,12 @@ export type MetricId =
   | 'snapshot_age'
   | 'restart_loop'
   // INF-E (plan 54) — âge (h) de la dernière sauvegarde automatique InfluxDB réussie.
-  | 'influx_backup_age_hours';
+  | 'influx_backup_age_hours'
+  // INF-G (plan 56, MASTER 6.4) — retard de consolidation (min) + silence de
+  // la source d'écriture (min sans point dans raw). Cible `kind=influx`
+  // (métriques serveur-GLOBALES).
+  | 'influx_consolidation_lag_min'
+  | 'influx_source_silent';
 
 export const METRIC_IDS: MetricId[] = [
   'cpu_pct',
@@ -184,6 +189,8 @@ export const METRIC_IDS: MetricId[] = [
   'snapshot_age',
   'restart_loop',
   'influx_backup_age_hours',
+  'influx_consolidation_lag_min',
+  'influx_source_silent',
 ];
 
 /**
@@ -228,6 +235,8 @@ const METRIC_UNITS: Record<MetricId, string> = {
   snapshot_age: 's',
   restart_loop: '',
   influx_backup_age_hours: 'h',
+  influx_consolidation_lag_min: 'min',
+  influx_source_silent: 'min',
 };
 
 /** Unité d'affichage d'une métrique ('' = statut/comptage, pas d'unité). */
@@ -777,6 +786,8 @@ const METRIC_SHORT: Record<MetricId, string> = {
   snapshot_age: 'SNAPSHOT-AGE',
   restart_loop: 'RESTART-LOOP',
   influx_backup_age_hours: 'INFLUX-BKP-AGE',
+  influx_consolidation_lag_min: 'INFLUX-CONS-LAG',
+  influx_source_silent: 'INFLUX-SRC-SILENT',
 };
 
 // ---------------------------------------------------------------------------
@@ -911,7 +922,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
 
 // INF-E (plan 54 — D9) : `influx_backup_age_hours` = valeur CONTINUE (comme
 // `backup_age`/`clock_drift`) — âge en HEURES de la dernière sauvegarde
@@ -945,7 +956,7 @@ export const REPLICATION_STALE_SENTINEL_HOURS = 1_000_000;
  * Retourne 0 si aucune tâche en échec (règle typique : op « > » seuil 0).
  */
 export function filterFailedTasks(tasks: PveTaskInfo[], target: AlarmTarget, nowMs: number, windowMs: number): number {
-  if (target.kind === 'cluster') return 0;
+  if (target.kind === 'cluster' || target.kind === 'influx') return 0;
   const sinceSec = (nowMs - windowMs) / 1000;
   let count = 0;
   for (const t of tasks) {

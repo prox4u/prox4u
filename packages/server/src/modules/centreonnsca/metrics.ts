@@ -170,6 +170,9 @@ export const NODE_METRICS: MetricId[] = [
   'restart_loop',
 ];
 
+/** INF-G (plan 56, MASTER 6.4) — métriques serveur-GLOBALES InfluxDB (cible `kind=influx`). */
+export const INFLUX_METRICS: MetricId[] = ['influx_consolidation_lag_min', 'influx_source_silent', 'influx_backup_age_hours'];
+
 export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'task_failed_window', 'api_latency_ms', 'snapshot_age',
   // INF-E (plan 54 — D9) : âge de la dernière sauvegarde InfluxDB réussie (h) —
   // métrique serveur-GLOBALE, cible cluster uniquement (engine `eventMetricValue`),
