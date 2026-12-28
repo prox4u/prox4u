@@ -1775,3 +1775,85 @@ describe('INF-E (plan 54 — D4/D5) : sha256, verifyBackup, copyBackup, compagno
     expect(existsSync(`${companionOf(backupDir, file)}.tmp`)).toBe(false);
   });
 });
+
+// ---------------------------------------------------------------------------
+// INF-E (plan 54 — D3b) — pruneGroup : rétention par (instance, base),
+// fichiers RÉELS (le prune ne parse pas les ZIP — compagnons seuls lus)
+// ---------------------------------------------------------------------------
+
+describe('InfluxArchiver.pruneGroup (INF-E plan 54 — D3b)', () => {
+  /** Crée N sauvegardes fictives (ZIP factice + compagnon) dans backupDir. */
+  function mkGroup(
+    backupDir: string,
+    entries: Array<{ file: string; auto?: boolean; db?: string; endpointId?: string | null; ageDays: number }>,
+  ): void {
+    mkdirSync(backupDir, { recursive: true });
+    for (const e of entries) {
+      writeFileSync(path.join(backupDir, e.file), 'ZIP-factice');
+      const manifest: Record<string, unknown> = {
+        db: e.db ?? 'raw',
+        createdAt: new Date(Date.now() - e.ageDays * 86_400_000).toISOString(),
+        influxVersion: null,
+        tables: [],
+      };
+      if (e.auto) manifest.auto = true;
+      if (e.endpointId) manifest.endpointId = e.endpointId;
+      writeFileSync(path.join(backupDir, `${e.file.slice(0, -'.zip'.length)}.manifest.json`), JSON.stringify(manifest));
+    }
+  }
+
+  const filesIn = (backupDir: string): string[] => readdirSync(backupDir).filter((f) => f.endsWith('.zip')).sort();
+
+  it('keep count : purge le SUFFIXE des plus anciens (8 → keep 3 → 5 purgées), plus récentes conservées', () => {
+    const backupDir = path.join(dir, 'backups');
+    mkGroup(
+      backupDir,
+      Array.from({ length: 8 }, (_, i) => ({ file: `backup-raw-d${8 - i}.zip`, auto: true, ageDays: 8 - i })),
+    ); // d1 = plus récent … d8 = plus ancien
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, backupDir));
+    const res = archiver.pruneGroup(null, 'raw', { count: 3 });
+    expect(res.deleted).toHaveLength(5);
+    expect(res.kept).toBe(3);
+    expect(filesIn(backupDir)).toEqual(['backup-raw-d1.zip', 'backup-raw-d2.zip', 'backup-raw-d3.zip']);
+    // Compagnons des purgées partis aussi.
+    expect(existsSync(path.join(backupDir, 'backup-raw-d8.manifest.json'))).toBe(false);
+    expect(existsSync(path.join(backupDir, 'backup-raw-d1.manifest.json'))).toBe(true);
+  });
+
+  it('keep days : purge l\'âge > N jours ; count + days = UNION (le plus strict purge)', () => {
+    const backupDir = path.join(dir, 'backups');
+    mkGroup(backupDir, [
+      { file: 'backup-raw-a.zip', auto: true, ageDays: 1 },
+      { file: 'backup-raw-b.zip', auto: true, ageDays: 4 },
+      { file: 'backup-raw-d.zip', auto: true, ageDays: 9 },
+      { file: 'backup-raw-e.zip', auto: true, ageDays: 12 },
+    ]);
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, backupDir));
+    // days 7 → purge les 2 (9 j, 12 j) ; count 4 → ne purgerait que 1 — union = 2.
+    const res = archiver.pruneGroup(null, 'raw', { count: 4, days: 7 });
+    expect(res.deleted).toHaveLength(2);
+    expect(filesIn(backupDir)).toEqual(['backup-raw-a.zip', 'backup-raw-b.zip']);
+  });
+
+  it('manuelles/importées (sans auto), autres bases et shards JAMAIS touchés', () => {
+    const backupDir = path.join(dir, 'backups');
+    mkGroup(backupDir, [
+      { file: 'backup-raw-a.zip', auto: true, ageDays: 5 },
+      { file: 'backup-raw-b.zip', auto: true, ageDays: 4 },
+      { file: 'backup-raw-c.zip', auto: true, ageDays: 3 },
+      { file: 'backup-raw-man.zip', ageDays: 1 }, // manuelle → intacte
+      { file: 'backup-raw-a-ep.zip', auto: true, ageDays: 2, endpointId: 'ep-a' }, // shard → intact
+      { file: 'backup-raw-x.zip', auto: true, ageDays: 2, db: 'consolidated' }, // autre base → intacte
+    ]);
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, backupDir));
+    const res = archiver.pruneGroup(null, 'raw', { count: 2 });
+    expect(res.deleted).toHaveLength(1); // 3 autos raw global → keep 2 → 1 purge
+    expect(filesIn(backupDir)).toEqual([
+      'backup-raw-a-ep.zip',
+      'backup-raw-b.zip',
+      'backup-raw-c.zip',
+      'backup-raw-man.zip',
+      'backup-raw-x.zip',
+    ]);
+  });
+});

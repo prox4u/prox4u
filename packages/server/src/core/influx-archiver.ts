@@ -1412,9 +1412,12 @@ export class InfluxArchiver {
       group.push({ file: f, createdAtMs: Number.isFinite(t) ? t : 0 });
     }
     group.sort((a, b) => b.createdAtMs - a.createdAtMs); // plus récent d'abord
+    // retentionPruneCount retourne le NOMBRE À PURGER (suffixe des plus anciens) :
+    // la purge commence à l'index `length - prune` (sinon on purgerait `prune`
+    // entrées au lieu de `length - prune` — bug constaté en recette live ⑥).
     const prune = retentionPruneCount(group, keep, Date.now());
     const deleted: string[] = [];
-    for (const old of group.slice(prune)) {
+    for (const old of group.slice(group.length - prune)) {
       try {
         unlinkSync(path.join(backupDir, old.file));
       } catch {
