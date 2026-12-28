@@ -6145,6 +6145,23 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.2 BKP-A livré (`kind=pbs` + 3 métriques)
+
+> ① `e6cd190` shared+server+web+i18n + ② `afdc912` docs, poussés origin + github.
+
+- **Sorte `pbs` LIVE** (identité serverId seul) + `AlarmTarget.serverId` +
+  `MaintenanceTarget` + 'pbs' ; 3 métriques : `pbs_backup_age_hours`
+  (oldestAgeHours), `pbs_job_failures` (jobs activés ≠ OK),
+  `pbs_datastore_maintenance` ; préfixes PBS-* ; EVENT_METRICS 17 ; cas engine
+  AVANT le garde `ep.snapshot` (endpointId vide) ; routes whitelist +
+  `serverId` requis + `targets.pbs` ; RuleForm v2 « Serveur PBS » + sélecteur
+  serveur (endpoint masqué) ; i18n 2974=2974.
+- **Recette live** : serveur réel `ServeurBackup` → âge 383.9 h > 48 →
+  **warn** (chemin valeur prouvé) ; serveur absent → null → noData (jamais de
+  faux OK) ; capture `inf-k-01.png`. S10.1 migré sur `group` (pbs live).
+- **Gates** : shared 1517/1517 · server tsc 0 + 1411/1411 · web tsc 0 + 34/34
+  + build · docs parité ## 11=11.
+
 ## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.5 WIF livré (`whatif_critical_exposed`)
 
 > ① `5ac04ff` shared+server + ② `5abee4a` docs, poussés origin + github.
