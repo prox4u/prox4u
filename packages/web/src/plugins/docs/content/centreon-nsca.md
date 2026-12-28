@@ -165,6 +165,14 @@ dont les **critiques uniquement** (catégories sécurité firewall/ACL/HA/stocka
 la baseline et donc exclus ; les écarts **planifiés** (fenêtre de maintenance
 active) sont exclus des deux.
 
+## Duplication et packs (ALM-F, plan 57)
+
+Chaque règle peut être **dupliquée** (bouton copier — nouveau nom « X (copie) »,
+même définition, provisionnement immédiat). Un **pack JSON** (boutons « Pack ↓ »
+et « Importer un pack », admin) exporte/importe un jeu de règles : l'import
+valide chaque règle avec la même validation que la création, compte en
+`dryRun`, signale les collisions de noms — jamais d'écrasement silencieux.
+
 ## Serveurs PBS (BKP-A, plan 57)
 
 Type de cible **« Serveur PBS »** : les serveurs PBS supervisés (section `pbs`

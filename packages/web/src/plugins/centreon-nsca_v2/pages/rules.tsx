@@ -30,6 +30,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Columns3,
+  Copy,
+  Download,
   Eye,
   Link2,
   Pencil,
@@ -40,6 +42,7 @@ import {
   Send,
   Trash2,
   Undo2,
+  Upload,
   X,
 } from 'lucide-react';
 
@@ -548,6 +551,36 @@ export function RulesPage() {
     ]);
     downloadText(csv, datedFilename('alarm-rules', 'csv'), 'text/csv;charset=utf-8');
   }
+  // --- ALM-F (plan 57 F1) — duplication + packs import/export ---
+  async function doDuplicate(r: AlarmRule): Promise<void> {
+    try {
+      await alarmsApi.duplicate(r.id);
+      setFlash(t('alarm.pack.duplicated', { name: r.name }));
+      void load();
+    } catch (e) {
+      setFlash(t('alarm.pack.duplicateErr', { msg: (e as Error).message }));
+    }
+  }
+  async function doPackExport(): Promise<void> {
+    try {
+      const pack = await alarmsApi.packExport();
+      downloadText(JSON.stringify(pack, null, 2), datedFilename('alarm-rules-pack', 'json'), 'application/json');
+    } catch (e) {
+      setFlash(t('alarm.pack.importErr', { msg: (e as Error).message }));
+    }
+  }
+  async function doPackImport(file: File): Promise<void> {
+    try {
+      const pack = JSON.parse(await file.text()) as { version?: number; rules?: unknown[] };
+      if (pack.version !== 1 || !Array.isArray(pack.rules)) throw new Error('pack invalide (version 1 + rules[])');
+      const res = await alarmsApi.packImport({ version: 1, rules: pack.rules });
+      setFlash(t('alarm.pack.imported', { n: res.created, bad: res.results.filter((x) => !x.ok).length }));
+      void load();
+    } catch (e) {
+      setFlash(t('alarm.pack.importErr', { msg: (e as Error).message }));
+    }
+  }
+
   function exportJson(): void {
     const payload = {
       exportedAt: new Date().toISOString(),
@@ -793,9 +826,28 @@ export function RulesPage() {
           <Button variant="outline" size="md" onClick={exportCsv}>{t('alarm.export.csv')}</Button>
           <Button variant="outline" size="md" onClick={exportJson}>{t('alarm.export.json')}</Button>
           {canManage && (
-            <Link to="/alarms/new" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">
-              <Plus className="h-3.5 w-3.5" /> {t('alarm.newRule')}
-            </Link>
+            <>
+              {/* ALM-F (plan 57 F1) — packs import/export (admin). */}
+              <Button variant="outline" size="md" onClick={() => void doPackExport()}>
+                <Download className="h-3.5 w-3.5" /> {t('alarm.pack.export')}
+              </Button>
+              <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-medium hover:bg-accent">
+                <Upload className="h-3.5 w-3.5" /> {t('alarm.pack.import')}
+                <input
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void doPackImport(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+              <Link to="/alarms/new" className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90">
+                <Plus className="h-3.5 w-3.5" /> {t('alarm.newRule')}
+              </Link>
+            </>
           )}
         </div>
       </div>
@@ -1002,6 +1054,8 @@ export function RulesPage() {
                           )}
                           <Button variant="ghost" size="sm" title={t('alarm.action.test')} onClick={() => void doTest(row.r)}><Send className="h-3.5 w-3.5" /></Button>
                           <Button variant="ghost" size="sm" title={t('alarm.action.reprovision')} onClick={() => void doReprovision(row.r)}><RotateCw className="h-3.5 w-3.5" /></Button>
+                          {/* ALM-F (plan 57 F1) — duplication. */}
+                          <Button variant="ghost" size="sm" title={t('alarm.action.duplicate')} onClick={() => void doDuplicate(row.r)}><Copy className="h-3.5 w-3.5" /></Button>
                           <Button variant="ghost" size="sm" title={t('alarm.action.edit')} onClick={() => navigate(`/alarms/edit/${row.r.id}`)}><Pencil className="h-3.5 w-3.5" /></Button>
                           <Button variant="ghost" size="sm" title={t('alarm.action.delete')} onClick={() => setConfirmDelete([row.r.id])}><Trash2 className="h-3.5 w-3.5 text-crit" /></Button>
                         </>

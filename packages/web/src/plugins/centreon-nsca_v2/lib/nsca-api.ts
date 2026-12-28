@@ -204,6 +204,14 @@ export const alarmsApi = {
 
   create: (rule: Omit<AlarmRule, 'id' | 'createdAt' | 'updatedAt' | 'provisionStatus' | 'provisionMessage' | 'lastSendState' | 'lastSendMessage' | 'lastAlarmAt' | 'lastOkSendAt' | 'lastOutput' | 'currentState' | 'acknowledgedAt' | 'acknowledgedBy'>) =>
     request<{ rule: AlarmRule; provision: ProvisionOutcome }>('/api/alarms/rules', { method: 'POST', body: JSON.stringify(rule) }),
+  /** ALM-F (plan 57 F1) — duplication d'une règle (nom « X (copie) »). */
+  duplicate: (id: string) =>
+    request<{ rule: AlarmRule }>(`/api/alarms/rules/${encodeURIComponent(id)}/duplicate`, { method: 'POST' }),
+  /** ALM-F (plan 57 F1) — export d'un pack JSON de règles (définitions). */
+  packExport: () => request<{ version: number; exportedAt: string; rules: unknown[] }>('/api/alarms/packs/export'),
+  /** ALM-F (plan 57 F1) — import d'un pack JSON (dryRun = comptage). */
+  packImport: (body: { version: number; rules: unknown[]; dryRun?: boolean }) =>
+    request<{ created: number; results: Array<{ name: string; ok: boolean; error?: string }> }>('/api/alarms/packs/import', { method: 'POST', body: JSON.stringify(body) }),
   update: (id: string, patch: Partial<AlarmRule>) =>
     request<{ rule: AlarmRule }>(`/api/alarms/rules/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }),
   remove: (id: string) => request<DeleteOutcome>(`/api/alarms/rules/${encodeURIComponent(id)}`, { method: 'DELETE' }),

@@ -164,6 +164,14 @@ firewall/ACL/HA/storage + datacenter options). **Accepted** diffs (admin
 action) are applied to the baseline and thus excluded; **planned** diffs
 (active maintenance window) are excluded from both.
 
+## Duplication and packs (ALM-F, plan 57)
+
+Each rule can be **duplicated** (copy button — new name "X (copie)", same
+definition, immediate provisioning). A **JSON pack** ("Pack ↓" and "Import a
+pack" buttons, admin) exports/imports a rule set: import validates each rule
+with the same validation as creation, counts in `dryRun`, reports name
+collisions — never a silent overwrite.
+
 ## PBS servers (BKP-A, plan 57)
 
 Target kind **"PBS server"**: supervised PBS servers (config `pbs` section,
