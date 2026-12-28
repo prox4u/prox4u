@@ -102,6 +102,10 @@ const envSchema = z.object({
   // sauvegardes AUTO (jamais les manuelles).
   INFLUX_BACKUP_INTERVAL_HOURS: z.coerce.number().int().min(0).max(720).default(24),
   INFLUX_BACKUP_KEEP_PER_DB: z.coerce.number().int().min(1).max(365).default(7),
+  // INF-E (plan 54 — D5) — repli env du dossier de copie externe (spéc) ;
+  // vide = fonctionnalité absente. La page admin (/api/admin/influx-backup)
+  // fait foi une fois le fichier écrit (copyDir du store).
+  INFLUX_BACKUP_COPY_DIR: z.string().default(''),
   // Groupes autorisés à lancer les ACTIONS InfluxDB (POST /api/influxdb/actions/*) :
   // noms de groupes séparés par des virgules. Le rôle admin passe toujours.
   // Vide = seules les actions du rôle admin (aucun groupe).
@@ -189,6 +193,8 @@ export interface InfluxConfig {
    */
   backupIntervalHours: number;
   backupKeepPerDb: number;
+  /** INF-E (plan 54 — D5) — repli env INFLUX_BACKUP_COPY_DIR (absent/vide = copie désactivée). */
+  backupCopyDir?: string;
 }
 
 /** Un endpoint Proxmox surveillé (cluster ou nœud autonome). */
@@ -855,6 +861,7 @@ export function loadConfig(): AppConfig {
       k8sNamespace: env.INFLUX_K8S_NAMESPACE,
       backupIntervalHours: env.INFLUX_BACKUP_INTERVAL_HOURS,
       backupKeepPerDb: env.INFLUX_BACKUP_KEEP_PER_DB,
+      backupCopyDir: env.INFLUX_BACKUP_COPY_DIR.trim() === '' ? undefined : env.INFLUX_BACKUP_COPY_DIR.trim(),
     },
     authFile: resolvePath('data/auth.json'),
     auditFile: resolvePath('data/admin-audit.jsonl'),

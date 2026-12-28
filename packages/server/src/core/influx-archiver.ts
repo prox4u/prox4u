@@ -1,6 +1,9 @@
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { closeSync, createReadStream, createWriteStream, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
+import { createInflateRaw } from 'node:zlib';
+import { pipeline } from 'stream/promises';
 import { Unzip, UnzipInflate, Zip, ZipDeflate, strFromU8, strToU8, unzipSync } from 'fflate';
 import { RESTORE_TARGET_DB_RE, retentionPruneCount, type BackupKeepPolicy, type RestoreReport, type RestoreTarget } from '@prox4u/shared';
 import { escapeFieldString, escapeTag, influxTsToUnix, type InfluxClient, type InfluxFieldType, type SqlRow } from './influx.js';
@@ -136,6 +139,35 @@ interface BackupManifest {
   auto?: boolean;
   /** Lot 4a — endpoint du shard (null/absent = instance globale). */
   endpointId?: string | null;
+  /**
+   * INF-E (plan 54 — D4) — empreinte SHA-256 du ZIP FINAL (octets tels qu'écrits
+   * sur disque). Écrite dans le COMPAGNON SEUL : le manifeste interne au ZIP ne
+   * peut pas contenir sa propre empreinte (auto-référence, piège 3) — les vieux
+   * backups sans empreinte → « contrôle lignes seul ».
+   */
+  sha256?: string;
+  /** INF-E (D4) — dernier résultat de vérification (réécriture atomique du compagnon). */
+  verify?: { at: string; ok: boolean; note?: string };
+  /** INF-E (D5) — dernière tentative de copie externe (JAMAIS bloquante : ok=false + motif). */
+  copy?: { dir: string; at: string; ok: boolean; error?: string };
+  /** INF-E (D10 — commit ⑥) — marqueur « importé d'un ZIP externe » (JAMAIS purgé). */
+  imported?: boolean;
+  /** INF-E (D10 — commit ⑥) — horodatage de l'import. */
+  importedAt?: string;
+}
+
+/**
+ * INF-E (plan 54 — D4) — résultat de la vérification d'une sauvegarde :
+ * ré-hash SHA-256 EN FLUX + comptage des lignes CSV (en-têtes exclus) vs le
+ * manifeste compagnon. `sha256Match: null` = pas d'empreinte à comparer (vieux
+ * backup — contrôle lignes seul). `ok` = empreinte conforme ET lignes conformes.
+ */
+export interface BackupVerifyResult {
+  ok: boolean;
+  sha256Match: boolean | null;
+  rowsManifest: number | null;
+  rowsActual: number;
+  note?: string;
 }
 
 /**
@@ -234,6 +266,125 @@ export function createCsvRowParser(): { push(text: string): string[][]; flush():
 export function parseCsv(text: string): string[][] {
   const p = createCsvRowParser();
   return [...p.push(text), ...p.flush()];
+}
+
+// ---------------------------------------------------------------------------
+// INF-E (plan 54 — D4, piège 4) — lecture ZIP EN FLUX : le fichier n'est
+// JAMAIS chargé en mémoire (raw labo = 532 Mo). Deux primitives :
+// - {@link fileSha256} — empreinte de TOUS les octets (stream 1 Mo) ;
+// - {@link countZipCsvRows} — lignes CSV d'un ZIP de sauvegarde : répertoire
+//   central LU PAR POSITION (EOCD → central directory — octets bornés), puis
+//   chaque entrée `.csv` décompressée EN FLUX (zlib createInflateRaw / store,
+//   stream par morceaux, `createCsvRowParser`, en-tête exclu). Méthodes 8
+//   (deflate — tous les backups Prox4u) et 0 (store) ; ZIP64 → erreur explicite.
+// ---------------------------------------------------------------------------
+
+/** SHA-256 EN FLUX de tous les octets d'un fichier (mémoire bornée à un morceau). */
+async function fileSha256(file: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash('sha256');
+  const stream = createReadStream(file);
+  try {
+    for await (const chunk of stream) {
+      if (signal?.aborted) throw new Error('vérification annulée');
+      hash.update(chunk as Buffer);
+    }
+  } finally {
+    stream.destroy();
+  }
+  return hash.digest('hex');
+}
+
+/** Décompresse EN FLUX l'entrée [dataOffset, dataOffset+size[ et compte ses lignes CSV (en-tête exclu). */
+async function countEntryRows(full: string, dataOffset: number, method: number, size: number): Promise<number> {
+  if (size <= 0) return 0; // entrée vide (pas de CSV Prox4u — défensif)
+  const parser = createCsvRowParser();
+  const decoder = new TextDecoder('utf-8'); // stream:true — multi-octets coupés entre morceaux
+  let completed = 0;
+  const feed = (buf: string | Buffer): void => {
+    completed += parser.push(typeof buf === 'string' ? buf : decoder.decode(buf, { stream: true })).length;
+  };
+  await new Promise<void>((resolve, reject) => {
+    const rs = createReadStream(full, { start: dataOffset, end: dataOffset + size - 1 });
+    rs.once('error', reject);
+    if (method === 0) {
+      // store : octets(bruts) — décodage direct.
+      rs.on('data', feed);
+      rs.once('end', () => {
+        completed += parser.flush().length;
+        resolve();
+      });
+      return;
+    }
+    // deflate : décompression en flux (backpressure gérée par pipe).
+    const inflator = createInflateRaw();
+    inflator.on('data', feed);
+    inflator.once('error', reject);
+    inflator.once('end', () => {
+      completed += parser.flush().length;
+      resolve();
+    });
+    rs.pipe(inflator);
+  });
+  return Math.max(0, completed - 1); // 1ʳᵉ ligne = en-tête (colonnes du schéma)
+}
+
+/**
+ * Compte les lignes CSV (toutes entrées `.csv`, en-têtes exclus) d'un ZIP de
+ * sauvegarde SANS jamais le charger en mémoire : répertoire central via EOCD
+ * (scan des 64 derniers Ko + lecture par position), puis décompression en flux
+ * de chaque entrée. Lève sur ZIP illisible/corrompu (caller → note « lignes
+ * illisibles »). Mémoire bornée : EOCD + central directory + 1 morceau d'entrée.
+ */
+async function countZipCsvRows(full: string, signal?: AbortSignal): Promise<number> {
+  const fd = openSync(full, 'r');
+  try {
+    const { size } = fstatSync(fd);
+    // EOCD : signature PK\x05\x06, 22 octets + commentaire (≤ 65535) → scan
+    // en arrière dans les 64 derniers Ko (bornes : min(taille, 65557)).
+    const tailLen = Math.min(size, 65_557);
+    const tail = Buffer.alloc(tailLen);
+    readSync(fd, tail, 0, tailLen, size - tailLen);
+    let eocd = -1;
+    for (let i = tailLen - 22; i >= 0; i--) {
+      if (tail.readUInt32LE(i) === 0x06054b50) {
+        eocd = i;
+        break;
+      }
+    }
+    if (eocd < 0) throw new Error('ZIP invalide : répertoire central introuvable (EOCD)');
+    const total = tail.readUInt16LE(eocd + 10);
+    const cdSize = tail.readUInt32LE(eocd + 12);
+    const cdOffset = tail.readUInt32LE(eocd + 16);
+    if (cdOffset === 0xffffffff || cdSize === 0xffffffff) throw new Error('ZIP64 non pris en charge');
+    if (cdSize > 64 * 1024 * 1024 || cdOffset + cdSize > size) throw new Error('ZIP invalide : répertoire central incohérent');
+    const cd = Buffer.alloc(cdSize);
+    readSync(fd, cd, 0, cdSize, cdOffset);
+    let rows = 0;
+    let pos = 0;
+    for (let n = 0; n < total; n++) {
+      if (pos + 46 > cd.length || cd.readUInt32LE(pos) !== 0x02014b50) break;
+      const method = cd.readUInt16LE(pos + 10);
+      const compSize = cd.readUInt32LE(pos + 20);
+      const nameLen = cd.readUInt16LE(pos + 28);
+      const extraLen = cd.readUInt16LE(pos + 30);
+      const commentLen = cd.readUInt16LE(pos + 32);
+      const localOffset = cd.readUInt32LE(pos + 42);
+      const name = cd.toString('utf8', pos + 46, pos + 46 + nameLen);
+      pos += 46 + nameLen + extraLen + commentLen;
+      if (!name.endsWith('.csv')) continue; // manifest.json etc. — hors comptage
+      if (method !== 8 && method !== 0) throw new Error(`méthode ZIP non supportée (${method}) pour « ${name} »`);
+      if (signal?.aborted) throw new Error('vérification annulée');
+      // En-tête local (30 o + nom + extra) → début des données compressées.
+      const lh = Buffer.alloc(30);
+      readSync(fd, lh, 0, 30, localOffset);
+      if (lh.readUInt32LE(0) !== 0x04034b50) throw new Error(`ZIP invalide : en-tête local absent pour « ${name} »`);
+      const dataOffset = localOffset + 30 + lh.readUInt16LE(26) + lh.readUInt16LE(28);
+      rows += await countEntryRows(full, dataOffset, method, compSize);
+    }
+    return rows;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export class InfluxArchiver {
@@ -695,7 +846,10 @@ export class InfluxArchiver {
     };
     // Phase 3 : écriture en flux — 1 entrée CSV par table (tranches poussées au
     // fil de l'eau) + manifest.json en dernière entrée (ordre v1 conservé).
-    await this.streamZip(path.join(backupDir, file), async (makeEntry) => {
+    // INF-E (D4) : streamZip retourne le sha256 des octets finaux → écrit dans
+    // le COMPAGNON SEUL (le manifeste interne, sérialisé pendant l'écriture,
+    // ne peut pas contenir sa propre empreinte).
+    const sha256 = await this.streamZip(path.join(backupDir, file), async (makeEntry) => {
       let done = 0;
       for (const p of prepared) {
         throwIfAborted();
@@ -754,10 +908,12 @@ export class InfluxArchiver {
     // Compagnon I3 : MÊME JSON à côté du ZIP (écrit APRÈS le rename — le ZIP
     // final est la preuve de succès). Best-effort : en cas d'échec, listBackups
     // migre paresseusement (lit le ZIP une fois, puis crée le compagnon).
+    // INF-E (D4) — add-only : `sha256` du ZIP final (compagnon SEUL ; le
+    // manifeste interne déjà sérialisé dans le ZIP ne peut pas le contenir).
     try {
       writeFileSync(
         path.join(backupDir, `${file.slice(0, -'.zip'.length)}.manifest.json`),
-        JSON.stringify(manifest, null, 2),
+        JSON.stringify({ ...manifest, sha256 }, null, 2),
       );
     } catch (err) {
       this.ctx.logger.warn(`archiver : manifeste compagnon non écrit (${(err as Error).message})`);
@@ -775,11 +931,16 @@ export class InfluxArchiver {
    * tronqué apparent) ; en cas d'échec, le `.part` est supprimé. Le chunk
    * final (répertoire central, final=true) est écrit avant stream.end() —
    * motif validé par prototype (fflate 0.8.3).
+   *
+   * INF-E (plan 54 — D4) : retourne le SHA-256 de TOUS les octets écrits
+   * (hashe chaque chunk au passage vers le stream = octets du ZIP final —
+   * mémoire bornée). Écrit dans le COMPAGNON SEUL par l'appelant (le
+   * manifeste interne ne peut pas contenir sa propre empreinte).
    */
   private async streamZip(
     full: string,
     add: (makeEntry: (filename: string) => ZipEntryWriter) => Promise<void>,
-  ): Promise<void> {
+  ): Promise<string> {
     const part = `${full}.part`;
     const stream = createWriteStream(part);
     const finished = new Promise<void>((resolve, reject) => {
@@ -793,6 +954,7 @@ export class InfluxArchiver {
     void finished.catch(() => undefined);
     const pending: Uint8Array[] = [];
     let zipError: Error | null = null;
+    const hash = createHash('sha256'); // INF-E D4 — empreinte des octets finaux
     const z = new Zip((err, chunk) => {
       if (err) {
         zipError = err;
@@ -817,6 +979,7 @@ export class InfluxArchiver {
       while (pending.length > 0) {
         if (zipError) throw zipError;
         const c = pending.shift()!;
+        hash.update(c); // INF-E D4 — chaque octet écrit au stream est hashé
         if (!stream.write(Buffer.from(c))) await waitForDrain();
       }
       if (zipError) throw zipError;
@@ -842,6 +1005,7 @@ export class InfluxArchiver {
       stream.end();
       await finished; // createWriteStream ouvre le fd ASYNCHRONEMENTE : attendre 'finish'
       renameSync(part, full);
+      return hash.digest('hex'); // INF-E D4 — sha256 du ZIP final (compagnon seul)
     } catch (err) {
       stream.destroy();
       // createWriteStream ouvre le fd ASYNCHRONEMENTE : un unlinkSync immédiat
@@ -1193,6 +1357,128 @@ export class InfluxArchiver {
       deleted.push(old.file);
     }
     return { deleted, kept: group.length - deleted.length };
+  }
+
+  /**
+   * INF-E (plan 54 — D4) — vérification d'intégrité d'une sauvegarde :
+   * ré-hash SHA-256 EN FLUX de tous les octets + comptage des lignes CSV
+   * (en-têtes exclus, {@link countZipCsvRows} — jamais readFileSync, piège 4 :
+   * raw 532 Mo OK) vs le manifeste compagnon (`rows` cumulé, `sha256`).
+   *
+   * - compagnon absent/illisible → `ok:false` + note (la migration paresseuse
+   *   de listBackups le recrée d'habitude avant une vérif UI) ;
+   * - vieux backup SANS `sha256` → `sha256Match:null` + note « empreinte
+   *   absente — contrôle lignes seul » (D4) ;
+   * - ZIP corrompu (bit flip) → inflate/lecture en échec → note « lignes
+   *   illisibles » et/ou empreinte divergente → `ok:false`.
+   *
+   * Lève UNIQUEMENT sur nom invalide / fichier introuvable / annulation
+   * (signal) — les corruptions sont un RÉSULTAT (`ok:false`), pas une exception.
+   * Le résultat est persisté dans le compagnon par l'appelant
+   * ({@link updateBackupCompanion}, réécriture atomique du petit JSON).
+   */
+  async verifyBackup(file: string, opts?: { signal?: AbortSignal }): Promise<BackupVerifyResult> {
+    const backupDir = this.ctx.config.influx.backupDir;
+    if (!/^backup-[\w.-]+\.zip$/.test(file)) throw new Error('nom de sauvegarde invalide');
+    const full = path.join(backupDir, file);
+    if (!existsSync(full)) throw new Error(`sauvegarde « ${file} » introuvable`);
+    let manifest: BackupManifest | null = null;
+    try {
+      manifest = JSON.parse(readFileSync(path.join(backupDir, `${file.slice(0, -'.zip'.length)}.manifest.json`), 'utf8')) as BackupManifest;
+    } catch {
+      // v1 (pas de compagnon) ou JSON illisible
+    }
+    if (!manifest || !Array.isArray(manifest.tables)) {
+      return { ok: false, sha256Match: null, rowsManifest: null, rowsActual: 0, note: 'compagnon absent ou illisible — vérification impossible' };
+    }
+    const rowsManifest = manifest.tables.reduce((s, t) => s + (Number(t.rows) || 0), 0);
+    const sha = await fileSha256(full, opts?.signal);
+    const sha256Match = typeof manifest.sha256 === 'string' && manifest.sha256 !== '' ? sha === manifest.sha256 : null;
+    let rowsActual = 0;
+    let rowsError: string | null = null;
+    try {
+      rowsActual = await countZipCsvRows(full, opts?.signal);
+    } catch (err) {
+      // ZIP corrompu : l'inflation échoue — l'empreinte prouve déjà la divergence.
+      rowsError = (err as Error).message;
+    }
+    const rowsOk = rowsError == null && rowsActual === rowsManifest;
+    const ok = sha256Match == null ? rowsOk : sha256Match && rowsOk;
+    const rowsDesc =
+      rowsError != null
+        ? `lignes illisibles (${rowsError})`
+        : `lignes ${rowsActual}/${rowsManifest} ${rowsOk ? 'conformes' : 'DIVERGENTES'}`;
+    const note =
+      sha256Match == null ? `empreinte absente — contrôle lignes seul : ${rowsDesc}` : `empreinte ${sha256Match ? 'conforme' : 'DIVERGENTE'} · ${rowsDesc}`;
+    return { ok, sha256Match, rowsManifest, rowsActual, note };
+  }
+
+  /**
+   * INF-E (plan 54 — D4/D5) — mise à jour de champs du compagnon d'une
+   * sauvegarde (`verify` / `copy`) : réécriture ATOMIQUE du petit JSON
+   * (tmp → rename). Best-effort : un échec loggue un warn (le ZIP reste la
+   * preuve de succès ; le compagnon est la métadonnée — listBackups répare).
+   */
+  updateBackupCompanion(file: string, patch: { verify?: BackupManifest['verify']; copy?: BackupManifest['copy'] }): void {
+    try {
+      const backupDir = this.ctx.config.influx.backupDir;
+      const companion = path.join(backupDir, `${file.slice(0, -'.zip'.length)}.manifest.json`);
+      let manifest: BackupManifest;
+      try {
+        manifest = JSON.parse(readFileSync(companion, 'utf8')) as BackupManifest;
+      } catch {
+        return; // v1 sans compagnon → rien à mettre à jour (migration paresseuse)
+      }
+      const tmp = `${companion}.tmp`;
+      writeFileSync(tmp, `${JSON.stringify({ ...manifest, ...patch }, null, 2)}\n`, 'utf8');
+      renameSync(tmp, companion);
+    } catch (err) {
+      this.ctx.logger.warn(`archiver : compagnon non mis à jour (${(err as Error).message})`);
+    }
+  }
+
+  /**
+   * INF-E (plan 54 — D5) — copie externe d'une sauvegarde (ZIP + compagnon
+   * avec l'état verify FINAL) vers `copyDir` : ATOMIQUE (`.tmp-<file>` →
+   * rename), `mkdir -p` tenté si absent (pratique labo). REFUSÉ si `copyDir`
+   * identique au dossier de sauvegarde (copie de soi-même — grossièreté).
+   *
+   * NE LÈVE JAMAIS : tout échec (montage NFS absent/injoignable, permissions,
+   * dossier plein — exigence utilisateur Q2 2026-12-28) → `{ ok:false, error }`
+   * et le `.tmp` partiel est nettoyé. L'appelant trace l'état (compagnon +
+   * carte) ; la sauvegarde SOURCE est toujours conservée — un cycle ne peut
+   * PAS échouer sur la copie.
+   */
+  async copyBackup(file: string, copyDir: string): Promise<{ ok: true } | { ok: false; error: string }> {
+    const backupDir = this.ctx.config.influx.backupDir;
+    const src = path.join(backupDir, file);
+    const srcCompanion = path.join(backupDir, `${file.slice(0, -'.zip'.length)}.manifest.json`);
+    const tmp = path.join(copyDir, `.tmp-${file}`);
+    try {
+      if (!/^backup-[\w.-]+\.zip$/.test(file)) throw new Error('nom de sauvegarde invalide');
+      if (!existsSync(src)) throw new Error(`source introuvable : ${file}`);
+      if (path.resolve(copyDir) === path.resolve(backupDir)) throw new Error('copyDir identique au dossier de sauvegarde');
+      mkdirSync(copyDir, { recursive: true });
+      // ZIP en flux (backpressure gérée par pipeline ; mémoire bornée).
+      await pipeline(createReadStream(src), createWriteStream(tmp));
+      renameSync(tmp, path.join(copyDir, file));
+      // Compagnon (petit JSON — readFileSync OK) APRÈS le ZIP : il porte
+      // l'état verify final (la vérification précède la copie dans la chaîne).
+      if (existsSync(srcCompanion)) {
+        const destCompanion = path.join(copyDir, `${file.slice(0, -'.zip'.length)}.manifest.json`);
+        writeFileSync(`${destCompanion}.tmp`, readFileSync(srcCompanion));
+        renameSync(`${destCompanion}.tmp`, destCompanion);
+      }
+      return { ok: true };
+    } catch (err) {
+      // Nettoyage du `.tmp` partiel (jamais de résidu dans copyDir).
+      try {
+        unlinkSync(tmp);
+      } catch {
+        // absent (échec avant création / déjà renommé)
+      }
+      return { ok: false, error: (err as Error).message.slice(0, 300) };
+    }
   }
 
   /**

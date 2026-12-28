@@ -36,6 +36,17 @@ export interface InfluxBackupConfig {
   intervalHours: number;
   /** Nombre d'auto-sauvegardes conservées par (instance, base) — la purge ne touche QUE les auto. */
   keepPerDb: number;
+  /**
+   * INF-E (plan 54 — D4) — vérification SHA-256 + lignes APRÈS chaque sauvegarde
+   * réussie (défaut false ; champ ABSENT quand inactif — forme JSON minimale).
+   */
+  verifyAfterBackup?: boolean;
+  /**
+   * INF-E (plan 54 — D5) — dossier de copie externe (repli env
+   * INFLUX_BACKUP_COPY_DIR). ABSENT = fonctionnalité absente (zéro coût).
+   * Toute échec de copie est NON BLOQUANT (état compagnon `copy` + warn).
+   */
+  copyDir?: string;
 }
 
 /** État exposé aux routes (GET /api/influxdb + GET /api/admin/influx-backup). */
@@ -43,6 +54,10 @@ export interface InfluxAutoBackupState {
   enabled: boolean;
   intervalHours: number;
   keepPerDb: number;
+  /** INF-E (D4) — vérification après chaque succès (absent = désactivée). */
+  verifyAfterBackup?: boolean;
+  /** INF-E (D5) — dossier de copie externe (absent = désactivée). */
+  copyDir?: string;
   /** Un cycle est en cours (verrou anti-réentrance). */
   running: boolean;
   /** ISO du dernier cycle terminé (mémoire du process, sinon fichier persisté). */
@@ -65,6 +80,29 @@ interface BackupFile {
   intervalHours?: unknown;
   keepPerDb?: unknown;
   lastRunAt?: unknown;
+  /** INF-E (plan 54 — D4/D5) — champs add-only (absents = défauts). */
+  verifyAfterBackup?: unknown;
+  copyDir?: unknown;
+}
+
+/**
+ * INF-E (plan 54 — D5) — normalisation du champ `copyDir` : undefined →
+ * `fallback` (défaut env) ; null/'' → undefined (désactivé) ; chaîne validée
+ * (bornée 4096, sans caractères de contrôle) ; type invalide → fail-fast
+ * (même convention que assertBool/clampInt).
+ */
+function normCopyDir(v: unknown, fallback?: string): string | undefined {
+  if (v === undefined) return fallback;
+  if (v === null || v === '') return undefined;
+  if (typeof v !== 'string') {
+    throw new Error('data/influx-backup.json invalide : `copyDir` doit être une chaîne ou null');
+  }
+  const t = v.trim();
+  if (t === '') return undefined;
+  if (t.length > 4096 || /[\r\n\0]/.test(t)) {
+    throw new Error('data/influx-backup.json invalide : `copyDir` invalide (bornes/caractères)');
+  }
+  return t;
 }
 
 /**
@@ -81,13 +119,17 @@ export class InfluxBackupConfigStore {
     private filePath: string,
     private logger: Pick<Console, 'info' | 'warn' | 'error'>,
     /** Défauts initiaux (env) — utilisés seulement si le fichier est absent. */
-    defaults: { intervalHours: number; keepPerDb: number },
+    defaults: { intervalHours: number; keepPerDb: number; /** INF-E D5 — repli env INFLUX_BACKUP_COPY_DIR. */ copyDir?: string },
   ) {
     const interval = clampInt(defaults.intervalHours, 0, MAX_INTERVAL_HOURS, 24);
+    const copyDir = normCopyDir(defaults.copyDir);
     this.file = {
       enabled: interval > 0,
       intervalHours: interval > 0 ? interval : 24,
       keepPerDb: clampInt(defaults.keepPerDb, 1, MAX_KEEP, 7),
+      // INF-E (D4/D5) — champs ABSENTS quand inactifs (forme JSON minimale,
+      // add-only strict) ; verifyAfterBackup n'a pas de repli env (défaut false).
+      ...(copyDir !== undefined ? { copyDir } : {}),
     };
   }
 
@@ -109,11 +151,19 @@ export class InfluxBackupConfigStore {
       if (typeof data !== 'object' || data === null) {
         throw new Error('data/influx-backup.json invalide : objet attendu');
       }
+      // INF-E (D4/D5) — add-only : champs absents du fichier = défauts (verify
+      // false sans repli env ; copyDir repli env du constructeur). Type invalide
+      // = fail-fast (convention du store).
+      const verifyAfterBackup =
+        data.verifyAfterBackup === undefined ? undefined : assertBool(data.verifyAfterBackup, 'verifyAfterBackup');
+      const copyDir = normCopyDir(data.copyDir, this.file.copyDir);
       this.file = {
         enabled: data.enabled === undefined ? true : assertBool(data.enabled, 'enabled'),
         intervalHours:
           data.intervalHours === undefined ? this.file.intervalHours : clampInt(data.intervalHours, 1, MAX_INTERVAL_HOURS, this.file.intervalHours),
         keepPerDb: data.keepPerDb === undefined ? this.file.keepPerDb : clampInt(data.keepPerDb, 1, MAX_KEEP, this.file.keepPerDb),
+        ...(verifyAfterBackup !== undefined ? { verifyAfterBackup } : {}),
+        ...(copyDir !== undefined ? { copyDir } : {}),
       };
       this.lastRunAt = typeof data.lastRunAt === 'string' && data.lastRunAt !== '' ? data.lastRunAt : null;
       this.logger.info(
@@ -135,10 +185,15 @@ export class InfluxBackupConfigStore {
 
   /** Remplace la config (PUT admin) + persiste. */
   set(cfg: InfluxBackupConfig): void {
+    // INF-E (D4/D5) — add-only : les nouveaux champs ne sont écrits que s'ils
+    // sont actifs (forme JSON minimale ; undefined = défaut absent).
+    const copyDir = normCopyDir(cfg.copyDir);
     this.file = {
       enabled: cfg.enabled,
       intervalHours: clampInt(cfg.intervalHours, 1, MAX_INTERVAL_HOURS, this.file.intervalHours),
       keepPerDb: clampInt(cfg.keepPerDb, 1, MAX_KEEP, this.file.keepPerDb),
+      ...(cfg.verifyAfterBackup !== undefined ? { verifyAfterBackup: cfg.verifyAfterBackup } : {}),
+      ...(copyDir !== undefined ? { copyDir } : {}),
     };
     this.persist();
   }

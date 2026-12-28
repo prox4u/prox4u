@@ -150,6 +150,8 @@ interface MockOpts {
   dataDir?: string;
   /** chantier 30 : nom du conteneur docker (sonde/diagnostic réparation) */
   containerName?: string;
+  /** INF-E (plan 54 — D4/D5) : config store factice pour les tests de chaîne post-sauvegarde */
+  backupCfg?: import('../../core/influx-auto-backup.js').InfluxBackupConfig;
 }
 
 function makeCtx(over: MockOpts = {}): AppContext {
@@ -256,6 +258,11 @@ function makeCtx(over: MockOpts = {}): AppContext {
         if (over.restoreError) throw over.restoreError;
         return over.restoreResult ?? { db: 'raw', tables: [{ table: 'node_metrics', rows: 5, written: 5, skipped: 0 }] };
       }),
+      // INF-E (plan 54) — rétention D3b + chaîne post-succès D4/D5 (mocks).
+      pruneGroup: vi.fn(() => ({ deleted: [], kept: 0 })),
+      verifyBackup: vi.fn(async () => ({ ok: true, sha256Match: true, rowsManifest: 5, rowsActual: 5 })),
+      copyBackup: vi.fn(async () => ({ ok: true as const })),
+      updateBackupCompanion: vi.fn(),
     } as unknown as AppContext['archiver'],
     auth: {
       store: {
@@ -267,6 +274,10 @@ function makeCtx(over: MockOpts = {}): AppContext {
     userConfig: {} as AppContext['userConfig'],
     hub: {} as AppContext['hub'],
   } as AppContext;
+  // INF-E (plan 54 — D4/D5) : store de config factice (chaîne post-sauvegarde).
+  if (over.backupCfg) {
+    (ctx as { influxBackupStore?: unknown }).influxBackupStore = { get: () => over.backupCfg };
+  }
   // Lot 20.4 : socle tâches RÉEL (store tmpdir + runner démarré + artefacts
   // tmpdir) — les actions legacy passent désormais par une tâche (submitAndWait),
   // comme en production. `noTasks` : tests 503 runner-missing (rôle edge).
@@ -1689,6 +1700,53 @@ describe('POST/GET /api/influxdb/tasks (lot 20.4 — socle K3)', () => {
     const done = await waitTask(ctx.tasks as JsonTaskStore, body.id);
     expect(done.status).toBe('succeeded');
     expect(done.result).toEqual({ file: 'backup-raw-2026-11-25-190000.zip', tables: [{ table: 'node_metrics', rows: 5 }], totalRows: 5 });
+    await app.close();
+  });
+
+  it('INF-E chaîne : verifyAfterBackup + copyDir → vérification, copie et compagnon appelés après succès (résultat = sauvegarde)', async () => {
+    const ctx = makeCtx({
+      backupCfg: { enabled: true, intervalHours: 24, keepPerDb: 7, verifyAfterBackup: true, copyDir: '/mnt/copies' },
+    });
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'raw' } },
+    });
+    expect(res.statusCode).toBe(202);
+    const done = await waitTask(ctx.tasks as JsonTaskStore, res.json().id);
+    expect(done.status).toBe('succeeded');
+    expect(done.result).toMatchObject({ file: 'backup-raw-2026-11-25-190000.zip', totalRows: 5 });
+    const arch = ctx.archiver as unknown as {
+      verifyBackup: ReturnType<typeof vi.fn>;
+      copyBackup: ReturnType<typeof vi.fn>;
+      updateBackupCompanion: ReturnType<typeof vi.fn>;
+    };
+    expect(arch.verifyBackup).toHaveBeenCalledWith('backup-raw-2026-11-25-190000.zip');
+    expect(arch.copyBackup).toHaveBeenCalledWith('backup-raw-2026-11-25-190000.zip', '/mnt/copies');
+    expect(arch.updateBackupCompanion).toHaveBeenCalledTimes(2); // verify puis copy
+    expect(arch.updateBackupCompanion.mock.calls[0]![1]).toMatchObject({ verify: { ok: true } });
+    expect(arch.updateBackupCompanion.mock.calls[1]![1]).toMatchObject({ copy: { ok: true, dir: '/mnt/copies' } });
+    await app.close();
+  });
+
+  it('INF-E chaîne : copie en échec (exigence Q2) → la tâche RÉUSSIT quand même (compagnon copy.ok=false + motif)', async () => {
+    const ctx = makeCtx({
+      backupCfg: { enabled: true, intervalHours: 24, keepPerDb: 7, verifyAfterBackup: true, copyDir: '/mnt/nfs-absent' },
+    });
+    const arch = ctx.archiver as unknown as { copyBackup: ReturnType<typeof vi.fn> };
+    arch.copyBackup = vi.fn(async () => ({ ok: false, error: 'ENOENT : montage absent' }));
+    const app = await boot(ctx, admin);
+    const res = await app.inject({
+      method: 'POST', url: '/api/influxdb/tasks',
+      payload: { kind: 'influxdb.backup', params: { db: 'raw' } },
+    });
+    const done = await waitTask(ctx.tasks as JsonTaskStore, res.json().id);
+    expect(done.status).toBe('succeeded'); // un cycle ne meurt JAMAIS sur la copie
+    expect(done.result).toMatchObject({ totalRows: 5 });
+    expect(arch.copyBackup).toHaveBeenCalledTimes(1);
+    const upd = (ctx.archiver as unknown as { updateBackupCompanion: ReturnType<typeof vi.fn> }).updateBackupCompanion;
+    expect(upd.mock.calls[0]![1]).toMatchObject({ verify: { ok: true } }); // vérification non affectée
+    expect(upd.mock.calls[1]![1]).toMatchObject({ copy: { ok: false, error: 'ENOENT : montage absent' } });
     await app.close();
   });
 

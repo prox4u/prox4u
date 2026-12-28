@@ -1,8 +1,8 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { diskGuardBytes, InfluxBackupPolicyStore, statfsFreeBytes, sweepStaleParts } from './influx-backup-policy';
+import { diskGuardBytes, InfluxBackupPolicyStore, statfsFreeBytes, sweepStaleParts } from './influx-backup-policy.js';
 
 /**
  * INF-E (plan 54) — store de la politique par base

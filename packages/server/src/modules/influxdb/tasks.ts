@@ -14,8 +14,9 @@ import { repairInfluxWal, restartInflux } from './repair.js';
  * whitelist générique `INFLUX_TASK_KINDS` :
  *  - `influxdb.backup`      { db, endpointId?, tables?, auto? } → backupDatabase
  *                           (progression par table ; INF-E plan 54 — params
- *                           ADD-ONLY du planificateur de politique + rétention
- *                           D3b après chaque succès)
+ *                           ADD-ONLY du planificateur de politique + après
+ *                           chaque succès : rétention D3b, vérification D4 et
+ *                           copie externe D5 — best-effort, jamais bloquant)
  *  - `influxdb.restore`     { file, target?, targetDb?, tables?, from?, to?, dryRun?, force? }
  *                           → restoreBackup (signal 20.2 ; options INF-D plan 53)
  *  - `influxdb.export`      { tables, from, to, format }    → buildTablesZip + artefact K4 (putFile)
@@ -46,8 +47,9 @@ export const INFLUX_TASK_KINDS = [
 ] as const;
 export type InfluxTaskKind = (typeof INFLUX_TASK_KINDS)[number];
 
-/** Pattern des fichiers de sauvegarde (même regex que la route restore legacy). */
-const BACKUP_FILE_RE = /^backup-[\w.-]+\.zip$/;
+/** Pattern des fichiers de sauvegarde (même regex que la route restore legacy).
+ *  Exporté : la route admin DELETE (INF-E plan 54 — D6) valide ses `file` avec. */
+export const BACKUP_FILE_RE = /^backup-[\w.-]+\.zip$/;
 /** Noms db/table : alphanumérique + `_`/`-`, borné (même règle que routes.ts). */
 const NAME_RE = /^[a-zA-Z0-9_-]+$/;
 
@@ -90,6 +92,56 @@ function applyRetentionAfterBackup(
     }
   } catch (err) {
     ctx.logger.warn(`sauvegarde auto InfluxDB : rétention ${endpointId ?? 'global'}/${db} en échec — ${(err as Error).message}`);
+  }
+}
+
+/**
+ * INF-E (plan 54 — D4/D5) — enchaînement APRÈS une sauvegarde RÉUSSIE :
+ * 1. vérification SHA-256 + lignes si `verifyAfterBackup` (résultat persisté
+ *    dans le compagnon — réécriture atomique du petit JSON) ;
+ * 2. copie externe si `copyDir` (atomique ; JAMAIS bloquante — exigence Q2
+ *    2026-12-28 : cible inexistante/non inscriptible/pleine → état erreur +
+ *    warn, la sauvegarde + rétention + vérification ont déjà continué).
+ * S'applique aux sauvegardes manuelles AUSSI (même handler — cohérent avec la
+ * rétention D3b). NE LÈVE JAMAIS : la tâche garde son résultat de sauvegarde.
+ */
+async function applyPostBackupChain(
+  ctx: AppContext,
+  archiver: NonNullable<AppContext['archiver']>,
+  file: string,
+): Promise<void> {
+  const cfg = ctx.influxBackupStore?.get();
+  if (!cfg) return;
+  const at = (): string => new Date().toISOString();
+  // D4 — vérification (flag global, défaut false).
+  if (cfg.verifyAfterBackup === true) {
+    try {
+      const v = await archiver.verifyBackup(file);
+      archiver.updateBackupCompanion(file, { verify: { at: at(), ok: v.ok, note: v.note } });
+      if (v.ok) {
+        ctx.logger.info(`sauvegarde InfluxDB : vérification « ${file} » OK${v.note ? ` (${v.note})` : ''}`);
+      } else {
+        ctx.logger.warn(`sauvegarde InfluxDB : vérification « ${file} » EN ÉCHEC${v.note ? ` (${v.note})` : ''}`);
+      }
+    } catch (err) {
+      ctx.logger.warn(`sauvegarde InfluxDB : vérification « ${file} » impossible — ${(err as Error).message}`);
+    }
+  }
+  // D5 — copie externe (toute échec → état compagnon `copy` + warn, jamais de crash).
+  if (cfg.copyDir) {
+    try {
+      const c = await archiver.copyBackup(file, cfg.copyDir);
+      archiver.updateBackupCompanion(file, {
+        copy: c.ok ? { dir: cfg.copyDir, at: at(), ok: true } : { dir: cfg.copyDir, at: at(), ok: false, error: c.error },
+      });
+      if (c.ok) {
+        ctx.logger.info(`sauvegarde InfluxDB : copie « ${file} » → ${cfg.copyDir}`);
+      } else {
+        ctx.logger.warn(`sauvegarde InfluxDB : copie « ${file} » → ${cfg.copyDir} EN ÉCHEC — ${c.error} (sauvegarde conservée)`);
+      }
+    } catch (err) {
+      ctx.logger.warn(`sauvegarde InfluxDB : copie « ${file} » impossible — ${(err as Error).message}`);
+    }
   }
 }
 
@@ -141,6 +193,10 @@ export function registerInfluxDbTasks(ctx: AppContext): void {
     // (automatique OU manuelle — lecture littérale spec), par (instance, base).
     // Best-effort : un échec de rétention ne fait JAMAIS échouer la sauvegarde.
     applyRetentionAfterBackup(ctx, archiver, endpointId, db);
+    // INF-E (plan 54 — D4/D5) — enchaînement : vérification (si
+    // verifyAfterBackup) puis copie externe (si copyDir) — best-effort, jamais
+    // bloquant (la tâche garde son résultat de sauvegarde).
+    await applyPostBackupChain(ctx, archiver, r.file);
     return r;
   });
 

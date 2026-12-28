@@ -272,7 +272,12 @@ async function main(): Promise<void> {
   const influxBackupStore = new InfluxBackupConfigStore(
     path.join(path.dirname(config.authFile), 'influx-backup.json'),
     logger,
-    { intervalHours: config.influx.backupIntervalHours, keepPerDb: config.influx.backupKeepPerDb },
+    {
+      intervalHours: config.influx.backupIntervalHours,
+      keepPerDb: config.influx.backupKeepPerDb,
+      // INF-E (plan 54 — D5) : repli env du dossier de copie externe (vide = absent).
+      copyDir: config.influx.backupCopyDir,
+    },
   );
   influxBackupStore.init();
   // INF-E (plan 54 — D2) : politique de sauvegarde PAR BASE

@@ -1,4 +1,5 @@
 import { mkdtempSync, existsSync, readFileSync, readdirSync, rmSync, mkdirSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -198,9 +199,12 @@ describe('InfluxArchiver', () => {
     expect(csv.split('\n')[1]).toContain('"a,b"'); // échappement CSV (virgule)
     expect(csv.split('\n')[2]).toBe(`${iso(t0 + 300)},n1,2.5,`); // label null → vide
     // Compagnon I3 (plan 20) : MÊME JSON à côté du ZIP, écrit après le rename.
+    // INF-E (plan 54 — D4) — add-only : le compagnon porte EN PLUS le sha256
+    // du ZIP final (le manifeste interne ne peut pas contenir sa propre empreinte).
     const companion = path.join(backupDir, r.file.slice(0, -'.zip'.length) + '.manifest.json');
     expect(existsSync(companion)).toBe(true);
-    expect(JSON.parse(readFileSync(companion, 'utf8'))).toEqual(JSON.parse(strFromU8(zip['manifest.json'])));
+    const inner = JSON.parse(strFromU8(zip['manifest.json'])) as Record<string, unknown>;
+    expect(JSON.parse(readFileSync(companion, 'utf8'))).toEqual({ ...inner, sha256: expect.any(String) });
     // Pas de résidu .part.
     expect(existsSync(`${full}.part`)).toBe(false);
   });
@@ -1612,5 +1616,162 @@ describe('InfluxArchiver', () => {
     const empty = await mk([]).exportTable('vm_metrics', from, from + 86_400);
     expect(empty).toEqual({ file: '', rows: 0 });
     expect(readdirSync(dir)).toEqual([path.basename(r.file)]); // seul le CSV non vide
+  });
+});
+
+// ---------------------------------------------------------------------------
+// INF-E (plan 54) — intégrité SHA-256 (D4), copie externe (D5), compagnon
+// ---------------------------------------------------------------------------
+
+const T0 = 1767225600; // 2026-01-01T00:00:00Z
+const isoTs = (ts: number): string => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+
+/** Une sauvegarde réelle (1 table « cpu », 2 lignes) dans `backupDir` — base des tests INF-E. */
+async function backupOne(backupDir: string): Promise<{ archiver: InfluxArchiver; file: string }> {
+  const archiver = new InfluxArchiver(
+    makeCtx(
+      dir,
+      async () => [],
+      {
+        listTables: async () => ['cpu'],
+        tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'usage', type: 'float64' }] }),
+        querySql: async () => [{ min: isoTs(T0), max: isoTs(T0 + 300) }],
+        forEachSqlChunk: async (
+          _db: string,
+          _b: (f: string, t: string) => string,
+          from: number,
+          _to: number,
+          onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+        ) => {
+          await onChunk([{ time: isoTs(T0), usage: 1.5 }, { time: isoTs(T0 + 300), usage: 2.5 }], from, from + 100);
+          return 2;
+        },
+      },
+      backupDir,
+    ),
+  );
+  const r = await archiver.backupDatabase('raw');
+  return { archiver, file: r.file };
+}
+
+const companionOf = (backupDir: string, file: string): string =>
+  path.join(backupDir, `${file.slice(0, -'.zip'.length)}.manifest.json`);
+
+describe('INF-E (plan 54 — D4/D5) : sha256, verifyBackup, copyBackup, compagnon', () => {
+  it('backupDatabase : compagnon porte le sha256 = empreinte des octets du ZIP final', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { file } = await backupOne(backupDir);
+    const companion = JSON.parse(readFileSync(companionOf(backupDir, file), 'utf8')) as { sha256?: string };
+    const zipBytes = readFileSync(path.join(backupDir, file));
+    expect(companion.sha256).toBe(createHash('sha256').update(zipBytes).digest('hex'));
+    // Le manifeste INTERNE (dans le ZIP) ne peut pas contenir sa propre empreinte (piège 3).
+    const zip = unzipSync(zipBytes);
+    const inner = JSON.parse(strFromU8(zip['manifest.json']!)) as { sha256?: string };
+    expect(inner.sha256).toBeUndefined();
+  });
+
+  it('verifyBackup : backup neuf → ok, empreinte conforme, lignes 2/2', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { archiver, file } = await backupOne(backupDir);
+    const v = await archiver.verifyBackup(file);
+    expect(v).toMatchObject({ ok: true, sha256Match: true, rowsManifest: 2, rowsActual: 2 });
+    expect(v.note).toContain('conforme');
+  });
+
+  it('verifyBackup : bit-flip → ok:false + empreinte DIVERGENTE (lignes illisibles ou divergentes)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { archiver, file } = await backupOne(backupDir);
+    const full = path.join(backupDir, file);
+    const bytes = readFileSync(full);
+    const i = Math.floor(bytes.length * 0.6); // zone données/annuaire — jamais le tout début
+    bytes[i] = bytes[i]! ^ 0xff;
+    writeFileSync(full, bytes);
+    const v = await archiver.verifyBackup(file);
+    expect(v.ok).toBe(false);
+    expect(v.sha256Match).toBe(false);
+    expect(v.note).toContain('DIVERGENTE');
+  });
+
+  it('verifyBackup : vieux backup SANS empreinte → sha256Match null + note « empreinte absente », lignes seules', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    const csv = 'time,usage\n2026-01-01T00:00:00Z,1.5\n2026-01-01T00:05:00Z,2.5\n';
+    const manifest = { db: 'raw', createdAt: '2026-12-20T00:00:00.000Z', influxVersion: null, tables: [{ name: 'cpu', rows: 2, time: 'time', tags: [], fields: [] }] };
+    writeFileSync(
+      path.join(backupDir, 'backup-raw-old.zip'),
+      zipSync({ 'cpu.csv': strToU8(csv), 'manifest.json': strToU8(JSON.stringify(manifest)) }),
+    );
+    writeFileSync(companionOf(backupDir, 'backup-raw-old.zip'), JSON.stringify(manifest)); // compagnon sans sha256
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, backupDir));
+    const v = await archiver.verifyBackup('backup-raw-old.zip');
+    expect(v.sha256Match).toBeNull();
+    expect(v.ok).toBe(true); // lignes conformes (2/2)
+    expect(v.rowsActual).toBe(2);
+    expect(v.note).toContain('empreinte absente');
+  });
+
+  it('verifyBackup : compagnon absent → ok:false + note (migration paresseuse de listBackups d’habitude devant)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    writeFileSync(path.join(backupDir, 'backup-raw-v1.zip'), zipSync({ 'manifest.json': strToU8('{}') }));
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, backupDir));
+    const v = await archiver.verifyBackup('backup-raw-v1.zip');
+    expect(v.ok).toBe(false);
+    expect(v.note).toContain('compagnon absent');
+  });
+
+  it('verifyBackup : nom invalide / fichier introuvable → lève (contrat : corruptions = résultat, pas exception)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { archiver } = await backupOne(backupDir);
+    await expect(archiver.verifyBackup('../../etc/passwd')).rejects.toThrow(/invalide/);
+    await expect(archiver.verifyBackup('backup-inconnu.zip')).rejects.toThrow(/introuvable/);
+  });
+
+  it('copyBackup : dossier absent → mkdir + ZIP et compagnon identiques, aucun résidu .tmp', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { archiver, file } = await backupOne(backupDir);
+    const copyDir = path.join(dir, 'copies', 'sub'); // absent → créé
+    const zipBefore = readFileSync(path.join(backupDir, file));
+    const compBefore = readFileSync(companionOf(backupDir, file), 'utf8');
+    const c = await archiver.copyBackup(file, copyDir);
+    expect(c.ok).toBe(true);
+    expect(readFileSync(path.join(copyDir, file))).toEqual(zipBefore);
+    expect(readFileSync(companionOf(copyDir, file), 'utf8')).toBe(compBefore);
+    expect(readdirSync(copyDir).sort()).toEqual([file, path.basename(companionOf(copyDir, file))].sort());
+  });
+
+  it('copyBackup : cible impossible (component = fichier → ENOTDIR) → ok:false, SOURCE conservée, pas de crash', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { archiver, file } = await backupOne(backupDir);
+    writeFileSync(path.join(dir, 'pas-un-dossier'), 'x'); // mkdirSync échoue (ENOTDIR)
+    const c = await archiver.copyBackup(file, path.join(dir, 'pas-un-dossier', 'sub'));
+    expect(c.ok).toBe(false);
+    expect('error' in c && c.error).toBeTruthy();
+    expect(existsSync(path.join(backupDir, file))).toBe(true); // exigence Q2 : sauvegarde conservée
+    expect(existsSync(path.join(dir, 'pas-un-dossier', 'sub'))).toBe(false); // rien de créé
+  });
+
+  it('copyBackup : copyDir identique au backupDir → refusé (copie de soi-même), source intacte', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { archiver, file } = await backupOne(backupDir);
+    const c = await archiver.copyBackup(file, backupDir);
+    expect(c.ok).toBe(false);
+    expect(existsSync(path.join(backupDir, file))).toBe(true);
+    expect(readdirSync(backupDir).filter((f) => f.startsWith('.tmp-'))).toHaveLength(0);
+  });
+
+  it('updateBackupCompanion : verify puis copy fusionnés, champs existants préservés, atomicité (pas de .tmp)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const { archiver, file } = await backupOne(backupDir);
+    const before = JSON.parse(readFileSync(companionOf(backupDir, file), 'utf8')) as Record<string, unknown>;
+    archiver.updateBackupCompanion(file, { verify: { at: '2026-12-28T01:00:00.000Z', ok: true, note: 'empreinte conforme' } });
+    archiver.updateBackupCompanion(file, { copy: { dir: '/mnt/copies', at: '2026-12-28T01:00:01.000Z', ok: false, error: 'EACCES' } });
+    const after = JSON.parse(readFileSync(companionOf(backupDir, file), 'utf8')) as Record<string, unknown>;
+    expect(after.verify).toMatchObject({ ok: true, note: 'empreinte conforme' });
+    expect(after.copy).toMatchObject({ ok: false, error: 'EACCES', dir: '/mnt/copies' });
+    expect(after.db).toBe(before.db);
+    expect(after.sha256).toBe(before.sha256);
+    expect(after.tables).toEqual(before.tables);
+    expect(existsSync(`${companionOf(backupDir, file)}.tmp`)).toBe(false);
   });
 });

@@ -95,6 +95,61 @@ describe('InfluxBackupConfigStore', () => {
   });
 });
 
+describe('InfluxBackupConfigStore — INF-E (plan 54 — D4/D5) : verifyAfterBackup + copyDir', () => {
+  it('défauts : champs ABSENTS quand inactifs (forme JSON minimale) ; copyDir = repli env', () => {
+    const store = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: 24, keepPerDb: 7 });
+    store.init();
+    const cfg = store.get();
+    expect(cfg).toEqual({ enabled: true, intervalHours: 24, keepPerDb: 7 }); // sans verifyAfterBackup ni copyDir
+    const withEnv = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: 24, keepPerDb: 7, copyDir: '/mnt/copies' });
+    withEnv.init();
+    expect(withEnv.get()).toEqual({ enabled: true, intervalHours: 24, keepPerDb: 7, copyDir: '/mnt/copies' });
+  });
+
+  it('fichier existant : champs chargés ; copyDir null → désactivé (pas de repli env) ; absent → repli env', () => {
+    const file = storeFile();
+    writeFileSync(file, JSON.stringify({ enabled: true, intervalHours: 12, keepPerDb: 5, verifyAfterBackup: true, copyDir: '  /data/copies  ' }));
+    const store = new InfluxBackupConfigStore(file, logger, { intervalHours: 24, keepPerDb: 7, copyDir: '/env-fallback' });
+    store.init();
+    expect(store.get()).toMatchObject({ verifyAfterBackup: true, copyDir: '/data/copies' }); // trim
+    // copyDir absent du fichier → repli env du constructeur.
+    writeFileSync(file, JSON.stringify({ enabled: true, intervalHours: 12, keepPerDb: 5 }));
+    const store2 = new InfluxBackupConfigStore(file, logger, { intervalHours: 24, keepPerDb: 7, copyDir: '/env-fallback' });
+    store2.init();
+    expect(store2.get().copyDir).toBe('/env-fallback');
+    // copyDir null → désactivé (pas de repli env).
+    writeFileSync(file, JSON.stringify({ enabled: true, intervalHours: 12, keepPerDb: 5, copyDir: null }));
+    const store3 = new InfluxBackupConfigStore(file, logger, { intervalHours: 24, keepPerDb: 7, copyDir: '/env-fallback' });
+    store3.init();
+    expect(store3.get().copyDir).toBeUndefined();
+  });
+
+  it('types invalides au chargement → fail-fast (convention du store)', () => {
+    const file = storeFile();
+    writeFileSync(file, JSON.stringify({ copyDir: 42 }));
+    const store = new InfluxBackupConfigStore(file, logger, { intervalHours: 24, keepPerDb: 7 });
+    expect(() => store.init()).toThrow(/copyDir/);
+    writeFileSync(file, JSON.stringify({ verifyAfterBackup: 'oui' }));
+    const store2 = new InfluxBackupConfigStore(file, logger, { intervalHours: 24, keepPerDb: 7 });
+    expect(() => store2.init()).toThrow(/verifyAfterBackup/);
+  });
+
+  it('set() : persistance des champs actifs + effacement (keys absentes du JSON)', () => {
+    const file = storeFile();
+    const store = new InfluxBackupConfigStore(file, logger, { intervalHours: 24, keepPerDb: 7 });
+    store.init();
+    store.set({ enabled: true, intervalHours: 24, keepPerDb: 7, verifyAfterBackup: true, copyDir: '/mnt/copies' });
+    const onDisk = JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>;
+    expect(onDisk).toMatchObject({ verifyAfterBackup: true, copyDir: '/mnt/copies' });
+    store.set({ enabled: true, intervalHours: 24, keepPerDb: 7 });
+    expect(store.get().verifyAfterBackup).toBeUndefined();
+    expect(store.get().copyDir).toBeUndefined();
+    const reloaded = new InfluxBackupConfigStore(file, logger, { intervalHours: 24, keepPerDb: 7 });
+    reloaded.init();
+    expect(reloaded.get()).toEqual({ enabled: true, intervalHours: 24, keepPerDb: 7 });
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Planificateur — archiver factice (backupDatabase/prune mockés)
 // ---------------------------------------------------------------------------
@@ -150,7 +205,7 @@ interface TickHarnessOpts {
 
 function makeTickHarness(opts: TickHarnessOpts = {}) {
   const clients = opts.clients ?? fakeClients();
-  const submit = vi.fn((): { id: string } => ({ id: 't1' }));
+  const submit = vi.fn((_kind?: string, _params?: unknown, _actor?: string): { id: string } => ({ id: 't1' }));
   if (opts.busy) {
     submit.mockImplementation(() => {
       throw new TaskBusyError({ id: 'x', kind: 'influxdb.restore', status: 'running', createdAt: '' } as never);
@@ -225,13 +280,17 @@ describe('InfluxAutoBackup.runTick (INF-E plan 54 — D2/D3)', () => {
   });
 
   it('politique daily récente → PAS échu même si l’intervalle global est écoulé (pas de double sauvegarde, D2)', () => {
-    // Intervalle global 1 h ; dernière réussite il y a 2 h (l'intervalle serait échu) ;
-    // politique daily à 03:00 → prochaine occurrence demain 03:00 → PAS échu.
+    // Intervalle global 1 h ; dernière réussite il y a 2 h (l'intervalle serait échu).
+    // Politique daily ANCRÉE à now+3 h (déterministe à toute heure — une heure
+    // figée comme « 03:00 » rendrait le test dépendant de l'heure d'exécution) :
+    // la prochaine occurrence est STRICTEMENT FUTUNE → PAS échu.
+    const plus3 = new Date(Date.now() + 3 * 3_600_000);
+    const time = `${String(plus3.getHours()).padStart(2, '0')}:${String(plus3.getMinutes()).padStart(2, '0')}`;
     const h = makeTickHarness({
       clients: singleClient('consolidated'),
       listBackups: [autoBackupEntry('consolidated', 2 * 3_600_000)],
       intervalHours: 1,
-      policies: [{ db: 'consolidated', schedule: 'daily', time: '03:00', enabled: true }],
+      policies: [{ db: 'consolidated', schedule: 'daily', time, enabled: true }],
       freeBytes: 100 * 1024 * 1024 * 1024,
     });
     h.auto.runTick();
@@ -253,20 +312,27 @@ describe('InfluxAutoBackup.runTick (INF-E plan 54 — D2/D3)', () => {
   it('politique weekly : mauvais jour → pas échu ; jour correspondant dépassé → échu', () => {
     const today = isoDow(new Date());
     const tomorrow = (today % 7) + 1;
-    const old = 8 * 86_400_000; // 8 jours — daily serait échue
+    // Dernier run IL Y A 26 h (hier, à heure proche) — déterministe à toute heure :
+    // - « demain » : la première occurrence du jour demain (00:00) est toujours
+    //   STRICTEMENT FUTUNE (demain ≠ aujourd'hui ≠ hier) → pas échu ;
+    // - « aujourd'hui » : l'occurrence 00:00 d'aujourd'hui est toujours DÉJÀ
+    //   PASSÉE (nous sommes dans la journée) → échu.
+    // (Avec 8 jours d'écart, TOUTE occurrence weekly serait par construction
+    // dans le passé — le mauvais jour ne serait jamais « pas échu ».)
+    const yesterday = 26 * 3_600_000;
     // Mauvais jour (demain) : prochaine occurrence = demain 00:00 → pas échu.
     const h1 = makeTickHarness({
       clients: singleClient('consolidated'),
-      listBackups: [autoBackupEntry('consolidated', old)],
+      listBackups: [autoBackupEntry('consolidated', yesterday)],
       policies: [{ db: 'consolidated', schedule: 'weekly', time: '00:00', weekday: tomorrow, enabled: true }],
       freeBytes: 100 * 1024 * 1024 * 1024,
     });
     h1.auto.runTick();
     expect(h1.submit).not.toHaveBeenCalled();
-    // Bon jour (aujourd’hui) 00:00 dépassé → échu.
+    // Bon jour (aujourd'hui) 00:00 dépassé → échu.
     const h2 = makeTickHarness({
       clients: singleClient('consolidated'),
-      listBackups: [autoBackupEntry('consolidated', old)],
+      listBackups: [autoBackupEntry('consolidated', yesterday)],
       policies: [{ db: 'consolidated', schedule: 'weekly', time: '00:00', weekday: today, enabled: true }],
       freeBytes: 100 * 1024 * 1024 * 1024,
     });
