@@ -6179,6 +6179,27 @@ déploiement depuis /storage, chevron seul — tous ✓.
   build · i18n 3046=3046. Reportés V2 : colonne HA du tableau, format disque
   lisible (bonus E4/E3), ligne pare-feu du widget (non collectée).
 
+## ✅ Fait — 2026-12-28 : plan 58 phase 7 P1 — chantier 58e VMS-F livré (aide à l'exploitation) — 58e CLÔTURÉ — **PLAN 58 TERMINÉ**
+
+> `414285c` — F1 shared `vmRightsizing` + widget Résumé v5 ; F2 navigation
+> VM précédente/suivante (boutons + J/K) ; F3 vérifié sans code.
+
+- **F1** : shared pur `vmRightsizing` (p95 CPU/RAM 30 j vs allocation ;
+  < 20 % surdimensionnée, > 85 % sous-dimensionnée ; suggestion arrondie —
+  cible 60 % / +25 %) + 6 tests ; widget `vm-rightsizing` (catalogue + seed
+  v5, `fetchVmMetrics` month, repli noData) ;
+- **F2** : boutons ‹ › du détail VM + raccourcis **J/K** (détail ouvert, hors
+  champs de saisie) — ordre d'affichage = filtre + tri shared (même pipeline
+  que VmTable ; repli « name » si tri `lastBackup`, preset exclu du repli —
+  cas limite consigné) ;
+- **F3** : **vérifié sans code** — l'onglet VMs du détail nœud réutilise déjà
+  `VmTable` (tri URL partagé 19.3 + exports CSV/JSON D3 via `vm-columns`) ;
+- **Recette live** : widget Rightsizing (verdict « Bien dimensionnée »,
+  CPU p95 35 %, RAM p95 40,1/58,6 Go — données Influx réelles) ; J → #107,
+  K → #103 — captures `inf-r-01/02`.
+- Gates : shared 1537/1537 · server tsc 0 + 1429/1429 · web tsc 0 + 34/34 +
+  build · i18n 3075=3075.
+
 ## ✅ Fait — 2026-12-28 : plan 58 phase 7 P1 — chantier 58d INV-F5 livré (historique d'inventaire) — 58d CLÔTURÉ
 
 > `9e2376a` (shared diff + store jsonl + worker + routes + panneau web) +
