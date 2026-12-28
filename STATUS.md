@@ -6179,6 +6179,31 @@ déploiement depuis /storage, chevron seul — tous ✓.
   build · i18n 3046=3046. Reportés V2 : colonne HA du tableau, format disque
   lisible (bonus E4/E3), ligne pare-feu du widget (non collectée).
 
+## ✅ Fait — 2026-12-28 : plan 58 phase 7 P1 — chantier 58d INV-F5 livré (historique d'inventaire) — 58d CLÔTURÉ
+
+> `9e2376a` (shared diff + store jsonl + worker + routes + panneau web) +
+> fix `e9ba616` (snapshot indépendant de l'échéance d'export).
+
+- **Shared pur** `inventoryDiff` (ajoutées/supprimées/modifiées — champs
+  name/node/type/status nommés, ordre vmid croissant) + `invHistoryKpis` +
+  4 tests ;
+- **Server** : `InventoryHistoryStore` (`data/inventory-history.jsonl`, 1
+  entrée/jour civil, **keep 30 jours**, lignes corrompues ignorées, écriture
+  atomique tmp → rename) ; worker K2 (même acteur `inventory-export`) écrit
+  le snapshot du jour au tick ; routes GET `/api/inventory-history` (méta par
+  jour) + `/snapshot?day=` ;
+- **Web** : panneau « Historique » (Jour A = veille / Jour B = jour, KPIs
+  Parc/VMs/LXC, diff +/−/~ avec champs changés — diff client via `inventoryDiff`) ;
+  i18n 3062=3062 ; notice FR/EN (§9).
+- **Bug attrapé en recette** : les `return` d'échéance d'export sortaient de
+  `runTick` et sautaient le snapshot (posé après try/catch) → extrait dans
+  `tryScheduledExport()`, runTick appelle les deux étapes systématiquement.
+- **Recette live** (relance 22:26) : snapshot écrit au premier tick
+  (11 machines — 8 qemu + 3 lxc), méta API OK, panneau Historique affiché
+  (premier jour = diff tout « added », attendu) — capture `inf-q-01`.
+- Gates : shared 1531/1531 · server tsc 0 + 1429/1429 · web tsc 0 + 34/34 +
+  build · i18n 3062=3062.
+
 ## ✅ Fait — 2026-12-28 : plan 58 phase 7 P1 — chantier 58c INV-F6 livré (exports programmés) — 58c CLÔTURÉ
 
 > `3dcc07f` (core + worker K2 + tâche K3 + routes + panneau web) + `53688fa`
