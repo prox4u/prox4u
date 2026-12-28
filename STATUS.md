@@ -6145,6 +6145,31 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.1 ALM-F livré (duplication + packs + groupes)
+
+> ① `fc7126d` server F1 + ② `ed48aca` web/docs F1 + ③ `ab6a231` server F2 +
+> ④ `24bd88f` web/docs F2, poussés origin + github. Add-only strict.
+
+- **F1 duplication + packs** : `POST /api/alarms/rules/:id/duplicate` (nom
+  « X (copie) » unique, provisionnement inline) ; `GET /api/alarms/packs/export`
+  (définitions seules) ; `POST /api/alarms/packs/import` (même validation,
+  dryRun compté, collisions signalées) ; `validateRuleBody`/`finalizeProvision`
+  extraits (création/duplication/import partagés) ; UI bouton Dupliquer +
+  toolbar Pack ↓ / Importer un pack.
+- **F2 groupes** : sorte `group` LIVE (identité groupId seul) ; `AlarmGroup`
+  (store add-only, migration) ; métrique `group_alarm_count` (membres en
+  warn/crit) ; routes CRUD groupes ; UI panneau « Groupes » + règle kind group
+  dans le RuleForm ; S10.1 migré sur sorte inconnue (toutes les 6 sortes live).
+- **Recette live** : pack export 10 règles → dryRun compté → réel 10 →
+  collision `rule-name-exists` → nettoyage ; duplication UI (« CPU ia-u24
+  (copie) ») ; groupe « grp-lab » (2 membres) + règle « Groupe labo » value 1 →
+  **crit** (RAM test en WARNING) ; provisionnement service groupe confirmé ;
+  captures `inf-l-01/02.png`. Règles labo conservées (Q5).
+- **Pièges consignés** : i18n interpolation `{{double}}` (clés F1/F2 corrigées)
+  + clé `alarm.metric.group_alarm_count` ajoutée.
+- **Gates** : shared 1517/1517 · server tsc 0 + 1415/1415 · web tsc 0 + 34/34
+  + build · i18n 2993=2993 · docs parité ## 13=13.
+
 ## ✅ Fait — 2026-12-28 : plan 57 phase 6 — chantier 6.2 BKP-A livré (`kind=pbs` + 3 métriques)
 
 > ① `e6cd190` shared+server+web+i18n + ② `afdc912` docs, poussés origin + github.
