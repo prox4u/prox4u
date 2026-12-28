@@ -2,6 +2,7 @@
 // Types de domaine partagés (server <-> web)
 // ---------------------------------------------------------------------------
 
+import type { VmProtectionData } from './vm-protection.js';
 import type { ParsedVmNet, VmAgentNetIf } from './network.js';
 import type { AuditScore } from './audit.js';
 
@@ -1109,6 +1110,8 @@ export interface VmDetailResponse {
   snapshots: PveVmSnapshot[];
   /** interfaces live (guest agent QEMU / netns LXC PVE ≥ 9) — IP+MAC par interface ; [] si VM arrêtée */
   agentNets: VmAgentNetIf[];
+  /** 58a VMS-E E1 (plan 58) — état de protection (backup/réplication/HA) — absent des réponses antérieures. */
+  protection?: VmProtectionData;
 }
 
 /** Point de métriques par VM (GET /api/vm-metrics) — InfluxDB vm_metrics. */

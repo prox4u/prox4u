@@ -485,6 +485,8 @@ export type {
   AlarmLiveRule,
   AlarmsLivePayload,
 } from './centreon-nsca.js';
+// 58a VMS-E E1 (plan 58) — état de protection VM (pur).
+export { vmProtectionSummary, type VmProtectionData, type VmProtectionSummary } from './vm-protection.js';
 // 6.6 ALM-G (plan 57) — couverture de l'alarmes (pur).
 export { alarmCoverage, type AlarmCoverage } from './alarm-coverage.js';
 // Contrat des cibles d'alarme (socle S10 — conception + types, engine inchangé).

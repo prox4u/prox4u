@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { ArrowLeft, Container, MonitorSmartphone, RefreshCw } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import type { VmDetailResponse, VmSummary, WidgetItem } from '@prox4u/shared';
-import { addWidget, matchAgentNetsByMac, mergePageConfig, psiSeverity, pveConsoleUrl, removeWidget } from '@prox4u/shared';
+import { addWidget, matchAgentNetsByMac, mergePageConfig, psiSeverity, pveConsoleUrl, removeWidget, vmProtectionSummary } from '@prox4u/shared';
+import { VmDisksTab } from './vm-disks-tab';
 import { fetchCapacity, fetchVmDetail } from '../../../core/api/apiClient';
 import type { CapacityResponse } from '../../../core/api/types';
 import { CapacityChartBody } from '../../hypervision_v4/components/capacity-chart';
@@ -40,12 +41,12 @@ interface Props {
   onClose: () => void;
 }
 
-type Tab = 'summary' | 'monitor' | 'config' | 'network' | 'snapshots';
+type Tab = 'summary' | 'monitor' | 'config' | 'network' | 'snapshots' | 'disks';
 
 const STATUS_TONE = { running: 'ok', paused: 'warn', stopped: 'default', unknown: 'default' } as const;
 
 /** Valeurs valides du paramètre d'URL `tab` (19.3/V5) — invalide → Résumé. */
-const VM_TAB_IDS: readonly string[] = ['summary', 'monitor', 'config', 'network', 'snapshots'];
+const VM_TAB_IDS: readonly string[] = ['summary', 'monitor', 'config', 'network', 'snapshots', 'disks'];
 
 // Cache module de la capacity planning par endpoint (TTL 5 min) — la capacity est au
 // niveau CLUSTER (identique pour toutes les VMs de l'endpoint) → pas de re-fetch en
@@ -246,6 +247,7 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
     { id: 'config', label: t('vm.tab.config') },
     { id: 'network', label: t('vm.tab.network') },
     { id: 'snapshots', label: t('vm.tab.snapshots') },
+    { id: 'disks', label: t('vm.tab.disks') },
   ];
 
   const config = data?.config ?? null;
@@ -490,6 +492,52 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
             <Row label={t('vm.sum.uptime')}>{vm ? formatUptime(vm.uptimeSec) : '—'}</Row>
           </PanelBody>
         ),
+      },
+      {
+        // 58a VMS-E E1 (plan 58) — état de protection (backup/réplication/HA).
+        id: 'vm-protection',
+        title: t('vm.sum.protection'),
+        default: { w: 4, h: 3 },
+        minW: 3,
+        minH: 2,
+        render: () => {
+          const prot = data?.protection;
+          const s = prot ? vmProtectionSummary(prot, Date.now()) : null;
+          return (
+            <PanelBody>
+              <Row label={t('vm.protection.backup')}>
+                {!prot || prot.lastBackupAtSec == null
+                  ? t('vm.protection.never')
+                  : `${t('vm.protection.age', { h: Math.round(s?.backupAgeHours ?? 0) })}${s?.backupFailed ? ` · ${t('vm.protection.failed')}` : ''}`}
+              </Row>
+              <Row label={t('vm.protection.replication')}>
+                {prot?.replicationAgeHours != null
+                  ? t('vm.protection.replicated', { h: Math.round(prot.replicationAgeHours) })
+                  : t('vm.protection.notReplicated')}
+              </Row>
+              <Row label={t('vm.protection.ha')}>
+                {prot == null || prot.haState == null
+                  ? t('vm.protection.haUnknown')
+                  : s?.haActive
+                    ? t('vm.protection.haActive') + (prot.haGroup ? ` (${prot.haGroup})` : '')
+                    : t('vm.protection.haDisabled')}
+              </Row>
+              <Row label={t('vm.protection.links')}>
+                <span className="flex flex-wrap gap-2">
+                  <Link to={`/backups?ep=${encodeURIComponent(endpointId)}`} className="text-primary hover:underline">
+                    {t('vm.protection.linkBackups')}
+                  </Link>
+                  <Link to={`/drift?ep=${encodeURIComponent(endpointId)}&q=${encodeURIComponent(`vm.${vmid}`)}`} className="text-primary hover:underline">
+                    {t('vm.protection.linkDrift')}
+                  </Link>
+                  <Link to="/audit" className="text-primary hover:underline">
+                    {t('vm.protection.linkAudit')}
+                  </Link>
+                </span>
+              </Row>
+            </PanelBody>
+          );
+        },
       },
       {
         id: 'capacity-cpu',
@@ -786,6 +834,7 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
                 )}
               </div>
             )}
+            {activeTab === 'disks' && <VmDisksTab endpointId={endpointId} vmid={vmid} config={config} />}
           </>
         )}
       </div>

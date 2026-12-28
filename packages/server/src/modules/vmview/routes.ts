@@ -13,6 +13,8 @@ import { influxTsToUnix } from '../../core/influx.js';
 import { fanOutQuery } from '../../core/influx-shards.js';
 import { alignPrevSeries, doubleWindow, timeframeWindowSec } from '@prox4u/shared';
 import type { AppContext, EndpointRuntime, Poller } from '../../core/poller.js';
+// 58a VMS-E E1 (plan 58) — parsing HA PVE partagé avec le collecteur what-if.
+import { parseHaResources } from '../whatif/collect.js';
 import { registerVmDiskioRoute } from './vm-diskio.js';
 import { registerVmNetRoute } from './vm-net.js';
 
@@ -33,6 +35,8 @@ interface SnapCacheEntry {
  */
 export function registerVmInventory(app: FastifyInstance, ctx: AppContext, poller: Poller): void {
   const snapCache = new Map<string, SnapCacheEntry>();
+  // 58a VMS-E E1 (plan 58) — règles HA par endpoint (cache 5 min, comme snapshots).
+  const haCache = new Map<string, { at: number; sids: Map<string, { state: string | null; group: string | null }> }>();
 
   app.get('/api/vm-config', async (req, reply) => {
     const q = req.query as { endpoint?: string; vmid?: string };
@@ -83,7 +87,35 @@ export function registerVmInventory(app: FastifyInstance, ctx: AppContext, polle
           : await ep.source.getLxcInterfaces(vm.node, vmid)
         : [];
 
-    const body: VmDetailResponse = { vm, config, snapshots: entry.value, agentNets };
+    // 58a VMS-E E1 (plan 58) — état de protection : backup (tâches vzdump),
+    // réplication, HA. Cache HA 5 min par endpoint ; backups/réplications ont
+    // déjà leurs caches poller (15 min / 5 min). Échec d'une source → null.
+    let haSids = haCache.get(ep.id);
+    if (!haSids || Date.now() - haSids.at >= SNAP_CACHE_TTL_MS) {
+      const sids = new Map<string, { state: string | null; group: string | null }>();
+      try {
+        const rawHa = await ep.source.getPveJson('/cluster/ha/resources');
+        for (const r of rawHa ? parseHaResources(rawHa) : []) sids.set(r.sid, { state: r.state ?? null, group: r.group ?? null });
+      } catch {
+        // HA indisponible → état inconnu (posture conservatrice)
+      }
+      haSids = { at: Date.now(), sids };
+      haCache.set(ep.id, haSids);
+    }
+    const backups = await poller.getEndpointBackups(ep.id).catch(() => null);
+    const replications = await poller.getEndpointReplications(ep.id).catch(() => []);
+    const bState = backups?.states.find((s) => s.vmid === vmid);
+    const rep = replications.find((r) => r.vmid === vmid);
+    const haRule = haSids.sids.get(`vm:${vmid}`) ?? haSids.sids.get(`ct:${vmid}`);
+    const protection = {
+      lastBackupAtSec: bState?.lastBackupAtSec ?? null,
+      lastBackupOk: bState?.lastAttempt?.ok ?? null,
+      replicationAgeHours: rep?.lastEndAgeHours ?? null,
+      haState: haRule?.state ?? null,
+      haGroup: haRule?.group ?? null,
+    };
+
+    const body: VmDetailResponse = { vm, config, snapshots: entry.value, agentNets, protection };
     reply.send(body);
   });
 
