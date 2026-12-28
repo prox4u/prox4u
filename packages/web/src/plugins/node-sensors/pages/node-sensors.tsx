@@ -6,6 +6,7 @@ import { fetchNodeSensors } from '../../../core/api/apiClient';
 import { HistoryDialog, type HistoryTarget } from '../components/history-dialog';
 import { AnchoredPanel } from '../../../components/ui/anchored-panel';
 import { Card, CardContent } from '../../../components/ui/card';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Button } from '../../../components/ui/button';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
@@ -328,13 +329,19 @@ export function NodeSensorsPage() {
 
       {/* SMART disques */}
       {visibleSections.has('smart') && (
-        <Card>
-          <CardContent className="pt-4">
-            <div className="mb-3 flex items-center gap-2">
+        <CollapsibleSection
+          title={
+            <span className="flex items-center gap-2">
               <HardDrive className="h-4 w-4" />
-              <h2 className="text-lg font-semibold">{t('nodeSensors.smart')}</h2>
-              <span className="text-xs text-muted-foreground">({filteredSmart.length}/{data.smart.length})</span>
-            </div>
+              {t('nodeSensors.smart')}
+            </span>
+          }
+          defaultOpen
+          badge={
+            <span className="text-xs font-normal text-muted-foreground">({filteredSmart.length}/{data.smart.length})</span>
+          }
+        >
+          <div className="p-4">
             {data.smart.length === 0 ? (
               <p className="text-muted-foreground">{t('nodeSensors.noSmart')}</p>
             ) : filteredSmart.length === 0 ? (
@@ -393,19 +400,25 @@ export function NodeSensorsPage() {
                 </TableBody>
               </Table>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </CollapsibleSection>
       )}
 
       {/* Capteurs */}
       {visibleSections.has('sensors') && (
-        <Card>
-          <CardContent className="pt-4">
-            <div className="mb-3 flex items-center gap-2">
+        <CollapsibleSection
+          title={
+            <span className="flex items-center gap-2">
               <Thermometer className="h-4 w-4" />
-              <h2 className="text-lg font-semibold">{t('nodeSensors.sensors')}</h2>
-              <span className="text-xs text-muted-foreground">({filteredSensors.length}/{data.sensors.filter((s) => s.tempInput !== null).length})</span>
-            </div>
+              {t('nodeSensors.sensors')}
+            </span>
+          }
+          defaultOpen
+          badge={
+            <span className="text-xs font-normal text-muted-foreground">({filteredSensors.length}/{data.sensors.filter((s) => s.tempInput !== null).length})</span>
+          }
+        >
+          <div className="p-4">
             {data.sensors.length === 0 ? (
               <p className="text-muted-foreground">{t('nodeSensors.noSensors')}</p>
             ) : filteredSensors.length === 0 ? (
@@ -465,19 +478,25 @@ export function NodeSensorsPage() {
                 </TableBody>
               </Table>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </CollapsibleSection>
       )}
 
       {/* ZFS ARC */}
       {visibleSections.has('zfs') && (
-        <Card>
-          <CardContent className="pt-4">
-            <div className="mb-3 flex items-center gap-2">
+        <CollapsibleSection
+          title={
+            <span className="flex items-center gap-2">
               <Zap className="h-4 w-4" />
-              <h2 className="text-lg font-semibold">{t('nodeSensors.zfs')}</h2>
-              <span className="text-xs text-muted-foreground">({filteredZfs.length}/{data.zfs.length})</span>
-            </div>
+              {t('nodeSensors.zfs')}
+            </span>
+          }
+          defaultOpen
+          badge={
+            <span className="text-xs font-normal text-muted-foreground">({filteredZfs.length}/{data.zfs.length})</span>
+          }
+        >
+          <div className="p-4">
             {data.zfs.length === 0 ? (
               <p className="text-muted-foreground">{t('nodeSensors.noZfs')}</p>
             ) : filteredZfs.length === 0 ? (
@@ -504,19 +523,25 @@ export function NodeSensorsPage() {
                 </TableBody>
               </Table>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </CollapsibleSection>
       )}
 
       {/* Unités systemd en échec */}
       {visibleSections.has('units') && (
-        <Card>
-          <CardContent className="pt-4">
-            <div className="mb-3 flex items-center gap-2">
+        <CollapsibleSection
+          title={
+            <span className="flex items-center gap-2">
               <TriangleAlert className="h-4 w-4" />
-              <h2 className="text-lg font-semibold">{t('nodeSensors.failedUnits')}</h2>
-              <span className="text-xs text-muted-foreground">({filteredUnits.length}/{data.failedUnits.length})</span>
-            </div>
+              {t('nodeSensors.failedUnits')}
+            </span>
+          }
+          defaultOpen
+          badge={
+            <span className="text-xs font-normal text-muted-foreground">({filteredUnits.length}/{data.failedUnits.length})</span>
+          }
+        >
+          <div className="p-4">
             <p className="-mt-2 mb-3 text-[11px] text-muted-foreground">{t('nodeSensors.failedUnitsHint')}</p>
             {data.failedUnits.length === 0 ? (
               <p className="text-ok">{t('nodeSensors.noFailedUnits')}</p>
@@ -548,8 +573,8 @@ export function NodeSensorsPage() {
                 </TableBody>
               </Table>
             )}
-          </CardContent>
-        </Card>
+          </div>
+        </CollapsibleSection>
       )}
 
       {/* Fenêtre « Historique des valeurs » du capteur sélectionné (icône de la table Capteurs). */}

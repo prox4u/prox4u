@@ -8,6 +8,7 @@ import { useAuth } from '../../../store/auth';
 import { ackAuditFinding, unackAuditFinding } from '../lib/audit-api';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Progress } from '../../../components/ui/progress';
 import { Skeleton } from '../../../components/ui/skeleton';
 
@@ -390,12 +391,16 @@ export function AuditPage() {
 
       {/* Score de configuration. */}
       {audit ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('audit.score')}</CardTitle>
-            <CardDescription>{t('audit.scoreDesc')}</CardDescription>
-          </CardHeader>
-          <CardContent>
+        <CollapsibleSection
+          title={
+            <span className="flex flex-col items-start gap-0.5">
+              <span>{t('audit.score')}</span>
+              <span className="text-xs font-normal text-muted-foreground">{t('audit.scoreDesc')}</span>
+            </span>
+          }
+          defaultOpen
+        >
+          <div className="p-4 pt-2">
             <div className="flex flex-wrap items-center gap-6">
               <div className="flex flex-col items-center">
                 <span className={`text-5xl font-bold tabular-nums ${scoreTone(audit.score) === 'ok' ? 'text-ok' : scoreTone(audit.score) === 'warn' ? 'text-warn' : 'text-crit'}`}>
@@ -428,8 +433,8 @@ export function AuditPage() {
                 </p>
               </div>
             </div>
-          </CardContent>
-        </Card>
+          </div>
+        </CollapsibleSection>
       ) : (
         <Card>
           <CardContent className="py-8 text-center text-sm text-muted-foreground">
