@@ -1031,3 +1031,45 @@ describe('Poller.getInfluxBackupAgeHours (INF-E plan 54 — D9)', () => {
     expect(p.getInfluxBackupAgeHours(NOW)).toBe(2);
   });
 });
+
+describe('getInfluxSourceSilentMin (INF-G plan 56)', () => {
+  function mk(rows: (sql: string) => unknown, fail = false): Poller {
+    const ctx = {
+      endpoints: [],
+      config: {
+        mock: false,
+        health: DEFAULT_HEALTH_CONFIG,
+        audit: DEFAULT_AUDIT_CONFIG,
+        influx: { rawDb: 'raw' },
+      },
+      influx: {
+        enabled: true,
+        querySql: async (_db: string, sql: string) => {
+          if (fail) throw new Error('down');
+          return rows(sql);
+        },
+      },
+      logger: { info: () => undefined, warn: () => undefined, error: () => undefined },
+    } as unknown as AppContext;
+    return new Poller(ctx, {} as AppContext['hub']);
+  }
+
+  it('max PAR TABLE de raw : le plus récent gagne ; cache 5 min ; erreur → null', async () => {
+    const now = Date.now();
+    const recent = new Date(now - 3 * 60_000).toISOString();
+    const old = new Date(now - 90 * 60_000).toISOString();
+    const calls: string[] = [];
+    const poller = mk((sql) => {
+      calls.push(sql);
+      if (sql === 'SHOW TABLES') return [{ name: 'sensors' }, { name: 'zfs' }];
+      return [{ max: sql.includes('"sensors"') ? recent : old }];
+    });
+    expect(await poller.getInfluxSourceSilentMin(now)).toBeCloseTo(3, 1);
+    expect(await poller.getInfluxSourceSilentMin(now + 1000)).toBeCloseTo(3, 1); // cache → aucune requête de plus
+    expect(calls).toHaveLength(3); // SHOW TABLES + 2 tables
+    const failing = mk(() => [], true);
+    expect(await failing.getInfluxSourceSilentMin(now + 10_000)).toBeNull();
+    const empty = mk((sql) => (sql === 'SHOW TABLES' ? [{ name: 'sensors' }] : [{ max: null }]));
+    expect(await empty.getInfluxSourceSilentMin(now + 20_000)).toBeNull();
+  });
+});

@@ -61,7 +61,10 @@ export function EditRulePage() {
         ? { kind: 'vm', endpointId: values.endpointId, vmid: values.vmid ?? undefined, label: targets?.vms.find((v) => v.vmid === values.vmid)?.name ?? '' }
         : values.kind === 'node'
           ? buildNodeTarget(values)
-          : { kind: 'cluster', endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
+          : // INF-G (plan 56) — cible InfluxDB : endpointId non requis.
+            values.kind === 'influx'
+            ? { kind: 'influx', endpointId: '', label: values.name.trim() || 'InfluxDB' }
+            : { kind: 'cluster', endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
       metric: values.metric as MetricId,
       operator: values.operator,
       threshold: Number(values.threshold),

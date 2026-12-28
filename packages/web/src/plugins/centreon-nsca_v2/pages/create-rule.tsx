@@ -69,7 +69,11 @@ export function CreateRulePage() {
         ? { kind: 'vm' as const, endpointId: values.endpointId, vmid: values.vmid ?? undefined, label: targets?.vms.find((v) => v.vmid === values.vmid)?.name ?? '' }
         : values.kind === 'node'
           ? buildNodeTarget(values)
-          : { kind: 'cluster' as const, endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
+          : // INF-G (plan 56) — cible InfluxDB : métrique serveur-GLOBALE,
+            // endpointId NON requis (label = nom de la règle).
+            values.kind === 'influx'
+            ? { kind: 'influx' as const, endpointId: '', label: values.name.trim() || 'InfluxDB' }
+            : { kind: 'cluster' as const, endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
       metric: values.metric as MetricId,
       operator: values.operator,
       threshold,

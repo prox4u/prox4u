@@ -949,17 +949,27 @@ export class Poller implements CollectedData {
     this.silentCacheAt = now;
     if (!this.ctx.influx.enabled) return null;
     try {
-      const rows = await this.ctx.influx.querySql<{ max: string | number | null }>(
-        this.ctx.config.influx.rawDb,
-        `SELECT max("time") AS max FROM "${this.ctx.config.influx.rawDb}"`,
-      );
-      const raw = rows[0]?.max;
-      const ts = typeof raw === 'string' ? Date.parse(raw) : typeof raw === 'number' ? raw : NaN;
-      if (!Number.isFinite(ts)) {
+      // IOx : `FROM <base>` n'est pas une table — le max se calcule PAR TABLE
+      // de la base raw (SHOW TABLES puis max(time) par table, le plus récent
+      // gagne). Cache 5 min → coût borné.
+      const tables = await this.ctx.influx.querySql<Record<string, string | number | null>>(this.ctx.config.influx.rawDb, 'SHOW TABLES');
+      let maxTs = -Infinity; // NaN eut cassé la comparaison `ts > maxTs` (toujours faux)
+      for (const row of tables) {
+        const name = Object.values(row)[0];
+        if (typeof name !== 'string' || name === '') continue;
+        const rows = await this.ctx.influx.querySql<{ max: string | number | null }>(
+          this.ctx.config.influx.rawDb,
+          `SELECT max("time") AS max FROM "${name}"`,
+        );
+        const raw = rows[0]?.max;
+        const ts = typeof raw === 'string' ? Date.parse(raw) : typeof raw === 'number' ? raw : NaN;
+        if (Number.isFinite(ts) && ts > maxTs) maxTs = ts;
+      }
+      if (!Number.isFinite(maxTs)) {
         this.silentCacheVal = null;
         return null;
       }
-      this.silentCacheVal = Math.max(0, (now - ts) / 60_000);
+      this.silentCacheVal = Math.max(0, (now - maxTs) / 60_000);
       return this.silentCacheVal;
     } catch (err) {
       this.ctx.logger.warn(`poller : influx_source_silent indisponible (${(err as Error).message})`);
