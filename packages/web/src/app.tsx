@@ -167,7 +167,7 @@ function AppShell() {
         {/* Bannières in-app (annonces admin — piste G8) : entre la topbar et le contenu. */}
         <AnnouncementsBanner />
         <main className="flex-1 overflow-y-auto print:overflow-visible">
-          <div className="mx-auto max-w-[1400px] px-4 py-6">
+          <div className="px-4 py-6">
             <Outlet />
           </div>
         </main>

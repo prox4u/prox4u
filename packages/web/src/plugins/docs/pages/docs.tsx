@@ -171,7 +171,7 @@ export function DocsPage() {
         {active ? (
           active.content ? (
             <article
-              className="docs-prose"
+              className="docs-prose mx-auto max-w-5xl"
               dangerouslySetInnerHTML={{ __html: renderMarkdown(active.content[lang] ?? active.content.fr) }}
             />
           ) : (
