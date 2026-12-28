@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
 import {
   assertTargetKindHandled,
   backupAgeValue,
@@ -210,6 +211,67 @@ export class AlarmEngine {
   private destSuspendUntil = new Map<string, number>();
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
+
+  /**
+   * 6.6 ALM-G (plan 57) — santé du moteur : buckets JOURNALIERS persistés
+   * (`<dataDir>/alarm-engine-health.json`, ring 48 h — les buckets plus vieux
+   * sont purgés au chargement). Les métriques 24 h = buckets du jour + de la
+   * veille (approximation bornée, documentée). Compteurs IN-MEMORY entre les
+   * flushs (throttle 30 s) — un redémarrage perd au plus 30 s de comptage.
+   */
+  private healthBuckets = new Map<string, { sendFailures: number; flaps: number; tickFailures: number }>();
+  private healthLoaded = false;
+  private healthLastFlush = 0;
+
+  private healthDay(d: Date): string {
+    return d.toISOString().slice(0, 10);
+  }
+
+  private loadHealth(): void {
+    if (this.healthLoaded) return;
+    this.healthLoaded = true;
+    try {
+      const raw = JSON.parse(readFileSync(path.join(this.dataDir, 'alarm-engine-health.json'), 'utf8')) as {
+        buckets?: Record<string, { sendFailures?: number; flaps?: number; tickFailures?: number }>;
+      };
+      const cutoff = this.healthDay(new Date(Date.now() - 2 * 86_400_000));
+      for (const [day, b] of Object.entries(raw.buckets ?? {})) {
+        if (day < cutoff) continue; // ring 48 h
+        this.healthBuckets.set(day, {
+          sendFailures: b.sendFailures ?? 0,
+          flaps: b.flaps ?? 0,
+          tickFailures: b.tickFailures ?? 0,
+        });
+      }
+    } catch {
+      // absent/corrompu → buckets vides (compteurs repartent à zéro, noData-like)
+    }
+  }
+
+  private bumpHealth(key: 'sendFailures' | 'flaps' | 'tickFailures', by = 1): void {
+    this.loadHealth();
+    const day = this.healthDay(new Date());
+    const b = this.healthBuckets.get(day) ?? { sendFailures: 0, flaps: 0, tickFailures: 0 };
+    b[key] += by;
+    this.healthBuckets.set(day, b);
+    const now = Date.now();
+    if (now - this.healthLastFlush > 30_000) {
+      this.healthLastFlush = now;
+      try {
+        writeFileSync(path.join(this.dataDir, 'alarm-engine-health.json'), JSON.stringify({ buckets: Object.fromEntries(this.healthBuckets) }), 'utf8');
+      } catch {
+        // disque plein → comptage in-memory conservé (best effort)
+      }
+    }
+  }
+
+  /** 6.6 ALM-G — compteurs 24 h (jour + veille) pour les métriques + la carte. */
+  getEngineHealth24h(): { sendFailures: number; flaps: number; tickFailures: number } {
+    this.loadHealth();
+    const a = this.healthBuckets.get(this.healthDay(new Date())) ?? { sendFailures: 0, flaps: 0, tickFailures: 0 };
+    const b = this.healthBuckets.get(this.healthDay(new Date(Date.now() - 86_400_000))) ?? { sendFailures: 0, flaps: 0, tickFailures: 0 };
+    return { sendFailures: a.sendFailures + b.sendFailures, flaps: a.flaps + b.flaps, tickFailures: a.tickFailures + b.tickFailures };
+  }
   /** timestamp (ms) du dernier balayage d'orphelins (mémoire — GitHub #21). */
   private lastOrphanSweep = 0;
 
@@ -289,6 +351,8 @@ export class AlarmEngine {
       const multi = this.poller.getMulti();
       const now = Date.now();
       const rules = this.store.listRules();
+      // 6.6 ALM-G (plan 57) — snapshot des états pour le comptage des flaps.
+      const statesBefore = new Map(rules.map((r) => [r.id, r.currentState]));
       // Métriques capteurs (GitHub #4) : si au moins une règle capteur active,
       // UNE lecture InfluxDB par tick (cache 60 s, partagée entre toutes les
       // règles capteurs). Indépendante du snapshot poller (endpoint PVE peut
@@ -326,11 +390,21 @@ export class AlarmEngine {
       // entre trames et destinations + disjoncteur par destination — plus
       // N processus sériés avec 20 s de timeout chacun (le tick s'auto-dénielait).
       await this.flushOutbox(cfg, outbox, now);
+      // 6.6 ALM-G (plan 57) — flaps : changements d'état observés sur le tick.
+      {
+        let flaps = 0;
+        for (const r of this.store.listRules()) {
+          if (statesBefore.has(r.id) && statesBefore.get(r.id) !== r.currentState) flaps++;
+        }
+        if (flaps > 0) this.bumpHealth('flaps', flaps);
+      }
       // ── ALM-D (plan 32 vague 2, K5) — OVERLAY VIVANT ─────────────────────
       // Publié APRÈS l'envoi (les onResult viennent de tomber) : état, valeur,
       // dernier envoi, ack, sourdine — fusionné par id côté page v2.
       this.publishLive(mutedByRule, Date.now());
     } catch (err) {
+      // 6.6 ALM-G (plan 57) — compteur santé : tick en échec.
+      this.bumpHealth('tickFailures');
       this.logger.error(`alarm-engine : tick en échec : ${(err as Error).message}`);
     } finally {
       this.ticking = false;
@@ -1127,6 +1201,13 @@ export class AlarmEngine {
     // 6.1 ALM-F (plan 57 F2) — groupe : agrégat des états membres.
     // group_alarm_count = membres en warn/crit ; null = groupe absent ou
     // groupId manquant (noData — jamais de faux 0).
+    // 6.6 ALM-G (plan 57) — santé du moteur : compteurs 24 h (jour + veille),
+    // valeurs GLOBALES identiques pour toute cible cluster (motif D9/influx).
+    if (rule.metric === 'alarm_send_failures_24h' || rule.metric === 'alarm_flaps_24h') {
+      if (rule.target.kind !== 'cluster') return null;
+      const h = this.getEngineHealth24h();
+      return rule.metric === 'alarm_send_failures_24h' ? h.sendFailures : h.flaps;
+    }
     if (rule.metric === 'group_alarm_count') {
       if (rule.target.kind !== 'group' || !rule.target.groupId) return null;
       const group = this.store.groupById(rule.target.groupId);
@@ -1412,6 +1493,8 @@ export class AlarmEngine {
         this.destSuspendUntil.delete(f.destination);
         f.onResult(send);
       } else {
+        // 6.6 ALM-G (plan 57) — compteur santé : échec d'envoi NSCA réel.
+        this.bumpHealth('sendFailures');
         const fails = (this.destFailures.get(f.destination) ?? 0) + 1;
         this.destFailures.set(f.destination, fails);
         if (fails >= NSCA_BREAKER_FAILURES) {

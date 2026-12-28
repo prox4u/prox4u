@@ -55,7 +55,7 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
     // R6/R7b (ALM-C) : KPIs de transition (timeline) + KPI « en maintenance » (S7).
     timeline: ctx.timeline,
     maintenance: ctx.maintenance,
-  });
+  }, () => engine.getEngineHealth24h());
   app.addHook('onClose', async () => {
     engine.stop(); // sûr même sans démarrage (timer null)
   });

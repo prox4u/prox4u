@@ -164,6 +164,10 @@ export type MetricId =
   // 6.1 ALM-F (plan 57 F2) — compteur de membres EN ALARME d'un groupe
   // (cible kind=group ; valeur agrégée, pas de collecte externe).
   | 'group_alarm_count'
+  // 6.6 ALM-G (plan 57) — santé du moteur d'alarmes (fenêtre 24 h ; cibles
+  // cluster, valeurs GLOBALES identiques pour toute cible — motif D9/influx).
+  | 'alarm_send_failures_24h'
+  | 'alarm_flaps_24h'
   // A3 lot 2 (GitHub #66) — fraîcheur collecte prox4u + boucle de redémarrages.
   | 'snapshot_age'
   | 'restart_loop'
@@ -209,6 +213,8 @@ export const METRIC_IDS: MetricId[] = [
   'pbs_job_failures',
   'pbs_datastore_maintenance',
   'group_alarm_count',
+  'alarm_send_failures_24h',
+  'alarm_flaps_24h',
   'snapshot_age',
   'restart_loop',
   'influx_backup_age_hours',
@@ -261,6 +267,8 @@ const METRIC_UNITS: Record<MetricId, string> = {
   pbs_job_failures: '',
   pbs_datastore_maintenance: '',
   group_alarm_count: '',
+  alarm_send_failures_24h: '',
+  alarm_flaps_24h: '',
   snapshot_age: 's',
   restart_loop: '',
   influx_backup_age_hours: 'h',
@@ -833,6 +841,8 @@ const METRIC_SHORT: Record<MetricId, string> = {
   pbs_job_failures: 'PBS-JOB-FAIL',
   pbs_datastore_maintenance: 'PBS-DS-MAINT',
   group_alarm_count: 'GROUP-ALARM',
+  alarm_send_failures_24h: 'ENGINE-SEND-FAIL',
+  alarm_flaps_24h: 'ENGINE-FLAPS',
   snapshot_age: 'SNAPSHOT-AGE',
   restart_loop: 'RESTART-LOOP',
   influx_backup_age_hours: 'INFLUX-BKP-AGE',
@@ -972,7 +982,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'pbs_backup_age_hours', 'pbs_job_failures', 'pbs_datastore_maintenance', 'group_alarm_count', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'pbs_backup_age_hours', 'pbs_job_failures', 'pbs_datastore_maintenance', 'group_alarm_count', 'alarm_send_failures_24h', 'alarm_flaps_24h', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
 
 // INF-E (plan 54 — D9) : `influx_backup_age_hours` = valeur CONTINUE (comme
 // `backup_age`/`clock_drift`) — âge en HEURES de la dernière sauvegarde

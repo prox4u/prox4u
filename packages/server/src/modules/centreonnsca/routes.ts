@@ -1,6 +1,7 @@
 import path from 'node:path';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import {
+  alarmCoverage,
   buildNscaFrame,
   clampNoDataSeconds,
   isAlarmMuted,
@@ -280,6 +281,8 @@ export function registerAlarmRoutes(
    * Optionnel (mocks) : absent → KPIs de transition à 0.
    */
   statsDeps?: { timeline?: TimelineEventStore; maintenance?: MaintenanceWindowStore },
+  /** 6.6 ALM-G (plan 57) — compteurs santé 24 h de l'engine (carte /alarms). */
+  engineHealth?: () => { sendFailures: number; flaps: number; tickFailures: number },
 ): void {
   app.get('/api/alarms', async (req) => {
     // ALM-D (plan 32 vague 2) — noms de clusters (K6 : CollectedData, repli id)
@@ -636,6 +639,19 @@ export function registerAlarmRoutes(
   /** Liste des groupes. */
   app.get('/api/alarms/groups', async (_req, reply) => {
     reply.send({ groups: store.listGroups() });
+  });
+
+  /**
+   * 6.6 ALM-G (plan 57) — santé du moteur (carte /alarms) : compteurs 24 h
+   * (échecs envoi, flaps, ticks en échec) + échecs de provisionnement +
+   * couverture du parc (règles actives vs VMs/nœuds).
+   */
+  app.get('/api/alarms/engine-health', async (_req, reply) => {
+    reply.send({
+      health: engineHealth ? engineHealth() : { sendFailures: 0, flaps: 0, tickFailures: 0 },
+      provFailures: store.listRules().filter((r) => r.provisionStatus === 'error').length,
+      coverage: alarmCoverage(store.listRules(), collected.getMulti()),
+    });
   });
 
   /** Création d'un groupe (nom unique ; membres = ids de règles existantes). */

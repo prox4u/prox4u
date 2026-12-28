@@ -1355,6 +1355,19 @@ describe('AlarmEngine — métriques événementielles (A3)', () => {
     expect(d4 - d2).toBe(3);
   });
 
+  it('6.6 ALM-G : les transitions des ticks alimentent le compteur flaps 24 h', async () => {
+    const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
+    createEventRule('whatif_critical_exposed', clusterTarget, 0);
+    whatIfExposed = 2; // ok → warn (flap 1)
+    await tick();
+    whatIfExposed = null; // noData → aucune transition
+    await tick();
+    whatIfExposed = 0; // warn → ok (flap 2)
+    await tick();
+    expect(engine.getEngineHealth24h().flaps).toBeGreaterThanOrEqual(2);
+    expect(engine.getEngineHealth24h().sendFailures).toBe(0); // envois mockés OK
+  });
+
   it('group_alarm_count : membres en warn/crit comptés ; ok ignoré ; groupe absent → noData ; autre kind → hors périmètre', async () => {
     const clusterTarget: AlarmTarget = { kind: 'cluster', endpointId: 'e1', label: 'cluster' };
     const m1 = createEventRule('cpu_pct', clusterTarget, 90);

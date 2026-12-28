@@ -485,6 +485,8 @@ export type {
   AlarmLiveRule,
   AlarmsLivePayload,
 } from './centreon-nsca.js';
+// 6.6 ALM-G (plan 57) — couverture de l'alarmes (pur).
+export { alarmCoverage, type AlarmCoverage } from './alarm-coverage.js';
 // Contrat des cibles d'alarme (socle S10 — conception + types, engine inchangé).
 export { TARGET_KIND_SPECS, isKnownTargetKind, assertTargetKindHandled } from './alarm-target.js';
 export type { AlarmTargetKindV2, TargetKindSpec } from './alarm-target.js';
