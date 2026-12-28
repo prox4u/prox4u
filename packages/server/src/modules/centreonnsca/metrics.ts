@@ -165,6 +165,9 @@ export const NODE_METRICS: MetricId[] = [
   // Événementielle (piste D1, GitHub #50) : écarts de config VM du nœud vs
   // baseline (op « > » seuil 0 typique).
   'config_drift',
+  // 6.3 DRF (plan 57) : dont les CRITIQUES seulement (firewall/acl/ha/storage
+  // + options dc — driftSeverity 'crit').
+  'config_drift_critical',
   // Événementielle (A3 lot 2, GitHub #66) : boucle de redémarrages du nœud
   // par reset d'uptime (1 = ≥ 2 resets sur 1 h — op « > » seuil 0 typique).
   'restart_loop',
@@ -173,7 +176,7 @@ export const NODE_METRICS: MetricId[] = [
 /** INF-G (plan 56, MASTER 6.4) — métriques serveur-GLOBALES InfluxDB (cible `kind=influx`). */
 export const INFLUX_METRICS: MetricId[] = ['influx_consolidation_lag_min', 'influx_source_silent', 'influx_backup_age_hours'];
 
-export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'task_failed_window', 'api_latency_ms', 'snapshot_age',
+export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'config_drift_critical', 'task_failed_window', 'api_latency_ms', 'snapshot_age',
   // INF-E (plan 54 — D9) : âge de la dernière sauvegarde InfluxDB réussie (h) —
   // métrique serveur-GLOBALE, cible cluster uniquement (engine `eventMetricValue`),
   // échantillonnée même endpoint down. Oubliée à ④ : la route de création

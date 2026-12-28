@@ -6,6 +6,7 @@ import {
   buildNscaFrame,
   buildNscaHostFrame,
   clockDriftValue,
+  driftSeverity,
   evaluateAlarmHysteresis,
   filterFailedTasks,
   failedTaskCount,
@@ -1146,6 +1147,17 @@ export class AlarmEngine {
             rule.target.kind === 'node' ? rule.target.node : undefined,
           );
           return drift.diffs.filter((d) => d.planned !== true).length;
+        }
+        case 'config_drift_critical': {
+          // 6.3 DRF (plan 57) : dont les CRITIQUES uniquement (catégories
+          // sécurité + options dc — driftSeverity 'crit'). Les écarts ACCEPTÉS
+          // sont appliqués à la baseline (driftApplyToBaseline) → déjà exclus ;
+          // les planifiés (fenêtre maintenance) exclus comme config_drift.
+          const drift = this.poller.getEndpointDrift(
+            rule.target.endpointId,
+            rule.target.kind === 'node' ? rule.target.node : undefined,
+          );
+          return drift.diffs.filter((d) => d.planned !== true && driftSeverity(d.path, d.category) === 'crit').length;
         }
         case 'snapshot_age': {
           // Fraîcheur de la COLLECTE prox4u (A3 lot 2, GitHub #66) : âge (s)

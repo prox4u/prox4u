@@ -1530,6 +1530,103 @@ describe('AlarmEngine — métrique config_drift (D1 #50)', () => {
   });
 });
 
+/**
+ * 6.3 DRF (plan 57) — `config_drift_critical` : dont les écarts CRITIQUES
+ * uniquement (driftSeverity 'crit' : sécurité + options dc), planned exclus ;
+ * les acceptés sont appliqués à la baseline → déjà hors diffs.
+ */
+describe('AlarmEngine — métrique config_drift_critical (plan 57)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let driftDiffs: Array<{ path: string; op: 'changed'; before: string; after: string; category: 'dc' | 'firewall' | 'vm'; node?: string; planned?: boolean }>;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-11T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-engine-driftcrit-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    driftDiffs = [];
+    vi.mocked(sendNscaFrames).mockClear();
+    const poller = {
+      getMulti: () =>
+        ({
+          endpoints: [
+            { id: 'e1', snapshot: { vms: [], nodes: [{ node: 'pve1', online: true }], cluster: { quorumState: null, qdevice: 'unknown' }, audit: { findings: [] } } },
+          ],
+        }) as unknown as MultiDashboardSnapshot,
+      getEndpointDrift: () => ({
+        baselineAt: Date.now() - 3600_000,
+        baseline: { categories: {}, collectedAt: Date.now() - 3600_000 },
+        lastSnapshotAt: Date.now(),
+        lastSnapshot: { categories: {}, collectedAt: Date.now() },
+        diffs: driftDiffs,
+      }),
+    } as unknown as Poller;
+    engine = new AlarmEngine(store, poller, dir, logger, 3_600_000, undefined, undefined, undefined, undefined);
+    store.createRule({
+      name: 'drift crit e1',
+      target: { kind: 'cluster', endpointId: 'e1', label: 'cluster' },
+      metric: 'config_drift_critical',
+      operator: '>',
+      threshold: 0,
+      confirmSeconds: 0,
+      severity: 'warn',
+      pollerId: 'linux',
+      centreonHost: 'e1',
+      centreonService: 'Prox4u-Alarm-CONFIG-DRIFT-CRIT',
+      messageTemplate: '{{metric}} = {{value}} (seuil {{threshold}})',
+      active: true,
+      recoveryThreshold: null,
+      suppressSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+    });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  async function tick() {
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+  }
+
+  it('seuls les écarts CRITIQUES comptent ; mediums/low ignorés ; planned exclu ; récupération', async () => {
+    driftDiffs = [
+      { path: 'firewall.rules', op: 'changed', before: 'a', after: 'b', category: 'firewall' }, // crit → compté
+      { path: 'vm.101.cores', op: 'changed', before: '4', after: '8', category: 'vm' }, // medium → ignoré
+      { path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en', category: 'dc' }, // low → ignoré
+      { path: 'ha.vm:101', op: 'changed', before: 'x', after: 'y', category: 'dc', planned: true }, // crit planifié → exclu
+    ];
+    await tick();
+    expect(framesSent()).toHaveLength(1); // fire (1 crit > 0)
+    expect(framesSent()[0]).toContain('config_drift_critical = 1');
+    driftDiffs = [{ path: 'ha.vm:101', op: 'changed', before: 'x', after: 'y', category: 'dc', planned: true }];
+    await tick();
+    expect(framesSent()).toHaveLength(2); // recovery (0 ≤ 0)
+  });
+
+  it('aucun écart critique → heartbeat seulement (pas de fire)', async () => {
+    driftDiffs = [{ path: 'vm.101.cores', op: 'changed', before: '4', after: '8', category: 'vm' }];
+    await tick();
+    expect(framesSent()).toHaveLength(0);
+  });
+});
+
 // --- piste G5 (GitHub #55) : métrique api_latency_ms (échantillonnée) ----------------------
 
 describe('AlarmEngine — api_latency_ms (G5 #55)', () => {

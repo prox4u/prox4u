@@ -1447,6 +1447,7 @@ export const fr: Record<string, string> = {
   'alarm.metric.influx_backup_age_hours': 'Âge (h) de la dernière sauvegarde InfluxDB réussie',
   'alarm.metric.influx_consolidation_lag_min': 'Retard de consolidation (min)',
   'alarm.metric.influx_source_silent': 'Minutes sans point écrit (source silencieuse)',
+  'alarm.metric.config_drift_critical': 'Écarts critiques de configuration (nb)',
   'alarm.form.targetKind.influx': 'Instance InfluxDB',
   'alarm.form.device': 'Disque SMART',
   'alarm.form.device.hint': 'Disque surveillé (agent Telegraf — table smart_device).',
