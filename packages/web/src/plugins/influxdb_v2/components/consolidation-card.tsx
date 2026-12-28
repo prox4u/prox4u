@@ -1,8 +1,8 @@
 import { useTranslation } from 'react-i18next';
 import { Merge } from 'lucide-react';
 import type { InfluxConsolidationState } from '@prox4u/shared';
-import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 
 /** Âge relatif (« il y a N s / min / h / j ») — paliers honnêtes (pas de « 0 h »). */
 function fmtAgo(sec: number | null, t: (k: string, o?: Record<string, unknown>) => string): string {
@@ -23,23 +23,27 @@ function fmtAgo(sec: number | null, t: (k: string, o?: Record<string, unknown>) 
 export function InfluxConsolidationCard({ consolidation }: { consolidation: InfluxConsolidationState | null }) {
   const { t } = useTranslation();
   return (
-    <Card className="border">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
           <Merge className="h-4 w-4 text-muted-foreground" />
           {t('influxdb.consolidation.title')}
-          {consolidation && (
-            <Badge tone={consolidation.consecutiveFailures > 0 ? 'crit' : consolidation.active ? 'ok' : 'default'} className="ml-auto">
-              {consolidation.consecutiveFailures > 0
-                ? t('influxdb.consolidation.failing', { n: consolidation.consecutiveFailures })
-                : consolidation.active
-                  ? t('influxdb.consolidation.active')
-                  : t('influxdb.consolidation.inactive')}
-            </Badge>
-          )}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
+        </span>
+      }
+      defaultOpen
+      badge={
+        consolidation ? (
+          <Badge tone={consolidation.consecutiveFailures > 0 ? 'crit' : consolidation.active ? 'ok' : 'default'}>
+            {consolidation.consecutiveFailures > 0
+              ? t('influxdb.consolidation.failing', { n: consolidation.consecutiveFailures })
+              : consolidation.active
+                ? t('influxdb.consolidation.active')
+                : t('influxdb.consolidation.inactive')}
+          </Badge>
+        ) : undefined
+      }
+    >
+      <div className="p-4 pt-2">
         {!consolidation ? (
           <div className="text-sm text-muted-foreground">{t('influxdb.consolidation.unavailable')}</div>
         ) : (
@@ -96,7 +100,7 @@ export function InfluxConsolidationCard({ consolidation }: { consolidation: Infl
             )}
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleSection>
   );
 }

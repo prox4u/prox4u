@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Archive } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { formatBytes } from '../../../lib/utils';
 
 interface ArchiveState {
@@ -14,14 +14,16 @@ interface ArchiveState {
 export function InfluxArchiveCard({ archive }: { archive: ArchiveState | null }) {
   const { t } = useTranslation();
   return (
-    <Card className="border">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
           <Archive className="h-4 w-4 text-muted-foreground" />
           {t('influxdb.archive.title')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent>
+        </span>
+      }
+      defaultOpen
+    >
+      <div className="p-4 pt-2">
         {!archive ? (
           <div className="text-sm text-muted-foreground">{t('influxdb.archive.unavailable')}</div>
         ) : (
@@ -46,7 +48,7 @@ export function InfluxArchiveCard({ archive }: { archive: ArchiveState | null })
             </div>
           </dl>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleSection>
   );
 }

@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Search, RefreshCw } from 'lucide-react';
 import type { InfluxExplorePreviewResponse, InfluxExploreResponse } from '@prox4u/shared';
 import { fetchInfluxExplore, fetchInfluxExplorePreview } from '../../../core/api/apiClient';
-import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Button } from '../../../components/ui/button';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Dialog } from '../../../components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { Skeleton } from '../../../components/ui/skeleton';
@@ -69,13 +69,17 @@ export function InfluxExploreCard({ databases }: { databases: Array<{ name: stri
   };
 
   return (
-    <Card className="border">
-      <CardHeader className="flex-row items-center justify-between gap-2 space-y-0 pb-2">
-        <CardTitle className="flex items-center gap-2 text-sm">
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
           <Search className="h-4 w-4 text-muted-foreground" />
           {t('influxdb.explore.title')}
-        </CardTitle>
-        <div className="flex items-center gap-1">
+        </span>
+      }
+      defaultOpen
+    >
+      <div className="space-y-2 p-4 pt-2">
+        <div className="flex items-center justify-end gap-1">
           {names.map((n) => (
             <button
               key={n}
@@ -99,8 +103,6 @@ export function InfluxExploreCard({ databases }: { databases: Array<{ name: stri
             <RefreshCw className={`h-3 w-3 ${loading ? 'animate-spin' : ''}`} />
           </Button>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-2">
         {loading && !data ? (
           <Skeleton className="h-40 w-full" />
         ) : !data || data.tables.length === 0 ? (
@@ -149,7 +151,7 @@ export function InfluxExploreCard({ databases }: { databases: Array<{ name: stri
           </div>
         )}
         <div className="text-[11px] text-muted-foreground">{t('influxdb.explore.note')}</div>
-      </CardContent>
+      </div>
 
       {preview && (
         <Dialog
@@ -197,6 +199,6 @@ export function InfluxExploreCard({ databases }: { databases: Array<{ name: stri
           )}
         </Dialog>
       )}
-    </Card>
+    </CollapsibleSection>
   );
 }

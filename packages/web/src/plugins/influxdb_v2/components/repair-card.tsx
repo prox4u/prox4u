@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router-dom';
 import { AlertTriangle, Archive, RefreshCw, RotateCw, ServerCog, Stethoscope, Wrench } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Button } from '../../../components/ui/button';
 import { Badge } from '../../../components/ui/badge';
 import { Dialog } from '../../../components/ui/dialog';
@@ -178,14 +178,16 @@ export function InfluxRepairCard({
   const corrupt = (status?.corruptWals.length ?? 0) + (status?.zeroByteWals.length ?? 0);
 
   return (
-    <Card className="border">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
           <ServerCog className="h-4 w-4 text-muted-foreground" />
           {t('influxdb.repair.title')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
+        </span>
+      }
+      defaultOpen
+    >
+      <div className="space-y-3 p-4 pt-2">
         <p className="text-xs text-muted-foreground">{t('influxdb.repair.hint')}</p>
 
         {statusLoading && !status ? (
@@ -413,8 +415,8 @@ export function InfluxRepairCard({
             </div>
           )}
         </Dialog>
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleSection>
   );
 }
 

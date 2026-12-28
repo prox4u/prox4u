@@ -7,6 +7,7 @@ import { useEChart } from '../../../hooks/use-echart';
 import { useTheme } from '../../../store/theme';
 import { chartTheme } from '../../../lib/chart-theme';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
@@ -214,11 +215,8 @@ export function InfluxHistoryCharts() {
     cat?.source === 'disabled' ? t('influxdb.charts.disabled') : cat?.source === 'empty' ? t('influxdb.charts.empty') : null;
 
   return (
-    <Card className="border">
-      <CardHeader className="flex-row items-center justify-between space-y-0">
-        <CardTitle className="text-sm">{t('influxdb.charts.title')}</CardTitle>
-      </CardHeader>
-      <CardContent className="p-3">
+    <CollapsibleSection title={t('influxdb.charts.title')} defaultOpen>
+      <div className="p-3">
         {sourceNote && !loading && (
           <div className="mb-2 text-xs text-muted-foreground">{sourceNote}</div>
         )}
@@ -230,7 +228,7 @@ export function InfluxHistoryCharts() {
           <MiniChart title={t('influxdb.charts.queryMs')} unit="ms" tf={rangeOf('queryMs')} onTf={(r) => setRangeOf('queryMs', r)} series={queryMs} color={ct.ram} loading={loading} empty={empty} />
           <MiniChart title={t('influxdb.charts.rate')} unit={t('influxdb.charts.unit.linesPerSec')} tf={rangeOf('rate')} onTf={(r) => setRangeOf('rate', r)} series={rate} color={ct.netIn} loading={loading} empty={empty} />
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleSection>
   );
 }

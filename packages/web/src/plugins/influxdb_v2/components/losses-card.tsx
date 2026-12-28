@@ -3,8 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { Gauge } from 'lucide-react';
 import type { InfluxLossWindowKey, InfluxLossesResponse } from '@prox4u/shared';
 import { fetchInfluxLosses } from '../../../core/api/apiClient';
-import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { Skeleton } from '../../../components/ui/skeleton';
 
@@ -53,17 +53,19 @@ export function InfluxLossesCard() {
 
   if (loading && !data) {
     return (
-      <Card className="border">
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2 text-sm">
+      <CollapsibleSection
+        title={
+          <span className="flex items-center gap-2">
             <Gauge className="h-4 w-4 text-muted-foreground" />
             {t('influxdb.losses.title')}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
+          </span>
+        }
+        defaultOpen
+      >
+        <div className="p-4 pt-2">
           <Skeleton className="h-40 w-full" />
-        </CardContent>
-      </Card>
+        </div>
+      </CollapsibleSection>
     );
   }
   if (!data) return null;
@@ -71,14 +73,16 @@ export function InfluxLossesCard() {
   const totalResets = WINDOW_KEYS.reduce((sum, k) => sum + (data.windows[k]?.resets ?? 0), 0);
 
   return (
-    <Card className="border">
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-sm">
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
           <Gauge className="h-4 w-4 text-muted-foreground" />
           {t('influxdb.losses.title')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
+        </span>
+      }
+      defaultOpen
+    >
+      <div className="space-y-3 p-4 pt-2">
         {data.source === 'disabled' && (
           <div className="rounded border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
             {t('influxdb.losses.disabled')}
@@ -145,7 +149,7 @@ export function InfluxLossesCard() {
           )}
           <div className="mt-1 text-[11px] text-muted-foreground">{t('influxdb.losses.note')}</div>
         </div>
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleSection>
   );
 }

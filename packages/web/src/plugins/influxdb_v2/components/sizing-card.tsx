@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Gauge, AlertTriangle } from 'lucide-react';
 import { fetchInfluxSizing } from '../../../core/api/apiClient';
 import type { InfluxSizingResponse } from '../../../core/api/types';
-import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 
 /**
@@ -27,14 +27,16 @@ export function InfluxSizingCard() {
   const input = data?.input;
 
   return (
-    <Card className="border">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
           <Gauge className="h-4 w-4 text-muted-foreground" />
           {t('influxdb.sizing.title')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
+        </span>
+      }
+      defaultOpen
+    >
+      <div className="space-y-3 p-4 pt-2">
         {!data || !s || !input ? (
           <div className="p-1 text-sm text-muted-foreground">{t('influxdb.sizing.loading')}</div>
         ) : (
@@ -105,8 +107,8 @@ export function InfluxSizingCard() {
             </div>
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleSection>
   );
 }
 

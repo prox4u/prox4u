@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { RadioTower, Info } from 'lucide-react';
 import type { FreshnessState, InfluxFreshnessResponse } from '@prox4u/shared';
 import { fetchInfluxFreshness } from '../../../core/api/apiClient';
-import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Badge } from '../../../components/ui/badge';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Dialog } from '../../../components/ui/dialog';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { Skeleton } from '../../../components/ui/skeleton';
@@ -86,23 +86,27 @@ export function InfluxFreshnessCard() {
   const counts = data?.counts;
 
   return (
-    <Card className="border">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
           <RadioTower className="h-4 w-4 text-muted-foreground" />
           {t('influxdb.freshness.title')}
-          {counts && (
-            <span className="ml-auto flex items-center gap-1.5 text-xs font-normal">
-              {COUNT_STATES.map((s) => (
-                <Badge key={s} tone={STATE_TONE[s]}>
-                  {t(`influxdb.freshness.count.${s}`, { n: counts[s] })}
-                </Badge>
-              ))}
-            </span>
-          )}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
+        </span>
+      }
+      defaultOpen
+      badge={
+        counts ? (
+          <span className="flex items-center gap-1.5 text-xs font-normal">
+            {COUNT_STATES.map((s) => (
+              <Badge key={s} tone={STATE_TONE[s]}>
+                {t(`influxdb.freshness.count.${s}`, { n: counts[s] })}
+              </Badge>
+            ))}
+          </span>
+        ) : undefined
+      }
+    >
+      <div className="space-y-3 p-4 pt-2">
         {!data ? (
           loading ? (
             <Skeleton className="h-40 w-full" />
@@ -219,7 +223,7 @@ export function InfluxFreshnessCard() {
             </Dialog>
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleSection>
   );
 }

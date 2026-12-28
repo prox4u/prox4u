@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Server } from 'lucide-react';
 import type { InfluxResourcesResponse } from '@prox4u/shared';
 import { fetchInfluxResources } from '../../../core/api/apiClient';
-import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Skeleton } from '../../../components/ui/skeleton';
 
 /** Formate des octets en unités binaires lisibles (B → TiB). */
@@ -55,17 +55,19 @@ export function InfluxResourcesCard() {
 
   if (loading && !data) {
     return (
-      <Card className="border">
-        <CardHeader className="pb-2">
-          <CardTitle className="flex items-center gap-2 text-sm">
+      <CollapsibleSection
+        title={
+          <span className="flex items-center gap-2">
             <Server className="h-4 w-4 text-muted-foreground" />
             {t('influxdb.resources.title')}
-          </CardTitle>
-        </CardHeader>
-        <CardContent>
+          </span>
+        }
+        defaultOpen
+      >
+        <div className="p-4 pt-2">
           <Skeleton className="h-24 w-full" />
-        </CardContent>
-      </Card>
+        </div>
+      </CollapsibleSection>
     );
   }
   if (!data) return null;
@@ -78,14 +80,16 @@ export function InfluxResourcesCard() {
   );
 
   return (
-    <Card className="border">
-      <CardHeader className="pb-2">
-        <CardTitle className="flex items-center gap-2 text-sm">
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
           <Server className="h-4 w-4 text-muted-foreground" />
           {t('influxdb.resources.title')}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
+        </span>
+      }
+      defaultOpen
+    >
+      <div className="space-y-3 p-4 pt-2">
         {!data.available ? (
           <div className="rounded border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
             {t('influxdb.resources.unavailable')}
@@ -113,7 +117,7 @@ export function InfluxResourcesCard() {
             <div className="text-[11px] text-muted-foreground">{t('influxdb.resources.note')}</div>
           </>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleSection>
   );
 }
