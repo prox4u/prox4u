@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Archive, Database, DatabaseBackup, Download, History, RotateCcw, Trash2, Zap } from 'lucide-react';
 import { RESTORE_TARGETS, type RestoreReport, type RestoreTarget } from '@prox4u/shared';
+import { influxShardsApi, type InfluxShard } from '../lib/influx-shards-api';
 import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
 import { Button } from '../../../components/ui/button';
 import { Input, Select } from '../../../components/ui/input';
@@ -87,7 +88,9 @@ export function InfluxActionsPanel({
   // actions destructives ; réinitialisée à l'ouverture de chaque dialog.
   const [retype, setRetype] = useState('');
   // restauration : liste des sauvegardes (GET /api/influxdb/backups) + sélection
-  const [backups, setBackups] = useState<Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList?: Array<{ name: string; rows: number }> }>>([]);
+  // INF-F (plan 55) : type élargi au contrat API (auto?/endpointId? — sélecteur
+  // « Cible de la restauration » D2).
+  const [backups, setBackups] = useState<Awaited<ReturnType<typeof fetchInfluxBackups>>['backups']>([]);
   const [backupsLoading, setBackupsLoading] = useState(false);
   const [restoreFile, setRestoreFile] = useState('');
   // INF-D (plan 53) — restauration maîtrisée : cible, tables, plage, essai à blanc.
@@ -97,6 +100,10 @@ export function InfluxActionsPanel({
   const [restoreFrom, setRestoreFrom] = useState('');
   const [restoreTo, setRestoreTo] = useState('');
   const [restoreReport, setRestoreReport] = useState<RestoreReport | null>(null);
+  /** INF-F (plan 55 — D2) — override d'instance : '' = manifeste (défaut), 'global', ou endpointId. */
+  const [restoreInstanceSel, setRestoreInstanceSel] = useState('');
+  /** INF-F — shards configurés (liste du sélecteur ; vide = sharding dormant). */
+  const [restoreShards, setRestoreShards] = useState<InfluxShard[]>([]);
   const [expFrom, setExpFrom] = useState('');
   const [expTo, setExpTo] = useState('');
   // Export multi-tables : liste dynamique (GET /api/influxdb/tables) + sélection.
@@ -227,8 +234,20 @@ export function InfluxActionsPanel({
       setRestoreFrom('');
       setRestoreTo('');
       setRestoreReport(null);
+      setRestoreInstanceSel('');
+      void loadShards();
     }
     setDialog(d);
+  };
+
+  /** INF-F (plan 55 — D2) : shards configurés pour le sélecteur « Cible ». */
+  const loadShards = async () => {
+    try {
+      const r = await influxShardsApi.list();
+      setRestoreShards(r.shards);
+    } catch {
+      setRestoreShards([]);
+    }
   };
 
   const loadBackups = async () => {
@@ -279,6 +298,10 @@ export function InfluxActionsPanel({
       if (Number.isFinite(t2)) body.to = t2;
     }
     if (!dryRun && restoreTarget === 'replace') body.force = true;
+    // INF-F (plan 55 — D2) : override d'instance add-only — '' = instance du
+    // manifeste (pas de champ), 'global' = null explicite, sinon shard nommé.
+    if (restoreInstanceSel === 'global') body.instance = null;
+    else if (restoreInstanceSel !== '') body.instance = restoreInstanceSel;
     return body;
   };
 
@@ -365,6 +388,11 @@ export function InfluxActionsPanel({
         if (restoreTarget === 'new-db' && restoreTargetDb) {
           details.push({ k: t('influxdb.restore.targetDb'), v: restoreTargetDb });
         }
+        // INF-F (plan 55 — D2) : override d'instance tracé dans la confirmation.
+        const instanceLabel = restoreInstanceSel === 'global' ? t('influxdb.restore.instance.global') : restoreInstanceSel;
+        if (restoreInstanceSel !== '') {
+          details.push({ k: t('influxdb.restore.instance'), v: instanceLabel });
+        }
         details.push({ k: t('influxdb.actions.tables'), v: tablesLabel });
         if (restoreFrom || restoreTo) {
           details.push({ k: t('influxdb.restore.range'), v: `${restoreFrom || '…'} → ${restoreTo || '…'}` });
@@ -373,10 +401,15 @@ export function InfluxActionsPanel({
           'database/restore',
           body,
           details,
-          { file: b.file, db: targetDbLabel, tables: tablesLabel, rows: rowsLabel },
+          { file: b.file, db: targetDbLabel, tables: tablesLabel, rows: rowsLabel, instance: instanceLabel },
           undefined,
-          // replace = destructif : impact dédié (sauvegarde de sécurité + drop).
-          restoreTarget === 'replace' ? 'influxdb.restore.replace.confirm' : undefined,
+          // replace = destructif : impact dédié (sauvegarde de sécurité + drop) ;
+          // sinon override d'instance (INF-F D2) : confirmation source→cible.
+          restoreTarget === 'replace'
+            ? 'influxdb.restore.replace.confirm'
+            : restoreInstanceSel !== ''
+              ? 'influxdb.restore.instance.confirm'
+              : undefined,
         );
       }
     } else if (dialog === 'drop-table') {
@@ -690,6 +723,31 @@ export function InfluxActionsPanel({
                   </div>
                 </div>
 
+                {/* INF-F (plan 55 — D2) — override d'instance (cible d'écriture) :
+                    manifeste (défaut) / global / chaque shard configuré. */}
+                <label className="block space-y-1 text-sm">
+                  <span className="text-muted-foreground">{t('influxdb.restore.instance')}</span>
+                  <Select
+                    value={restoreInstanceSel}
+                    onChange={(e) => setRestoreInstanceSel(e.target.value)}
+                    className="w-full"
+                  >
+                    <option value="">
+                      {t('influxdb.restore.instance.manifest')}
+                      {backups.find((x) => x.file === restoreFile)?.endpointId
+                        ? ` — ${backups.find((x) => x.file === restoreFile)?.endpointId}`
+                        : ''}
+                    </option>
+                    <option value="global">{t('influxdb.restore.instance.global')}</option>
+                    {restoreShards.map((s) => (
+                      <option key={s.endpointId} value={s.endpointId}>
+                        {s.endpointId}
+                      </option>
+                    ))}
+                  </Select>
+                  <span className="text-xs text-muted-foreground">{t('influxdb.restore.instance.hint')}</span>
+                </label>
+
                 {restoreTarget === 'new-db' && (
                   <label className="block space-y-1 text-sm">
                     <span className="text-muted-foreground">{t('influxdb.restore.targetDb')}</span>
@@ -759,6 +817,11 @@ export function InfluxActionsPanel({
                 {restoreReport && (
                   <div className="space-y-1.5 rounded-md border p-2 text-xs">
                     <p className="font-medium">{t('influxdb.restore.report.title')}</p>
+                    {/* INF-F (plan 55 — D1) : instance d'écriture effective. */}
+                    <p className="text-muted-foreground">
+                      {t('influxdb.restore.report.instance')} :{' '}
+                      {restoreReport.instance == null ? t('influxdb.restore.instance.global') : restoreReport.instance}
+                    </p>
                     {restoreReport.tables.map((tb) => {
                       const ignoredTotal = Object.values(tb.ignored).reduce((s, n) => s + (n ?? 0), 0);
                       return (
