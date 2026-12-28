@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { Archive, Database, DatabaseBackup, Download, History, RotateCcw, Trash2, Zap } from 'lucide-react';
 import { RESTORE_TARGETS, type RestoreReport, type RestoreTarget } from '@prox4u/shared';
 import { influxShardsApi, type InfluxShard } from '../lib/influx-shards-api';
-import { Card, CardContent, CardHeader, CardTitle } from '../../../components/ui/card';
+import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Button } from '../../../components/ui/button';
 import { Input, Select } from '../../../components/ui/input';
 import { Dialog } from '../../../components/ui/dialog';
@@ -508,11 +508,18 @@ export function InfluxActionsPanel({
     !(restoreTarget === 'new-db' && restoreTargetDb.trim() === '');
 
   return (
-    <Card className="border">
-      <CardHeader>
-        <CardTitle>{t('influxdb.actions.title')}</CardTitle>
-      </CardHeader>
-      <CardContent>
+    // Repliable (demande utilisateur 2026-12-28 — pattern Tâches système) :
+    // seule l'enveloppe change, contenus/dialogues intacts.
+    <CollapsibleSection
+      title={
+        <span className="flex items-center gap-2">
+          <Zap className="h-4 w-4 text-muted-foreground" aria-hidden />
+          {t('influxdb.actions.title')}
+        </span>
+      }
+      defaultOpen
+    >
+      <div className="p-4 pt-2">
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" disabled={!enabled || busy !== null} onClick={() => requestAction('flush')}>
             <Zap className="mr-1 h-3.5 w-3.5" />
@@ -1057,7 +1064,7 @@ export function InfluxActionsPanel({
             </div>
           )}
         </Dialog>
-      </CardContent>
-    </Card>
+      </div>
+    </CollapsibleSection>
   );
 }
