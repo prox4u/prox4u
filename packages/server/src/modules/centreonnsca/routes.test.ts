@@ -174,6 +174,39 @@ describe('registerAlarmRoutes', () => {
     expect(bad.json().fields).toContain('metric');
   });
 
+  // --- ALM-F (plan 57 F1) — duplication + packs import/export ---
+  it('POST /api/alarms/rules/:id/duplicate → 201 + nom (copie)/(copie 2) ; 404 si absente', async () => {
+    const created = await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() });
+    const id = created.json().rule.id;
+    const dup = await app.inject({ method: 'POST', url: `/api/alarms/rules/${id}/duplicate` });
+    expect(dup.statusCode).toBe(201);
+    expect(dup.json().rule.name).toContain('(copie)');
+    const dup2 = await app.inject({ method: 'POST', url: `/api/alarms/rules/${id}/duplicate` });
+    expect(dup2.json().rule.name).toContain('(copie 2)');
+    const missing = await app.inject({ method: 'POST', url: '/api/alarms/rules/nope/duplicate' });
+    expect(missing.statusCode).toBe(404);
+  });
+
+  it('packs : export définitions ; import dryRun compté ; import réel ; collision signalée', async () => {
+    await app.inject({ method: 'POST', url: '/api/alarms/rules', payload: validRule() });
+    const exp = await app.inject({ method: 'GET', url: '/api/alarms/packs/export' });
+    expect(exp.statusCode).toBe(200);
+    expect(exp.json().rules).toHaveLength(1);
+    expect(exp.json().rules[0].id).toBeUndefined(); // définitions seules
+    const renamed = [{ ...exp.json().rules[0], name: 'r-import' }];
+    const dry = await app.inject({ method: 'POST', url: '/api/alarms/packs/import', payload: { version: 1, rules: renamed, dryRun: true } });
+    expect(dry.json().created).toBe(1); // dryRun = comptage, PAS de création
+    const again = await app.inject({ method: 'GET', url: '/api/alarms/packs/export' });
+    expect(again.json().rules).toHaveLength(1);
+    const real = await app.inject({ method: 'POST', url: '/api/alarms/packs/import', payload: { version: 1, rules: renamed } });
+    expect(real.json().created).toBe(1);
+    const coll = await app.inject({ method: 'POST', url: '/api/alarms/packs/import', payload: { version: 1, rules: renamed } });
+    expect(coll.json().created).toBe(0);
+    expect(coll.json().results[0].error).toBe('rule-name-exists');
+    const bad = await app.inject({ method: 'POST', url: '/api/alarms/packs/import', payload: { version: 2, rules: [] } });
+    expect(bad.statusCode).toBe(400);
+  });
+
   // --- 6.2 BKP-A (plan 57) — cible kind=pbs + whitelist PBS ---
   it('POST /api/alarms/rules → kind pbs : serverId requis + métrique PBS acceptée ; serverId manquant → 400', async () => {
     const res = await app.inject({

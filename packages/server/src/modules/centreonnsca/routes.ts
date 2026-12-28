@@ -163,6 +163,102 @@ function auditAlarm(auth: AuthContext, req: FastifyRequest, action: string, targ
   auth.audit.append({ id: actorId, username }, action, target, details);
 }
 
+/**
+ * ALM-F (plan 57 F1) — définition d'une règle (export pack / duplication) :
+ * champs de DÉFINITION seuls (jamais id/runtime/horodatages).
+ */
+function rulePayloadFrom(r: AlarmRule, name: string): Partial<AlarmRule> {
+  return {
+    name,
+    target: r.target,
+    metric: r.metric,
+    operator: r.operator,
+    threshold: r.threshold,
+    confirmSeconds: r.confirmSeconds,
+    severity: r.severity,
+    pollerId: r.pollerId,
+    centreonHost: r.centreonHost,
+    centreonService: r.centreonService,
+    messageTemplate: r.messageTemplate,
+    active: true,
+    recoveryThreshold: r.recoveryThreshold,
+    warnThreshold: r.warnThreshold,
+    suppressSeconds: r.suppressSeconds ?? 0,
+    notifyChannels: r.notifyChannels ?? [],
+    noDataSeconds: r.noDataSeconds,
+    noDataState: r.noDataState,
+  };
+}
+
+/**
+ * ALM-F (plan 57 F1) — validation d'un payload de règle. Partagée par la
+ * création, la duplication (F1) et l'import de pack (F1) : MÊME validation.
+ * Retourne les champs manquants + les valeurs dérivées utilisées à la création.
+ */
+function validateRuleBody(body: Partial<AlarmRule>): {
+  missing: string[];
+  op: AlarmOperator;
+  recThreshold: number | null;
+  warnThreshold: number | null;
+  suppressSeconds: number;
+} {
+  const missing: string[] = [];
+  if (!body.name?.trim()) missing.push('name');
+  // INF-G (plan 56 — D1) : kind=influx = métrique serveur-GLOBALE → endpointId
+  // NON requis (le label reste obligatoire — nom d'affichage du check).
+  // 6.2 BKP-A (plan 57) : kind=pbs → serverId OBLIGATOIRE (identité),
+  // endpointId non requis.
+  if (body.target?.kind === 'influx' || body.target?.kind === 'pbs') {
+    if (!body.target.label || (body.target.kind === 'pbs' && !body.target.serverId)) missing.push('target');
+  } else if (!body.target?.endpointId || !body.target.label) {
+    missing.push('target');
+  }
+  if (body.target?.kind === 'vm' && body.target.vmid === undefined) missing.push('target.vmid');
+  if (body.target?.kind === 'node' && !body.target.node) missing.push('target.node');
+  if (
+    !body.metric ||
+    (!(VM_METRICS as MetricId[]).includes(body.metric) &&
+      !(NODE_METRICS as MetricId[]).includes(body.metric) &&
+      !(CLUSTER_METRICS as MetricId[]).includes(body.metric) &&
+      !(INFLUX_METRICS as MetricId[]).includes(body.metric) &&
+      !(PBS_METRICS as MetricId[]).includes(body.metric))
+  ) {
+    missing.push('metric');
+  }
+  // Métriques capteurs (GitHub #4) : kind=node + identifiant du capteur requis.
+  if (body.metric && body.target) missing.push(...sensorTargetErrors(body.metric, body.target).filter((f) => !missing.includes(f)));
+  if (typeof body.threshold !== 'number') missing.push('threshold');
+  if (typeof body.confirmSeconds !== 'number' || body.confirmSeconds < 0) missing.push('confirmSeconds');
+  if (!body.pollerId) missing.push('pollerId');
+  if (!body.centreonHost?.trim()) missing.push('centreonHost');
+  if (!body.centreonService?.trim()) missing.push('centreonService');
+  // Moteur v2 (GitHub #5) : hystérésis + durée minimale de firing.
+  const op = body.operator ?? '>';
+  const recThreshold = body.recoveryThreshold ?? null;
+  if (recThreshold !== null && (typeof recThreshold !== 'number' || !Number.isFinite(recThreshold))) missing.push('recoveryThreshold');
+  else if (recThreshold !== null && recoveryThresholdError(op, body.threshold ?? 0, recThreshold)) missing.push('recoveryThreshold');
+  const suppressSeconds = body.suppressSeconds ?? 0;
+  if (typeof suppressSeconds !== 'number' || !Number.isFinite(suppressSeconds) || suppressSeconds < 0) missing.push('suppressSeconds');
+  // ALM-E (plan 47, D1) — palier WARNING optionnel (règle deux niveaux) :
+  // numérique + cohérent avec le palier CRIT EFFECTIF.
+  const warnThreshold = body.warnThreshold ?? null;
+  if (warnThreshold !== null && (typeof warnThreshold !== 'number' || !Number.isFinite(warnThreshold))) missing.push('warnThreshold');
+  else if (warnThreshold !== null && warnThresholdError(op, warnThreshold, body.threshold ?? 0)) missing.push('warnThreshold');
+  // Canaux webhook (piste A1) : liste d'ids optionnelle (vide = NSCA uniquement).
+  if (body.notifyChannels !== undefined && (!Array.isArray(body.notifyChannels) || body.notifyChannels.some((x) => typeof x !== 'string'))) {
+    missing.push('notifyChannels');
+  }
+  // R4 (ALM-B.1, plan 17) : « pas de donnée » — délai borné (0 ou 60–86400 s)
+  // + comportement enuméré.
+  if (body.noDataSeconds !== undefined && (!Number.isFinite(Number(body.noDataSeconds)) || Number(body.noDataSeconds) < 0)) {
+    missing.push('noDataSeconds');
+  }
+  if (body.noDataState !== undefined && !NO_DATA_STATES.includes(body.noDataState)) {
+    missing.push('noDataState');
+  }
+  return { missing, op, recThreshold, warnThreshold, suppressSeconds };
+}
+
 export function registerAlarmRoutes(
   app: FastifyInstance,
   store: NscaStore,
@@ -307,62 +403,13 @@ export function registerAlarmRoutes(
    */
   app.post('/api/alarms/rules', async (req, reply) => {
     const body = req.body as Partial<AlarmRule>;
-    const missing: string[] = [];
-    if (!body.name?.trim()) missing.push('name');
-    // INF-G (plan 56 — D1) : kind=influx = métrique serveur-GLOBALE → endpointId
-    // NON requis (le label reste obligatoire — nom d'affichage du check).
-    // 6.2 BKP-A (plan 57) : kind=pbs → serverId OBLIGATOIRE (identité),
-    // endpointId non requis.
-    if (body.target?.kind === 'influx' || body.target?.kind === 'pbs') {
-      if (!body.target.label || (body.target.kind === 'pbs' && !body.target.serverId)) missing.push('target');
-    } else if (!body.target?.endpointId || !body.target.label) {
-      missing.push('target');
-    }
-    if (body.target?.kind === 'vm' && body.target.vmid === undefined) missing.push('target.vmid');
-    if (body.target?.kind === 'node' && !body.target.node) missing.push('target.node');
-    if (
-      !body.metric ||
-      (!(VM_METRICS as MetricId[]).includes(body.metric) &&
-        !(NODE_METRICS as MetricId[]).includes(body.metric) &&
-        !(CLUSTER_METRICS as MetricId[]).includes(body.metric) &&
-        !(INFLUX_METRICS as MetricId[]).includes(body.metric) &&
-        !(PBS_METRICS as MetricId[]).includes(body.metric))
-    ) {
-      missing.push('metric');
-    }
-    // Métriques capteurs (GitHub #4) : kind=node + identifiant du capteur requis.
-    if (body.metric && body.target) missing.push(...sensorTargetErrors(body.metric, body.target).filter((f) => !missing.includes(f)));
-    if (typeof body.threshold !== 'number') missing.push('threshold');
-    if (typeof body.confirmSeconds !== 'number' || body.confirmSeconds < 0) missing.push('confirmSeconds');
-    if (!body.pollerId) missing.push('pollerId');
-    if (!body.centreonHost?.trim()) missing.push('centreonHost');
-    if (!body.centreonService?.trim()) missing.push('centreonService');
-    // Moteur v2 (GitHub #5) : hystérésis + durée minimale de firing.
-    const op = body.operator ?? '>';
-    const recThreshold = body.recoveryThreshold ?? null;
-    if (recThreshold !== null && (typeof recThreshold !== 'number' || !Number.isFinite(recThreshold))) missing.push('recoveryThreshold');
-    else if (recThreshold !== null && recoveryThresholdError(op, body.threshold ?? 0, recThreshold)) missing.push('recoveryThreshold');
-    const suppressSeconds = body.suppressSeconds ?? 0;
-    if (typeof suppressSeconds !== 'number' || !Number.isFinite(suppressSeconds) || suppressSeconds < 0) missing.push('suppressSeconds');
-    // ALM-E (plan 47, D1) — palier WARNING optionnel (règle deux niveaux) :
-    // numérique + cohérent avec le palier CRIT EFFECTIF.
-    const warnThreshold = body.warnThreshold ?? null;
-    if (warnThreshold !== null && (typeof warnThreshold !== 'number' || !Number.isFinite(warnThreshold))) missing.push('warnThreshold');
-    else if (warnThreshold !== null && warnThresholdError(op, warnThreshold, body.threshold ?? 0)) missing.push('warnThreshold');
-    // Canaux webhook (piste A1) : liste d'ids optionnelle (vide = NSCA uniquement).
-    if (body.notifyChannels !== undefined && (!Array.isArray(body.notifyChannels) || body.notifyChannels.some((x) => typeof x !== 'string'))) {
-      missing.push('notifyChannels');
-    }
-    // R4 (ALM-B.1, plan 17) : « pas de donnée » — délai borné (0 ou 60–86400 s)
-    // + comportement enuméré.
-    if (body.noDataSeconds !== undefined && (!Number.isFinite(Number(body.noDataSeconds)) || Number(body.noDataSeconds) < 0)) {
-      missing.push('noDataSeconds');
-    }
-    if (body.noDataState !== undefined && !NO_DATA_STATES.includes(body.noDataState)) {
-      missing.push('noDataState');
-    }
-    if (missing.length > 0) {
-      return reply.code(400).send({ error: 'champs manquants ou invalides', fields: missing });
+    // ALM-F (plan 57 F1) — validation partagée (création / duplication / pack).
+    const v = validateRuleBody(body);
+    const recThreshold = v.recThreshold;
+    const warnThreshold = v.warnThreshold;
+    const suppressSeconds = v.suppressSeconds;
+    if (v.missing.length > 0) {
+      return reply.code(400).send({ error: 'champs manquants ou invalides', fields: v.missing });
     }
     // Locaux non-nuls (le narrowing via l'array `missing` est invisible à tsc).
     const name = body.name!.trim();
@@ -433,21 +480,148 @@ export function registerAlarmRoutes(
       noDataState: body.noDataState,
     });
 
-    // Provisionnement (ne bloque pas la création : échec → statut erreur).
-    // hostAddress = IP de la cible (snapshot) → le REST peut créer l'hôte absent.
+    const { created, prov } = await finalizeProvision(rule);
+    auditAlarm(auth, req, 'alarm.create', created.id, { name: created.name, provision: prov.ok });
+    return reply.code(201).send({ rule: created, provision: prov });
+  });
+
+  /**
+   * ALM-F (plan 57 F1) — provisionnement post-création (création, duplication,
+   * import de pack) : provisionService + tracking hôte orphelin (GitHub #21) +
+   * fusion état (R3). Échec de provisionnement → statut erreur (non bloquant).
+   */
+  async function finalizeProvision(rule: AlarmRule): Promise<{ created: AlarmRule; prov: { ok: boolean; message: string } }> {
     const cfg = store.getConfig();
+    const poller = store.pollerById(rule.pollerId)!;
     const prov = await provisionService(cfg, rule.centreonHost, rule.centreonService, poller, hostAddressFor(rule, collected));
-    // Orphelin (GitHub #21) : si Prox4u a CRÉÉ l'hôte → on le tracke (éligible
-    // à la suppression automatique). Hôte préexistant (admin) → pas tracké.
-    if (prov.ok && prov.hostCreated) store.addManagedHost(rule.centreonHost, pollerId);
-    // R3 (ALM-A.3) : updateRule renvoie la règle FUSIONNÉE (définition+état) —
-    // on répond avec la version post-provisionnement, pas la copie initiale.
+    if (prov.ok && prov.hostCreated) store.addManagedHost(rule.centreonHost, rule.pollerId);
     const created = store.updateRule(rule.id, {
       provisionStatus: prov.ok ? 'ok' : 'error',
       provisionMessage: prov.message,
     });
-    auditAlarm(auth, req, 'alarm.create', created.id, { name: created.name, provision: prov.ok });
-    return reply.code(201).send({ rule: created, provision: prov });
+    return { created, prov: { ok: prov.ok, message: prov.message } };
+  }
+
+  /**
+   * ALM-F (plan 57 F1) — création à partir d'un payload DÉJÀ validé
+   * (duplication + import de pack) : 409 nom / 400 poller, mapping VM,
+   * empreinte cible, createRule + finalizeProvision.
+   */
+  async function createFromValidatedPayload(
+    payload: Partial<AlarmRule>,
+    v: { op: AlarmOperator; recThreshold: number | null; warnThreshold: number | null; suppressSeconds: number },
+    auditAction: string,
+    auditExtra: Record<string, unknown>,
+    req: Parameters<typeof auditAlarm>[1],
+  ): Promise<{ code: number; error?: string; rule?: AlarmRule }> {
+    const name = payload.name!.trim();
+    if (store.listRules().some((r) => r.name.toLowerCase() === name.toLowerCase())) {
+      return { code: 409, error: 'rule-name-exists' };
+    }
+    const poller = store.pollerById(payload.pollerId!);
+    if (!poller) return { code: 400, error: 'poller-inconnu' };
+    const target = payload.target!;
+    if (target.kind === 'vm') {
+      store.upsertMapping({ endpointId: target.endpointId, vmid: target.vmid!, vmName: target.label, centreonHost: payload.centreonHost!.trim() });
+    }
+    let targetFingerprint: string | null = null;
+    if (target.kind === 'vm' && target.vmid != null) {
+      const snap = collected.getMulti()?.endpoints.find((e) => e.id === target.endpointId)?.snapshot;
+      targetFingerprint = snap?.vms.find((x) => x.vmid === target.vmid)?.name ?? target.label;
+    }
+    const rule = store.createRule({
+      name,
+      target,
+      metric: payload.metric!,
+      operator: v.op,
+      threshold: payload.threshold!,
+      confirmSeconds: payload.confirmSeconds!,
+      severity: payload.severity ?? 'crit',
+      pollerId: payload.pollerId!,
+      centreonHost: payload.centreonHost!.trim(),
+      centreonService: payload.centreonService!.trim(),
+      messageTemplate: payload.messageTemplate?.trim() || 'Alarme Prox4u — {{vm}} : {{metric}} = {{value}} (seuil {{threshold}})',
+      active: payload.active ?? true,
+      recoveryThreshold: v.recThreshold,
+      warnThreshold: v.warnThreshold,
+      suppressSeconds: v.suppressSeconds,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'pending',
+      provisionMessage: 'provisionnement en cours…',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+      notifyChannels: Array.isArray(payload.notifyChannels) ? payload.notifyChannels : [],
+      targetFingerprint,
+      noDataSeconds: payload.noDataSeconds !== undefined ? clampNoDataSeconds(Number(payload.noDataSeconds)) : undefined,
+      noDataState: payload.noDataState,
+    });
+    const fin = await finalizeProvision(rule);
+    auditAlarm(auth, req, auditAction, fin.created.id, auditExtra);
+    return { code: 201, rule: fin.created };
+  }
+
+  /**
+   * ALM-F (plan 57 F1) — duplication d'une règle : nouveau id, nom « X (copie) »
+   * (unique), même définition, provisionnement inline (comme la création).
+   */
+  app.post('/api/alarms/rules/:id/duplicate', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const src = store.ruleById(id);
+    if (!src) return reply.code(404).send({ error: 'rule-not-found' });
+    let name = `${src.name} (copie)`;
+    for (let n = 2; store.listRules().some((r) => r.name.toLowerCase() === name.toLowerCase()); n++) {
+      name = `${src.name} (copie ${n})`;
+    }
+    const payload = rulePayloadFrom(src, name);
+    const v = validateRuleBody(payload);
+    if (v.missing.length > 0) return reply.code(400).send({ error: 'champs manquants ou invalides', fields: v.missing });
+    const res = await createFromValidatedPayload(payload, v, 'alarm.duplicate', { source: src.name }, req);
+    if (res.code !== 201) return reply.code(res.code).send({ error: res.error });
+    return reply.code(201).send({ rule: res.rule });
+  });
+
+  /** ALM-F (plan 57 F1) — export d'un pack JSON de règles (définitions seules). */
+  app.get('/api/alarms/packs/export', async (_req, reply) => {
+    reply.send({ version: 1, exportedAt: new Date().toISOString(), rules: store.listRules().map((r) => rulePayloadFrom(r, r.name)) });
+  });
+
+  /** ALM-F (plan 57 F1) — import d'un pack JSON (validation identique à la
+   * création ; `dryRun` = comptage sans création ; collisions de nom signalées). */
+  app.post('/api/alarms/packs/import', async (req, reply) => {
+    const body = req.body as { version?: number; rules?: Partial<AlarmRule>[]; dryRun?: boolean };
+    if (body.version !== 1 || !Array.isArray(body.rules)) return reply.code(400).send({ error: 'pack-invalide', message: 'version 1 + rules[] requis' });
+    const results: Array<{ name: string; ok: boolean; error?: string }> = [];
+    let createdCount = 0;
+    for (const item of body.rules) {
+      const name = item.name?.trim() ?? '';
+      const v = validateRuleBody(item);
+      if (v.missing.length > 0) {
+        results.push({ name, ok: false, error: `champs manquants ou invalides: ${v.missing.join(',')}` });
+        continue;
+      }
+      if (store.listRules().some((r) => r.name.toLowerCase() === name.toLowerCase())) {
+        results.push({ name, ok: false, error: 'rule-name-exists' });
+        continue;
+      }
+      if (body.dryRun === true) {
+        results.push({ name, ok: true });
+        createdCount++;
+        continue;
+      }
+      const res = await createFromValidatedPayload(item, v, 'alarm.pack-import', { dryRun: false }, req);
+      if (res.code !== 201) results.push({ name, ok: false, error: res.error ?? 'création impossible' });
+      else {
+        results.push({ name, ok: true });
+        createdCount++;
+      }
+    }
+    auditAlarm(auth, req, 'alarm.pack-import', undefined, { count: createdCount, dryRun: body.dryRun === true });
+    return reply.send({ created: createdCount, results });
   });
 
   /** Édition d'une règle (y compris le toggle actif/inactif). */
