@@ -3,7 +3,7 @@
 Inventory of **VMs and LXC containers** across the entire multi-cluster Proxmox fleet, presented like vCenter: `Datacenter → cluster → node` tree, live table, and full-screen details per VM and per node with monitoring. **Read-only**: no power actions (start/stop/reboot).
 
 - **Who it's for**: the IT director / Proxmox admin doing drill-down on the fleet, and the NOC that wants to check the state of a VM or a node and open its console.
-- **What it does**: continuously lists (5 s) all VMs and LXC from all endpoints, lets you filter/sort/search them, open the detail of a VM (Summary / Monitor / Configuration / Network / Snapshots) or of a node (Summary / Monitor / VMs), and open the VM's console in the PVE UI.
+- **What it does**: continuously lists (5 s) all VMs and LXC from all endpoints, lets you filter/sort/search them, open the detail of a VM (Summary / Monitor / Configuration / Network / Snapshots / Disks / History) or of a node (Summary / Monitor / VMs), and open the VM's console in the PVE UI.
 
 ---
 
@@ -32,7 +32,7 @@ Inventory of **VMs and LXC containers** across the entire multi-cluster Proxmox 
 ### 2. View a VM's detail
 
 1. Click the VM (in the tree or the table).
-2. The full-screen detail opens: header (state, **Web console** button) + tabs **Summary / Monitor / Configuration / Network / Snapshots**.
+2. The full-screen detail opens: header (state, **Web console** button) + tabs **Summary / Monitor / Configuration / Network / Snapshots / Disks / History** (the **Protection** summary widget aggregates backup/replication/HA; the Disks tab crosses declared disks and guest-agent usage; the History tab lists the VM timeline events).
 3. **Summary** tab: 10 widgets — guest OS, details, hardware, network interfaces, usage (CPU/RAM/disk bars), related objects, and 3 **cluster-level capacity planning** charts (CPU / RAM / disk: when the resource will be saturated if the trend continues).
 4. **Monitor** tab: CPU, RAM, disk, network histories (timeframes **1 h / 24 h / 7 d / 30 d**), disk usage **per filesystem** (via the guest agent), I/O **per disk** of the VM and traffic **per network card** (one chart per card). **CSV** export of the displayed timeframe, per chart.
 5. **"Summary" values are live**: state, CPU, RAM, disk, uptime and IPs follow the live stream (5 s push) — the detail no longer freezes the state at opening. The **detail footer** distinguishes two timestamps: "Live" (live stream) and "Configuration read at …" (last call to Proxmox, 1 h cache) with a **Refresh** button to re-read the configuration on demand; the configuration is also reloaded every 5 min and when the VM's state or node changes.

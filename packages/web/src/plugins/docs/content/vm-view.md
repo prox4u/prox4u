@@ -3,7 +3,7 @@
 Inventaire des **VMs et conteneurs LXC** de tout le parc multi-clusters Proxmox, présenté comme un vCenter : arborescence `Datacenter → cluster → nœud`, tableau live, et détails plein écran par VM et par nœud avec monitoring. **Lecture seule** : aucune action power (start/stop/reboot).
 
 - **Qui s'en sert** : le DSI / admin Proxmox qui fait du drill-down sur le parc, et le NOC qui veut consulter l'état d'une VM ou d'un nœud et ouvrir sa console.
-- **Ce que ça fait** : liste en continu (5 s) toutes les VMs et LXC de tous les endpoints, permet de les filtrer/trier/rechercher, d'ouvrir le détail d'une VM (Résumé / Monitor / Configuration / Réseau / Snapshots) ou d'un nœud (Résumé / Monitor / VMs), et d'ouvrir la console de la VM dans l'UI PVE.
+- **Ce que ça fait** : liste en continu (5 s) toutes les VMs et LXC de tous les endpoints, permet de les filtrer/trier/rechercher, d'ouvrir le détail d'une VM (Résumé / Monitor / Configuration / Réseau / Snapshots / Disques / Historique) ou d'un nœud (Résumé / Monitor / VMs), et d'ouvrir la console de la VM dans l'UI PVE.
 
 ---
 
@@ -32,7 +32,7 @@ Inventaire des **VMs et conteneurs LXC** de tout le parc multi-clusters Proxmox,
 ### 2. Consulter le détail d'une VM
 
 1. Cliquez sur la VM (dans l'arbre ou le tableau).
-2. Le détail plein écran s'ouvre : en-tête (état, bouton **Console web**) + onglets **Résumé / Monitor / Configuration / Réseau / Snapshots**.
+2. Le détail plein écran s'ouvre : en-tête (état, bouton **Console web**) + onglets **Résumé / Monitor / Configuration / Réseau / Snapshots / Disques / Historique** (le widget **Protection** du Résumé agrège backup/réplication/HA ; l'onglet Disques croise disques déclarés et occupation agent ; l'onglet Historique liste les événements timeline de la VM).
 3. Onglet **Résumé** : 10 widgets — OS invité, détails, matériel, interfaces réseau, utilisation (barres CPU/RAM/disque), objets liés, et 3 graphiques de **capacity planning au niveau du cluster** (CPU / RAM / disque : quand la ressource sera saturée si la tendance continue).
 4. Onglet **Monitor** : historiques CPU, RAM, disque, réseau (timeframes **1 h / 24 h / 7 j / 30 j**), occupation disque **par filesystem** (via l'agent invité), I/O **par disque** de la VM et trafic **par carte réseau** (un graphique par carte). Export **CSV** du timeframe affiché, par graphe.
 5. **Les valeurs « Résumé » sont en temps réel** : état, CPU, RAM, disque, uptime et IPs suivent le flux live (push 5 s) — le détail ne fige plus l'état à l'ouverture. Le **pied du détail** distingue deux horodatages : « temps réel » (flux live) et « configuration lue à … » (dernier appel à Proxmox, cache 1 h) avec un bouton **Actualiser** pour relire la configuration à la demande ; la configuration est aussi rechargée toutes les 5 min et quand l'état ou le nœud de la VM change.
