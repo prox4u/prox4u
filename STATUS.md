@@ -6179,6 +6179,36 @@ déploiement depuis /storage, chevron seul — tous ✓.
   build · i18n 3046=3046. Reportés V2 : colonne HA du tableau, format disque
   lisible (bonus E4/E3), ligne pare-feu du widget (non collectée).
 
+## ✅ Fait — 2026-12-28 : plan 58 phase 7 P1 — chantier 58c INV-F6 livré (exports programmés) — 58c CLÔTURÉ
+
+> `3dcc07f` (core + worker K2 + tâche K3 + routes + panneau web) + `53688fa`
+> (tâches K3 dans le panneau — le /tasks PVE et la carte tâches InfluxDB ne
+> les montraient pas).
+
+- **Config add-only** `data/inventory-export-schedule.json`
+  `{enabled, intervalHours, format}` — défauts intégrés absents (pattern
+  audit/overcommit), hot-reload mtime au `get()`, clamp 1–720 h, formats
+  csv/json/xls ; **worker K2** tick 60 s, acteur dédié `inventory-export`,
+  échéance = âge du plus récent artefact (rattrapage immédia si absent),
+  TaskBusyError reporté au tick suivant, jamais bloquant ;
+- **Tâche K3** `inventory.export` : `computeInventory` exporté (caches agent
+  partagés), `invToFormat` WYSIWYG, artefact `data/inventory-exports/`
+  **keep 10** (purge best-effort), progression par endpoint ;
+- **Routes** : schedule GET/PUT (admin strict), run POST (admin, 409 si
+  verrou, 503 runner edge), liste artefacts + téléchargement (regex nom,
+  anti-traversal) ;
+- **Web** : panneau « Exports programmés » (toggle + intervalle + format +
+  Exporter maintenant + **tâches K3 récentes** + artefacts téléchargeables) ;
+  i18n 3054=3054 ; notice FR/EN (§5, renumérotation §6-8).
+- **Recette live** (relance 22:18) : PUT schedule (actif 24 h XLS) → POST run
+  → tâche `succeeded` (acteur `inventory-export`, 11 VMs) → artefact
+  `inventory-20261228-2218.xls` téléchargé via la route (XML valide 12
+  lignes, 0 formule) — capture `inf-p-01`.
+- **Consigné** : `/tasks` = tâches PVE ; carte tâches InfluxDB = kinds
+  `influxdb.*` → aucune UI générique K3 → panneau inventaire comme écran.
+- Gates : shared 1527/1527 · server tsc 0 + 1425/1425 · web tsc 0 + 34/34 +
+  build · i18n 3054=3054.
+
 ## ✅ Fait — 2026-12-28 : plan 58 phase 7 P1 — chantier 58b INV-F2 livré (export XLS) — 58b CLÔTURÉ
 
 > `687b6ce` — shared pur `invToSpreadsheetML` + grille commune `invExportGrid`
