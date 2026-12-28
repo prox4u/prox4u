@@ -6185,14 +6185,22 @@ déploiement depuis /storage, chevron seul — tous ✓.
      clusterproxmox — capture inf-f-02 ;
   3. ✅ essai à blanc routé `clusterproxmox` (résultat de tâche
      `instance: clusterproxmox`, 10 tables, 0 écrite) — ligne UI « Instance
-     d'écriture » **en attente de relance service** (fix commité, dists
-     rebuildés) — preuve `/tmp/opencode/inf-f-task-restore-dryrun.json` ;
+     d'écriture : clusterproxmox » **re-capturée après la relance 20:03**
+     (fix `f64110f` déployé) — capture inf-f-03 + preuve
+     `/tmp/opencode/inf-f-task-restore-dryrun.json` ;
   4. ✅ confirmation 🟠 interpolée « Écrire dans « Instance globale » au lieu
      de l'instance du manifeste (« backup-clusterproxmox-… ») ? » — capture
      inf-f-04 — annulée ;
   5. ✅ restauration réelle new-db `test_restore_55` : 507 680 lignes, 10/10
-     tables, `instance: clusterproxmox` (résultat de tâche ; ligne UI en
-     attente de relance) — preuve `/tmp/opencode/inf-f-task-restore-real.json` ;
+     tables, `instance: clusterproxmox` (résultat de tâche) — rejouée le
+     2026-12-28 soir après relance (backup shard consolidated 508 935 lignes,
+     10/10 tables, 0 avertissement) : succès UI (bandeau « Restauration
+     terminée » + ligne « Tâches système » Terminée) — capture inf-f-05 +
+     preuve `/tmp/opencode/inf-f-task-restore-real-20261228.json` ; la ligne
+     « Instance d'écriture » du dialogue est, par conception, le rapport de
+     l'essai à blanc (bloc « Rapport d'essai à blanc ») — pour la
+     restauration réelle, l'instance effective est prouvée par le résultat
+     de tâche ;
   6. ✅ shard retiré → même backup (essai à blanc) → erreur EXPLICITE
      `instance « clusterproxmox » inconnue (shard retiré ?)` (HTTP 500
      task-failed ; carte Tâches système « Échec 0 s » avec le message) —
@@ -6212,14 +6220,17 @@ déploiement depuis /storage, chevron seul — tous ✓.
   19:13 keep 3 (plan 54) ; nettoyage labo POST-recette fait : politique [],
   backups shard + copies supprimés, `test_restore_55` supprimée, shards [] ;
   copyDir + backups globaux antérieurs conservés (plan 54 « garder les deux »).
-- **Reste après relance service (utilisateur)** : relance `prox4u.service`
-  (dist serveur rebuildée avec le fix) puis recapturer les lignes UI inf-f-03
-  et inf-f-05 (« Instance d'écriture : clusterproxmox ») — procédure :
-  reconfigurer le shard temporaire `https://127.0.0.1:8181`, attendre le
-  backup shard `consolidated` (politique ou manuel), rejouer essai à blanc +
-  restauration new-db jetable, captures, nettoyage identique.
-- **Captures** : `.playwright-mcp/inf-f-01/02/04/06/07.png` (03 + 05 en
-  attente de relance).
+- **Clôture 2026-12-28 soir (relance service 20:03 faite par l'utilisateur)** :
+  shard temporaire `https://127.0.0.1:8181` reconfiguré, backups shard
+  régénérés (raw 20:07, consolidated 20:16, proxmox 20:17 — file sérielle),
+  essai à blanc + restauration new-db `test_restore_55` rejoués : les deux
+  preuves UI obtenues (inf-f-03 = ligne « Instance d'écriture :
+  clusterproxmox » du rapport d'essai à blanc ; inf-f-05 = succès de la
+  restauration réelle), **recette 1→7 complète** ; nettoyage identique au
+  précédent (base jetable supprimée, backups shard + copies supprimés,
+  politique [], shards []).
+- **Captures** : `.playwright-mcp/inf-f-01/02/03/04/05/06/07.png` (série
+  complète — 03 + 05 obtenues à la reprise du 2026-12-28 soir).
 
 ## ✅ Fait — 2026-12-28 : plan 54 INF-E livré (politique de sauvegarde InfluxDB) — recette PARTIELLEMENT validée live
 
