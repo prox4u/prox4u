@@ -6199,12 +6199,43 @@ ligne de la carte (seule la dernière AUTO par groupe porte les boutons) →
 suppression UI impossible pour elle (route DELETE OK) ; (c) `logs/server.log`
 périmé (24-12) — le service systemd loggue dans `journalctl -u prox4u.service`.
 
-**Labo à l'interruption** (NE PAS MODIFIER avant reprise) : politique consolidated
-daily **13:15** (heure de test) keep 3 + copyDir `data/influx-backup-copy-test` ;
-3 autos consolidated (12-27-1354, 12-28-1138, 12-28-1209) + manuelles intactes ;
-dossier copie : `…-113858.zip` + compagnon. Procédure de reprise : plan 54 §8.
+**Reprise 2026-12-28 soir — recette §5 COMPLÈTE validée** (relance service
+utilisateur ×2, captures `inf-e-03`→`inf-e-05`) :
+- Reprise copie carte : politique reculée (18:24) → tick ≤ 60 s → auto +
+  rétention 1 purge + vérification 505 448 lignes + **copie OK** (badge
+  « Copiée le … ») ;
+- « Vérifier » manuel carte → badge succès ; **bit-flip** d'un octet →
+  « Échec de la vérification — empreinte DIVERGENTE » (tâche `ok:false`,
+  `sha256Match:false`) ;
+- Suppression manuelle du backup corrompu → confirmation 🟠 « Action
+  irréversible » → fichier parti du disque + audit `influxBackup.delete` ;
+- Import ZIP (bouton carte) → `backup-import-20261228-182610.zip` + compagnon
+  `imported:true` → **restauration essai à blanc dessus : réussie** (28 428
+  lignes valides, 0 écrites — boucle INF-D fermée) ;
+- **D9** : règle `influx_backup_age_hours` cible cluster créée (API — pas de
+  formulaire UI), provisioning Centreon **ok**, moteur : `currentState ok`,
+  `lastValue ≈ âge (h)` continu, trame NSCA acceptée ;
+- Décisions utilisateur : entrée politique consolidated **supprimée** (retour
+  intervalle global 24 h — `policy:null`, next = dernière auto + 24 h) ;
+  artefacts de recette **conservés** (dossier copie test + ZIP importé) ;
+  observation « importées invisibles carte » **traitée** : section
+  « Autres sauvegardes (manuelles et importées) » (fichier/base/origine/date/
+  taille + suppression admin 🟠) — commit `617c3dd` (web + i18n +7 clés +
+  docs §10 FR/EN, zéro changement serveur).
 
-**Plan 54 INF-E LIVRÉ (recette partiellement validée — reprise §8.4).**
+**Fix recette supplémentaires** : `a357cc4` (clé i18n
+`influxdb.tasks.kind.backup.verify` manquante — clé brute dans « Tâches
+système », même classe que `scope`) et `a91ee4d` (`influx_backup_age_hours`
+absent de `CLUSTER_METRICS` — la route de création rejetait la règle D9 ;
+oubli du commit ④ sur la whitelist serveur).
+
+**Observations restantes (non bloquantes)** : backoff 30 min posé après chaque
+tentative y compris réussie (inoffensif en config valide) ; `logs/server.log`
+périmé (→ `journalctl -u prox4u.service`) ; pas de formulaire UI de création
+de règle d'alarme (API seule pour l'instant).
+
+**Plan 54 INF-E LIVRÉ — recette §5 complète (étapes 1→7) + décisions
+utilisateur appliquées.**
 
 ## ✅ Fait — Quick wins 2026-12-27 : clôture empirique plan 52 (journal dérive DRF-E1) + fix race `.part` (archiver)
 
