@@ -103,7 +103,7 @@ Le panneau **Actions** n'est visible que si votre compte est **admin** ou membre
      - **Base d'origine** (défaut) : la base est recréée si absente ; si les tables existent déjà, les lignes sont **ajoutées** (doublons possibles) ;
      - **Nouvelle base** : restaure vers une base **nouvelle** au nom saisi (ex. `restore_20261227`) — refusé (409) si cette base existe déjà (pas d'écrasement silencieux) ;
      - **Remplacement** (destructif) : crée d'abord une **copie de sécurité** de la base d'origine, puis **vide les tables sélectionnées** avant de restaurer.
-     On peut **restreindre les tables** (cases cochées depuis le manifeste, avec le nb de lignes) et borner une **plage de dates** optionnelle (incluse à gauche, exclusive à droite). Le bouton **« Essai à blanc »** lit la sauvegarde **sans rien écrire** et affiche un **rapport** : lignes valides / ignorées **par raison** (horodatage absent, aucun champ, hors plage, refusée par InfluxDB), conformité du **schéma**, lignes à horodatage **sous-seconde** (la restauration écrit en **secondes** — simple signal), étiquettes vides omises et avertissements. La restauration s'exécute en **tâche** — **annulable** tant qu'elle tourne (cf. [§6 — Suivi des tâches](#6-suivi-des-tâches-système)) ; un redémarrage du serveur pendant l'opération la marque « interrompue par un redémarrage ».
+     On peut **restreindre les tables** (cases cochées depuis le manifeste, avec le nb de lignes) et borner une **plage de dates** optionnelle (incluse à gauche, exclusive à droite). Le bouton **« Essai à blanc »** lit la sauvegarde **sans rien écrire** et affiche un **rapport** : lignes valides / ignorées **par raison** (horodatage absent, aucun champ, hors plage, refusée par InfluxDB), conformité du **schéma**, lignes à horodatage **sous-seconde** (la restauration écrit en **secondes** — simple signal), étiquettes vides omises et avertissements. Depuis **INF-F**, la **cible d'écriture** est exposée dans le dialogue : sélecteur « Cible de la restauration » (instance du manifeste par défaut, globale, ou shards configurés) avec confirmation dédiée quand l'override diffère du manifeste ; le rapport indique l'**instance d'écriture effective**. La restauration s'exécute en **tâche** — **annulable** tant qu'elle tourne (cf. [§6 — Suivi des tâches](#6-suivi-des-tâches-système)) ; un redémarrage du serveur pendant l'opération la marque « interrompue par un redémarrage ».
 4. **Actions critiques** (🔴, irréversibles) — **recréer une base, supprimer une base, supprimer une table** : chacune exige de **retaper le nom** (base ou table) pour débloquer **Continuer** (geste explicite) et affiche dans la validation l'**impact « N tables »** concernées. Une **sauvegarde préalable** (copie de sécurité) est proposée :
    - **Recréer une base** : supprime puis recrée la base (données perdues), avec une **rétention** optionnelle (ex. `2y`, `365d` — vide = infinie) — case **« Sauvegarder une copie de sécurité »** **cochée par défaut** ;
    - **Supprimer une base** : supprime définitivement la base et toutes ses tables — case **« Sauvegarder une copie de sécurité avant suppression »** **décochée par défaut** (geste explicite requis) ;
@@ -140,6 +140,29 @@ Quand un seul nœud InfluxDB ne suffit plus (volume d'écriture, headroom fichie
 - **Consolidation / archivage** : chaque instance consolide et archive ses propres données (les shards écrivent dans un sous-dossier `/<endpointId>/`).
 
 > **À noter** : activer le sharding (déployer les instances par endpoint + reconfigurer Telegraf + décider de la migration de l'historique) est une étape de **déploiement** (Phase 1), pas un simple clic. Le code de la Phase 0 est en place et dormant.
+
+#### Runbook — activer le sharding en production (préflight INF-F)
+
+Checklist AVANT de router un endpoint vers une instance dédiée :
+
+1. **Instance joignable** : URL + token + CA de chaque instance testés via
+   **Administration → « Shards InfluxDB » → Tester** (ping / bases / file
+   d'écriture) — une URL invalide routing les écritures dans le vide
+   (déjà constaté en recette : ping false, dropped > 0) ;
+2. **Sauvegarder chaque instance AVANT activation** : politique de sauvegarde
+   par base (§10) + une sauvegarde manuelle de chaque base — la restauration
+   est routée par l'instance nommée dans le manifeste (INF-F) ;
+3. **Reconfigurer Telegraf par nœud** vers le shard de son endpoint
+   (`60-telegraf-nodes.sh`, `INFLUX_URL`) — les capteurs sont écrits
+   DIRECTEMENT par les agents, pas par Prox4u ;
+4. **Migration historique : aucune nécessaire** — les lectures fan-out
+   incluent l'instance globale (données pré-sharding) ;
+5. **Activer** : ajouter le shard (UI admin), vérifier sa santé
+   (`GET /api/influxdb`, champ `shards` : ping / databases / queue),
+   surveiller `dropped` / `failedBatches` ;
+6. **Rollback** : retirer le shard (UI admin, rechargement à chaud) — les
+   écritures retournent au global, les lectures restent complètes (fan-out) ;
+   les données déjà shardées restent lisibles.
 
 ### 8. Réparation & redémarrage (WAL corrompus) — admin
 
@@ -347,7 +370,7 @@ Prox4u écrit en continu les métriques Proxmox dans InfluxDB 3 Core, puis les c
 - **Une seule tâche lourde à la fois** : pendant qu'une sauvegarde / restauration / export tourne, une nouvelle soumission est refusée (409 « occupé », ou « doublon » si c'est la même cible).
 - **Annulation coopérative** : **Annuler** arrête l'opération **entre deux tables / tranches** (jamais à mi-écriture) — la tâche devient « Annulée », le fichier temporaire est nettoyé.
 - **`.part` orphelins après un kill** : un redémarrage brutal du serveur pendant une tâche laisse son fichier temporaire `.part` sur disque (la tâche est marquée « interrompue » au redémarrage) — résidu mineur à supprimer à la main (nettoyage automatique au boot : suivi éventuel).
-- **Restauration — limites** : la réinjection s'écrit en **secondes** (un horodatage **sous-seconde** du backup est **signalé** au rapport d'essai à blanc, pas préservé — la conservation des nanosecondes est reportée) ; la **plage de dates** est **globale** (appliquée à toutes les tables sélectionnées, pas par table) ; la restauration cible toujours **l'instance de l'endpoint** (pas de choix global/shard — le multi-instances est reporté).
+- **Restauration — limites** : la réinjection s'écrit en **secondes** (un horodatage **sous-seconde** du backup est **signalé** au rapport d'essai à blanc, pas préservé — la conservation des nanosecondes est reportée) ; la **plage de dates** est **globale** (appliquée à toutes les tables sélectionnées, pas par table) ; l'écriture suit **l'instance nommée dans le manifeste** (routage shard-aware, INF-F) avec **override** par sélecteur (manifeste / globale / shards configurés) ; la conservation des nanosecondes et la plage par table restent reportées.
 
 ---
 

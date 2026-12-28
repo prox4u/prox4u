@@ -103,7 +103,7 @@ The **Actions** panel is only visible if your account is an **admin** or a membe
      - **Original database** (default): the database is recreated if missing; if the tables already exist, the rows are **appended** (duplicates possible);
      - **New database**: restores into a **new** database with the entered name (e.g. `restore_20261227`) — refused (409) if that database already exists (no silent overwrite);
      - **Replace** (destructive): first creates a **safety copy** of the original database, then **empties the selected tables** before restoring.
-     You can **restrict the tables** (checkboxes from the manifest, with the row count) and bound an optional **date range** (inclusive left, exclusive right). The **“Dry run”** button reads the backup **without writing anything** and displays a **report**: valid / ignored rows **by reason** (missing timestamp, no fields, out of range, rejected by InfluxDB), **schema** compliance, **sub-second** timestamp rows (the restore writes in **seconds** — signal only), omitted empty tags and warnings. The restore runs as a **task** — **cancellable** while it runs (see [§6 — System tasks](#6-system-task-tracking)); a server restart during the operation marks it “interrupted by a server restart”.
+     You can **restrict the tables** (checkboxes from the manifest, with the row count) and bound an optional **date range** (inclusive left, exclusive right). The **“Dry run”** button reads the backup **without writing anything** and displays a **report**: valid / ignored rows **by reason** (missing timestamp, no fields, out of range, rejected by InfluxDB), **schema** compliance, **sub-second** timestamp rows (the restore writes in **seconds** — signal only), omitted empty tags and warnings. Since **INF-F**, the **write target** is exposed in the dialog: a “Restore target instance” selector (manifest instance by default, global, or configured shards) with a dedicated confirmation when the override differs from the manifest; the report shows the **effective write instance**. The restore runs as a **task** — **cancellable** while it runs (see [§6 — System tasks](#6-system-task-tracking)); a server restart during the operation marks it “interrupted by a server restart”.
 4. **Critical actions** (🔴, irreversible) — **recreate database, drop database, drop table**: each one requires **retyping the name** (database or table) to unlock **Continue** (explicit gesture) and shows the **“N tables”** impact in the validation. A **prior backup** (safety copy) is offered:
    - **Recreate database**: drops then recreates the database (data lost), with an optional **retention** (e.g. `2y`, `365d` — empty = infinite) — the **“Save a safety copy”** checkbox is **ticked by default**;
    - **Drop database**: permanently drops the database and all its tables — the **“Save a safety copy before dropping”** checkbox is **unticked by default** (explicit gesture required);
@@ -140,6 +140,28 @@ When a single InfluxDB node is no longer enough (write volume, file headroom, qu
 - **Consolidation / archiving**: each instance consolidates and archives its own data (shards write to a `/<endpointId>/` subfolder).
 
 > **Note**: activating sharding (deploying per-endpoint instances + reconfiguring Telegraf + deciding on history migration) is a **deployment** step (Phase 1), not a simple click. The Phase 0 code is in place and dormant.
+
+#### Runbook — enabling sharding in production (INF-F preflight)
+
+Checklist BEFORE routing an endpoint to a dedicated instance:
+
+1. **Reachable instance**: URL + token + CA of each instance tested via
+   **Administration → "Shards InfluxDB" → Test** (ping / databases / write
+   queue) — a bad URL routes writes into the void (observed in recipe: ping
+   false, dropped > 0);
+2. **Back up every instance BEFORE enabling**: per-database backup policy (§10)
+   + one manual backup of each database — restore is routed by the instance
+   named in the manifest (INF-F);
+3. **Reconfigure Telegraf per node** toward its endpoint's shard
+   (`60-telegraf-nodes.sh`, `INFLUX_URL`) — sensors are written DIRECTLY by the
+   agents, not by Prox4u;
+4. **History migration: none needed** — fan-out reads include the global
+   instance (pre-sharding data);
+5. **Enable**: add the shard (admin UI), check its health (`GET /api/influxdb`,
+   `shards` field: ping / databases / queue), watch `dropped` / `failedBatches`;
+6. **Rollback**: remove the shard (admin UI, hot reload) — writes return to the
+   global instance, reads stay complete (fan-out); data already sharded remains
+   readable.
 
 ### 8. Repair & restart (corrupt WAL files) — admin
 
@@ -334,7 +356,7 @@ Prox4u continuously writes Proxmox metrics into InfluxDB 3 Core, then consolidat
 - **One heavy task at a time**: while a backup / restore / export runs, a new submission is refused (409 “busy”, or “duplicate” for the same target).
 - **Cooperative cancellation**: **Cancel** stops the operation **between two tables / chunks** (never mid-write) — the task becomes “Cancelled”, the temporary file is cleaned up.
 - **Orphan `.part` after a kill**: a hard server restart during a task leaves its temporary `.part` file on disk (the task is marked “interrupted” at boot) — minor residue to delete by hand (automatic cleanup at boot: possible follow-up).
-- **Restore — limits**: the re-injection writes in **seconds** (a **sub-second** timestamp from the backup is **reported** in the dry-run report, not preserved — nanosecond preservation is deferred); the **date range** is **global** (applied to all selected tables, not per table); the restore always targets **the endpoint's instance** (no global/shard choice — multi-instance is deferred).
+- **Restore — limits**: the re-injection writes in **seconds** (a **sub-second** timestamp from the backup is **reported** in the dry-run report, not preserved — nanosecond preservation is deferred); the **date range** is **global** (applied to all selected tables, not per table); the write follows **the instance named in the manifest** (shard-aware routing, INF-F) with an **override** selector (manifest / global / configured shards); nanosecond preservation and per-table range remain deferred.
 
 ---
 

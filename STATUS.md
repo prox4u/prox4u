@@ -6145,6 +6145,82 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-28 : plan 55 INF-F livré (multi-instances InfluxDB — restauration routée par instance)
+
+> Plan figé `55-inf-f-multi-instances-detail.md` (Q1 erreur explicite +
+> architecture dormante · Q2 OUI sélecteur d'instance · Q3 conserver PAR db ·
+> Q4 runbook FR/EN). Commits ①②③ + fix recette, tous poussés origin Gitea +
+> mirror github. Add-only strict (dormance : option absente = comportement
+> pré-INF-F inchangé).
+
+- **Commit ① `aa55e44` (server)** : `restoreBackup` gagne l'option ADD-ONLY
+  `client?` (même motif que `backupDatabase`) ; handler routé par le manifeste
+  (`endpointId`) ; shard absent → erreur EXPLICITE `instance « X » inconnue
+  (shard retiré ?)` — PAS de repli global silencieux (misplaced data) ; rapport
+  `RestoreReport.instance` add-only ; dry-run et replace héritent du routage ;
+  tests D4 (deux clients mockés).
+- **Commit ② `c318ce0` (web)** : sélecteur « Cible de la restauration »
+  (instance du manifeste défaut avec endpointId affiché / instance globale /
+  chaque shard configuré) + confirmation 🟠 source→cible dédiée + ligne rapport
+  « Instance d'écriture » + body add-only `instance` + i18n 6 clés FR/EN.
+- **Commit ③ (docs)** : runbook déploiement FR/EN « activer le sharding en
+  production » (ping shards, reconfig Telegraf, décision migration, sauvegarder
+  chaque instance AVANT activation, test routage sur instance jetable) +
+  sélecteur documenté + STATUS + MASTER.
+- **Fix recette `f64110f`** (bugs découverts en recette live) : (a) la route
+  POST restore ne relaisait pas `instance` dans la réponse HTTP → le dialogue
+  web retombait sur « Instance globale » quelle que soit la cible routée
+  (test de relais ajouté) ; (b) clé i18n `influxdb.restore.instance.confirm`
+  écrite `{x}` au lieu de `{{x}}` (convention i18next) → placeholders bruts
+  dans la confirmation 🟠 (FR+EN corrigés). Gates : server tsc 0 + 1401/1401 ·
+  web tsc 0 + 34/34 + build · i18n 2963=2963 · dists shared/server/web
+  rebuildés.
+- **Gates chaîne** : shared 1517 · server 1400→1401 · web 34 + build ·
+  i18n 2963=2963 · docs parité `####` 7=7.
+- **Recette live (labo, shard temporaire `clusterproxmox` sur la même
+  instance)** :
+  1. ✅ lignes shard sur la carte Sauvegardes (raw/consolidated/proxmox
+     `(clusterproxmox)`, groupes `(endpointId, db)`) — capture inf-f-01 ;
+  2. ✅ sélecteur : manifeste (défaut, endpointId affiché) / globale /
+     clusterproxmox — capture inf-f-02 ;
+  3. ✅ essai à blanc routé `clusterproxmox` (résultat de tâche
+     `instance: clusterproxmox`, 10 tables, 0 écrite) — ligne UI « Instance
+     d'écriture » **en attente de relance service** (fix commité, dists
+     rebuildés) — preuve `/tmp/opencode/inf-f-task-restore-dryrun.json` ;
+  4. ✅ confirmation 🟠 interpolée « Écrire dans « Instance globale » au lieu
+     de l'instance du manifeste (« backup-clusterproxmox-… ») ? » — capture
+     inf-f-04 — annulée ;
+  5. ✅ restauration réelle new-db `test_restore_55` : 507 680 lignes, 10/10
+     tables, `instance: clusterproxmox` (résultat de tâche ; ligne UI en
+     attente de relance) — preuve `/tmp/opencode/inf-f-task-restore-real.json` ;
+  6. ✅ shard retiré → même backup (essai à blanc) → erreur EXPLICITE
+     `instance « clusterproxmox » inconnue (shard retiré ?)` (HTTP 500
+     task-failed ; carte Tâches système « Échec 0 s » avec le message) —
+     capture inf-f-06 ;
+  7. ✅ sans shard : essai à blanc d'un backup GLOBAL → succès, rapport
+     « Instance globale », sélecteur sans option shard (dormance) — capture
+     inf-f-07.
+- **Constat labo (comportement documenté, pas un bug)** : `allWithIds()`
+  déduplique par URL — un shard pointant sur l'URL globale est IGNORÉ (fan-out
+  / sauvegarde / archivage ne traitent pas deux fois la même instance). Le
+  shard labo initial (`https://localhost:8181` = URL globale) était donc
+  invisible au scheduler et au routage restore (aucun backup shard ne se
+  soumettait) ; reconfig labo en `https://127.0.0.1:8181` (même instance, SAN
+  valide, chaîne distincte). En production les shards ont des URLs distinctes
+  → sans impact.
+- **Décisions** : Q1–Q4 figées (plan §7) ; politique labo `consolidated` daily
+  19:13 keep 3 (plan 54) ; nettoyage labo POST-recette fait : politique [],
+  backups shard + copies supprimés, `test_restore_55` supprimée, shards [] ;
+  copyDir + backups globaux antérieurs conservés (plan 54 « garder les deux »).
+- **Reste après relance service (utilisateur)** : relance `prox4u.service`
+  (dist serveur rebuildée avec le fix) puis recapturer les lignes UI inf-f-03
+  et inf-f-05 (« Instance d'écriture : clusterproxmox ») — procédure :
+  reconfigurer le shard temporaire `https://127.0.0.1:8181`, attendre le
+  backup shard `consolidated` (politique ou manuel), rejouer essai à blanc +
+  restauration new-db jetable, captures, nettoyage identique.
+- **Captures** : `.playwright-mcp/inf-f-01/02/04/06/07.png` (03 + 05 en
+  attente de relance).
+
 ## ✅ Fait — 2026-12-28 : plan 54 INF-E livré (politique de sauvegarde InfluxDB) — recette PARTIELLEMENT validée live
 
 > Plan figé `54-inf-e-politique-sauvegarde-detail.md` (Q1–Q5 « ok pour tout » +
