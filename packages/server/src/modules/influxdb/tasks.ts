@@ -1,7 +1,8 @@
 import type { AppContext } from '../../core/poller.js';
 import type { TaskHandlerContext } from '../../core/task-runner.js';
 import { TERMINAL_STATUSES, type SystemTask } from '../../core/task-store.js';
-import { normalizeRestoreOptions } from '@prox4u/shared';
+import { shardClientsWithIds } from '../../core/influx-shards.js';
+import { BACKUP_POLICY_TABLE_RE, normalizeRestoreOptions, resolveKeep } from '@prox4u/shared';
 import { repairInfluxWal, restartInflux } from './repair.js';
 
 /**
@@ -11,7 +12,10 @@ import { repairInfluxWal, restartInflux } from './repair.js';
  * Six handlers, enregistrés auprès du TaskRunner (`registerInfluxDbTasks`,
  * appelé depuis `registerInfluxDbModule`) — les quatre premiers dans la
  * whitelist générique `INFLUX_TASK_KINDS` :
- *  - `influxdb.backup`      { db }                          → backupDatabase (progression par table)
+ *  - `influxdb.backup`      { db, endpointId?, tables?, auto? } → backupDatabase
+ *                           (progression par table ; INF-E plan 54 — params
+ *                           ADD-ONLY du planificateur de politique + rétention
+ *                           D3b après chaque succès)
  *  - `influxdb.restore`     { file, target?, targetDb?, tables?, from?, to?, dryRun?, force? }
  *                           → restoreBackup (signal 20.2 ; options INF-D plan 53)
  *  - `influxdb.export`      { tables, from, to, format }    → buildTablesZip + artefact K4 (putFile)
@@ -63,6 +67,33 @@ function requireArchiver(ctx: AppContext): NonNullable<AppContext['archiver']> {
 }
 
 /**
+ * INF-E (plan 54 — D3b/Q5) — rétention après une sauvegarde RÉUSSIE : keep résolu
+ * par base (entrée de politique d'abord — count/days — sinon `keepPerDb` global),
+ * puis {@link InfluxArchiver.pruneGroup} (AUTO uniquement — manuelles/importées
+ * JAMAIS purgées). BEST-EFFORT : un échec de rétention ne fait jamais échouer la
+ * sauvegarde (le ZIP est déjà sur disque — la purge est un confort, pas un risque).
+ */
+function applyRetentionAfterBackup(
+  ctx: AppContext,
+  archiver: NonNullable<AppContext['archiver']>,
+  endpointId: string | null,
+  db: string,
+): void {
+  try {
+    const policy = ctx.influxBackupPolicy?.get().find((e) => e.db === db && e.enabled !== false) ?? null;
+    const keep = resolveKeep(policy, ctx.influxBackupStore?.get().keepPerDb ?? 7);
+    const res = archiver.pruneGroup(endpointId, db, keep);
+    if (res.deleted.length > 0) {
+      ctx.logger.info(
+        `sauvegarde auto InfluxDB : rétention ${endpointId ?? 'global'}/${db} — ${res.deleted.length} purge(s) (keep ${JSON.stringify(keep)})`,
+      );
+    }
+  } catch (err) {
+    ctx.logger.warn(`sauvegarde auto InfluxDB : rétention ${endpointId ?? 'global'}/${db} en échec — ${(err as Error).message}`);
+  }
+}
+
+/**
  * Enregistre les 4 handlers de tâches InfluxDB auprès du runner.
  * No-op si `ctx.tasksRunner` est absent (mocks de tests, rôle edge).
  */
@@ -72,12 +103,45 @@ export function registerInfluxDbTasks(ctx: AppContext): void {
 
   runner.register('influxdb.backup', async ({ task, report, signal }: TaskHandlerContext) => {
     const archiver = requireArchiver(ctx);
-    const db = paramsOf(task).db;
+    const p = paramsOf(task);
+    const db = p.db;
     if (!validName(db)) throw new Error('paramètres invalides : db');
-    return archiver.backupDatabase(db, {
+    // INF-E (plan 54) — params ADD-ONLY (planificateur de politique, D2/D3/D12) :
+    // `endpointId` (shard), `tables` (sous-ensemble), `auto` (marqueur manifeste).
+    // Absents = comportement actuel exact (sauvegarde manuelle, instance globale).
+    const endpointId = p.endpointId === undefined || p.endpointId === null ? null : p.endpointId;
+    if (endpointId !== null && (typeof endpointId !== 'string' || !validName(endpointId))) {
+      throw new Error('paramètres invalides : endpointId');
+    }
+    let tables: string[] | undefined;
+    if (p.tables !== undefined) {
+      if (
+        !Array.isArray(p.tables) ||
+        p.tables.length === 0 ||
+        !p.tables.every((t) => typeof t === 'string' && BACKUP_POLICY_TABLE_RE.test(t))
+      ) {
+        throw new Error('paramètres invalides : tables');
+      }
+      tables = [...new Set(p.tables as string[])];
+    }
+    let client: ReturnType<typeof shardClientsWithIds>[number]['client'] | undefined;
+    if (endpointId !== null) {
+      client = shardClientsWithIds(ctx).find((x) => (x.endpointId ?? null) === endpointId)?.client;
+      if (!client) throw new Error(`instance « ${endpointId} » inconnue (shard absent ?)`);
+    }
+    const r = await archiver.backupDatabase(db, {
       signal,
+      ...(client ? { client } : {}),
+      ...(endpointId !== null ? { endpointId } : {}),
+      ...(p.auto === true ? { auto: true } : {}),
+      ...(tables ? { tables } : {}),
       onTable: (done, total, table) => report({ current: done, total, label: table }),
     });
+    // INF-E (plan 54 — D3b/Q5) — rétention après CHAQUE sauvegarde réussie
+    // (automatique OU manuelle — lecture littérale spec), par (instance, base).
+    // Best-effort : un échec de rétention ne fait JAMAIS échouer la sauvegarde.
+    applyRetentionAfterBackup(ctx, archiver, endpointId, db);
+    return r;
   });
 
   runner.register('influxdb.restore', async ({ task, report, signal }: TaskHandlerContext) => {

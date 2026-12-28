@@ -2,16 +2,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BackupPolicyEntry } from '@prox4u/shared';
 import type { AppContext } from './poller.js';
-import { InfluxAutoBackup, InfluxBackupConfigStore } from './influx-auto-backup.js';
+import { AUTO_BACKUP_ACTOR, InfluxAutoBackup, InfluxBackupConfigStore } from './influx-auto-backup.js';
 import { InfluxArchiver } from './influx-archiver.js';
+import { TaskBusyError } from './task-store.js';
 
 /**
- * Chantier 31 lot 4a — sauvegardes automatiques InfluxDB :
+ * Chantier 31 lot 4a — sauvegardes automatiques InfluxDB ; INF-E (plan 54) :
  * - InfluxBackupConfigStore (data/influx-backup.json : création, lecture,
  *   fail-fast corrompu, set/setLastRunAt persistés) ;
- * - InfluxAutoBackup.runCycle (globale + shards × raw/agg/rrd, tolérance
- *   partielle, purge, état) ;
+ * - InfluxAutoBackup.runTick (INF-E D2/D3 — échéances PAR GROUPE : politique
+ *   daily/weekly vs intervalle global, une tâche K3 par tick, acteur dédié,
+ *   backoff 30 min, verrou TaskBusyError reporté, garde disque D8) ;
  * - InfluxArchiver.pruneAutoBackups (auto-only par groupe, manuels et v1
  *   JAMAIS purgés, compagnons supprimés).
  */
@@ -96,6 +99,10 @@ describe('InfluxBackupConfigStore', () => {
 // Planificateur — archiver factice (backupDatabase/prune mockés)
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Planificateur (INF-E plan 54 — tick 60 s + tâches K3) — harnais factice
+// ---------------------------------------------------------------------------
+
 interface FakeClient {
   rawDb: string;
   aggDb: string;
@@ -118,126 +125,256 @@ function fakeClients(): Array<{ client: FakeClient; endpointId: string | null }>
   ];
 }
 
-function makeArchiverMock(): {
-  backupDatabase: ReturnType<typeof vi.fn>;
-  pruneAutoBackups: ReturnType<typeof vi.fn>;
-} {
+/** Un client à base unique (dédoublonnée) — tests ciblés « une seule base ». */
+function singleClient(db: string): Array<{ client: FakeClient; endpointId: string | null }> {
+  return [{ client: { rawDb: db, aggDb: db, rrdDb: db }, endpointId: null }];
+}
+
+interface TickHarnessOpts {
+  clients?: Array<{ client: FakeClient; endpointId: string | null }>;
+  /** Retour de listBackups() — dernière sauvegarde par groupe (manifestes). */
+  listBackups?: Array<Record<string, unknown>>;
+  /** ctx.influx.enabled (défaut true). */
+  influxEnabled?: boolean;
+  /** Runner démarré ? (défaut true — K2). */
+  runnerStarted?: boolean;
+  /** submit lève TaskBusyError (verrou K3 occupé). */
+  busy?: boolean;
+  /** Mesure d'espace libre injectée (garde disque D8) — null = skip (défaut). */
+  freeBytes?: number | null;
+  /** Entrées de politique (store factice). */
+  policies?: BackupPolicyEntry[];
+  /** Intervalle global (défaut 24 h). */
+  intervalHours?: number;
+}
+
+function makeTickHarness(opts: TickHarnessOpts = {}) {
+  const clients = opts.clients ?? fakeClients();
+  const submit = vi.fn((): { id: string } => ({ id: 't1' }));
+  if (opts.busy) {
+    submit.mockImplementation(() => {
+      throw new TaskBusyError({ id: 'x', kind: 'influxdb.restore', status: 'running', createdAt: '' } as never);
+    });
+  }
+  const ctx = {
+    config: { influx: { backupDir: dir } },
+    logger,
+    influx: { enabled: opts.influxEnabled ?? true },
+    influxShards: { allWithIds: () => clients },
+    tasksRunner: { isStarted: () => opts.runnerStarted ?? true, submit },
+    tasks: { activeTask: () => null },
+  } as unknown as AppContext;
+  const archiver = {
+    listBackups: vi.fn(() => opts.listBackups ?? []),
+    backupDatabase: vi.fn(),
+    pruneGroup: vi.fn(),
+    pruneAutoBackups: vi.fn(),
+  } as never;
+  const store = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: opts.intervalHours ?? 24, keepPerDb: 7 });
+  store.init();
+  const policyStore = { get: () => opts.policies ?? [] } as never;
+  const free = opts.freeBytes;
+  const auto = new InfluxAutoBackup(ctx, archiver, store, policyStore, () => (free === undefined ? null : free));
+  return { ctx, archiver, store, auto, submit };
+}
+
+/** Sauvegarde auto «fake » pour listBackups (groupe = endpointId ?? '' | db). */
+function autoBackupEntry(db: string, ageMs: number, endpointId?: string): Record<string, unknown> {
   return {
-    backupDatabase: vi.fn(async (db: string) => ({ file: `backup-${db}.zip`, tables: [], totalRows: 0 })),
-    pruneAutoBackups: vi.fn(() => ({ deleted: [], kept: 0 })),
+    file: `backup-${endpointId ? `${endpointId}-` : ''}${db}-x.zip`,
+    db,
+    createdAt: new Date(Date.now() - ageMs).toISOString(),
+    size: 1000,
+    tables: 1,
+    rows: 0,
+    tableList: [],
+    auto: true,
+    ...(endpointId ? { endpointId } : {}),
   };
 }
 
-describe('InfluxAutoBackup.runCycle', () => {
-  it('globale + shard × bases (dédoublonnées) → backupDatabase(auto, endpointId) puis purge', async () => {
-    const clients = fakeClients();
-    const ctx = makeCtx(clients);
-    const archiver = makeArchiverMock();
-    const store = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: 24, keepPerDb: 7 });
-    store.init();
-    const auto = new InfluxAutoBackup(ctx, archiver as never, store);
+const isoDow = (d: Date): number => {
+  const x = d.getDay();
+  return x === 0 ? 7 : x;
+};
 
-    await auto.runCycle();
-
-    // globale : raw/consolidated/rrd (3) + ep-a : raw/agg-b/rrd (3, « rrd » déjà
-    // compté pour la globale mais dédoublonnage PAR instance) = 6 appels.
-    expect(archiver.backupDatabase).toHaveBeenCalledTimes(6);
-    expect(archiver.backupDatabase).toHaveBeenCalledWith('raw', { client: clients[0]!.client, auto: true, endpointId: null });
-    expect(archiver.backupDatabase).toHaveBeenCalledWith('agg-b', { client: clients[1]!.client, auto: true, endpointId: 'ep-a' });
-    expect(archiver.pruneAutoBackups).toHaveBeenCalledWith(7);
-
-    const state = auto.getState();
-    expect(state.lastResult).toEqual({ files: 6, errors: [], pruned: 0 });
-    expect(state.lastRunAt).not.toBeNull();
-    expect(store.getLastRunAt()).not.toBeNull();
+describe('InfluxAutoBackup.runTick (INF-E plan 54 — D2/D3)', () => {
+  it('jamais sauvegardé → échéance immédiate : UNE tâche par tick (verrou K3), params + acteur dédiés', () => {
+    const h = makeTickHarness({ freeBytes: 100 * 1024 * 1024 * 1024 });
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    expect(h.submit).toHaveBeenCalledWith('influxdb.backup', { db: 'raw', auto: true }, AUTO_BACKUP_ACTOR);
+    // Tick suivant : « raw » en backoff → « consolidated » (ordre des bases).
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(2);
+    expect(h.submit.mock.calls[1]![1]).toMatchObject({ db: 'consolidated', auto: true });
+    // État : dernier cycle + lastRunAt persisté.
+    expect(h.auto.getState().lastResult).toEqual({ files: 1, errors: [], pruned: 0 });
+    expect(h.auto.getState().lastRunAt).not.toBeNull();
+    expect(h.store.getLastRunAt()).not.toBeNull();
   });
 
-  it('tolérance partielle : une base en échec n’arrête pas les autres (erreur collectée)', async () => {
-    const clients = fakeClients();
-    const ctx = makeCtx(clients);
-    const archiver = makeArchiverMock();
-    archiver.backupDatabase.mockImplementation(async (db: string) => {
-      if (db === 'consolidated') throw new Error('connexion refusée');
-      return { file: `backup-${db}.zip`, tables: [], totalRows: 0 };
+  it('groupe global : réussite récente (< intervalle) → pas échu ; la base jamais sauvegardée suit', () => {
+    const h = makeTickHarness({
+      clients: singleClient('raw'),
+      listBackups: [autoBackupEntry('raw', 10 * 60_000)], // 10 min < 24 h
+      freeBytes: 100 * 1024 * 1024 * 1024,
     });
-    const store = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: 24, keepPerDb: 7 });
-    store.init();
-    const auto = new InfluxAutoBackup(ctx, archiver as never, store);
-
-    await auto.runCycle();
-
-    expect(archiver.backupDatabase).toHaveBeenCalledTimes(6);
-    const state = auto.getState();
-    expect(state.lastResult?.files).toBe(5);
-    expect(state.lastResult?.errors).toEqual(['global/consolidated : connexion refusée']);
+    h.auto.runTick();
+    expect(h.submit).not.toHaveBeenCalled();
   });
 
-  it('désactivé (enabled false) → no-op (aucun backup, aucun état)', async () => {
-    const ctx = makeCtx(fakeClients());
-    const archiver = makeArchiverMock();
-    const store = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: 24, keepPerDb: 7 });
-    store.init();
-    store.set({ enabled: false, intervalHours: 24, keepPerDb: 7 });
-    const auto = new InfluxAutoBackup(ctx, archiver as never, store);
-
-    await auto.runCycle();
-
-    expect(archiver.backupDatabase).not.toHaveBeenCalled();
-    expect(auto.getState().lastResult).toBeNull();
+  it('politique daily récente → PAS échu même si l’intervalle global est écoulé (pas de double sauvegarde, D2)', () => {
+    // Intervalle global 1 h ; dernière réussite il y a 2 h (l'intervalle serait échu) ;
+    // politique daily à 03:00 → prochaine occurrence demain 03:00 → PAS échu.
+    const h = makeTickHarness({
+      clients: singleClient('consolidated'),
+      listBackups: [autoBackupEntry('consolidated', 2 * 3_600_000)],
+      intervalHours: 1,
+      policies: [{ db: 'consolidated', schedule: 'daily', time: '03:00', enabled: true }],
+      freeBytes: 100 * 1024 * 1024 * 1024,
+    });
+    h.auto.runTick();
+    expect(h.submit).not.toHaveBeenCalled();
   });
 
-  it('client influx désactivé (INFLUX_TOKEN vide) → no-op', async () => {
-    const ctx = makeCtx(fakeClients(), { enabled: false });
-    const archiver = makeArchiverMock();
-    const store = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: 24, keepPerDb: 7 });
-    store.init();
-    const auto = new InfluxAutoBackup(ctx, archiver as never, store);
-
-    await auto.runCycle();
-
-    expect(archiver.backupDatabase).not.toHaveBeenCalled();
+  it('politique : occurrence dépassée → échu, tables de l’entrée transmises (D12)', () => {
+    const h = makeTickHarness({
+      clients: singleClient('consolidated'),
+      listBackups: [autoBackupEntry('consolidated', 2 * 86_400_000)], // il y a 2 jours
+      policies: [{ db: 'consolidated', schedule: 'daily', time: '02:00', tables: ['zfs', 'cpu'], enabled: true }],
+      freeBytes: 100 * 1024 * 1024 * 1024,
+    });
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    expect(h.submit).toHaveBeenCalledWith('influxdb.backup', { db: 'consolidated', tables: ['zfs', 'cpu'], auto: true }, AUTO_BACKUP_ACTOR);
   });
 
-  it('start() : jamais de run → premier cycle sous 60 s (rattrapage) ; nextRunAt exposé', () => {
-    const ctx = makeCtx(fakeClients());
-    const archiver = makeArchiverMock();
-    const store = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: 24, keepPerDb: 7 });
-    store.init();
-    const auto = new InfluxAutoBackup(ctx, archiver as never, store);
+  it('politique weekly : mauvais jour → pas échu ; jour correspondant dépassé → échu', () => {
+    const today = isoDow(new Date());
+    const tomorrow = (today % 7) + 1;
+    const old = 8 * 86_400_000; // 8 jours — daily serait échue
+    // Mauvais jour (demain) : prochaine occurrence = demain 00:00 → pas échu.
+    const h1 = makeTickHarness({
+      clients: singleClient('consolidated'),
+      listBackups: [autoBackupEntry('consolidated', old)],
+      policies: [{ db: 'consolidated', schedule: 'weekly', time: '00:00', weekday: tomorrow, enabled: true }],
+      freeBytes: 100 * 1024 * 1024 * 1024,
+    });
+    h1.auto.runTick();
+    expect(h1.submit).not.toHaveBeenCalled();
+    // Bon jour (aujourd’hui) 00:00 dépassé → échu.
+    const h2 = makeTickHarness({
+      clients: singleClient('consolidated'),
+      listBackups: [autoBackupEntry('consolidated', old)],
+      policies: [{ db: 'consolidated', schedule: 'weekly', time: '00:00', weekday: today, enabled: true }],
+      freeBytes: 100 * 1024 * 1024 * 1024,
+    });
+    h2.auto.runTick();
+    expect(h2.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('backoff 30 min : le même groupe n’est pas resoumis au tick suivant', () => {
+    const h = makeTickHarness({ clients: singleClient('raw'), freeBytes: 100 * 1024 * 1024 * 1024 });
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    h.auto.runTick();
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(1); // backoff — pas de tempête de retries
+  });
+
+  it('verrou K3 occupé (TaskBusyError) → reporté SANS backoff (retry au tick suivant)', () => {
+    const h = makeTickHarness({ clients: singleClient('raw'), busy: true, freeBytes: 100 * 1024 * 1024 * 1024 });
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(2); // retry immédiat (pas de backoff)
+    expect(h.auto.getState().lastResult?.errors[0]).toContain('verrou tâches occupé');
+  });
+
+  it('désactivé (enabled false) / influx désactivé / runner non démarré → no-op', () => {
+    const h1 = makeTickHarness({ clients: singleClient('raw') });
+    h1.store.set({ enabled: false, intervalHours: 24, keepPerDb: 7 });
+    h1.auto.runTick();
+    expect(h1.submit).not.toHaveBeenCalled();
+
+    const h2 = makeTickHarness({ clients: singleClient('raw'), influxEnabled: false });
+    h2.auto.runTick();
+    expect(h2.submit).not.toHaveBeenCalled();
+
+    const h3 = makeTickHarness({ clients: singleClient('raw'), runnerStarted: false });
+    h3.auto.runTick();
+    expect(h3.submit).not.toHaveBeenCalled();
+  });
+
+  it('garde disque (D8) : espace insuffisant → groupe sauté, aucune tâche, erreur collectée', () => {
+    const h = makeTickHarness({ clients: singleClient('raw'), freeBytes: 1024 }); // 1 KiB < 2 GiB
+    h.auto.runTick();
+    expect(h.submit).not.toHaveBeenCalled();
+    expect(h.auto.getState().lastResult?.errors[0]).toContain('espace disque insuffisant');
+    expect(h.auto.getGuardErrors().size).toBe(1);
+  });
+
+  it('shard : endpointId transmis dans les params (groupe par instance)', () => {
+    const h = makeTickHarness({
+      listBackups: [
+        autoBackupEntry('raw', 0),
+        autoBackupEntry('consolidated', 0),
+        autoBackupEntry('rrd', 0),
+      ], // globales récentes ; ep-a jamais sauvegardé
+      freeBytes: 100 * 1024 * 1024 * 1024,
+    });
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    expect(h.submit).toHaveBeenCalledWith('influxdb.backup', { db: 'raw', endpointId: 'ep-a', auto: true }, AUTO_BACKUP_ACTOR);
+  });
+
+  it('getState().running = tâche active du planificateur (acteur dédié) — pas les manuelles', () => {
+    const h = makeTickHarness({ clients: singleClient('raw') });
+    expect(h.auto.getState().running).toBe(false);
+    (h.ctx.tasks as { activeTask: () => unknown }).activeTask = () => ({
+      id: 't2', kind: 'influxdb.backup', status: 'running', createdAt: '', actor: AUTO_BACKUP_ACTOR,
+    });
+    expect(h.auto.getState().running).toBe(true);
+    (h.ctx.tasks as { activeTask: () => unknown }).activeTask = () => ({
+      id: 't3', kind: 'influxdb.backup', status: 'running', createdAt: '', actor: 'test-admin',
+    });
+    expect(h.auto.getState().running).toBe(false); // manuelle → hors planificateur
+  });
+
+  it('start() : tick fixe ≤ 60 s (rattrapage naturel) ; nextRunAt null quand désactivé / stop()', () => {
+    const h = makeTickHarness();
     const before = Date.now();
-    auto.start();
-    const next = auto.getState().nextRunAt;
+    h.auto.start();
+    const next = h.auto.getState().nextRunAt;
     expect(next).not.toBeNull();
     expect(next!).toBeGreaterThanOrEqual(before + 55_000);
     expect(next!).toBeLessThanOrEqual(before + 65_000);
-    auto.stop();
-    expect(auto.getState().nextRunAt).toBeNull();
+    h.auto.stop();
+    expect(h.auto.getState().nextRunAt).toBeNull();
   });
 
-  it('start() : dernier run récent (fichier) → programmé à l’échéance (dernier + intervalle)', () => {
-    const file = storeFile();
-    writeFileSync(file, JSON.stringify({ enabled: true, intervalHours: 24, keepPerDb: 7, lastRunAt: new Date().toISOString() }));
-    const store = new InfluxBackupConfigStore(file, logger, { intervalHours: 24, keepPerDb: 7 });
+  it('start() : dernier run récent (fichier) → tick toujours ≤ 60 s (l’échéance par groupe est évaluée dans runTick)', () => {
+    writeFileSync(storeFile(), JSON.stringify({ enabled: true, intervalHours: 24, keepPerDb: 7, lastRunAt: new Date().toISOString() }));
+    const store = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: 24, keepPerDb: 7 });
     store.init();
-    const auto = new InfluxAutoBackup(makeCtx(fakeClients()), makeArchiverMock() as never, store);
+    const ctx = makeCtx(fakeClients());
+    const archiver = { listBackups: vi.fn(() => []), backupDatabase: vi.fn(), pruneGroup: vi.fn() } as never;
+    const auto = new InfluxAutoBackup(ctx, archiver, store, undefined, () => null);
     auto.start();
     const next = auto.getState().nextRunAt!;
-    // Dernier run « à l'instant » → prochain cycle ≈ +24 h (pas 60 s).
-    expect(next).toBeGreaterThan(Date.now() + 23 * 3_600_000);
+    expect(next).toBeLessThanOrEqual(Date.now() + 65_000);
     auto.stop();
   });
 
   it('reschedule() après PUT : désactivation → inactif (nextRunAt null)', () => {
-    const ctx = makeCtx(fakeClients());
-    const store = new InfluxBackupConfigStore(storeFile(), logger, { intervalHours: 24, keepPerDb: 7 });
-    store.init();
-    const auto = new InfluxAutoBackup(ctx, makeArchiverMock() as never, store);
-    auto.start();
-    expect(auto.getState().nextRunAt).not.toBeNull();
-    store.set({ enabled: false, intervalHours: 24, keepPerDb: 7 });
-    auto.reschedule();
-    expect(auto.getState().nextRunAt).toBeNull();
-    auto.stop();
+    const h = makeTickHarness();
+    h.auto.start();
+    expect(h.auto.getState().nextRunAt).not.toBeNull();
+    h.store.set({ enabled: false, intervalHours: 24, keepPerDb: 7 });
+    h.auto.reschedule();
+    expect(h.auto.getState().nextRunAt).toBeNull();
+    h.auto.stop();
   });
 });
 

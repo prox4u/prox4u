@@ -1,27 +1,32 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { nextPolicyRun } from '@prox4u/shared';
 import type { AppContext } from './poller.js';
 import { shardClientsWithIds } from './influx-shards.js';
 import type { InfluxArchiver } from './influx-archiver.js';
+import { diskGuardBytes, statfsFreeBytes, type InfluxBackupPolicyStore } from './influx-backup-policy.js';
+import { TaskBusyError } from './task-store.js';
 
 /**
  * Chantier 31 lot 4a — sauvegardes AUTOMATIQUES d'InfluxDB.
+ * INF-E (plan 54) — modèle « politique par base + tâches K3 » (D2/D3) :
  *
  * Objectif : minimiser la fenêtre de perte en cas de WAL corrompu (la carte
  * « Réparation & redémarrage » met les WAL en quarantaine SANS les réinjecter —
- * les données entre la dernière sauvegarde et le crash sont perdues). Un cycle
- * sauvegarde CHAQUE instance (globale + shards, `shardClientsWithIds`) × ses
- * bases raw/agg/rrd via `InfluxArchiver.backupDatabase` (manifeste `auto: true`),
- * puis purge les auto-sauvegardes au-delà de `keepPerDb` par (instance, base) —
- * les sauvegardes MANUELLES ne sont jamais purgées.
+ * les données entre la dernière sauvegarde et le crash sont perdues).
  *
- * Config : data/influx-backup.json (store atomique, pattern InfluxShardStore),
- * initialisé depuis l'env (INFLUX_BACKUP_INTERVAL_HOURS / INFLUX_BACKUP_KEEP_PER_DB)
- * puis édité par la page admin (GET/PUT /api/admin/influx-backup — lot 4b).
+ * Un tick (60 s, K2 — worker uniquement) évalue les échéances PAR GROUPE
+ * (instance × base) et soumet AU PLUS UNE tâche `influxdb.backup` (K3, acteur
+ * dédié) : base avec entrée de politique (`data/influx-backup-policy.json`) →
+ * échéance daily/weekly à heure locale ; sinon → intervalle GLOBAL
+ * (`data/influx-backup.json` : `enabled` maître + `intervalHours` + `keepPerDb`
+ * en repli — sémantique lot 4a conservée). La dernière sauvegarde par groupe
+ * est lue sur DISQUE (manifestes compagnons — survit aux redémarrages).
  *
- * Programmation : setTimeout re-chainé (reschedule à chaque PUT) ; rattrapage au
- * démarrage si le dernier run (persisté `lastRunAt`) a dépassé l'intervalle →
- * premier cycle sous 60 s (pas d'attente de 24 h après un redémarrage).
+ * La rétention (keep count/days) et la purge ne sont plus au planificateur :
+ * elles suivent chaque sauvegarde RÉUSSIE dans le handler de tâche (D3b).
+ * Garde disque (D8) + backoff 30 min par groupe en échec. Les sauvegardes
+ * MANUELLES ne sont jamais purgées (héritage lot 4a).
  */
 
 export interface InfluxBackupConfig {
@@ -174,30 +179,62 @@ function assertBool(v: unknown, field: string): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// Planificateur
+// Planificateur (INF-E plan 54 — modèle « tick 60 s + tâches K3 », D3)
 // ---------------------------------------------------------------------------
 
-/** Marge de rattrapage : si le dernier run a dépassé l'intervalle → cycle sous 60 s. */
-const CATCH_UP_DELAY_MS = 60_000;
+/** Acteur des tâches soumises par le planificateur (distinction manuelles). */
+export const AUTO_BACKUP_ACTOR = 'influx-backup-policy';
+
+/** Tick fixe : évaluation des échéances par groupe (rattrapage naturel — un groupe
+ *  échu est soumis au premier tick ; un échec → backoff {@link RETRY_BACKOFF_MS}). */
+const TICK_MS = 60_000;
+
+/** Backoff entre deux tentatives pour un MÊME groupe en échec (mémoire process —
+ *  au redémarrage, une nouvelle tentative immédiate est possible : acceptable). */
+const RETRY_BACKOFF_MS = 30 * 60_000;
+
+function fmtGiB(bytes: number): string {
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GiB`;
+}
 
 /**
- * Planificateur des sauvegardes automatiques. Un seul cycle à la fois (verrou) ;
- * un échec par (instance, base) n'arrête pas les autres (tolérance partielle —
- * pattern fanOutQuery) ; la purge suit le cycle complet.
+ * Planificateur des sauvegardes automatiques (K2 — démarré uniquement en
+ * worker). Un tick toutes les 60 s évalue les échéANCES PAR GROUPE
+ * (instance × base) et soumet AU PLUS UNE tâche de sauvegarde (verrou K3 « une
+ * tâche à la fois » — `TaskBusyError` reportée au tick suivant) :
+ * - base AVEC entrée de politique (D2) → échéance = `nextPolicyRun` (daily/weekly,
+ *   heure locale serveur — D13) depuis la dernière sauvegarde auto réussie ;
+ * - base SANS entrée → intervalle GLOBAL (`intervalHours`) depuis sa dernière
+ *   sauvegarde auto réussie (sémantique lot 4a, par groupe) ;
+ * - jamais sauvegardée → échéance immédiate (rattrapage au démarrage conservé) ;
+ * - la dernière sauvegarde par groupe est LUE SUR DISQUE (manifestes compagnons —
+ *  source de vérité, survit aux redémarrages, aucun nouvel état à persister).
+ *
+ * Garde disque (D8) avant soumission ; rétention/vérification/copie = APRÈS le
+ * succès, dans le handler de tâche (D3b/D4/D5 — commit ③). Ne lève jamais.
  */
 export class InfluxAutoBackup {
   private timer: NodeJS.Timeout | null = null;
-  private running = false;
   private nextRunAt: number | null = null;
   private lastResult: { files: number; errors: string[]; pruned: number } | null = null;
+  /** Horodatage interne du dernier cycle (epoch ms) — null si jamais tourné dans ce process. */
+  private lastResultAtMs: number | null = null;
+  /** groupKey → epoch ms de la dernière soumission/échec (backoff — mémoire process). */
+  private lastAttemptAt = new Map<string, number>();
+  /** groupKey → message de la garde disque (carte « Sauvegardes » — commit ④). */
+  private guardErrors = new Map<string, string>();
 
   constructor(
     private ctx: AppContext,
     private archiver: InfluxArchiver,
     private store: InfluxBackupConfigStore,
+    /** INF-E (plan 54 — D2) — politique par base ; absent = toutes les bases en intervalle global. */
+    private policyStore?: InfluxBackupPolicyStore,
+    /** Mesure d'espace libre injectable (tests) — défaut {@link statfsFreeBytes}. */
+    private freeBytes: (dir: string) => number | null = statfsFreeBytes,
   ) {}
 
-  /** Programme le premier cycle (rattrapage si le dernier run a dépassé l'intervalle). */
+  /** Programme le premier tick (≤ 60 s — rattrapage des groupes échus). */
   start(): void {
     this.scheduleNext();
   }
@@ -209,7 +246,7 @@ export class InfluxAutoBackup {
     this.nextRunAt = null;
   }
 
-  /** Reprogramme immédiatement (PUT admin — intervalle/activation changés). */
+  /** Reprogramme immédiatement (PUT admin — intervalle/activation/politique changés). */
   reschedule(): void {
     this.scheduleNext();
   }
@@ -218,7 +255,9 @@ export class InfluxAutoBackup {
     const cfg = this.store.get();
     return {
       ...cfg,
-      running: this.running,
+      // « Cycle en cours » = une tâche de sauvegarde SOUMISE PAR LE PLANIFICATEUR
+      // est active (acteur dédié — les manuelles ne le sont pas).
+      running: this.isActiveSchedulerTask(),
       // Process courant d'abord (détail complet), sinon horodatage persisté.
       lastRunAt: this.lastResultAtMs != null ? new Date(this.lastResultAtMs).toISOString() : this.store.getLastRunAt(),
       nextRunAt: this.nextRunAt,
@@ -226,52 +265,118 @@ export class InfluxAutoBackup {
     };
   }
 
+  /** Erreurs de garde disque par groupe (carte — commit ④). Lecture seule. */
+  getGuardErrors(): ReadonlyMap<string, string> {
+    return this.guardErrors;
+  }
+
+  private isActiveSchedulerTask(): boolean {
+    const active = this.ctx.tasks?.activeTask?.() ?? null;
+    return active != null && active.kind === 'influxdb.backup' && active.actor === AUTO_BACKUP_ACTOR;
+  }
+
   /**
-   * Un cycle complet : chaque instance (globale + shards) × ses bases
-   * raw/agg/rrd → backupDatabase (auto) ; puis purge keepPerDb. Ne lève jamais
-   * (les erreurs par cible sont collectées dans lastResult.errors).
+   * Un tick : évalue les échéances par groupe et soumet AU PLUS UNE tâche
+   * (`influxdb.backup`, acteur {@link AUTO_BACKUP_ACTOR}). PUBLIC pour les
+   * tests (+ éventuelle route admin « évaluer les échéances maintenant »).
+   * Ne lève jamais (les erreurs par groupe sont collectées dans `lastResult.errors`).
    */
-  async runCycle(): Promise<void> {
-    if (this.running) return;
+  runTick(): void {
     const cfg = this.store.get();
     if (!cfg.enabled || cfg.intervalHours < 1) return; // désactivé → no-op
     if (!this.ctx.influx?.enabled) return; // client influx désactivé (INFLUX_TOKEN vide)
-    this.running = true;
-    const files: string[] = [];
+    const runner = this.ctx.tasksRunner;
+    if (!runner?.isStarted()) return; // K2 — rôle edge / runner pas encore démarré
+    const now = Date.now();
+    // Dernière sauvegarde AUTO par groupe — manifestes sur DISQUE (source de
+    // vérité, survit aux redémarrages). listBackups ne lève jamais.
+    const lastByGroup = new Map<string, { createdAtMs: number; size: number }>();
+    for (const b of this.archiver.listBackups()) {
+      if (b.auto !== true) continue; // manuelles/importées → hors planificateur
+      const key = `${b.endpointId ?? ''}|${b.db}`;
+      const t = Date.parse(b.createdAt);
+      const createdAtMs = Number.isFinite(t) ? t : 0;
+      const cur = lastByGroup.get(key);
+      if (!cur || createdAtMs > cur.createdAtMs) lastByGroup.set(key, { createdAtMs, size: b.size });
+    }
+    const policies = new Map((this.policyStore?.get() ?? []).map((e) => [e.db, e]));
+    const intervalMs = cfg.intervalHours * 3_600_000;
     const errors: string[] = [];
-    try {
-      for (const { client, endpointId } of shardClientsWithIds(this.ctx)) {
-        // Dédoublonnage : un shard peut hériter des noms de bases globaux.
-        const dbs = [...new Set([client.rawDb, client.aggDb, client.rrdDb])];
-        for (const db of dbs) {
-          try {
-            const r = await this.archiver.backupDatabase(db, { client, auto: true, endpointId });
-            files.push(r.file);
-          } catch (err) {
-            errors.push(`${endpointId ?? 'global'}/${db} : ${(err as Error).message}`.slice(0, 200));
+    let submitted = 0;
+
+    outer: for (const { client, endpointId } of shardClientsWithIds(this.ctx)) {
+      // Dédoublonnage : un shard peut hériter des noms de bases globaux.
+      const dbs = [...new Set([client.rawDb, client.aggDb, client.rrdDb])];
+      for (const db of dbs) {
+        const key = `${endpointId ?? ''}|${db}`;
+        const entry = policies.get(db);
+        const last = lastByGroup.get(key);
+        // Échéance (D2/D3) : politique → nextPolicyRun ; global → intervalle
+        // depuis la dernière réussite ; jamais sauvegardée → immédiate (rattrapage).
+        const due =
+          last == null
+            ? true
+            : entry
+              ? now >= nextPolicyRun(entry, last.createdAtMs)
+              : now - last.createdAtMs >= intervalMs;
+        if (!due) continue;
+        // Backoff : échec/garde récente → pas de tempête de retries (30 min).
+        const la = this.lastAttemptAt.get(key);
+        if (la != null && now - la < RETRY_BACKOFF_MS) continue;
+        // Garde disque (D8) : groupe SAUTÉ (pas de tâche en échec — pas de spam).
+        const free = this.freeBytes(this.ctx.config.influx.backupDir);
+        if (free != null) {
+          const guard = diskGuardBytes(last?.size);
+          if (free < guard) {
+            this.lastAttemptAt.set(key, now);
+            const msg = `espace disque insuffisant (${fmtGiB(free)} libres < ${fmtGiB(guard)} requis)`;
+            this.guardErrors.set(key, msg);
+            errors.push(`${endpointId ?? 'global'}/${db} : ${msg}`.slice(0, 200));
+            this.ctx.logger.warn(`sauvegarde auto InfluxDB : ${endpointId ?? 'global'}/${db} — ${msg}`);
+            continue;
           }
         }
+        this.guardErrors.delete(key);
+        // Soumission K3 — params ADD-ONLY (le handler valide ; actor dédié).
+        try {
+          runner.submit(
+            'influxdb.backup',
+            {
+              db,
+              ...(endpointId ? { endpointId } : {}),
+              ...(entry?.tables ? { tables: entry.tables } : {}),
+              auto: true,
+            },
+            AUTO_BACKUP_ACTOR,
+          );
+          this.lastAttemptAt.set(key, now);
+          submitted++;
+          this.ctx.logger.info(
+            `sauvegarde auto InfluxDB : tâche soumise (${endpointId ?? 'global'}/${db}${entry ? ' — politique' : ' — intervalle global'})`,
+          );
+          break outer; // une tâche à la fois (verrou K3) — le tick suivant continue
+        } catch (err) {
+          if (err instanceof TaskBusyError) {
+            // Une tâche est active (manuelle ou policy) → on reporte SANS backoff.
+            errors.push(`verrou tâches occupé (${err.active.kind}) — ${endpointId ?? 'global'}/${db} reporté au tick suivant`);
+            break outer;
+          }
+          this.lastAttemptAt.set(key, now);
+          errors.push(`${endpointId ?? 'global'}/${db} : soumission en échec — ${(err as Error).message}`.slice(0, 200));
+        }
       }
-      let pruned = 0;
-      try {
-        pruned = this.archiver.pruneAutoBackups(cfg.keepPerDb).deleted.length;
-      } catch (err) {
-        errors.push(`purge : ${(err as Error).message}`.slice(0, 200));
+    }
+
+    if (submitted > 0 || errors.length > 0) {
+      // `pruned` : la rétention est passée dans le handler de tâche (D3b) —
+      // le planificateur ne purge plus (champ conservé pour la forme UI lot 4b).
+      this.lastResult = { files: submitted, errors, pruned: 0 };
+      if (submitted > 0) {
+        this.lastResultAtMs = Date.now();
+        this.store.setLastRunAt(new Date(this.lastResultAtMs).toISOString());
       }
-      const at = new Date().toISOString();
-      this.lastResult = { files: files.length, errors, pruned };
-      this.store.setLastRunAt(at);
-      this.ctx.logger.info(
-        `sauvegarde auto InfluxDB : ${files.length} backup(s)${errors.length > 0 ? `, ${errors.length} erreur(s)` : ''}${pruned > 0 ? `, ${pruned} purge(s)` : ''}`,
-      );
-      if (errors.length > 0) this.ctx.logger.warn(`sauvegarde auto InfluxDB : ${errors.join(' | ')}`);
-    } finally {
-      this.running = false;
     }
   }
-
-  /** Horodatage interne du dernier cycle (epoch ms) — null si jamais tourné dans ce process. */
-  private lastResultAtMs: number | null = null;
 
   private scheduleNext(): void {
     if (this.timer) {
@@ -281,21 +386,18 @@ export class InfluxAutoBackup {
     this.nextRunAt = null;
     const cfg = this.store.get();
     if (!cfg.enabled || cfg.intervalHours < 1) return; // désactivé → inactif
-    const intervalMs = cfg.intervalHours * 3_600_000;
-    // Rattrapage : dernier run (persisté) plus vieux que l'intervalle (ou jamais)
-    // → premier cycle sous 60 s ; sinon au prochain échéancier.
-    const lastMs = this.lastResultAtMs ?? (this.store.getLastRunAt() ? Date.parse(this.store.getLastRunAt()!) : NaN);
-    const due = Number.isFinite(lastMs) ? intervalMs - (Date.now() - lastMs) : 0;
-    const delay = due <= 0 ? CATCH_UP_DELAY_MS : Math.min(due, intervalMs);
-    this.nextRunAt = Date.now() + delay;
+    // Tick FIXE 60 s : l'évaluation d'échéance se fait dans `runTick` (rattrapage
+    // naturel — un groupe échu est soumis au premier tick ; inutile de dorire
+    // jusqu'à l'échéance exacte, le coût d'un tick est négligeable).
+    this.nextRunAt = Date.now() + TICK_MS;
     this.timer = setTimeout(() => {
-      void this.runCycle()
-        .catch((err: Error) => this.ctx.logger.warn(`sauvegarde auto InfluxDB : cycle en échec (${err.message})`))
-        .finally(() => {
-          this.lastResultAtMs = Date.now();
-          this.scheduleNext();
-        });
-    }, delay);
+      try {
+        this.runTick();
+      } catch (err) {
+        this.ctx.logger.warn(`sauvegarde auto InfluxDB : tick en échec — ${(err as Error).message}`);
+      }
+      this.scheduleNext();
+    }, TICK_MS);
     // Node : ne pas retenir l'arrêt du process pour le timer.
     this.timer.unref?.();
   }

@@ -2,7 +2,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSyn
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Unzip, UnzipInflate, Zip, ZipDeflate, strFromU8, strToU8, unzipSync } from 'fflate';
-import { RESTORE_TARGET_DB_RE, type RestoreReport, type RestoreTarget } from '@prox4u/shared';
+import { RESTORE_TARGET_DB_RE, retentionPruneCount, type BackupKeepPolicy, type RestoreReport, type RestoreTarget } from '@prox4u/shared';
 import { escapeFieldString, escapeTag, influxTsToUnix, type InfluxClient, type InfluxFieldType, type SqlRow } from './influx.js';
 import { shardClientsWithIds } from './influx-shards.js';
 import type { AppContext } from './poller.js';
@@ -636,6 +636,10 @@ export class InfluxArchiver {
       auto?: boolean;
       /** Lot 4a — endpoint du shard (nommage + manifeste ; absent = global). */
       endpointId?: string | null;
+      /** INF-E (plan 54 — D12) — sous-ensemble de tables à sauvegarder
+       *  (absent = TOUTES ; noms inconnus ignorés — le manifeste ne liste que
+       *  le réellement sauvegardé, le dialogue de restauration reste exact). */
+      tables?: string[];
     },
   ): Promise<{ file: string; tables: Array<{ table: string; rows: number }>; totalRows: number }> {
     const influx = opts?.client ?? this.ctx.influx;
@@ -644,7 +648,11 @@ export class InfluxArchiver {
     const throwIfAborted = (): void => {
       if (signal?.aborted) throw new Error(`sauvegarde de « ${db} » annulée`);
     };
-    const tables = await influx.listTables(db);
+    const listedTables = await influx.listTables(db);
+    // INF-E (plan 54 — D12) — sous-ensemble de tables par politique (option
+    // ADD-ONLY `opts.tables` ; absent = TOUTES). Les noms inconnus sont
+    // ignorés silencieusement (le manifeste liste le réellement sauvegardé).
+    const tables = opts?.tables ? listedTables.filter((t) => opts.tables?.includes(t)) : listedTables;
     // Phases 1+2 inchangées : schémas + plages réelles [min(time), max(time)]
     // (évite les chunks vides) AVANT l'écriture — le manifeste a besoin du nb
     // de lignes par table, connu seulement après le déversement de chaque table.
@@ -1016,7 +1024,7 @@ export class InfluxArchiver {
    * ZIP corrompu / sans manifeste → ignoré. Tri date décroissante. Défensif :
    * dossier absent → [].
    */
-  listBackups(): Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }> }> {
+  listBackups(): Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string }> {
     const backupDir = this.ctx.config.influx.backupDir;
     let entries: string[] = [];
     try {
@@ -1024,7 +1032,7 @@ export class InfluxArchiver {
     } catch {
       return [];
     }
-    const out: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }> }> = [];
+    const out: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string }> = [];
     for (const f of entries) {
       if (!/^backup-[\w.-]+\.zip$/.test(f)) continue;
       const full = path.join(backupDir, f);
@@ -1133,6 +1141,58 @@ export class InfluxArchiver {
       }
     }
     return { deleted, kept };
+  }
+
+  /**
+   * INF-E (plan 54 — D3b) — rétention PAR GROUPE (instance, base) après une
+   * sauvegarde RÉUSSIE : conserve les plus récents selon `keep` (count ET/OU
+   * days — prédicat pur shared {@link retentionPruneCount} : position > count OU
+   * âge > days, union = max des suffixes d'une liste triée) ; supprime les ZIP +
+   * compagnons au-delà. AUTO uniquement (manuelles/importées/v1 JAMAIS — même
+   * garde-fou que {@link pruneAutoBackups}). Best-effort : dossier absent →
+   * no-op ; fichier disparu entre-temps → ignoré. `kept` = conservés dans le groupe.
+   */
+  pruneGroup(endpointId: string | null, db: string, keep: BackupKeepPolicy): { deleted: string[]; kept: number } {
+    const backupDir = this.ctx.config.influx.backupDir;
+    let entries: string[] = [];
+    try {
+      entries = readdirSync(backupDir);
+    } catch {
+      return { deleted: [], kept: 0 };
+    }
+    const group: Array<{ file: string; createdAtMs: number }> = [];
+    for (const f of entries) {
+      if (!/^backup-[\w.-]+\.zip$/.test(f)) continue;
+      const companion = path.join(backupDir, `${f.slice(0, -'.zip'.length)}.manifest.json`);
+      let manifest: BackupManifest;
+      try {
+        manifest = JSON.parse(readFileSync(companion, 'utf8')) as BackupManifest;
+      } catch {
+        continue; // v1 (pas de compagnon) ou illisible → JAMAIS purgé
+      }
+      if (manifest.auto !== true) continue; // manuel/importé → JAMAIS purgé
+      if (manifest.db !== db) continue;
+      if ((manifest.endpointId ?? null) !== (endpointId ?? null)) continue;
+      const t = Date.parse(manifest.createdAt);
+      group.push({ file: f, createdAtMs: Number.isFinite(t) ? t : 0 });
+    }
+    group.sort((a, b) => b.createdAtMs - a.createdAtMs); // plus récent d'abord
+    const prune = retentionPruneCount(group, keep, Date.now());
+    const deleted: string[] = [];
+    for (const old of group.slice(prune)) {
+      try {
+        unlinkSync(path.join(backupDir, old.file));
+      } catch {
+        continue; // disparu entre-temps → compagnon probablement déjà parti
+      }
+      try {
+        unlinkSync(path.join(backupDir, `${old.file.slice(0, -'.zip'.length)}.manifest.json`));
+      } catch {
+        // compagnon déjà absent — le ZIP est parti, c'est l'essentiel
+      }
+      deleted.push(old.file);
+    }
+    return { deleted, kept: group.length - deleted.length };
   }
 
   /**

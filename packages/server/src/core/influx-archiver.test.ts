@@ -304,6 +304,43 @@ describe('InfluxArchiver', () => {
     expect(strFromU8(zip['cpu.csv'])).toBe(`time,node,usage\n${iso(t0)},n1,1.5\n${iso(t0 + 300)},n1,2.5\n`);
   });
 
+  it('backupDatabase : opts.tables (INF-E plan 54 — D12) → sous-ensemble sauvegardé, manifeste exact', async () => {
+    const t0 = 1767225600; // 2026-01-01T00:00:00Z
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    const backupDir = path.join(dir, 'backups');
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['cpu', 'mem'],
+          tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'usage', type: 'float64' }] }),
+          querySql: async () => [{ min: iso(t0), max: iso(t0 + 300) }],
+          forEachSqlChunk: async (
+            _db: string,
+            _b: (f: string, t: string) => string,
+            from: number,
+            _to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            await onChunk([{ time: iso(t0), usage: 1.5 }], from, from + 100);
+            return 1;
+          },
+        },
+        backupDir,
+      ),
+    );
+    // 'inconnue' → ignorée silencieusement (le manifeste liste le réellement sauvegardé).
+    const r = await archiver.backupDatabase('raw', { tables: ['cpu', 'inconnue'] });
+    expect(r.tables.map((t) => t.table)).toEqual(['cpu']);
+    const zip = unzipSync(readFileSync(path.join(backupDir, r.file)));
+    expect(Object.keys(zip).filter((k) => k.endsWith('.csv'))).toEqual(['cpu.csv']);
+    const companion = JSON.parse(
+      readFileSync(path.join(backupDir, r.file.slice(0, -'.zip'.length) + '.manifest.json'), 'utf8'),
+    ) as { tables: Array<{ name: string }> };
+    expect(companion.tables.map((t) => t.name)).toEqual(['cpu']);
+  });
+
   it('backupDatabase : échec en cours → .part supprimé, ni ZIP ni compagnon', async () => {
     const t0 = 1767225600;
     const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
@@ -375,6 +412,24 @@ describe('InfluxArchiver', () => {
     const list = archiver.listBackups();
     expect(list).toHaveLength(1);
     expect(list[0]).toMatchObject({ file: 'backup-raw-2026-12-01-100000.zip', db: 'raw', tables: 1, rows: 7 });
+  });
+
+  it('listBackups : drapeaux auto/endpointId exposés (INF-E planificateur — add-only, champs absents sinon)', () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    const mk = (file: string, manifest: Record<string, unknown>) => {
+      writeFileSync(path.join(backupDir, file), 'ZIP-factice'); // compagnon valide → ZIP jamais ouvert
+      writeFileSync(path.join(backupDir, file.replace(/\.zip$/, '.manifest.json')), JSON.stringify(manifest));
+    };
+    mk('backup-raw-auto.zip', { db: 'raw', createdAt: '2026-12-27T01:00:00.000Z', tables: [], auto: true, endpointId: 'ep-a' });
+    mk('backup-raw-man.zip', { db: 'raw', createdAt: '2026-12-27T02:00:00.000Z', tables: [] });
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], {}, backupDir));
+    const list = archiver.listBackups();
+    expect(list.map((b) => b.file)).toEqual(['backup-raw-man.zip', 'backup-raw-auto.zip']); // tri DESC
+    expect(list[0]!.auto).toBeUndefined(); // manuelle → champs absents (spread conditionnel)
+    expect(list[0]!.endpointId).toBeUndefined();
+    expect(list[1]!.auto).toBe(true);
+    expect(list[1]!.endpointId).toBe('ep-a');
   });
 
   it('listBackups : ZIP v1 sans compagnon → listé + compagnon créé, puis ZIP plus ouvert', async () => {

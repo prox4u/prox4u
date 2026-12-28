@@ -92,6 +92,7 @@ import { buildLine, querySchemaTolerant, type InfluxClient } from './influx.js';
 import { shardFor, type InfluxShardRouter, type InfluxShardStore } from './influx-shards.js';
 import type { InfluxArchiver } from './influx-archiver.js';
 import type { InfluxAutoBackup, InfluxBackupConfigStore } from './influx-auto-backup.js';
+import type { InfluxBackupPolicyStore } from './influx-backup-policy.js';
 import type { InfluxConsolidator } from './influx-consolidator.js';
 import type { WsHub } from './ws-hub.js';
 import type { AuthContext } from '../modules/auth/runtime.js';
@@ -147,6 +148,14 @@ export interface AppContext {
    * des mocks de tests ; toujours posé en production (index.ts).
    */
   influxBackupStore?: InfluxBackupConfigStore;
+  /**
+   * INF-E (plan 54 — D2) — store de la POLITIQUE de sauvegarde par base
+   * (data/influx-backup-policy.json : planification daily/weekly + rétention
+   * count/days + tables). Optionnel : absent des mocks de tests ; toujours posé
+   * en production (index.ts). Une base avec entrée est planifiée par sa
+   * politique (exclue de l'intervalle global — pas de double sauvegarde).
+   */
+  influxBackupPolicy?: InfluxBackupPolicyStore;
   /**
    * Planificateur des sauvegardes automatiques InfluxDB (lot 4a) — état
    * (GET /api/influxdb.autoBackup) + reschedule après PUT admin. Optionnel.

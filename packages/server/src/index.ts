@@ -10,6 +10,7 @@ import { loadConfig, resolveEndpointTls } from './core/config.js';
 import { InfluxClient } from './core/influx.js';
 import { InfluxShardRouter, InfluxShardStore } from './core/influx-shards.js';
 import { InfluxAutoBackup, InfluxBackupConfigStore } from './core/influx-auto-backup.js';
+import { InfluxBackupPolicyStore, sweepStaleParts } from './core/influx-backup-policy.js';
 import { InfluxConsolidator } from './core/influx-consolidator.js';
 import { InfluxArchiver } from './core/influx-archiver.js';
 import { MockSource, MOCK_SITES } from './core/mock-source.js';
@@ -274,6 +275,15 @@ async function main(): Promise<void> {
     { intervalHours: config.influx.backupIntervalHours, keepPerDb: config.influx.backupKeepPerDb },
   );
   influxBackupStore.init();
+  // INF-E (plan 54 — D2) : politique de sauvegarde PAR BASE
+  // data/influx-backup-policy.json (planification daily/weekly + rétention
+  // count/days + tables). Une base avec entrée est planifiée par sa politique
+  // (exclue de l'intervalle global) ; sans entrée = intervalle global inchangé.
+  const influxBackupPolicy = new InfluxBackupPolicyStore(
+    path.join(path.dirname(config.authFile), 'influx-backup-policy.json'),
+    logger,
+  );
+  influxBackupPolicy.init();
   // Bus d'événements en mémoire (règle K5 — S1.2) : événements ponctuels entre
   // producteurs (routes admin) et consommateurs (hub WS…). En Kubernetes, une
   // implémentation Redis pub/sub prendra le relais derrière la même interface.
@@ -305,6 +315,7 @@ async function main(): Promise<void> {
     influxShards,
     influxShardStore,
     influxBackupStore,
+    influxBackupPolicy,
     auth: { store: authStore, sessions, provider: new LocalProvider(authStore), audit },
     userConfig,
     hub,
@@ -340,10 +351,15 @@ async function main(): Promise<void> {
   // (routes d'actions) → on le crée après ctx puis on le pose dessus.
   const archiver = new InfluxArchiver(ctx);
   ctx.archiver = archiver;
-  // Planificateur des sauvegardes automatiques (lot 4a) — après ctx.archiver.
-  const autoBackup = new InfluxAutoBackup(ctx, archiver, influxBackupStore);
+  // Planificateur des sauvegardes automatiques (lot 4a ; INF-E plan 54 — politique
+  // par base + tâches K3) — après ctx.archiver.
+  const autoBackup = new InfluxAutoBackup(ctx, archiver, influxBackupStore, influxBackupPolicy);
   ctx.autoBackup = autoBackup;
   autoBackup.start();
+  // INF-E (plan 54 — D11) : balayage des `.part` orphelins au démarrage (âges >
+  // 10 min — un hard kill peut laisser un fichier tronqué). APRÈS la récupération
+  // K10 des tâches (markInterruptedOnBoot, plus haut) — aucun writer actif ici.
+  sweepStaleParts(config.influx.backupDir, logger);
 
   // https.Server hérite de http.Server : le cast est structurellement sûr
   const app = (config.tls
