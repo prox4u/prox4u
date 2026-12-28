@@ -690,6 +690,8 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
       { widgetId: 'vm-related', x: 8, y: 3, w: 4, h: 3 },
       { widgetId: 'vm-info', x: 0, y: 6, w: 4, h: 3 },
       { widgetId: 'vm-pressure', x: 4, y: 6, w: 4, h: 3 },
+      // 58a VMS-E E1 (plan 58) — état de protection (backup/réplication/HA).
+      { widgetId: 'vm-protection', x: 8, y: 6, w: 4, h: 3 },
       { widgetId: 'capacity-cpu', x: 0, y: 9, w: 4, h: 4 },
       { widgetId: 'capacity-ram', x: 4, y: 9, w: 4, h: 4 },
       { widgetId: 'capacity-disk', x: 8, y: 9, w: 4, h: 4 },
