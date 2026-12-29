@@ -40,6 +40,13 @@ READ-ONLY simulation fed by the kept snapshots (timestamps + sizes):
 - **datastore selector** (PBS server × datastore);
 - **simulated retention**: 6 buckets `keep-last/hourly/daily/weekly/monthly/yearly` +
   presets ("Typical 7/4/4/6/2", "Last 7", "Keep all (out of model)");
+- **backup window** (plan 60): cumulative duration of finished PBS tasks per civil
+  day + **overflow** alert on a configurable slot (h/day);
+- **A vs B vs baseline comparison** (plan 60): second `keep-*` lever set + comparison
+  table (steady footprint, retained, saturation ETA, cadence) — diverging rows
+  highlighted;
+- **scenario export** (plan 60): **CSV**, **XLS** (SpreadsheetML 2003) and **PDF**
+  (pure-text zero-dependency writer) — budget arbitrage evidence;
 - **KPIs**: current used/capacity, kept snapshots, measured cadence (median of history
   intervals), retained (now → steady state), steady-state footprint;
 - **verdict**: "Capped by retention — never saturates" (steady footprint < capacity),

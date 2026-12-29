@@ -53,6 +53,7 @@ Cliquez **Export CSV** : un fichier plat, **une ligne par VM sur un datastore** 
 ## Ce qui se passe en fond
 
 - **Inventaire** : le poller interroge Proxmox (`/cluster/resources` + config des VMs) et consolide l'inventaire ; l'endpoint `/api/storage-inventory` est **mis en cache 5 min** côté serveur.
+- **Fraîcheur** (plan 60) : badge **« inventaire en cache (5 min) »** à côté du bouton rafraîchir (les volumes physiques restent live WS 5 s) ; les statuts VM **en pause / inconnu** sont distincts d'« arrêtée ».
 - **Volumes physiques** : calculés par le poller (fonction pure, hiérarchie iSCSI → LVM, capacité du LUN comptée une fois) et poussés dans le **snapshot WebSocket** — zéro recalcul côté client.
 - **Occupation + prévision** : l'historique est lu dans InfluxDB (`datastore_metrics`), avec **repli RRD Proxmox** si moins de 7 jours de données ; la prévision de saturation (jours avant 80/90 %, pente, projection 30 j) est calculée depuis cet historique. Si des **jobs de backup couvrent le datastore** (politique `prune-backups` + taille des fichiers mesurée), le forecast tient compte de la **rétention** : quand l'empreinte en régime stable plafonne sous 90 %, le widget affiche **« stable — plafonné par la rétention (~N %) »** au lieu d'une date de saturation qui n'arrivera jamais.
 

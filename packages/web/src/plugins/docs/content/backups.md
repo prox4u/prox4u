@@ -41,6 +41,13 @@ conservés (horodatages + tailles) :
 - **sélecteur de datastore** (serveur PBS × datastore) ;
 - **rétention simulée** : 6 buckets `keep-last/hourly/daily/weekly/monthly/yearly` +
   presets (« Typique 7/4/4/6/2 », « 7 derniers », « Tout garder (hors modèle) ») ;
+- **fenêtre de sauvegarde** (plan 60) : durée cumulée des tâches PBS terminées par
+  jour civil + alerte **débordement** d'un créneau configurable (h/jour) ;
+- **comparaison A vs B vs baseline** (plan 60) : second jeu de leviers `keep-*` +
+  tableau comparatif (empreinte stable, retenus, ETA saturation, cadence) — les
+  lignes divergentes sont surlignées ;
+- **export scénario** (plan 60) : **CSV**, **XLS** (SpreadsheetML 2003) et **PDF**
+  (writer texte PUR zéro dépendance) — preuve d'arbitrage budgétaire ;
 - **KPIs** : utilisé/capacité actuel, snapshots conservés, cadence mesurée (médiane des
   intervalles de l'historique), retenus (maintenant → régime stable), empreinte en régime
   stable ;
