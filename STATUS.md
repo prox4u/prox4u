@@ -6159,6 +6159,13 @@ déploiement depuis /storage, chevron seul — tous ✓.
   plugin = laissée intacte). Suppression du `wall` de `data/auth.json` tentée
   2× puis abandonnée (reconcile la recrée) — backup `/tmp/opencode/`.
 - Gates web : tsc 0 · 35/35 · build ✓.
+- **Suites (retours utilisateur 29/12)** : (1) `?range=` **couplait tous les
+  graphiques** (write-back URL → `defaultRange` → propagation) — corrigé :
+  valeur INITIALE one-shot (init `useState`), graphiques indépendants (v2) ;
+  (2) libellés d'onglets **clés brutes** — cause : 17 clés i18n ajoutées au
+  source shared SANS rebuild du dist shared (le bundle web résout
+  `@prox4u/shared` → dist périmé) — rebuild shared + web, clés vérifiées dans
+  `dist/assets` (piège de gate : comparer le SOURCE, pas le bundle).
 
 ## ✅ Fait — 2026-12-29 : plan 70 livré (G4 — page InfluxDB par onglets, influxdb_v3) — PLAN 70 CLOS
 

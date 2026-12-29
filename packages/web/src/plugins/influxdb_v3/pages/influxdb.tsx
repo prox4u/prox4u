@@ -100,26 +100,16 @@ export function InfluxDbPage() {
     [setSp],
   );
 
-  // Échelle HistoryCharts (?range=) : valeurs canoniques InfluxHistoryRange
-  // (= MetricsTimeframe — TIME_RANGES) ; valeur inconnue → ignorée (défaut day).
-  const rangeParam = sp.get('range');
-  const defaultRange =
-    rangeParam !== null && (TIME_RANGES as readonly string[]).includes(rangeParam)
+  // Échelle HistoryCharts (?range=) — Valeur INITIALE one-shot (init. useState) :
+  // les graphiques restent INDÉPENDANTS (comportement v2) — changer l'échelle
+  // d'un graphique ne propage PAS aux autres (pas de write-back URL — correctif
+  // 70, utilisateur 2026-12-29 : « chaque graphique est indépendant »).
+  const [defaultRange] = useState<InfluxHistoryRange | undefined>(() => {
+    const rangeParam = new URLSearchParams(window.location.search).get('range');
+    return rangeParam !== null && (TIME_RANGES as readonly string[]).includes(rangeParam)
       ? (rangeParam as InfluxHistoryRange)
       : undefined;
-  const onRangeChange = useCallback(
-    (r: InfluxHistoryRange) => {
-      setSp(
-        (prev) => {
-          const next = new URLSearchParams(prev);
-          next.set('range', r);
-          return next;
-        },
-        { replace: true },
-      );
-    },
-    [setSp],
-  );
+  });
 
   // Sélection dans l'onglet Instances (?instance= — D3).
   const instanceSel = sp.get('instance');
@@ -188,7 +178,7 @@ export function InfluxDbPage() {
 
           {tab === 'donnees' && (
             <>
-              <InfluxHistoryCharts defaultRange={defaultRange} onRangeChange={onRangeChange} />
+              <InfluxHistoryCharts defaultRange={defaultRange} />
               {/* INF-B (plan 33) — supervision du flux : fraîcheur par nœud × source (B4). */}
               <InfluxFreshnessCard />
               {/* INF-B/B5 — explorateur des bases (lecture seule, gate D7). */}
