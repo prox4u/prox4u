@@ -6145,6 +6145,52 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : lot « B5 + B6 + C » (fan-out Instances, rename wall, résidus) — LOT CLOS
+
+- **C7+C8 (ménage)** : suppression du `.part` orphelin `backup-proxmox-2026-12-29-173005.zip.part`
+  (11,9 Mo, tâche proxmox échouée antérieure) + reliques `logs/server.log`/`server.pid`
+  (24/12 — le labo tourne sous systemd, logs dans journald). Rien à committer (gitignorés).
+- **C9 (test flaky `.part`)** : **déjà corrigé** — `0f6725b` (attendre `close` du stream
+  avant `unlinkSync`, 2 chemins d'erreur) ; validé **10/10 runs × 75 tests** sans flake.
+  Clos sans changement (la note « fix en suivi séparé » du plan 53 était périmée).
+- **B6 (rename `wall_v1` → `wall`)** : id plugin aligné sur la convention v1 = id famille.
+  Surgery data (backups `data/auth.json.bak-b6-20261229` + `user-configs.bak-b6-20261229`) :
+  entrée catalogue `wall_v1` retirée (31→30), 5 userModules `wall_v1` supprimés (`wall`
+  déjà porté par les 5 users — 112→107), clé menu user-config `wall_v1:wall` → `wall:wall`.
+  `reconcileModules` ne recrée PAS `wall_v1` (hors `DEFAULT_MODULES` — seule la famille
+  `wall` est re-créée). Commit `cf64a50`. **Live** : `/me` wall visible / wall_v1 absent,
+  catalogue 1 entrée, `/wall` 200 + bundle, sidebar « Le mur » (vérif Playwright).
+- **B5 (fan-out Instances — charge/santé + capacité)** : `GET /api/admin/influx-shards/status`
+  étendu **add-only** — `stats` par instance (`getStats` in-memory : file, enqueued/flushed/
+  dropped/failedBatches — exposées même instance injoignable) + `hostDisk` (rootfs via table
+  Telegraf `disk`, fan-out global+shards, dernier point/nœud 15 min, mapping
+  `hostLabel` → URL exact/premier label insensible à la casse, **0 ou >1 match → « — »**
+  jamais un chiffre faux). Nouveau champ config shard **`hostLabel`** optionnel (validation
+  trim ≤ 64, priorité sur l'URL). Carte Instances v3 += 2 colonnes (File d'écriture +
+  Disque hôte, `formatBytes` + %) ; formulaire admin shard += champ Hôte. 6 tests fakes
+  (stats KO inclus, match exact/label/ambigu/hostLabel/query en échec). Commit `4cc636e`.
+  **Live** : stats réelles (queueDepth 0, enqueued/flushed 34), hostDisk « — » (URL
+  `localhost:8181` non mappée — honnête ; SQL disque validé à la main sur l'InfluxDB labo :
+  3 nœuds ProxSite1/ProxSite2/proxmox retournés). **UI vérifiée Playwright** : onglet
+  Instances, en-têtes `INSTANCE | ÉTAT | BASES | FILE D'ÉCRITURE | DISQUE HÔTE`, ligne
+  Globale « 0 lignes en attente » + « — ».
+- **C11 (click-through form alarme)** : Playwright — login → `/alarms/new` → formulaire
+  auto-rempli (poller `poller`, hôte Centreon `ia-u24-01` auto-suggéré, service
+  `Prox4u-Alarm-CPU-ZZ-TEST-RECETTE-C11` auto-généré) → « Créer et provisionner » →
+  page succès « Service créé et configuré, configuration déployée sur le poller »
+  (**provisionnement Centreon réel REST /api/latest**) → DELETE 200 (`centreon: deleted`)
+  → retour à 13 règles. Clos.
+- **Observation annexe (pas un bug)** : le profil `test-admin` n'avait PAS `influxdb_v3`
+  dans ses versions visibles (`visibleVersionIds` = `influxdb_v2` seul — conception :
+  autorisées ∩ sélection profil, `?v=` ignoré si la version n'est pas sélectionnée).
+  `influxdb_v3` accordé via `PUT /api/auth/preferences` (canal officiel, 200) pour la
+  vérif UI — le compte `admin` portait déjà v3.
+- **Gates** : shared build + **1621** · server tsc 0 + **1463** (1457 + 6 B5) · web tsc 0 +
+  **35/35** + build · i18n **3266=3266** (diff 0). Commits `cf64a50` + `4cc636e` poussés
+  origin (Gitea) puis github (mirror).
+- **Restes du lot** : C10 (README/notices déjà propres — STATUS = historique, non réécrit) ;
+  C12 (migration historique labo → prod : à la bascule, pas de cible encore).
+
 ## 🔧 Micro-fix — 2026-12-29 : doublon « Mur d'écrans v1 ×2 » (catalogue modules)
 
 - **Symptôme** : la famille « Mur d'écrans » affiche 2 entrées « v1 ».
