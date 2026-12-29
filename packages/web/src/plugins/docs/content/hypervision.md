@@ -153,9 +153,10 @@ La carte **Alertes** (vue d'ensemble) organise les alertes du parc **par cluster
 3. **Filtre cluster** : sélecteur « Tous les clusters » + clusters du périmètre ; mémorisé.
 4. **Limite d'affichage** : 5 alertes max par section ; au-delà, le lien « **Voir tout
    (N) — timeline** » ouvre la page **timeline** (historique détaillé).
-5. Ordre : **critiques d'abord**, puis avertissements (ordre déterministe à sévérité
-   égale — l'alerte ne porte pas d'horodatage, la « récence » fine relève d'un futur
-   chantier « cycle de vie d'alerte »).
+5. Ordre : **critiques d'abord**, puis avertissements ; à sévérité égale, tri par
+   **récence** (plus récent d'abord — `firstSeenAt`, cycle de vie poller, plan 71).
+   Limite assumée : cet état est **en mémoire** — un redémarrage du serveur fait
+   réapparaître les alertes « fraîches » (les chroniques redeviennent récentes).
 6. Le rendu d'une alerte (icône + message traduit) est conservé ; en l'absence d'alerte,
    le bandeau « aucune alerte » habituel s'affiche.
 

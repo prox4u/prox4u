@@ -134,6 +134,24 @@ d'alarme. Le panneau **« Fenêtres planifiées »** (onglet Écarts) réutilise
 - **Filtre « Planifiés »** (barre d'outils, affiché s'il y en a) : n'affiche que
   les écarts marqués — pour vérifier ce qu'une fenêtre couvre.
 
+### 10. Comparer deux dates — historique des instantanés (plan 71)
+
+Pour le cluster sélectionné, la section **« Comparer deux dates »** conserve un
+**historique borné** des instantanés (**30** plus récents — collecte périodique
+toutes les 6 h + « Vérifier maintenant » manuels). Deux sélecteurs (défaut :
+plus ancien → plus récent) + **Comparer** : le diff est **calculé côté serveur**
+entre les deux instants choisis (exclusions `drift.json` appliquées) — la
+réponse à « qu'est-ce qui a changé entre la date X et la date Y », **sans
+toucher à la baseline**.
+
+**Acceptation automatique en fin de fenêtre** (STRICTE) : quand une fenêtre
+« planifié » **termine**, les écarts **observés dans la fenêtre**
+(`firstSeenAt` ∈ fenêtre) sont acceptés dans la référence **automatiquement** —
+avec trace d'audit dédiée `config-drift.auto-accept` (fenêtre, nombre). Les
+écarts apparus **hors** fenêtre et les fenêtres sans effet « planifié » ne
+sont **jamais** acceptés automatiquement (l'acceptation à l'unité reste là) ;
+rien n'est accepté **rétroactivement** au démarrage du serveur.
+
 ---
 
 ## Ce qui se passe en fond
@@ -191,14 +209,17 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
   une **corrélation** avec les tâches PVE (±5 min), pas une preuve — les
   catégories où PVE ne crée pas de tâche pour un changement de config (règles
   firewall, ACL, définitions de jobs) n'ont pas d'attribution. « Comparer deux
-  dates quelconques » (N instantanés compressés) est reporté.
+  dates » est couvert par l'historique borné **N=30** (plan 71 — ≈ 7,5 jours
+  au pas 6 h ; pas de compression — instantanés petits).
 - **Fenêtres planifiées (DRF-E)** : le marquage « planifié » ne couvre que le
   périmètre **cluster** (scopes vm/rule/node/tag ciblent un travail spécifique —
   ils ne marquent PAS la dérive) ; il dépend de l'**instant d'observation**
   (`firstSeenAt`, tick de collecte toutes les 6 h) — un changement fait juste
   APRÈS la fin d'une fenêtre n'est pas couvert (il faudra une nouvelle fenêtre
   ou une acceptation à l'unité). L'acceptation automatique en fin de fenêtre est
-  reportée (DRF-D/E-V2).
+  **stricte** (plan 71) : seuls les écarts **observés dans la fenêtre** y sont
+  acceptés (audit dédié `config-drift.auto-accept`) — pas de rétroactif au
+  démarrage, les écarts hors fenêtre restent humains.
 
 ---
 

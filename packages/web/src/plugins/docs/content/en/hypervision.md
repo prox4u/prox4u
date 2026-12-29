@@ -129,7 +129,7 @@ The **Alerts** card (overview) organizes the fleet's alerts **by cluster**:
 2. **Severity filter**: "All (N) / Critical (N) / Warnings (N)" segment — the counters give the scope tally; the filter is remembered.
 3. **Cluster filter**: "All clusters" selector + the scope's clusters; remembered.
 4. **Display limit**: 5 alerts max per section; beyond that, the "**View all (N) — timeline**" link opens the **timeline** page (detailed history).
-5. Order: **critical first**, then warnings (deterministic order at equal severity — an alert carries no timestamp, fine-grained "recency" belongs to a future "alert lifecycle" workstream).
+5. Order: **critical first**, then warnings; at equal severity, sorted by **recency** (newest first — `firstSeenAt`, poller lifecycle, plan 71). Accepted limit: the state is **in memory** — a server restart makes alerts reappear as « fresh » (chronic ones become recent again).
 6. The alert rendering (icon + translated message) is preserved; with no alert, the usual "no alert" banner shows.
 
 ### 10. Endpoints table (sorting + aggregate row)

@@ -6145,6 +6145,48 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 71 livré (DRF-V2 E1+E2(b) + OVW récence) — PLAN 71 CLOS
+
+- **Contexte** : les reports « V2 » à déclencheurs de l'inventaire utilisateur — périmètre
+  argué + sondages lecture seule (snapshots drift 3–57 Ko/endpoint → pas de compression ;
+  `ticket` existe déjà → moot ; **0 job de réplication** sur les 2 endpoints réels → W4
+  RE-REPORTé). Décisions utilisateur : E2 = **(b) acceptation STRICTE auto** ; D-3 et W4
+  restent reportés ; OVW récence inclus.
+- **E1 — historique borné + comparer deux dates** : `DriftState.snapshots` add-only
+  **N=30** (`DRIFT_MAX_SNAPSHOTS`, le plus récent en dernier) écrit aux **3 points**
+  (tick périodique, baseline manuelle, « Vérifier maintenant ») ; `driftDiffSnapshots`
+  (existant) réutilisé snapshot↔snapshot ; routes `GET /api/config-drift/snapshots`
+  (métadonnées `takenAt` seules) + `GET /history-diff?from=&to=` (diff serveur +
+  exclusions `drift.json`, 400/422) ; section **« Comparer deux dates »** sur /drift
+  (2 sélecteurs + Comparer + table diffs) ; **bug évité au passage** :
+  `acceptDriftPaths` préservait l'historique (sinon chaque acceptation l'effaçait).
+- **E2(b) — acceptation stricte auto en fin de fenêtre** : au tick (AVANT le gate
+  d'intervalle), fenêtres `planned` terminées depuis le dernier scan → écarts
+  `planned` + `firstSeenAt ∈ [start,end)` + toujours présents → `acceptDriftPaths`
+  (acteur système) + **audit dédié `config-drift.auto-accept`** ; garde-fous stricts
+  (sans effet planned → rien ; hors fenêtre → humain ; résolu → rien) ; idempotence
+  Set<windowId> ; **pas de rétroactif au boot** (borne = instantation).
+- **OVW récence** : cycle de vie poller `alertFirstSeen` (Map par endpoint, purge à
+  la disparition, **reset au restart documenté**) + `Alert.firstSeenAt?` add-only +
+  tri récence DESC dans `buildAlertGroups` (absents en dernier, déterminisme id
+  conservé, sévérité prime).
+- **Tests** : shared 2 (récence) · store 1 (borne N=30 + legacy) · routes 2
+  (snapshots/history-diff) · poller 5 (acceptation+audit+historique, idempotence,
+  sans effet planned, hors fenêtre, pas de rétroactif).
+- **Gates** : shared build + **1623** · server tsc 0 + **1471** · web tsc 0 + **35/35**
+  + build · i18n FR==EN. Commits `a9891cb` (shared) + `412bdc9` (server) + `22e0f68`
+  (web) + docs — poussés origin puis github.
+- **Live vérifié** : 2 snapshots manuels proxmox (baseline INTACTE — 77 écarts
+  préservés) · `/snapshots` 2 points · `/history-diff` 200 (0 écart — même état) +
+  400 takenAt inconnu · **`firstSeenAt` présent sur l'alerte WS** (`pra-warn-site-b-
+  datacenter`) · E2(b) en lecture seule (pas de fenêtre terminée → no-op, journal
+  propre — l'E2E avec réécriture de baseline est reporté à la prod/démo, comme planifié).
+- **Docs** : notices drift FR/EN (§10 + limites mises à jour — « reporté » → livré) +
+  hypervision FR/EN (item 5 récence + limite reset).
+- **Reportés RE-confirmés** : D-3 (besoin ops inter-clusters vm/network/ha) · W4
+  (premier job de réplication — 0 vérifié le 29/12) · persistance firstSeen (si le
+  reset gêne) · E2E acceptation auto avec réécriture réelle (prod/démo).
+
 ## ✅ Fait — 2026-12-29 : lot « B5 + B6 + C » (fan-out Instances, rename wall, résidus) — LOT CLOS
 
 - **C7+C8 (ménage)** : suppression du `.part` orphelin `backup-proxmox-2026-12-29-173005.zip.part`

@@ -131,6 +131,23 @@ windows** (S7 foundation):
 - **"Planned" filter** (toolbar, shown if any): displays only marked differences
   — to verify what a window covers.
 
+### 10. Compare two dates — snapshot history (plan 71)
+
+For the selected cluster, the **« Compare two dates »** section keeps a
+**bounded history** of snapshots (**30** most recent — periodic collection
+every 6 h + manual « Check now »). Two selectors (default: oldest → newest)
++ **Compare**: the diff is **computed server-side** between the two chosen
+instants (`drift.json` exclusions applied) — the answer to « what changed
+between date X and date Y », **without touching the baseline**.
+
+**Automatic acceptance at window end** (STRICT): when a « planned » window
+**ends**, differences **observed inside the window** (`firstSeenAt` in the
+window) are accepted into the reference **automatically** — with a dedicated
+audit trail `config-drift.auto-accept` (window, count). Differences that
+appeared **outside** the window and windows without the « planned » effect
+are **never** auto-accepted (per-unit acceptance remains available); nothing
+is accepted **retroactively** at server start.
+
 ---
 
 ## What happens behind the scenes
@@ -185,14 +202,17 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
   cluster — oldest evicted); the "Likely" attribution is a **correlation**
   with PVE tasks (±5 min), not proof — categories where PVE creates no task
   for config changes (firewall rules, ACL, job definitions) have no
-  attribution. "Compare two arbitrary dates" (N compressed snapshots) is
-  deferred.
+  attribution. "Compare two dates" is covered by the bounded history
+  **N=30** (plan 71 — ≈ 7.5 days at the 6 h step; no compression — small
+  snapshots).
 - **Planned windows (DRF-E)**: "planned" marking covers only the **cluster**
   scope (vm/rule/node/tag scopes target a specific job — they do NOT mark
   drift); it depends on the **observation instant** (`firstSeenAt`, collection
   tick every 6 h) — a change made just AFTER a window ends is not covered (a
   new window or per-unit acceptance is needed). Automatic acceptance at window
-  end is deferred (DRF-D/E-V2).
+  end is **strict** (plan 71): only differences **observed inside the window**
+  are accepted (dedicated audit `config-drift.auto-accept`) — no retroactive
+  acceptance at start, out-of-window differences stay human.
 
 ---
 
