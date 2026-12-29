@@ -385,6 +385,54 @@ export const clustersSchema = z.object({
 });
 
 /**
+ * Plan 73 — conversion document clusters.json (validé par `clustersSchema`) →
+ * configs serveur. EXTRAITE de `loadEndpoints` à l'identique, réutilisée par le
+ * rechargement à chaud (`POST /api/admin/endpoints/reload` — module
+ * endpointsadmin) : même transformation, mêmes validations (dobles id,
+ * `serves`/`shares` → endpoints connus), même repli `default`.
+ */
+export function clustersDocToConfigs(parsed: z.infer<typeof clustersSchema>): {
+  endpoints: EndpointConfig[];
+  defaultEndpointId: string;
+  pbs: PbsConfig[];
+} {
+  const endpoints: EndpointConfig[] = parsed.endpoints.map((e) => ({
+    id: e.id,
+    name: e.name,
+    url: e.url.replace(/\/$/, ''),
+    tokenHeader: `${e.user}!${e.tokenId}=${e.tokenValue}`,
+    topology: e.topology,
+    caFile: e.caFile ? resolvePath(e.caFile) : undefined,
+    env: e.env,
+  }));
+  const ids = new Set(endpoints.map((e) => e.id));
+  if (ids.size !== endpoints.length) throw new Error('clusters.json : identifiants d’endpoints en double');
+  const pbs: PbsConfig[] = (parsed.pbs ?? []).map((p) => ({
+    id: p.id,
+    name: p.name,
+    url: p.url.replace(/\/$/, ''),
+    apiId: p.apiId,
+    apiToken: p.apiToken,
+    caFile: p.caFile ? resolvePath(p.caFile) : undefined,
+    serves: p.serves,
+    shares: p.shares,
+  }));
+  const pbsIds = new Set(pbs.map((p) => p.id));
+  if (pbsIds.size !== pbs.length) throw new Error('clusters.json : identifiants de serveurs PBS en double');
+  // Plan 21 D1 — les parts backup doivent référencer des endpoints connus.
+  for (const p of pbs) {
+    for (const s of p.serves ?? []) {
+      if (!ids.has(s)) throw new Error(`clusters.json : pbs « ${p.id} » — « serves » référence un endpoint inconnu « ${s} »`);
+    }
+    for (const k of Object.keys(p.shares ?? {})) {
+      if (!ids.has(k)) throw new Error(`clusters.json : pbs « ${p.id} » — « shares » référence un endpoint inconnu « ${k} »`);
+    }
+  }
+  const defaultEndpointId = parsed.default && ids.has(parsed.default) ? parsed.default : endpoints[0].id;
+  return { endpoints, defaultEndpointId, pbs };
+}
+
+/**
  * Charge la liste des endpoints surveillés.
  * - `clusters.json` (racine du repo) : multi-endpoints, tokens inline (fichier 600, gitignored) ;
  * - sinon repli sur les variables PVE_* (.env) → un seul endpoint `default`.
@@ -399,40 +447,7 @@ function loadEndpoints(env: z.infer<typeof envSchema>): { endpoints: EndpointCon
     } catch (err) {
       throw new Error(`clusters.json invalide (${file}) : ${(err as Error).message}`);
     }
-    const endpoints: EndpointConfig[] = parsed.endpoints.map((e) => ({
-      id: e.id,
-      name: e.name,
-      url: e.url.replace(/\/$/, ''),
-      tokenHeader: `${e.user}!${e.tokenId}=${e.tokenValue}`,
-      topology: e.topology,
-      caFile: e.caFile ? resolvePath(e.caFile) : undefined,
-      env: e.env,
-    }));
-    const ids = new Set(endpoints.map((e) => e.id));
-    if (ids.size !== endpoints.length) throw new Error('clusters.json : identifiants d’endpoints en double');
-    const pbs: PbsConfig[] = (parsed.pbs ?? []).map((p) => ({
-      id: p.id,
-      name: p.name,
-      url: p.url.replace(/\/$/, ''),
-      apiId: p.apiId,
-      apiToken: p.apiToken,
-      caFile: p.caFile ? resolvePath(p.caFile) : undefined,
-      serves: p.serves,
-      shares: p.shares,
-    }));
-    const pbsIds = new Set(pbs.map((p) => p.id));
-    if (pbsIds.size !== pbs.length) throw new Error('clusters.json : identifiants de serveurs PBS en double');
-    // Plan 21 D1 — les parts backup doivent référencer des endpoints connus.
-    for (const p of pbs) {
-      for (const s of p.serves ?? []) {
-        if (!ids.has(s)) throw new Error(`clusters.json : pbs « ${p.id} » — « serves » référence un endpoint inconnu « ${s} »`);
-      }
-      for (const k of Object.keys(p.shares ?? {})) {
-        if (!ids.has(k)) throw new Error(`clusters.json : pbs « ${p.id} » — « shares » référence un endpoint inconnu « ${k} »`);
-      }
-    }
-    const defaultEndpointId = parsed.default && ids.has(parsed.default) ? parsed.default : endpoints[0].id;
-    return { endpoints, defaultEndpointId, pbs };
+    return clustersDocToConfigs(parsed);
   }
   // Repli mono-endpoint depuis .env
   return {

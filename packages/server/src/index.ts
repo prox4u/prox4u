@@ -5,8 +5,8 @@ import { rootCertificates } from 'node:tls';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { Agent } from 'undici';
-import { sitesFromTopology, type Site } from '@prox4u/shared';
 import { loadConfig, resolveEndpointTls } from './core/config.js';
+import { loadSites, buildRuntimes } from './core/endpoints-runtime.js';
 import { InfluxClient } from './core/influx.js';
 import { InfluxShardRouter, InfluxShardStore } from './core/influx-shards.js';
 import { InfluxAutoBackup, InfluxBackupConfigStore } from './core/influx-auto-backup.js';
@@ -20,7 +20,6 @@ import { InfluxBackupPolicyStore, sweepStaleParts } from './core/influx-backup-p
 import { InfluxConsolidator } from './core/influx-consolidator.js';
 import { InfluxArchiver } from './core/influx-archiver.js';
 import { MockSource, MOCK_SITES } from './core/mock-source.js';
-import { Prox4uClient } from './core/prox4u-client.js';
 import { Poller, type AppContext, type EndpointRuntime } from './core/poller.js';
 import { WsHub } from './core/ws-hub.js';
 import { MemoryBus } from './core/bus.js';
@@ -66,17 +65,8 @@ const logger: AppContext['logger'] = {
   error: (...a) => console.error('[error]', ...a),
 };
 
-/** Sites de sites.json (repli rétro-compat pour les endpoints sans `topology` dans clusters.json). */
-function loadSites(): Site[] {
-  const file = path.join(repoRoot, 'sites.json');
-  if (!existsSync(file)) return [];
-  const raw = JSON.parse(readFileSync(file, 'utf8')) as { sites?: Site[] };
-  return (raw.sites ?? []).filter((s) => s && typeof s.id === 'string' && Array.isArray(s.nodes));
-}
-
-function sitesForEndpoint(all: Site[], endpointId: string): Site[] {
-  return all.filter((s) => !s.endpoint || s.endpoint === endpointId);
-}
+/** Sites de sites.json + construction des runtimes — EXTRAITS dans core/endpoints-runtime.ts
+ *  (plan 73 : partagés entre le boot et le rechargement à chaud /api/admin/endpoints/reload). */
 
 /** Construit les endpoints surveillés (mock : 2 démos, réel : clusters.json). */
 function buildEndpoints(): EndpointRuntime[] {
@@ -99,52 +89,7 @@ function buildEndpoints(): EndpointRuntime[] {
       },
     ];
   }
-  const allSites = loadSites();
-  const endpoints = config.endpoints.map((ep) => {
-    // Topologie clusters.json (privilégiée) → sites PRA dérivés (groupement
-    // site+bâtiment) ; sinon repli sites.json (rétro-compat).
-    const sites = ep.topology ? sitesFromTopology(ep.topology) : sitesForEndpoint(allSites, ep.id);
-    logger.info(
-      `topologie ${ep.id} : ${sites.length} site(s) ${ep.topology ? 'depuis clusters.json (topology)' : 'depuis sites.json'}`,
-    );
-    // Filet de sécurité : mots-clés du template non remplis (SITE_A_CHANGER, …)
-    // → sans ça, tous les nœuds seraient groupés sous le même « site » et le
-    // PRA serait silencieusement « na ».
-    const unfilled = ep.topology?.nodes.filter((n) => /a_changer/i.test(`${n.site} ${n.batiment} ${n.salle}`)) ?? [];
-    if (unfilled.length > 0) {
-      logger.warn(
-        `topologie ${ep.id} : mots-clés non remplis pour ${unfilled.map((n) => n.name).join(', ')} — remplacer SITE_A_CHANGER / BATIMENT_A_CHANGER / SALLE_A_CHANGER dans clusters.json`,
-      );
-    }
-    // Posture TLS effective de cet endpoint (option c, audit sécurité 2026-12-05
-    // item 4) : caFile posé → vérification ACTIVÉE avec le CA du cluster ; absent
-    // → posture globale (TLS_REJECT_UNAUTHORIZED). Le CA est lu et validé ici :
-    // fichier absent / PEM invalide → échec explicite au démarrage (pas d'échec
-    // TLS silencieux au premier poll).
-    const tls = resolveEndpointTls(ep, config.tlsRejectUnauthorized);
-    let caCert: string | undefined;
-    if (tls.caFile) {
-      try {
-        caCert = readFileSync(tls.caFile, 'utf8');
-      } catch (err) {
-        throw new Error(`endpoint ${ep.id} : caFile illisible (${tls.caFile}) : ${(err as Error).message}`);
-      }
-      if (!caCert.includes('-----BEGIN CERTIFICATE-----')) {
-        throw new Error(`endpoint ${ep.id} : caFile pas un PEM de certificat (${tls.caFile})`);
-      }
-    }
-    return {
-      id: ep.id,
-      name: ep.name,
-      url: ep.url,
-      source: new Prox4uClient(ep, tls.rejectUnauthorized, caCert),
-      sites,
-    };
-  });
-  if (allSites.length === 0 && config.endpoints.some((e) => !e.topology)) {
-    logger.warn('sites.json introuvable : PRA désactivé pour les endpoints sans topology dans clusters.json');
-  }
-  return endpoints;
+  return buildRuntimes(config.endpoints, loadSites(repoRoot), logger, config.tlsRejectUnauthorized);
 }
 
 /**

@@ -671,6 +671,46 @@ export class Poller implements CollectedData {
     this.timer = null;
   }
 
+  /**
+   * Plan 73 — rechargement à chaud des endpoints (`POST /api/admin/endpoints/reload`,
+   * module endpointsadmin) : reconstruit la map `states` depuis les nouveaux
+   * runtimes SANS toucher au timer ni au hub.
+   *
+   * Politique de conservation PAR IDENTIFIANT : un endpoint présent avant et
+   * après GARDE son état (historique `daily`, `alertFirstSeen`, `psi`…) — seul
+   * son `rt` (runtime : source/sites/nom) est remplacé ; les ids disparus sont
+   * purgés ; les nouveaux entrent comme au ctor. Le prochain tick (≤ 5 s)
+   * rafraîchit snapshots/erreurs. Appelé APRÈS construction réussie des
+   * nouveaux runtimes (atomicité côté route : rien n'est muté en cas d'échec).
+   */
+  reloadEndpoints(rts: EndpointRuntime[]): void {
+    const next = new Map<string, EndpointState>();
+    for (const rt of rts) {
+      const prev = this.states.get(rt.id);
+      if (prev) next.set(rt.id, { ...prev, rt });
+      else
+        next.set(rt.id, {
+          rt,
+          snapshot: null,
+          lastError: null,
+          daily: [],
+          lastDayKey: null,
+          agentActive: new Map(),
+          alertFirstSeen: new Map(),
+          snapshotAge: new Map(),
+          psi: new Map(),
+          lastNodes: [],
+          lastVms: [],
+          lastStorages: [],
+        });
+    }
+    this.states = next;
+    // PBS : clients construits paresseusement UNE fois (cache) → invalidés ici
+    // pour que le prochain tick recolde depuis ctx.config.pbs (mis à jour par
+    // la route de reload AVANT cet appel).
+    this.pbsClients = null;
+  }
+
   getMulti(): MultiDashboardSnapshot | null {
     return this.multi;
   }

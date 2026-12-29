@@ -28,6 +28,7 @@ import { registerMaintenanceModule } from './maintenance/index.js';
 import { registerNotifyModule } from './notify/index.js';
 import { registerStatusPageModule } from './statuspage/index.js';
 import { registerPromExportModule } from './promexport/index.js';
+import { registerEndpointsAdminModule } from './endpointsadmin/index.js';
 
 /**
  * Manifeste des modules : chaque module enregistre ses routes REST.
@@ -123,4 +124,5 @@ export const modules: Module[] = [
   { name: 'notify', register: (app, ctx) => registerNotifyModule(app, ctx) },
   { name: 'statuspage', register: (app, ctx, poller) => registerStatusPageModule(app, ctx, poller) },
   { name: 'promexport', register: (app, ctx, poller) => registerPromExportModule(app, ctx, poller) },
+  { name: 'endpointsadmin', register: (app, ctx, poller) => registerEndpointsAdminModule(app, ctx, poller) },
 ];
