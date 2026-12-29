@@ -15,6 +15,7 @@ import { taskCenterPlugin } from '../../plugins/task-center';
 import { nodeSensorsPlugin } from '../../plugins/node-sensors';
 import { auditPlugin } from '../../plugins/audit';
 import { influxdbPluginV2 } from '../../plugins/influxdb_v2';
+import { influxdbPluginV3 } from '../../plugins/influxdb_v3';
 import { docsPlugin } from '../../plugins/docs';
 import { wallPlugin } from '../../plugins/wall';
 import { FEATURES } from '../config/features';
@@ -78,7 +79,8 @@ export const PLUGINS: Plugin[] = [
   // quarantaine réversible ; opérations admin strictes). Vision + action sur
   // InfluxDB 3 Core (KPIs, graphiques, bases, archivage, actions restreintes aux
   // groupes INFLUX_ACTION_GROUPS).
-  ...(FEATURES.USE_PLUGIN_INFLUXDB ? [influxdbPluginV2] : []),
+  // 70 G4 — v3 = refonte page par onglets (v2 gelée en rollback).
+  ...(FEATURES.USE_PLUGIN_INFLUXDB ? [influxdbPluginV2, influxdbPluginV3] : []),
   // Famille docs : notices d'utilisation par module (Markdown → HTML, accès
   // par module = visibleModuleIds).
   ...(FEATURES.USE_PLUGIN_DOCS ? [docsPlugin] : []),
