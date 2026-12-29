@@ -192,6 +192,10 @@ export function registerAuthRoutes(app: FastifyInstance, ctx: AppContext, secure
     // Révocation des AUTRES sessions de l'utilisateur (sa session courante est
     // conservée via exceptToken) — un mdp changé invalide les connexions antérieures.
     auth.sessions.destroyAllForUser(user.id, parseCookies(req.headers.cookie)[SESSION_COOKIE]);
+    // 63 lot 3c — angle mort corrigé : un changement SELF-SERVICE est tracé
+    // (le trail ne voyait que les reset admin → une restauration de hash
+    // pouvait rollback un changement utilisateur sans trace).
+    audit(req, 'user.change-password', user.username);
     return { ok: true };
   });
 

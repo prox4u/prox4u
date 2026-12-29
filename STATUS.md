@@ -6145,6 +6145,24 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 63 lot 3c livré (mur d'écrans) + fix audit mdp
+
+> Fusion documentée : le correctif d'angle mort d'audit (incident mots de
+> passe du 29/12) touche les mêmes fichiers i18n que le mur — commit fusionné.
+
+- **Mur d'écrans** (`/wall`, opt-in : URL + bouton en-tête vue d'ensemble) :
+  4 écrans en rotation 15 s (KPIs / matrice nœuds / top consommateurs /
+  alarmes), contrôles clavier ←/→/Espace/Échap, **pause auto sur alarme
+  critique** (overlay vivant) + badge ; recette live : écran 2/4 matrice
+  nœuds réel, pause vérifiée ; capture `inf-w-17`.
+- **Fix incident 29/12** : `/api/auth/change-password` (self-service) n'était
+  PAS tracé — une restauration de hash pouvait rollback un changement
+  utilisateur sans trace (caisse de l'incident du matin). Audit
+  `user.change-password` ajouté (routes + ADMIN_AUDIT_ACTIONS + i18n) ;
+  recette live : 2 changements test-admin tracés (mdp test restauré).
+- i18n 3226=3226 ; gates : shared 1599 · server tsc 0 + 1438 · web tsc 0 +
+  34/34 + build.
+
 ## ✅ Fait — 2026-12-29 : plan 63 lot 3b livré (perf item 4 — montage paresseux)
 
 > Spec 02 §D — items 2+4 ; le banc (3a) montre que le côté données n'est pas le goulot.

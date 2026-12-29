@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowRight, Info, Loader2 } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Info, Loader2, MonitorPlay } from 'lucide-react';
+import { Button } from '../../../components/ui/button';
 import type {
   BackupsResponse,
   EndpointSnapshot,
@@ -708,6 +709,8 @@ function useBackupsOverview(): { backups: BackupsResponse | null; pbs: PbsRespon
 }
 
 export function OverviewPage() {
+  const navigate = useNavigate(); // 63 lot 3c — entrée mur d'écrans
+
   const { t } = useTranslation();
   // 62 OVW-E (plan 62, arbitrage C) — droits de module : filtre du catalogue.
   const { visibleModuleIds } = useAuth();
@@ -1275,6 +1278,11 @@ export function OverviewPage() {
               </option>
             ))}
           </Select>
+          {/* 63 lot 3c — entrée opt-in du mur d'écrans (route /wall). */}
+          <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => navigate('/wall')}>
+            <MonitorPlay className="h-3.5 w-3.5" />
+            {t('overview.wall.open')}
+          </Button>
           <WidgetToolbar
             libraryOpen={libraryOpen}
             onToggleLibrary={() => setLibraryOpen((o) => !o)}

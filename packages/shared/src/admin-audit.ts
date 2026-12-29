@@ -62,6 +62,9 @@ export const ADMIN_AUDIT_ACTIONS = [
   'user.create',
   'user.update',
   'user.reset-password',
+  // 63 lot 3c — changement self-service tracé (angle mort de la restauration
+  // de hash du 29/12 corrigé).
+  'user.change-password',
   'group.create',
   'group.update',
   'group.delete',

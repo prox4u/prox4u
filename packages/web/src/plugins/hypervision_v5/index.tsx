@@ -4,6 +4,7 @@ import { EndpointFleetDot, ProxmoxNavTree } from './components/proxmox-nav-tree'
 import { EndpointPage } from './pages/endpoint';
 import { NodePage } from './pages/node';
 import { OverviewPage } from './pages/overview';
+import { WallPage } from './pages/wall';
 
 /**
  * Plugin Hypervision v5 — vue d'ensemble du parc, détail endpoint, détail nœud.
@@ -45,6 +46,9 @@ export const hypervisionPluginV5: Plugin = {
       { path: '/', element: OverviewPage },
       { path: '/e/:endpointId', element: EndpointPage },
       { path: '/e/:endpointId/n/:nodeId', element: NodePage },
+      // 63 lot 3c — mur d'écrans plein écran (opt-in : URL directe + bouton
+      // d'en-tête de la vue d'ensemble ; pas d'entrée menu — surface bornée).
+      { path: '/wall', element: WallPage },
     ],
     menu: [
       // « Vue d'ensemble » porte le sous-menu Proxmox (endpoints/nœuds, replié par
