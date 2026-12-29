@@ -920,6 +920,20 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
         render: () => <ResourceChartBody metric={metric} endpointId={resEp?.id} kpis={resKpis} timeframe={tf} />,
       });
     }
+    // 66 W1 (plan 66, Q1=C) — famille « dashboard » (MUR) : courbes FLEET
+    // (agrégat pondéré, endpointId=null) SANS sélecteur par carte — l'intention
+    // « dashboard général » est explicite ; timeframe fixe 7 j.
+    for (const metric of ['cpu', 'ram', 'storage'] as const) {
+      parts.set(`dash-fleet-${metric === 'storage' ? 'disk' : metric}`, {
+        render: () => <ResourceChartBody metric={metric} endpointId={undefined} kpis={kpis} timeframe="week" />,
+      });
+    }
+    // 66 W1 — une courbe CPU par cluster (id porté, figé — pas de réglage).
+    for (const ep of scopedEps) {
+      parts.set(`dash-cluster-${ep.id}`, {
+        render: () => <ResourceChartBody metric="cpu" endpointId={ep.id} kpis={ep.snapshot?.kpis ?? null} timeframe="week" />,
+      });
+    }
     parts.set('kpi-nodes', { render: () => <KpiNodesBody kpis={kpis} /> });
     parts.set('kpi-cpu', { render: () => <KpiCpuRamBody kpis={kpis} spark={[]} /> });
     parts.set('kpi-storage', { render: () => <KpiStorageBody kpis={kpis} spark={[]} /> });

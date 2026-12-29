@@ -2019,6 +2019,12 @@ export const fr: Record<string, string> = {
   'widgets.family.pra': 'PRA',
   // DRF-D2 (plan 52) — famille de la carte overview « Dérive de configuration ».
   'widgets.family.drift': 'Dérive',
+  // 66 W1 (plan 66) — famille « dashboard » (mur) : courbes fleet + par cluster.
+  'widgets.family.dashboard': 'Dashboard',
+  'dash.fleetCpu': 'CPU — parc (agrégat)',
+  'dash.fleetRam': 'RAM — parc (agrégat)',
+  'dash.fleetDisk': 'Stockage — parc (agrégat)',
+  'dash.fleetHint': 'Agrégat pondéré de tous les clusters — 7 jours.',
   'widgets.family.securite': 'Sécurité',
   'widgets.family.modules': 'Modules',
   'widgets.family.endpoints': 'Endpoints',

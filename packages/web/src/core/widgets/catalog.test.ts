@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_GRID_CLUSTERS, OVERVIEW_WIDGET_SPECS, overviewDynamicSpecs, overviewSpecs } from './catalog';
+import { MAX_GRID_CLUSTERS, OVERVIEW_WIDGET_SPECS, dashboardDynamicSpecs, overviewDynamicSpecs, overviewSpecs } from './catalog';
 
 /**
  * S6.4 — garde de non-régression du CATALOGUE UNIQUE : les specs doivent
@@ -14,10 +14,10 @@ const EPS_2 = [
 ];
 
 describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
-  it('34 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27/33/49/52', () => {
-    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(34);
+  it('37 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27/33/49/52/66', () => {
+    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(37);
     const ids = OVERVIEW_WIDGET_SPECS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(34);
+    expect(new Set(ids).size).toBe(37);
     expect(ids).toEqual([
       'res-cpu',
       'res-ram',
@@ -61,6 +61,10 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
     'costs-month',
     'timeline-recent',
     'pve-versions',
+    // 66 W1 — famille « dashboard » (mur) en FIN de tableau (invariant ep-<id>).
+    'dash-fleet-cpu',
+    'dash-fleet-ram',
+    'dash-fleet-disk',
     ]);
   });
 
@@ -91,8 +95,25 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
     expect(byId['backup-night']).toMatchObject({ family: 'backup', defaultInLibrary: true, default: { w: 6, h: 3 } });
   });
 
+  it('66 W1 — specs dashboard : famille, chart, magasin par défaut ; dash-cluster cap MAX_GRID_CLUSTERS', () => {
+    const byId = Object.fromEntries(OVERVIEW_WIDGET_SPECS.map((s) => [s.id, s]));
+    for (const id of ['dash-fleet-cpu', 'dash-fleet-ram', 'dash-fleet-disk']) {
+      expect(byId[id], id).toMatchObject({ family: 'dashboard', chart: true, defaultInLibrary: true, default: { w: 4, h: 3 }, minW: 3, minH: 2 });
+    }
+    const eps = Array.from({ length: 7 }, (_, i) => ({ id: `ep${i}`, name: `Ep${i}` }));
+    const dash = dashboardDynamicSpecs(eps);
+    expect(dash.map((s) => s.id)).toEqual(eps.map((e) => `dash-cluster-${e.id}`));
+    expect(dash.every((s) => s.family === 'dashboard' && s.chart === true)).toBe(true);
+    // 7 clusters > cap 6 → magasin par défaut ; 6 clusters → grille.
+    expect(dash.every((s) => s.defaultInLibrary === true)).toBe(true);
+    expect(dashboardDynamicSpecs(eps.slice(0, MAX_GRID_CLUSTERS)).every((s) => s.defaultInLibrary === undefined)).toBe(true);
+    // ordre du catalogue COMPLET : dash-cluster en toute fin (invariant ep-<id>).
+    const full = overviewSpecs(eps).map((s) => s.id);
+    expect(full.slice(-7)).toEqual(eps.map((e) => `dash-cluster-${e.id}`));
+  });
+
   it('toutes les specs statiques portent une famille connue du regroupement bibliothèque', () => {
-    const known = new Set(['ressources', 'kpis', 'noeuds', 'pra', 'securite', 'modules', 'endpoints', 'vms', 'backup', 'drift']);
+    const known = new Set(['ressources', 'kpis', 'noeuds', 'pra', 'securite', 'modules', 'endpoints', 'vms', 'backup', 'drift', 'dashboard']);
     for (const s of OVERVIEW_WIDGET_SPECS) {
       expect(s.family, `spec ${s.id}`).toBeTruthy();
       expect(known.has(s.family!), `famille inconnue ${s.family} (spec ${s.id})`).toBe(true);
@@ -116,12 +137,12 @@ describe('overviewDynamicSpecs / overviewSpecs (S6.4)', () => {
 
   it('overviewSpecs : ep-<id> insérés après influxdb (ordre du catalogue historique)', () => {
     const ids = overviewSpecs(EPS_2).map((s) => s.id);
-    expect(ids).toHaveLength(36); // 34 statiques + 2 ep-<id>
+    expect(ids).toHaveLength(41); // 37 statiques + 2 ep-<id> + 2 dash-cluster-<id> (66 W1)
     expect(ids.indexOf('ep-e1')).toBe(ids.indexOf('influxdb') + 1);
     expect(ids.indexOf('recent-tasks')).toBe(ids.indexOf('ep-e2') + 1);
   });
 
-  it('overviewSpecs sans endpoints : 34 specs statiques', () => {
-    expect(overviewSpecs([])).toHaveLength(34);
+  it('overviewSpecs sans endpoints : 37 specs statiques', () => {
+    expect(overviewSpecs([])).toHaveLength(37);
   });
 });

@@ -2018,6 +2018,12 @@ export const en: Record<string, string> = {
   'widgets.family.pra': 'PRA',
   // DRF-D2 (plan 52) — family of the « Configuration drift » overview card.
   'widgets.family.drift': 'Drift',
+  // 66 W1 (plan 66) — « dashboard » family (wall): fleet + per-cluster curves.
+  'widgets.family.dashboard': 'Dashboard',
+  'dash.fleetCpu': 'CPU — fleet (aggregate)',
+  'dash.fleetRam': 'RAM — fleet (aggregate)',
+  'dash.fleetDisk': 'Storage — fleet (aggregate)',
+  'dash.fleetHint': 'Weighted aggregate of all clusters — 7 days.',
   'widgets.family.securite': 'Security',
   'widgets.family.modules': 'Modules',
   'widgets.family.endpoints': 'Endpoints',

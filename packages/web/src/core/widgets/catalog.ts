@@ -143,6 +143,15 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   // 62 OVW-E (plan 62) — lot ⑤ : homogénéité des versions PVE par cluster
   // (snapshot WS — zéro API, aucune exigence de module). En FIN.
   { id: 'pve-versions', titleKey: 'overview.pveVersions.title', subtitleKey: 'overview.pveVersions.hint', family: 'securite', defaultInLibrary: true, default: { w: 6, h: 3 }, minW: 4, minH: 2 },
+  // 66 W1 (plan 66, Q1=C) — famille « dashboard » pour le MUR : courbes FLEET
+  // (agrégat pondéré tous clusters, SANS sélecteur par carte — l'intention
+  // « dashboard général » est explicite) + une courbe par cluster (specs
+  // dynamiques `dash-cluster-<id>`, cap MAX_GRID_CLUSTERS). MAGASIN par défaut
+  // (n'altère pas la grille overview) ; EN FIN de tableau (invariant insertion
+  // `ep-<id>` entre influxdb et recent-tasks).
+  { id: 'dash-fleet-cpu', titleKey: 'dash.fleetCpu', subtitleKey: 'dash.fleetHint', family: 'dashboard', defaultInLibrary: true, default: { w: 4, h: 3 }, minW: 3, minH: 2, chart: true },
+  { id: 'dash-fleet-ram', titleKey: 'dash.fleetRam', subtitleKey: 'dash.fleetHint', family: 'dashboard', defaultInLibrary: true, default: { w: 4, h: 3 }, minW: 3, minH: 2, chart: true },
+  { id: 'dash-fleet-disk', titleKey: 'dash.fleetDisk', subtitleKey: 'dash.fleetHint', family: 'dashboard', defaultInLibrary: true, default: { w: 4, h: 3 }, minW: 3, minH: 2, chart: true },
 ];
 
 /** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */
@@ -159,6 +168,25 @@ export function overviewDynamicSpecs(eps: OverviewEndpointRef[]): WidgetSpec[] {
   }));
 }
 
+/**
+ * 66 W1 — specs dynamiques « dashboard » : UNE courbe CPU par cluster
+ * (`dash-cluster-<id>`, id porté = pas de réglage par carte). Au-delà de
+ * MAX_GRID_CLUSTERS clusters : MAGASIN par défaut (ré-ajoutables une par
+ * une), même règle que `ep-<id>` (S6.3 G.3).
+ */
+export function dashboardDynamicSpecs(eps: OverviewEndpointRef[]): WidgetSpec[] {
+  return eps.map((ep) => ({
+    id: `dash-cluster-${ep.id}`,
+    title: `${ep.name} · CPU`,
+    family: 'dashboard',
+    defaultInLibrary: eps.length > MAX_GRID_CLUSTERS ? true : undefined,
+    default: { w: 4, h: 3 },
+    minW: 3,
+    minH: 2,
+    chart: true,
+  }));
+}
+
 /** Id de la spec statique après laquelle les specs `ep-<id>` sont insérées. */
 const EP_SPECS_AFTER = 'influxdb';
 
@@ -172,5 +200,8 @@ export function overviewSpecs(eps: OverviewEndpointRef[]): WidgetSpec[] {
     out.push(spec);
     if (spec.id === EP_SPECS_AFTER) out.push(...overviewDynamicSpecs(eps));
   }
+  // 66 W1 — les specs dynamiques `dashboard` ferment le catalogue (fin de
+  // tableau, invariant d'insertion `ep-<id>` préservé).
+  out.push(...dashboardDynamicSpecs(eps));
   return out;
 }
