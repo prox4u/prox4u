@@ -682,6 +682,16 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
                     ? t('vm.protection.haActive') + (prot.haGroup ? ` (${prot.haGroup})` : '')
                     : t('vm.protection.haDisabled')}
               </Row>
+              {/* 63 lot 1e — pare-feu VM (collecte config 63) — jamais supposé. */}
+              <Row label={t('vm.protection.firewall')}>
+                {config == null || config.firewall == null
+                  ? '—'
+                  : config.firewall
+                    ? t('vm.protection.fwOn', { n: config.fwIfaces ?? 0 })
+                    : (config.fwIfaces ?? 0) > 0
+                      ? t('vm.protection.fwIfaceOnly', { n: config.fwIfaces ?? 0 })
+                      : t('vm.protection.fwOff')}
+              </Row>
               <Row label={t('vm.protection.links')}>
                 <span className="flex flex-wrap gap-2">
                   <Link to={`/backups?ep=${encodeURIComponent(endpointId)}`} className="text-primary hover:underline">
@@ -941,6 +951,29 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
                     <dt className="text-muted-foreground">{t('vm.cfg.uptime')}</dt>
                     <dd className="font-medium tabular-nums">{formatUptime(vm.uptimeSec)}</dd>
                   </div>
+                  {/* 63 lot 1d (C3) — HA cluster + réplication + formats disque (lot 0/1a). */}
+                  <div>
+                    <dt className="text-muted-foreground">{t('vm.cfg.ha')}</dt>
+                    <dd className="font-medium">
+                      {vm.haState == null ? '—' : vm.haState === 'started' ? t('vm.ha.on') : t('vm.ha.off')}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">{t('vm.cfg.replication')}</dt>
+                    <dd className="font-medium">
+                      {vm.replication == null
+                        ? '—'
+                        : `${vm.replication.jobId || '?'} · ${
+                            vm.replication.lastSync != null
+                              ? t('vm.cfg.lastSync', { d: Math.max(0, Math.round((Date.now() / 1000 - vm.replication.lastSync) / 86400)) })
+                              : t('vm.backup.never')
+                          } · ${vm.replication.lastResult ?? '—'}`}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">{t('vm.cfg.diskFormat')}</dt>
+                    <dd className="font-medium">{(vm.diskFormats ?? []).join(', ') || '—'}</dd>
+                  </div>
                 </dl>
 
                 <div className="space-y-1">
@@ -1022,7 +1055,9 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
                       <div className="flex items-center justify-between font-medium">
                         {s.name}
                         <span className="tabular-nums text-muted-foreground">
-                          {s.time != null ? new Date(s.time * 1000).toLocaleDateString() : '—'}
+                          {s.time != null
+                            ? `${new Date(s.time * 1000).toLocaleDateString()} · ${t('vm.snap.age', { n: Math.max(0, Math.round((Date.now() / 1000 - s.time) / 86400)) })}`
+                            : '—'}
                         </span>
                       </div>
                       <div className="mt-0.5 flex gap-4 text-muted-foreground">

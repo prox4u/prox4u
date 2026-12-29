@@ -742,6 +742,9 @@ export class Prox4uClient implements DataSource {
         cpuHost: type === 'qemu' ? c.cpu === 'host' : undefined,
         // autostart (défaut PVE = 0/désactivé) : 1 = activé, absent/0 = désactivé.
         autostart: c.autostart === 1 || c.autostart === '1',
+        // 63 lot 1e — pare-feu VM : clé `firewall: 1` + interfaces `firewall=1`.
+        firewall: c.firewall === 1 || c.firewall === '1',
+        fwIfaces: Object.entries(c).filter(([k, v]) => /^(net|fw)\d*$/.test(k) && typeof v === 'string' && v.includes('firewall=1')).length,
       };
     } catch {
       return null;

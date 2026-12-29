@@ -1125,6 +1125,10 @@ export interface VmConfigInfo {
   cpuHost?: boolean;
   /** autostart activé ? (config `autostart`, défaut PVE = 0/désactivé). `false` = désactivé (absent ou 0). */
   autostart?: boolean;
+  /** 63 lot 1e — pare-feu VM : clé PVE `firewall: 1` (défaut 0 = désactivé). */
+  firewall?: boolean;
+  /** 63 lot 1e — interfaces porteuses de `firewall=1` (netN / options LXC). */
+  fwIfaces?: number;
 }
 
 /** Détail d'une VM (GET /api/vm-config?endpoint=&vmid=) : live + config + snapshots. */
