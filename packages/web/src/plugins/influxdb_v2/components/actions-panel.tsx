@@ -99,6 +99,10 @@ export function InfluxActionsPanel({
   const [restoreTables, setRestoreTables] = useState<Set<string>>(new Set());
   const [restoreFrom, setRestoreFrom] = useState('');
   const [restoreTo, setRestoreTo] = useState('');
+  /** 65 W2 (INF-D V2) — précision d'horodatage : 'preserve' (défaut) | 'seconds'. */
+  const [restoreNs, setRestoreNs] = useState<'preserve' | 'seconds'>('preserve');
+  /** 65 W2 — plages PAR table (datetime-local ; vide = plage globale). */
+  const [restoreRanges, setRestoreRanges] = useState<Record<string, { from: string; to: string }>>({});
   const [restoreReport, setRestoreReport] = useState<RestoreReport | null>(null);
   /** INF-F (plan 55 — D2) — override d'instance : '' = manifeste (défaut), 'global', ou endpointId. */
   const [restoreInstanceSel, setRestoreInstanceSel] = useState('');
@@ -233,6 +237,8 @@ export function InfluxActionsPanel({
       setRestoreTables(new Set());
       setRestoreFrom('');
       setRestoreTo('');
+      setRestoreNs('preserve'); // 65 W2 — add-only
+      setRestoreRanges({}); // 65 W2 — add-only
       setRestoreReport(null);
       setRestoreInstanceSel('');
       void loadShards();
@@ -298,6 +304,20 @@ export function InfluxActionsPanel({
       if (Number.isFinite(t2)) body.to = t2;
     }
     if (!dryRun && restoreTarget === 'replace') body.force = true;
+    // 65 W2 (INF-D V2) — add-only : ns (défaut preserve = champ absent) +
+    // plages par table (datetime-local → epoch s ; vide = non borné).
+    if (restoreNs !== 'preserve') body.ns = restoreNs;
+    const ranges: Record<string, { from: number | null; to: number | null }> = {};
+    for (const [tbl, r] of Object.entries(restoreRanges)) {
+      const rf = r.from !== '' ? Math.floor(new Date(r.from).getTime() / 1000) : null;
+      const rt = r.to !== '' ? Math.floor(new Date(r.to).getTime() / 1000) : null;
+      if (rf === null && rt === null) continue;
+      ranges[tbl] = {
+        from: rf !== null && Number.isFinite(rf) ? rf : null,
+        to: rt !== null && Number.isFinite(rt) ? rt : null,
+      };
+    }
+    if (Object.keys(ranges).length > 0) body.ranges = ranges;
     // INF-F (plan 55 — D2) : override d'instance add-only — '' = instance du
     // manifeste (pas de champ), 'global' = null explicite, sinon shard nommé.
     if (restoreInstanceSel === 'global') body.instance = null;
@@ -396,6 +416,14 @@ export function InfluxActionsPanel({
         details.push({ k: t('influxdb.actions.tables'), v: tablesLabel });
         if (restoreFrom || restoreTo) {
           details.push({ k: t('influxdb.restore.range'), v: `${restoreFrom || '…'} → ${restoreTo || '…'}` });
+        }
+        // 65 W2 (INF-D V2) — add-only : ns + plages par table tracés dans la confirmation.
+        if (restoreNs !== 'preserve') {
+          details.push({ k: t('influxdb.restore.ns'), v: t('influxdb.restore.ns.seconds') });
+        }
+        const nRanges = Object.values(restoreRanges).filter((r) => r.from !== '' || r.to !== '').length;
+        if (nRanges > 0) {
+          details.push({ k: t('influxdb.restore.ranges.count'), v: String(nRanges) });
         }
         requestAction(
           'database/restore',
@@ -499,6 +527,13 @@ export function InfluxActionsPanel({
     });
   };
   const toggleRestoreAll = () => setRestoreTables(restoreAllSelected ? new Set() : new Set(restoreAllNames));
+  /** 65 W2 — mutation d'une borne d'une plage par table. */
+  const setRestoreRange = (tbl: string, side: 'from' | 'to', v: string) => {
+    setRestoreRanges((prev) => {
+      const cur = prev[tbl] ?? { from: '', to: '' };
+      return { ...prev, [tbl]: { ...cur, [side]: v } };
+    });
+  };
   // INF-D — le formulaire de restauration est-il complet (fichier + tables + cible) ?
   const restoreFormValid =
     restoreFile !== '' &&
@@ -820,6 +855,50 @@ export function InfluxActionsPanel({
                   </label>
                 </div>
 
+                {/* 65 W2 (INF-D V2) — précision d'horodatage (défaut : ns préservés). */}
+                <div className="space-y-1">
+                  <label className="flex cursor-pointer items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      checked={restoreNs === 'seconds'}
+                      onChange={(e) => setRestoreNs(e.target.checked ? 'seconds' : 'preserve')}
+                      className="h-3.5 w-3.5"
+                    />
+                    <span className="text-muted-foreground">{t('influxdb.restore.ns.seconds')}</span>
+                  </label>
+                  <p className="text-xs text-muted-foreground">{t('influxdb.restore.ns.hint')}</p>
+                </div>
+
+                {/* 65 W2 — plages PAR table (repliable ; vide = plage globale). */}
+                {restoreAllNames.length > 0 && (
+                  <details className="rounded-md border p-2">
+                    <summary className="cursor-pointer text-sm text-muted-foreground">
+                      {t('influxdb.restore.ranges.title')}
+                    </summary>
+                    <p className="mt-1 text-xs text-muted-foreground">{t('influxdb.restore.ranges.hint')}</p>
+                    <div className="mt-2 max-h-48 space-y-1.5 overflow-y-auto">
+                      {restoreAllNames.map((name) => {
+                        const r = restoreRanges[name] ?? { from: '', to: '' };
+                        return (
+                          <div key={name} className="grid grid-cols-[8rem_1fr_1fr] items-center gap-2">
+                            <span className="truncate font-mono text-xs" title={name}>{name}</span>
+                            <Input
+                              type="datetime-local"
+                              value={r.from}
+                              onChange={(e) => setRestoreRange(name, 'from', e.target.value)}
+                            />
+                            <Input
+                              type="datetime-local"
+                              value={r.to}
+                              onChange={(e) => setRestoreRange(name, 'to', e.target.value)}
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </details>
+                )}
+
                 {/* Rapport d'essai à blanc (D4/D5/D6). */}
                 {restoreReport && (
                   <div className="space-y-1.5 rounded-md border p-2 text-xs">
@@ -846,6 +925,8 @@ export function InfluxActionsPanel({
                             {' · '}
                             {t('influxdb.restore.report.ignored', { count: ignoredTotal })}
                             {tb.subSecondRows > 0 && <> · {t('influxdb.restore.subSecond', { count: tb.subSecondRows })}</>}
+                            {/* 65 W2 — ns du CSV réécrits tels quels (mode preserve). */}
+                            {tb.nsPreserved && <> · {t('influxdb.restore.nsPreserved')}</>}
                             {tb.emptyTagOmitted > 0 && <> · {t('influxdb.restore.emptyTagOmitted', { count: tb.emptyTagOmitted })}</>}
                           </p>
                           {Object.entries(tb.ignored)
