@@ -23,6 +23,8 @@ import { AlertTriangle, RefreshCw, Search, ShieldAlert } from 'lucide-react';
 import { vmLink, nodeLink, whatIfElementId, whatIfWhySteps, type WhatIfOutcome, type WhatIfOutcomeKind, type WhatIfScenario } from '@prox4u/shared';
 import { formatBytes } from '../../../lib/utils';
 import { ResilienceSection } from './resilience-section';
+// 61 WIF-F1 (plan 61) — hypothèses nommées (avant/après sans toucher PVE).
+import { HypothesesSection } from './hypotheses-section';
 
 // W2 (plan 29) : le scénario PBS est RETIRÉ de la page (le moteur le simulait
 // comme un datastore de disques — « aucun impact » permanent) ; il sera réécrit
@@ -765,6 +767,17 @@ export function WhatIfPage() {
       {elements != null && elements.elements.length === 0 && !isAll && (
         <div className="rounded-xl border border-dashed p-4 text-center text-xs text-muted-foreground">{t('whatif.noElements')}</div>
       )}
+
+      {/* 61 WIF-F1 (plan 61) — hypothèses nommées : simulation avant/après du
+          patch sur l'élément/scénario COURANTS (même pipeline, zéro appel PVE
+          supplémentaire — caches topologie). */}
+      <HypothesesSection
+        endpoint={isAll ? null : target}
+        scenario={scenario}
+        element={isAll || elementParam === '' ? null : elementParam}
+        vlan={vlan}
+        labels={{ expand: t('whatif.resilience.collapse.expand'), collapse: t('whatif.resilience.collapse.collapse') }}
+      />
 
       {/* WIF-C (plan 45) — RTO/RPO par VM + recommandations (section autonome,
           fetch propre ; masquée en vue tous-clusters comme les éléments). */}

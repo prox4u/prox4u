@@ -16,12 +16,19 @@ import {
   type WhatIfResult,
   type WhatIfScenario,
 } from '@prox4u/shared';
+import {
+  applyWhatIfPatch,
+  whatIfOutcomeCounts,
+  type WhatIfHypothesisPatch,
+} from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 import type { WhatIfCriticalityStore } from '../../core/whatif-criticality.js';
 // WIF-E3 (plan 45) — topologie physique exportée par supervision (caches PVE chauds).
 import { computeTopology } from '../supervision/routes.js';
 import { buildWhatIfTopology, type WhatIfTopology } from './collect.js';
+import type { WhatIfHypothesisStore } from './hypotheses.js';
+import { parseHypothesisPatch } from './hypotheses.js';
 
 function parseScenario(raw: unknown): WhatIfScenario {
   return raw === 'network_failure' || raw === 'pbs_failure' || raw === 'node_failure' || raw === 'physical_network' || raw === 'backup_failure'
@@ -55,7 +62,13 @@ function stampResult(r: WhatIfResult, endpointId: string): WhatIfResult {
  * Topologie assemblée + cachée 5 min (collect.ts) ; réemploi du cache
  * réplication du poller et des règles d'alarme actives (seuils).
  */
-export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected: CollectedData, config: WhatIfCriticalityStore): void {
+export function registerWhatIf(
+  app: FastifyInstance,
+  ctx: AppContext,
+  collected: CollectedData,
+  config: WhatIfCriticalityStore,
+  hypotheses: WhatIfHypothesisStore,
+): void {
   /** Topologie d'un endpoint (snapshot courant + collecteur caché). null si endpoint inconnu. */
   async function topologyFor(endpointId: string, force = false): Promise<{ ep: (typeof ctx.endpoints)[number]; topo: WhatIfTopology } | null> {
     const ep = ctx.endpoints.find((e) => e.id === endpointId);
@@ -220,16 +233,29 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     };
   }
 
-  app.get('/api/whatif', async (req, reply) => {
-    const q = req.query as Record<string, string | undefined>;
-    const endpointId = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
-    if (!endpointId) return reply.code(400).send({ error: 'endpoint requis' });
-    const scenario = parseScenario(q.scenario);
-    const elementId = typeof q.element === 'string' && q.element !== '' ? q.element : undefined;
-    if (!elementId) return reply.code(400).send({ error: 'element requis' });
+  /**
+   * 61 WIF-F1 (plan 61) — CŒUR de calcul réutilisable (choix A validé : on mute
+   * `WhatIfInput` et on REJOUER le pipeline partagé — une seule source de
+   * vérité). Extrait du GET /api/whatif : mêmes validations, même input, même
+   * sortie. `patch` absent = simulation AVANT (comportement historique) ;
+   * patch présent = simulation APRÈS hypothèse (mutation pure via
+   * `applyWhatIfPatch`). En cas d'erreur : `{ ok: false, status }` que
+   * l'appelant applique comme statut de réponse.
+   */
+  async function computeWhatIf(
+    endpointId: string,
+    scenario: WhatIfScenario,
+    elementId: string,
+    vlan: number | null,
+    force: boolean,
+    patch?: WhatIfHypothesisPatch,
+  ): Promise<
+    | { ok: true; body: Record<string, unknown> }
+    | { ok: false; status: number; error: string; message?: string }
+  > {
     // W8.4 (plan 10) — `?refresh=1` : invalide le cache de topologie (collecte fraîche).
-    const built = await topologyFor(endpointId, q.refresh === '1');
-    if (!built) return reply.code(404).send({ error: 'endpoint-inconnu', message: `endpoint « ${endpointId} » inconnu` });
+    const built = await topologyFor(endpointId, force);
+    if (!built) return { ok: false, status: 404, error: 'endpoint-inconnu', message: `endpoint « ${endpointId} » inconnu` };
     // W3.3 (plan 29) — identifiant composé `kind:id@node` (éléments locaux par
     // nœud) ; forme legacy (`element=local-lvm`) → repli sans nœud.
     const parsed = parseWhatIfElementId(elementId);
@@ -249,7 +275,7 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
     // partagée avec /topology ; forme inconnue → 400 (pas de simulation muette).
     const physicalFailure = scenario === 'physical_network' ? parseNetworkFailureKey(elementId) : null;
     if (scenario === 'physical_network' && physicalFailure == null) {
-      return reply.code(400).send({ error: 'element-invalide', message: `élément réseau « ${elementId} » non reconnu (formes : sw:/br:/bond:/nic:)` });
+      return { ok: false, status: 400, error: 'element-invalide', message: `élément réseau « ${elementId} » non reconnu (formes : sw:/br:/bond:/nic:)` };
     }
     // WIF-D (plan 46) — datastore PBS : `backup:<serveur>/<datastore>` ; forme
     // inconnue → 400 (pas de simulation muette).
@@ -258,7 +284,7 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       const parsedBackup = parseWhatIfElementId(elementId);
       const parts = parsedBackup?.kind === 'backup' ? parsedBackup.id.split('/') : null;
       if (parts == null || parts.length !== 2 || parts[0] === '' || parts[1] === '') {
-        return reply.code(400).send({ error: 'element-invalide', message: `élément PBS « ${elementId} » non reconnu (forme : backup:<serveur>/<datastore>)` });
+        return { ok: false, status: 400, error: 'element-invalide', message: `élément PBS « ${elementId} » non reconnu (forme : backup:<serveur>/<datastore>)` };
       }
       backupEl = { server: parts[0]!, store: parts[1]! };
     }
@@ -268,8 +294,6 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
         : scenario === 'backup_failure' && backupEl != null
           ? { kind: 'backup', id: backupEl.store, server: backupEl.server }
           : parsed ?? { kind, id: elementId };
-    const vlanRaw = q.vlan;
-    const vlan = vlanRaw != null && vlanRaw !== '' && Number.isFinite(Number(vlanRaw)) ? Number(vlanRaw) : null;
     // WIF-E1 (plan 45) — verdict PRA de la panne de nœud : la demande du nœud
     // face à la capacité libre des AUTRES nœuds (moteur D3, seuils health.json).
     const absorption =
@@ -281,7 +305,7 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
             thresholds: ctx.config.health?.thresholds,
           })
         : null;
-    const result = simulateWhatIf({
+    const baseInput: WhatIfInput = {
       scenario,
       element,
       // W8.1 (plan 10) — endpointId au moteur : surcharges `endpoint/vmid` et
@@ -296,20 +320,39 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
       // WIF-E3 (plan 45) — topologie physique pour le scénario réseau physique.
       physical: built.topo.physical,
       // WIF-D (plan 46) — données de backup pour le scénario panne PBS.
-      backup: scenario === 'backup_failure' ? await backupInputFor(endpointId, q.refresh === '1') : undefined,
+      backup: scenario === 'backup_failure' ? await backupInputFor(endpointId, force) : undefined,
       criticality: config.getConfig(),
-    });
-    reply.send({
-      endpointId,
-      scenario,
-      ...result,
-      thresholds: built.topo.thresholds,
-      // WIF-E1 (plan 45) — verdict PRA (scénario panne de nœud uniquement).
-      absorption,
-      // W8.4 (plan 10) — instant de la COLLECTE (stable en cache) + requête.
-      collectedAt: built.topo.collectedAt,
-      fetchedAt: Date.now(),
-    });
+    };
+    // 61 WIF-F1 — patch hypothèse : mutation PURE de l'entrée, même pipeline.
+    const result = simulateWhatIf(patch == null ? baseInput : applyWhatIfPatch(baseInput, patch));
+    return {
+      ok: true,
+      body: {
+        endpointId,
+        scenario,
+        ...result,
+        thresholds: built.topo.thresholds,
+        // WIF-E1 (plan 45) — verdict PRA (scénario panne de nœud uniquement).
+        absorption,
+        // W8.4 (plan 10) — instant de la COLLECTE (stable en cache) + requête.
+        collectedAt: built.topo.collectedAt,
+        fetchedAt: Date.now(),
+      },
+    };
+  }
+
+  app.get('/api/whatif', async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const endpointId = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
+    if (!endpointId) return reply.code(400).send({ error: 'endpoint requis' });
+    const scenario = parseScenario(q.scenario);
+    const elementId = typeof q.element === 'string' && q.element !== '' ? q.element : undefined;
+    if (!elementId) return reply.code(400).send({ error: 'element requis' });
+    const vlanRaw = q.vlan;
+    const vlan = vlanRaw != null && vlanRaw !== '' && Number.isFinite(Number(vlanRaw)) ? Number(vlanRaw) : null;
+    const out = await computeWhatIf(endpointId, scenario, elementId, vlan, q.refresh === '1');
+    if (!out.ok) return reply.code(out.status).send({ error: out.error, ...(out.message != null ? { message: out.message } : {}) });
+    reply.send(out.body);
   });
 
   // 6.5 WIF (plan 57) — provider `whatif_critical_exposed` (métrique d'alarme
@@ -446,6 +489,82 @@ export function registerWhatIf(app: FastifyInstance, ctx: AppContext, collected:
    * l'endpoint (config). ZÉRO nouvel appel PVE — toutes les données sont
    * déjà collectées ; `?refresh=1` force la collecte whatif (comme /elements).
    */
+  // =========================================================================
+  // 61 WIF-F1 (plan 61) — HYPOTHÈSES nommées : scénarios de modification
+  // simulés AVANT/APRÈS sans toucher PVE (choix A validé : mutation PURE de
+  // l'entrée du moteur via applyWhatIfPatch + rejeu du pipeline partagé).
+  // Partagées entre utilisateurs (création authentifiée), suppression ADMIN.
+  // =========================================================================
+
+  app.get('/api/whatif/hypotheses', async (_req, reply) => {
+    reply.send({ hypotheses: hypotheses.all() });
+  });
+
+  app.post('/api/whatif/hypotheses', async (req, reply) => {
+    const user = req.authUser;
+    if (!user) return reply.code(401).send({ error: 'auth-requis' });
+    const body = (req.body ?? {}) as { name?: unknown; patch?: unknown };
+    if (typeof body.name !== 'string' || body.name.trim() === '' || body.name.length > 80) {
+      return reply.code(400).send({ error: 'nom-invalide', message: 'nom requis (1–80 caractères)' });
+    }
+    const patch = parseHypothesisPatch(body.patch);
+    if (patch == null) return reply.code(400).send({ error: 'patch-invalide', message: 'patch attendu : objet { addHaVmids?, removeHaVmids?, addReplicatedVmids?, sharedStorages? }' });
+    reply.code(201).send({ hypothesis: hypotheses.create(body.name.trim(), user.username, patch) });
+  });
+
+  app.delete('/api/whatif/hypotheses/:id', async (req, reply) => {
+    const user = req.authUser;
+    if (!user || user.role !== 'admin') return reply.code(403).send({ error: 'admin-only' });
+    const { id } = req.params as { id: string };
+    if (!hypotheses.remove(id)) return reply.code(404).send({ error: 'inconnue' });
+    reply.send({ ok: true });
+  });
+
+  /**
+   * Simulation AVANT/APRÈS d'une hypothèse : le même élément/scénario est
+   * rejoué SANS patch (avant) puis AVEC le patch (après) ; gain = deltas des
+   * counts d'outcomes + du score SPOF. Zéro nouvel appel PVE (caches topologie).
+   */
+  app.post('/api/whatif/hypotheses/:id/run', async (req, reply) => {
+    const h = hypotheses.get((req.params as { id: string }).id);
+    if (h == null) return reply.code(404).send({ error: 'inconnue' });
+    const body = (req.body ?? {}) as { endpoint?: unknown; scenario?: unknown; element?: unknown; vlan?: unknown };
+    const endpointId = typeof body.endpoint === 'string' && body.endpoint !== '' ? body.endpoint : undefined;
+    const elementId = typeof body.element === 'string' && body.element !== '' ? body.element : undefined;
+    if (!endpointId) return reply.code(400).send({ error: 'endpoint requis' });
+    if (!elementId) return reply.code(400).send({ error: 'element requis' });
+    const scenario = parseScenario(body.scenario);
+    const vlan = typeof body.vlan === 'number' && Number.isFinite(body.vlan) ? body.vlan : null;
+    const before = await computeWhatIf(endpointId, scenario, elementId, vlan, false, undefined);
+    if (!before.ok) return reply.code(before.status).send({ error: before.error, ...(before.message != null ? { message: before.message } : {}) });
+    const after = await computeWhatIf(endpointId, scenario, elementId, vlan, false, h.patch);
+    if (!after.ok) return reply.code(after.status).send({ error: after.error, ...(after.message != null ? { message: after.message } : {}) });
+    const countsBefore = whatIfOutcomeCounts(before.body as unknown as { outcomes: Array<{ kind: string; criticality: number }> });
+    const countsAfter = whatIfOutcomeCounts(after.body as unknown as { outcomes: Array<{ kind: string; criticality: number }> });
+    const gain = {
+      down: countsAfter.down - countsBefore.down,
+      protectionLost: countsAfter.protectionLost - countsBefore.protectionLost,
+      moved: countsAfter.moved - countsBefore.moved,
+      restarted: countsAfter.restarted - countsBefore.restarted,
+      degraded: countsAfter.degraded - countsBefore.degraded,
+      unknown: countsAfter.unknown - countsBefore.unknown,
+      criticalExposed: countsAfter.criticalExposed - countsBefore.criticalExposed,
+      spofScore:
+        Number(after.body.spofScore ?? 0) - Number(before.body.spofScore ?? 0),
+    };
+    reply.send({
+      hypothesis: h,
+      endpointId,
+      scenario,
+      element: elementId,
+      before: before.body,
+      after: after.body,
+      countsBefore,
+      countsAfter,
+      gain,
+    });
+  });
+
   app.get('/api/whatif/resilience', async (req, reply) => {
     const q = req.query as { endpoint?: string; refresh?: string } | undefined;
     const endpointId = typeof q?.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;

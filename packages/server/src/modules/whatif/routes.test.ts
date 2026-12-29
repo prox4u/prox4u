@@ -8,6 +8,7 @@ import type { DataSource } from '../../core/data-source.js';
 import type { BackupGuestState, PbsServerData } from '@prox4u/shared';
 import { WhatIfCriticalityStore } from '../../core/whatif-criticality.js';
 import { activeThresholds, buildWhatIfTopology, parseHaGroups, parseHaResources, parseHaSids, resetWhatIfTopologyCache } from './collect.js';
+import { WhatIfHypothesisStore } from './hypotheses.js';
 import { registerWhatIf } from './routes.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -168,7 +169,10 @@ async function buildApp(
     done();
   });
   const { store, dir } = makeStore();
-  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource(), opts.sites ?? []), mockPoller(opts.replicated ?? [], opts.backups ?? null, opts.nodes ?? [], opts.pbs ?? []), store);
+  // 61 WIF-F1 (plan 61) — store hypothèses (même dossier de test).
+  const hypotheses = new WhatIfHypothesisStore(path.join(dir, 'whatif-hypotheses.json'));
+  hypotheses.init();
+  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource(), opts.sites ?? []), mockPoller(opts.replicated ?? [], opts.backups ?? null, opts.nodes ?? [], opts.pbs ?? []), store, hypotheses);
   await app.ready();
   return { app, auditAppend, store, dir };
 }
@@ -793,6 +797,83 @@ describe('/api/admin/whatif-criticality', () => {
     expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { vms: { 'e1/abc': 1 } } })).statusCode).toBe(400);
     expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { poolWeights: { prod: -1 } } })).statusCode).toBe(400);
     expect((await app.inject({ method: 'PUT', url: '/api/admin/whatif-criticality', payload: { clusterTagWeights: { e1: { critical: 'x' } } } })).statusCode).toBe(400);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+});
+// =========================================================================
+// 61 WIF-F1 (plan 61) — hypothèses nommées : CRUD + run avant/après.
+// =========================================================================
+describe('/api/whatif/hypotheses (61 WIF-F1)', () => {
+  it('POST crée (authentifié) + GET liste ; nom invalide → 400', async () => {
+    const { app, dir } = await buildApp('user');
+    const bad = await app.inject({ method: 'POST', url: '/api/whatif/hypotheses', payload: { name: '  ', patch: {} } });
+    expect(bad.statusCode).toBe(400);
+    const ok = await app.inject({ method: 'POST', url: '/api/whatif/hypotheses', payload: { name: '+HA srv-app', patch: { addHaVmids: [105] } } });
+    expect(ok.statusCode).toBe(201);
+    const created = ok.json() as { hypothesis: { id: string; author: string; patch: { addHaVmids: number[] } } };
+    expect(created.hypothesis.author).toBe('user');
+    expect(created.hypothesis.patch.addHaVmids).toEqual([105]);
+    const list = await app.inject({ method: 'GET', url: '/api/whatif/hypotheses' });
+    expect((list.json() as { hypotheses: unknown[] }).hypotheses).toHaveLength(1);
+    // Persistance disque : le fichier existe et relit la même entrée.
+    const h2 = new WhatIfHypothesisStore(path.join(dir, 'whatif-hypotheses.json'));
+    h2.init();
+    expect(h2.all().map((h) => h.name)).toEqual(['+HA srv-app']);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('POST sans session → 401 ; DELETE non-admin → 403 (même store), admin → ok', async () => {
+    const anon = await buildApp(undefined);
+    expect((await anon.app.inject({ method: 'POST', url: '/api/whatif/hypotheses', payload: { name: 'x', patch: {} } })).statusCode).toBe(401);
+    await anon.app.close();
+    // 403 : création + suppression dans la MÊME app (store par app).
+    const u = await buildApp('user');
+    const hu = (await u.app.inject({ method: 'POST', url: '/api/whatif/hypotheses', payload: { name: 'h', patch: {} } })).json() as { hypothesis: { id: string } };
+    expect((await u.app.inject({ method: 'DELETE', url: `/api/whatif/hypotheses/${hu.hypothesis.id}` })).statusCode).toBe(403);
+    await u.app.close();
+    // 200 : même schéma côté admin.
+    const a = await buildApp('admin');
+    const ha = (await a.app.inject({ method: 'POST', url: '/api/whatif/hypotheses', payload: { name: 'h', patch: {} } })).json() as { hypothesis: { id: string } };
+    expect((await a.app.inject({ method: 'DELETE', url: `/api/whatif/hypotheses/${ha.hypothesis.id}` })).statusCode).toBe(200);
+    expect((await a.app.inject({ method: 'DELETE', url: '/api/whatif/hypotheses/inconnu' })).statusCode).toBe(404);
+    rmSync(a.dir, { recursive: true, force: true });
+    await a.app.close();
+  });
+
+  it('POST .../run : « +réplication sur 101 » → down 101 bascule en moved (gain réel, sans toucher PVE)', async () => {
+    const { app, dir } = await buildApp('user');
+    // 101 a ses disques sur local-lvm (LOCAL) : la HA seule ne suffirait pas
+    // (disques perdus — sémantique documentée node_failure) ; la réplication
+    // fraîche fait basculer la VM → moved.
+    const hid = (await app.inject({ method: 'POST', url: '/api/whatif/hypotheses', payload: { name: '+réplication 101', patch: { addReplicatedVmids: [101] } } })).json() as { hypothesis: { id: string } };
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/whatif/hypotheses/${hid.hypothesis.id}/run`,
+      payload: { endpoint: 'e1', scenario: 'node_failure', element: 'pve1' },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as {
+      countsBefore: { down: number; moved: number };
+      countsAfter: { down: number; moved: number };
+      gain: { down: number; moved: number };
+    };
+    // Sans patch : 101 down (panne nœud, disques locaux). Avec réplication : moved.
+    expect(body.countsBefore.down).toBe(body.countsAfter.down + 1);
+    expect(body.gain.down).toBe(-1);
+    expect(body.gain.moved).toBe(1);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('run élément inconnu (forme réseau invalide) → 400 ; hypothèse inconnue → 404', async () => {
+    const { app, dir } = await buildApp('user');
+    const hid = (await app.inject({ method: 'POST', url: '/api/whatif/hypotheses', payload: { name: 'h', patch: {} } })).json() as { hypothesis: { id: string } };
+    expect(
+      (await app.inject({ method: 'POST', url: `/api/whatif/hypotheses/${hid.hypothesis.id}/run`, payload: { endpoint: 'e1', scenario: 'physical_network', element: 'bidon' } })).statusCode,
+    ).toBe(400);
+    expect((await app.inject({ method: 'POST', url: '/api/whatif/hypotheses/inconnue/run', payload: { endpoint: 'e1', element: 'local-lvm' } })).statusCode).toBe(404);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });

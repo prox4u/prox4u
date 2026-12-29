@@ -182,6 +182,8 @@ export { backupWindowBusySec, backupWindowDays, marginalCostBreakdown, diffScena
 // 60 SIM V2 (plan 60) — SpreadsheetML générique + writer PDF texte PUR.
 export { toSpreadsheetML, xmlEsc } from './spreadsheet.js';
 export { toPdfDocument, pdfAscii } from './pdf-text.js';
+// 61 WIF-F1 (plan 61) — hypothèses what-if (mutation PURE de WhatIfInput).
+export { applyWhatIfPatch, whatIfOutcomeCounts, type WhatIfHypothesis, type WhatIfHypothesisPatch } from './whatif-hypothesis.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';

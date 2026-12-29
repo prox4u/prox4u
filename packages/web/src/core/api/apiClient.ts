@@ -33,6 +33,8 @@ import type {
   WhatIfResult,
   WhatIfSpofCandidate,
   WhatIfCriticalityConfig,
+  WhatIfHypothesis,
+  WhatIfHypothesisPatch,
   NodeAbsorptionResult,
   BackupFailureSummary,
   ResilienceResponse,
@@ -326,6 +328,76 @@ export function fetchWhatIfElements(endpoint: string, scenario: WhatIfScenario, 
 export function fetchWhatIfResilience(endpoint: string, refresh = false): Promise<ResilienceResponse> {
   const refreshQ = refresh ? '&refresh=1' : '';
   return getJson<ResilienceResponse>(`/api/whatif/resilience?endpoint=${encodeURIComponent(endpoint)}${refreshQ}`);
+}
+
+// =========================================================================
+// 61 WIF-F1 (plan 61) — HYPOTHÈSES nommées (avant/après sans toucher PVE).
+// =========================================================================
+
+/** Counts d'outcomes (partagés — mêmes champs que `whatIfOutcomeCounts`). */
+export interface WhatIfOutcomeCountsBody {
+  down: number;
+  protectionLost: number;
+  moved: number;
+  restarted: number;
+  degraded: number;
+  unknown: number;
+  criticalExposed: number;
+}
+
+export interface WhatIfHypothesesResponse {
+  hypotheses: WhatIfHypothesis[];
+}
+
+export interface WhatIfHypothesisRunResponse {
+  hypothesis: WhatIfHypothesis;
+  endpointId: string;
+  scenario: WhatIfScenario;
+  element: string;
+  before: WhatIfSimResponse;
+  after: WhatIfSimResponse;
+  countsBefore: WhatIfOutcomeCountsBody;
+  countsAfter: WhatIfOutcomeCountsBody;
+  /** delta après − avant (négatif = gain). */
+  gain: WhatIfOutcomeCountsBody & { spofScore: number };
+}
+
+export function fetchWhatIfHypotheses(): Promise<WhatIfHypothesesResponse> {
+  return getJson<WhatIfHypothesesResponse>('/api/whatif/hypotheses');
+}
+
+export function createWhatIfHypothesis(name: string, patch: WhatIfHypothesisPatch): Promise<{ hypothesis: WhatIfHypothesis }> {
+  return fetch('/api/whatif/hypotheses', {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name, patch }),
+  }).then(async (res) => {
+    const body = (await res.json().catch(() => ({}))) as { hypothesis?: WhatIfHypothesis; message?: string; error?: string };
+    if (!res.ok) throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
+    return body as { hypothesis: WhatIfHypothesis };
+  });
+}
+
+export function deleteWhatIfHypothesis(id: string): Promise<{ ok: boolean }> {
+  return fetch(`/api/whatif/hypotheses/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(async (res) => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return (await res.json()) as { ok: boolean };
+  });
+}
+
+export function runWhatIfHypothesis(
+  id: string,
+  body: { endpoint: string; scenario: WhatIfScenario; element: string; vlan?: number | null },
+): Promise<WhatIfHypothesisRunResponse> {
+  return fetch(`/api/whatif/hypotheses/${encodeURIComponent(id)}/run`, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then(async (res) => {
+    const out = (await res.json().catch(() => ({}))) as WhatIfHypothesisRunResponse & { message?: string; error?: string };
+    if (!res.ok) throw new Error(out.message ?? out.error ?? `HTTP ${res.status}`);
+    return out;
+  });
 }
 
 export function fetchWhatIfCriticalityAdmin(): Promise<WhatIfCriticalityAdminResponse> {
