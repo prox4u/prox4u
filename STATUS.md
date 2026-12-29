@@ -6177,6 +6177,15 @@ déploiement depuis /storage, chevron seul — tous ✓.
 - **Docs** : DEPLOY.md/EN §6 mention croisée UI · STATUS + MASTER.
 - **Reporté** : ③ éditeur `.env` (lot séparé — redondant kit, risqué) ; lot 72 C (`42-tls-pki.sh`)
   toujours en attente de ses déclencheurs.
+- **Itérations d'affichage (retours utilisateur en direct, 4 commits)** : `38a79e0` colonnes
+  Utilisateur/tokenId/caFile + tooltip topologie + PBS Serves/Parts → `02dc515` topologie en
+  **sous-ligne par nœud** (pas de tooltip), colonne tokenId **supprimée** (demande), URLs
+  wrappées (pas de scroll horizontal) → `2f8285a` **une sous-ligne PAR nœud** + onglet renommé
+  « Serveurs surveillés » → **« Serveurs Proxmox »** (FR/EN) → `4224e6f` sous-lignes **alignées
+  sous la colonne Nom** (cellule vide en Id). DOM live vérifié à chaque étape (Playwright).
+- **Session 29/12 CLOSE** : plans 71, 72 (A0+A+B+D), 73 livrés ; reste ouvert = lot 72 C
+  (déclencheurs : serveur cible + cert PKI client), ③ éditeur .env, C12 migration prod,
+  D-3/W4/persistance firstSeen (reports plan 71).
 
 ## ✅ Fait — 2026-12-29 : plan 72 livré A0+A+B+D (outillage déploiement greenfield) — lot C en attente
 
