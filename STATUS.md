@@ -6167,6 +6167,22 @@ déploiement depuis /storage, chevron seul — tous ✓.
   `@prox4u/shared` → dist périmé) — rebuild shared + web, clés vérifiées dans
   `dist/assets` (piège de gate : comparer le SOURCE, pas le bundle).
 
+## ✅ Constat — 2026-12-29 : anomalie K10 backup labo (verdict : artefact de relances chevauchées)
+
+- **Test propre** (instance unique vérifiée) : backup db `raw` déclenché
+  17:48:08 UTC via POST /api/influxdb/actions/database/backup → tâche
+  `78babe6c-da44-4785-88df-227618c34a0e` **`succeeded`** (fin 17:55:15 UTC,
+  27 tables / 58 767 533 lignes).
+- **Preuves** : fichier tâche `data/tasks/78babe6c-….json` = statut terminal
+  `succeeded` + `result.file = backup-raw-2026-12-29-174808.zip` ; ZIP final
+  `data/influx-backups/backup-raw-2026-12-29-174808.zip` présent
+  (570 774 685 o) ; **plus de `.part` 174808** (seul subsiste un `.part`
+  `proxmox-173005` hérité des relances précédentes).
+- **Verdict** : l'échec antérieur « interrompue par un redémarrage du serveur »
+  (9 tâches au catalogue) est un **artefact de relances serveur chevauchées**
+  lors des recettes — **pas un bug K10** ; en instance unique le backup
+  aboutit proprement.
+
 ## ✅ Fait — 2026-12-29 : plan 70 livré (G4 — page InfluxDB par onglets, influxdb_v3) — PLAN 70 CLOS
 
 - **Périmètre** : dernier chantier restant de la famille influxdb (plan 07 §G4) —
