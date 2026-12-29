@@ -6145,6 +6145,38 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 62 Phase 7 P4 livré (OVW-E) — 5 widgets + dispositions DSI/Exploitation + clôture rollback v(N-1)
+
+> ① `90a59cc` top-consumers + `visibleWidgetSpecs` ; ② `e32b855`
+> audit-summary ; ③ `7065d3e` costs-month ; ④ `289f03e` timeline-recent ;
+> ⑤ `165e967` pve-versions ; ⑥ `a9bf404` dispositions DSI/Exploitation ;
+> fix `7b65c30` (hooks conditionnels) ; ⑦ pré-requis `994dc14` +
+> suppressions `2e7d460` `f5ec69d` `f7f9518` `acb2e38` `9bf4837` `7a5f88b`
+> `edd293b` `84915f9` `fc1e055` `7693e0a` + fix libs `bd288bd` ;
+> ⑧ docs `15eccd1`.
+
+- **OVW-E** : 5 cartes add-only (`defaultInLibrary`) — top-consumers
+  (snapshot WS), audit-summary (snapshot WS + module `audit`), costs-month
+  (`/api/costs` 30 j + module `costs`), timeline-recent (`/api/timeline` 24 h
+  + module `timeline`), pve-versions (snapshot WS, PUR `pveVersionSummary`) ;
+  filtre de droits `visibleWidgetSpecs` (PUR shared) ; **dispositions
+  DSI / Exploitation** (`overview-presets.ts` PUR + `packPresetLayout`,
+  confirmation, disposition utilisateur ensuite).
+- **Bug trouvé et corrigé en recette** : deux `useMemo` appelés DANS le
+  callback du useMemo catalogue → hooks conditionnels → crash React au clic
+  disposition (`7b65c30`).
+- **Clôture rollback v(N-1)** (arbitrage D, 1 commit/version) :
+  `hypervision_v2/v3/v4`, `vm-view_v2/v3/v4`, `whatif` v1, `drift` v1,
+  `centreon-nsca` v1, `influxdb` v1 supprimés ; composants croisés migrés
+  v4→v5 au pré-requis ; libs admin (nsca-api, influx-backup-api) restaurées
+  dans les familles v2 ; v5 = seule version des familles hypervision/vm-view.
+- **Recette live** : captures `inf-w-08→11` (top-consumers réel AMD-IA,
+  disposition Exploitation 6 cartes, disposition DSI 10 cartes + coûts/audit/
+  versions PVE réels, reset disposition) ; persistance rechargement validée.
+- Gates : shared 1578/1578 · web tsc 0 + 34/34 + build · i18n 3188=3188.
+- **Chantier DASHBOARD demandé** (graphiques généraux + clusters) — planifié
+  après P4 (plan 62 §5).
+
 ## ✅ Fait — 2026-12-29 : plan 61 Phase 7 P3 livré (piste Résilience) — WIF-F, DRF-F/G, TOP-F4/F5/F6
 
 > ① `949df11` hypothèses avant/après ; ② `e526550` historique 90 j + timeline
