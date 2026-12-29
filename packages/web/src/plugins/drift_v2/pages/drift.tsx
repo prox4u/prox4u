@@ -36,6 +36,8 @@ import { CoherenceBody } from '../components/coherence-tab';
 import { HistoryBody } from '../components/history-tab';
 // DRF-E2 (plan 52) — panneau « Fenêtres planifiées » (marquage planned).
 import { PlannedWindowsBody } from '../components/planned-windows';
+// Plan 71 (DRF-V2/E1) — « Comparer deux dates » (historique borné N=30).
+import { SnapshotHistoryBody } from '../components/snapshot-history';
 import { AlertTriangle, ChevronLeft, ChevronRight, Download, ExternalLink, FileDiff, Printer, RefreshCw, Search, ShieldCheck, X } from 'lucide-react';
 
 const OP_CLASS: Record<DriftDiff['op'], string> = {
@@ -708,6 +710,11 @@ export function DriftPage() {
           les écarts apparus dans la fenêtre sont marqués « planifié », non
           comptés par la métrique config_drift). */}
       {target && <PlannedWindowsBody endpointId={target} endpointName={endpointName} isAdmin={isAdmin} />}
+
+      {/* Plan 71 (DRF-V2/E1) — « Comparer deux dates » : historique borné des
+          snapshots du cluster sélectionné + diff serveur entre deux
+          instantanés. Add-only (sections existantes inchangées). */}
+      {target && <SnapshotHistoryBody endpointId={target} />}
 
       {baselineMsg && (
         <div className={`rounded-xl border p-3 text-xs ${baselineMsg.ok ? 'border-ok/40 bg-ok/10 text-ok' : 'border-crit/40 bg-crit/10 text-crit'}`}>

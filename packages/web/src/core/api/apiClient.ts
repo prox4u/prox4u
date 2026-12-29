@@ -629,6 +629,38 @@ export function fetchConfigDriftDetail(endpoint: string): Promise<ConfigDriftDet
   return getJson<ConfigDriftDetail>(`/api/config-drift?endpoint=${encodeURIComponent(endpoint)}`);
 }
 
+// --- Plan 71 (DRF-V2/E1) : historique borné N=30 + comparaison deux dates
+
+/** Métadonnées de l'historique (sélecteur UI — les catégories ne sortent jamais). */
+export interface DriftSnapshotMeta {
+  takenAt: number;
+}
+
+export interface DriftSnapshotsResponse {
+  endpointId: string;
+  snapshots: DriftSnapshotMeta[];
+  max: number;
+}
+
+export interface DriftHistoryDiffResponse {
+  endpointId: string;
+  from: number;
+  to: number;
+  diffs: DriftDiff[];
+  counts: Partial<Record<DriftCategory, number>>;
+  fetchedAt: number;
+}
+
+export function fetchDriftSnapshots(endpoint: string): Promise<DriftSnapshotsResponse> {
+  return getJson<DriftSnapshotsResponse>(`/api/config-drift/snapshots?endpoint=${encodeURIComponent(endpoint)}`);
+}
+
+export function fetchDriftHistoryDiff(endpoint: string, from: number, to: number): Promise<DriftHistoryDiffResponse> {
+  return getJson<DriftHistoryDiffResponse>(
+    `/api/config-drift/history-diff?endpoint=${encodeURIComponent(endpoint)}&from=${from}&to=${to}`,
+  );
+}
+
 // --- DRF-D3 (plan 52 — spec 11 §D-3) : cohérence inter-clusters
 
 /** Modèle de cohérence — MÉTADONNÉES (le snapshot ne sort jamais de l'API). */
