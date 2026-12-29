@@ -102,7 +102,7 @@ import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
 import { RangeSelectorInline, TIME_RANGES } from '../../../core/widgets/range-selector';
 import { useWidgetSetting } from '../../../core/widgets/use-widget-setting';
 import { useLegacyConfigSeed } from '../../../core/widgets/use-legacy-config-seed';
-import { overviewSpecs } from '../../../core/widgets/catalog';
+import { MAX_GRID_CLUSTERS, overviewSpecs } from '../../../core/widgets/catalog';
 import { ScopeBar } from '../components/scope-bar';
 import { layoutsEqual, type CoreWidgetDef } from '../../../core/widgets/types';
 
@@ -1218,8 +1218,36 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
   const setWall = useUserConfig((s) => s.setWall);
   const wallPages = useMemo<WallPageConfig[]>(() => {
     if (wallCfg?.pages && wallCfg.pages.length > 0) return wallCfg.pages;
-    return [{ id: 'p-overview', name: 'Overview', layout: stored?.layout ?? [], library: stored?.library ?? [] }];
-  }, [wallCfg, stored]);
+    // 66 W2 — seed premier accès (config `wall` ABSENTE uniquement — migration
+    // tolérante : une config existante n'est JAMAIS réécrite) : « Overview »
+    // (miroir overviewV5) + « Général » (courbes fleet) + « Clusters » (une
+    // courbe CPU par cluster, cap MAX_GRID_CLUSTERS comme le catalogue).
+    return [
+      { id: 'p-overview', name: 'Overview', layout: stored?.layout ?? [], library: stored?.library ?? [] },
+      {
+        id: 'p-fleet',
+        name: 'Général',
+        layout: [
+          { widgetId: 'dash-fleet-cpu', x: 0, y: 0, w: 4, h: 3 },
+          { widgetId: 'dash-fleet-ram', x: 4, y: 0, w: 4, h: 3 },
+          { widgetId: 'dash-fleet-disk', x: 8, y: 0, w: 4, h: 3 },
+        ],
+        library: [],
+      },
+      {
+        id: 'p-clusters',
+        name: 'Clusters',
+        layout: scopedEps.slice(0, MAX_GRID_CLUSTERS).map((ep, i) => ({
+          widgetId: `dash-cluster-${ep.id}`,
+          x: (i % 3) * 4,
+          y: Math.floor(i / 3) * 3,
+          w: 4,
+          h: 3,
+        })),
+        library: [],
+      },
+    ];
+  }, [wallCfg, stored, scopedEps]);
   const [wallIdx, setWallIdx] = useState(0);
   const chartIds = useMemo(() => new Set(catalog.filter((c) => c.chart === true).map((c) => c.id)), [catalog]);
   const wallRotatable = useMemo(
