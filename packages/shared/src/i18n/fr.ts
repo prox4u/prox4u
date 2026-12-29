@@ -3117,6 +3117,7 @@ export const fr: Record<string, string> = {
   'whatif.synthesis.col.critical': 'Critiques exposés',
   'whatif.synthesis.col.verdict': 'Verdict PRA',
   'whatif.synthesis.col.rto': 'RTO / RPO max',
+  'whatif.export.scope': 'Périmètre',
   'whatif.resilience.noSite': 'Sans site',
   'whatif.resilience.rpoNever': '∞ — jamais',
   'whatif.resilience.summary.vms': 'VMs',

@@ -19,9 +19,10 @@ import { Card, CardContent } from '../../../components/ui/card';
 import { Input, Select } from '../../../components/ui/input';
 import { SortableHead, toggleSort, type SortState } from '../../../components/ui/sortable-head';
 import { VersionBadge } from '../../../components/ui/version-badge';
-import { AlertTriangle, RefreshCw, Search, ShieldAlert } from 'lucide-react';
-import { vmLink, nodeLink, whatIfElementId, whatIfWhySteps, type WhatIfOutcome, type WhatIfOutcomeKind, type WhatIfScenario } from '@prox4u/shared';
+import { AlertTriangle, Download, RefreshCw, Search, ShieldAlert } from 'lucide-react';
+import { vmLink, nodeLink, whatIfElementId, whatIfWhySteps, type WhatIfOutcome, type WhatIfOutcomeKind, type WhatIfScenario, vmExportToCsv, toSpreadsheetML, toPdfDocument } from '@prox4u/shared';
 import { formatBytes } from '../../../lib/utils';
+import { datedFilename, downloadText } from '../../../lib/download';
 import { ResilienceSection } from './resilience-section';
 // 61 WIF-F1 (plan 61) — hypothèses nommées (avant/après sans toucher PVE).
 import { HypothesesSection } from './hypotheses-section';
@@ -278,6 +279,31 @@ export function WhatIfPage() {
 
   const onSort = (key: WhatIfSortKey) => setSort((s) => toggleSort(s ?? { key: 'vm', dir: 'asc' }, key, 'asc'));
 
+  // --- 61 WIF-F4 (plan 61) — export des résultats (CSV/XLS/PDF, Q4/F figés) -----
+  // Grille = outcomes TRITÉS/FLTRÉS affichés + en-tête d'audit (périmètre,
+  // scénario, élément, date des données). Writers réemploys : vmExportToCsv
+  // (58), toSpreadsheetML (60), toPdfDocument (60, texte PUR).
+  const exportResults = (fmt: 'csv' | 'xls' | 'pdf') => {
+    if (sortedOutcomes.length === 0) return;
+    const header = ['vmid', 'name', 'node', 'kind', 'reason', 'criticality', 'assertion'];
+    const rows = sortedOutcomes.map((o) => [o.vmid, o.name, o.node, o.kind, o.reason, o.criticality, o.assertion]);
+    const meta = [
+      `${t('whatif.export.scope')} : ${target}`,
+      `${t('whatif.scenario')} : ${scenario}`,
+      elementParam !== '' ? `${t('whatif.element')} : ${elementParam}` : '',
+      `${t('whatif.collectedAt')} : ${collectedAt != null ? new Date(collectedAt).toLocaleString() : '—'}`,
+    ].filter((x) => x !== '');
+    const base = `whatif-${target}${elementParam !== '' ? `-${elementParam.replace(/[^\w.-]/g, '_')}` : ''}`;
+    if (fmt === 'csv') {
+      downloadText(vmExportToCsv(header, rows, 'fr'), datedFilename(base, 'csv'), 'text/csv;charset=utf-8');
+    } else if (fmt === 'xls') {
+      downloadText(toSpreadsheetML(header, rows.map((r) => r.map(String)), 'What-if'), datedFilename(base, 'xls'), 'application/vnd.ms-excel;charset=utf-8');
+    } else {
+      const lines = [...meta, '', `${header.join('\t')}`, ...rows.map((r) => r.map(String).join('\t'))];
+      downloadText(toPdfDocument(`What-if — ${target} — ${scenario}`, lines), datedFilename(base, 'pdf'), 'application/pdf');
+    }
+  };
+
   /** « Pourquoi ce résultat » — règles du moteur dans l'ordre (W9.4). */
   const whyOf = (o: WhatIfOutcome): string =>
     whatIfWhySteps(o.reason)
@@ -351,10 +377,25 @@ export function WhatIfPage() {
             </p>
           )}
         </div>
-        <Button variant="outline" size="md" onClick={refreshAll} disabled={simLoading || !target}>
-          <RefreshCw className={`h-3.5 w-3.5 ${simLoading ? 'animate-spin' : ''}`} />
-          {t('whatif.refresh')}
-        </Button>
+        <div className="flex items-center gap-2">
+          {/* 61 WIF-F4 (plan 61) — export des résultats affichés. */}
+          <Button variant="outline" size="md" onClick={() => exportResults('csv')} disabled={sortedOutcomes.length === 0}>
+            <Download className="h-3.5 w-3.5" />
+            CSV
+          </Button>
+          <Button variant="outline" size="md" onClick={() => exportResults('xls')} disabled={sortedOutcomes.length === 0}>
+            <Download className="h-3.5 w-3.5" />
+            XLS
+          </Button>
+          <Button variant="outline" size="md" onClick={() => exportResults('pdf')} disabled={sortedOutcomes.length === 0}>
+            <Download className="h-3.5 w-3.5" />
+            PDF
+          </Button>
+          <Button variant="outline" size="md" onClick={refreshAll} disabled={simLoading || !target}>
+            <RefreshCw className={`h-3.5 w-3.5 ${simLoading ? 'animate-spin' : ''}`} />
+            {t('whatif.refresh')}
+          </Button>
+        </div>
       </div>
 
       <Card>
