@@ -14,6 +14,12 @@ interface Props {
   onReset: () => void;
   /** Nombre de widgets dans la bibliothèque (badge sur le bouton). */
   libraryCount: number;
+  /**
+   * 62 OVW-E (plan 62) — dispositions prêtes à l'emploi (DSI / Exploitation,
+   * spec 02 §E) : boutons appliquant un PageConfig prédéfini. Optionnel
+   * (pages qui n'en veulent pas — add-only).
+   */
+  presets?: Array<{ id: string; label: string; onApply: () => void }>;
 }
 
 /**
@@ -22,7 +28,7 @@ interface Props {
  * RÉINITIALISER (layout par défaut, avec confirmation) et indicateur de
  * sauvegarde (store user-config — PUT débridé côté serveur).
  */
-export function WidgetToolbar({ libraryOpen, onToggleLibrary, onReset, libraryCount }: Props) {
+export function WidgetToolbar({ libraryOpen, onToggleLibrary, onReset, libraryCount, presets }: Props) {
   const { t } = useTranslation();
 
   // Signale à la topbar que la page a sa propre barre d'outils (→ le bouton
@@ -44,6 +50,12 @@ export function WidgetToolbar({ libraryOpen, onToggleLibrary, onReset, libraryCo
         {t('widgets.library')}
         {libraryCount > 0 && <Badge tone="primary">{libraryCount}</Badge>}
       </Button>
+      {presets != null &&
+        presets.map((p) => (
+          <Button key={p.id} variant="ghost" size="sm" title={t('widgets.presets.hint')} onClick={p.onApply}>
+            {p.label}
+          </Button>
+        ))}
       <Button
         variant="ghost"
         size="sm"

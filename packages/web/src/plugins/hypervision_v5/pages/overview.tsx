@@ -43,6 +43,9 @@ import {
   usageSeverity,
   // 62 OVW-E (plan 62, arbitrage C) — filtrage des cartes par droits module.
   visibleWidgetSpecs,
+  // 62 OVW-E (plan 62) — lot ⑥ : dispositions DSI / Exploitation.
+  OVERVIEW_PRESETS,
+  packPresetLayout,
 } from '@prox4u/shared';
 import { useMulti, useOvercommitConfig } from '../../../core/data/use-endpoint';
 // 62 OVW-E (plan 62, arbitrage C) — droits de module (filtre du catalogue).
@@ -1175,6 +1178,23 @@ export function OverviewPage() {
   };
   const onReset = () => clearPage('overviewV5', undefined);
 
+  // 62 OVW-E (plan 62) — lot ⑥ : dispositions prêtes à l'emploi (spec 02 §E).
+  // Appliquent un PageConfig prédéfini (packing PUR shared) ; l'utilisateur
+  // remodifie ensuite — c'est SA disposition qui persiste (confirmation :
+  // la disposition courante est remplacée).
+  const onPreset = (presetId: 'dsi' | 'exploitation') => {
+    const preset = OVERVIEW_PRESETS.find((p) => p.id === presetId);
+    if (preset == null) return;
+    if (!window.confirm(t('overview.preset.confirm'))) return;
+    const packed = packPresetLayout(preset.widgetIds, catalog.map((c) => ({ id: c.id, default: c.default })));
+    const inPreset = new Set(packed.map((p) => p.widgetId));
+    updatePage('overviewV5', undefined, {
+      ...merged,
+      layout: packed.map((p) => ({ widgetId: p.widgetId, x: p.x, y: p.y, w: p.w, h: p.h })),
+      library: catalog.filter((c) => !inPreset.has(c.id)).map((c) => c.id),
+    });
+  };
+
   // Plan 21 — changement de périmètre : URL (vue partageable `?scope=`) +
   // mémorisation dans user-config (`overviewV5.scope`, add-only).
   const applyScope = (next: OverviewScope | null) => {
@@ -1256,6 +1276,11 @@ export function OverviewPage() {
             onToggleLibrary={() => setLibraryOpen((o) => !o)}
             onReset={onReset}
             libraryCount={merged.library.length}
+            // 62 OVW-E (plan 62) — lot ⑥ : dispositions DSI / Exploitation.
+            presets={[
+              { id: 'dsi', label: t('overview.preset.dsi'), onApply: () => onPreset('dsi') },
+              { id: 'exploitation', label: t('overview.preset.exploitation'), onApply: () => onPreset('exploitation') },
+            ]}
           />
         </div>
       </div>

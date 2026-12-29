@@ -205,6 +205,8 @@ export { vmPathVerdict, type VmPathResult } from './topology-path.js';
 export { visibleWidgetSpecs, type WidgetSpecLike } from './widget-visibility.js';
 // 62 OVW-E (plan 62) — homogénéité des versions PVE par cluster (PUR).
 export { pveVersionSummary, type PveVersionSummary, type PveVersionNode } from './pve-versions.js';
+// 62 OVW-E (plan 62) — dispositions prêtes à l'emploi DSI / Exploitation (PUR).
+export { OVERVIEW_PRESETS, packPresetLayout, type OverviewPreset, type PackedWidget, type PresetWidgetDef } from './overview-presets.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
