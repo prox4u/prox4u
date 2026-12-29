@@ -26,6 +26,7 @@ import type {
   ZfsArcResponse,
 } from '@prox4u/shared';
 import type { InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossesResponse, InfluxResourcesResponse, InvHistorySnapshot } from '@prox4u/shared';
+import type { TopologyChange } from '@prox4u/shared';
 import type {
   WhatIfScenario,
   WhatIfElement,
@@ -134,6 +135,19 @@ export async function fetchOvercommitRisks(ids: string[]): Promise<Record<string
 /** Topologie réseau de tous les endpoints (cache serveur 5 min). */
 export function fetchNetworkTopology(): Promise<NetworkTopologyResponse> {
   return getJson<NetworkTopologyResponse>('/api/network-topology');
+}
+
+/** 61 TOP-F5 (plan 61) — diff de topologie (dernier point vs veille, keep 30 j). */
+export interface TopologyDiffResponse {
+  endpointId: string;
+  before: number;
+  after: number;
+  changes: TopologyChange[];
+  fetchedAt: number;
+}
+
+export function fetchTopologyDiff(endpoint: string): Promise<TopologyDiffResponse> {
+  return getJson<TopologyDiffResponse>(`/api/topology-history/diff?endpoint=${encodeURIComponent(endpoint)}`);
 }
 
 /** Inventaire stockage de tous les endpoints (cache serveur 5 min). */

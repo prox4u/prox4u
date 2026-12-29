@@ -197,6 +197,8 @@ export {
 export { whatIfSynthesisRow, sortWhatIfSynthesis, type WhatIfSynthesisRow } from './whatif-synthesis.js';
 // 61 DRF-G (plan 61) — aide au retour arrière (hint PUR, whitelist stricte).
 export { driftRevertHint, shQuote, type DriftRevertHint } from './drift-revert.js';
+// 61 TOP-F5 (plan 61) — diff de topologie dans le temps (PUR).
+export { diffTopology, type TopologyChange } from './topology-diff.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';

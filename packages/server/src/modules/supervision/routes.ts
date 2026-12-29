@@ -20,6 +20,9 @@ import {
   type VmAgentNetIf,
 } from '@prox4u/shared';
 import type { AppContext, EndpointBackups, EndpointRuntime, Poller } from '../../core/poller.js';
+// 61 TOP-F5 (plan 61) — historique quotidien des topologies + diff.
+import path from 'node:path';
+import { TopologyHistoryStore, TopologyHistoryWorker, topologyDailyDiff } from './topology-history.js';
 import { influxTsToUnix, type SqlRow } from '../../core/influx.js';
 import { fanOutQuery } from '../../core/influx-shards.js';
 
@@ -86,6 +89,22 @@ export function registerSupervision(app: FastifyInstance, ctx: AppContext, polle
   const topoCache = new Map<string, CacheEntry<NetworkTopology>>();
   const storageCache = new Map<string, CacheEntry<StorageInventoryEndpoint>>();
   const historyCache = new Map<string, CacheEntry<DatastoreHistoryResponse>>();
+
+  // 61 TOP-F5 (plan 61) — historique quotidien des topologies (keep 30 j,
+  // worker K2 tick 60 s) + diff dans le temps (comparaison PURE shared).
+  const topoHistory = new TopologyHistoryStore(path.join(path.dirname(ctx.config.authFile ?? 'data'), 'topology-history'));
+  const topoHistoryWorker = new TopologyHistoryWorker(ctx, topoHistory, ctx.endpoints);
+  topoHistoryWorker.start();
+
+  /** Diff de topologie (dernier point vs veille — `?endpoint=` requis). */
+  app.get('/api/topology-history/diff', async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const endpointId = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
+    if (!endpointId) return reply.code(400).send({ error: 'endpoint requis' });
+    const out = topologyDailyDiff(topoHistory, endpointId, Date.now());
+    if (out == null) return reply.code(404).send({ error: 'pas-diff', message: 'au moins deux jours d\'historique requis' });
+    reply.send({ endpointId, ...out, fetchedAt: Date.now() });
+  });
 
   /** Topologie de tous les endpoints (cache 5 min par endpoint). */
   app.get('/api/network-topology', async () => {

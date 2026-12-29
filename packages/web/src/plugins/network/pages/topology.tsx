@@ -8,6 +8,8 @@ import { fetchNetworkTopology } from '../../../core/api/apiClient';
 import type { NetworkTopologyResponse } from '../../../core/api/types';
 import { Badge } from '../../../components/ui/badge';
 import { TopologyFlow, type TopologyFilter, type TopologySelection } from '../components/topology-flow';
+// 61 TOP-F5 (plan 61) — panneau diff quotidien.
+import { TopologyDiffPanel } from '../components/topology-diff-panel';
 import { NetworkInventory } from '../components/network-inventory';
 import { MultiSelect, type MultiGroup } from '../components/multi-select';
 import { useMulti } from '../../../core/data/use-endpoint';
@@ -412,6 +414,10 @@ export function TopologyPage() {
               {impact && (impact.impactedVms.length > 0 || impact.degradedVms.length > 0) && (
                 <ImpactPanel impact={impact} endpointId={topo.endpointId} />
               )}
+
+              {/* 61 TOP-F5 (plan 61) — diff de topologie dans le temps
+                  (dernier point quotidien vs veille — keep 30 j serveur). */}
+              <TopologyDiffPanel endpointId={topo.endpointId} />
 
               {/* Légende */}
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground">
