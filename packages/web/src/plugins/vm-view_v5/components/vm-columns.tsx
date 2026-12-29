@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import type { VmSummary } from '@prox4u/shared';
-import { psiWorstOf } from '@prox4u/shared';
+import { psiWorstOf, vmRightsizing } from '@prox4u/shared';
 import { Badge } from '../../../components/ui/badge';
 import { cn, formatBytes, formatPct, formatUptime } from '../../../lib/utils';
 
@@ -43,6 +43,14 @@ function fmtBackupDate(atSec: number, lang: string): string {
  * '' (l'écran affiche alors « — », l'export une cellule vide ou « — » selon la
  * colonne — voir `renderVmCell` / `vmCellDisplay`).
  */
+/** 63 lot 1b — verdict sizing LIVE (point courant ; le p95 complet reste au détail VM). */
+function liveSizing(vm: VmSummary): 'oversized' | 'undersized' | 'ok' | 'noData' {
+  return vmRightsizing([{ cpuPct: vm.cpuPct, memBytes: vm.memBytes }], {
+    cores: vm.cpuAllocCores,
+    memBytes: vm.maxmemBytes ?? vm.memBytes,
+  }).verdict;
+}
+
 export function vmCellText(columnId: string, vm: VmSummary, ctx: VmCellCtx): string {
   switch (columnId) {
     case 'name':
@@ -89,6 +97,16 @@ export function vmCellText(columnId: string, vm: VmSummary, ctx: VmCellCtx): str
       return vm.oldestSnapshotAgeDays == null ? '—' : ctx.t('vm.value.days', { n: Math.round(vm.oldestSnapshotAgeDays) });
     case 'psiWorst':
       return formatPct(psiWorstOf(vm.pressure));
+    // 63 lot 1b — HA / format disque / sizing live.
+    case 'ha':
+      return vm.haState == null ? '—' : vm.haState === 'started' ? ctx.t('vm.ha.on') : ctx.t('vm.ha.off');
+    case 'diskFormat':
+      return (vm.diskFormats ?? []).join(', ') || '—';
+    case 'sizing': {
+      const v = liveSizing(vm);
+      if (v === 'noData') return '—';
+      return ctx.t(`vm.rs.${v === 'oversized' ? 'over' : v === 'undersized' ? 'under' : 'ok'}`);
+    }
     default:
       return '';
   }
@@ -138,6 +156,23 @@ export function renderVmCell(columnId: string, vm: VmSummary, ctx: VmCellCtx): R
           {text}
         </Badge>
       );
+    // 63 lot 1b — badges HA / sizing (format disque : texte muet ci-dessous).
+    case 'ha':
+      return vm.haState == null ? (
+        <span className="text-muted-foreground">—</span>
+      ) : (
+        <Badge tone={vm.haState === 'started' ? 'ok' : 'warn'} className="gap-1.5">
+          <span className={cn('h-1.5 w-1.5 rounded-full', vm.haState === 'started' ? 'bg-ok' : 'bg-warn')} />
+          {text}
+        </Badge>
+      );
+    case 'diskFormat':
+      return <span className="text-muted-foreground">{text}</span>;
+    case 'sizing': {
+      const v = liveSizing(vm);
+      if (v === 'noData') return <span className="text-muted-foreground">—</span>;
+      return <Badge tone={v === 'oversized' ? 'warn' : v === 'undersized' ? 'crit' : 'ok'}>{text}</Badge>;
+    }
     case 'tags':
       return text ? (
         <span className="block max-w-[160px] truncate text-muted-foreground" title={text}>

@@ -24,7 +24,9 @@ export type VmSortKey =
   | 'name' | 'vmid' | 'node' | 'type' | 'status' | 'cpuPct' | 'memBytes' | 'diskBytes' | 'agentActive'
   // VMS-D1 (plan 51) — nouvelles colonnes triables (données DÉJÀ collectées du
   // snapshot : IP, tags, pool, OS, uptime, plus vieux snapshot, PSI pire, cœurs).
-  | 'ip' | 'tags' | 'pool' | 'os' | 'uptimeSec' | 'oldestSnapshot' | 'psiWorst' | 'cpuAllocCores';
+  | 'ip' | 'tags' | 'pool' | 'os' | 'uptimeSec' | 'oldestSnapshot' | 'psiWorst' | 'cpuAllocCores'
+  // 63 lot 1b — colonne HA (état collecté lot 0, `/cluster/ha/resources`).
+  | 'haState';
 export type VmSortDir = 'asc' | 'desc';
 
 /**
@@ -150,6 +152,14 @@ const STATUS_ORDER: Record<VmSummary['status'], number> = { running: 0, paused: 
  */
 function cmpVm(a: VmSummary, b: VmSummary, key: VmSortKey, dir: VmSortDir): number {
   const sign = dir === 'asc' ? 1 : -1;
+    // 63 lot 1b — HA : rang started < stopped ; null/unknown EN BAS quel que soit le sens.
+    if (key === 'haState') {
+      const rank = (v: VmSummary) => (v.haState === 'started' ? 0 : v.haState === 'stopped' ? 1 : null);
+      const an = rank(a);
+      const bn = rank(b);
+      if (an !== bn) return an == null ? 1 : bn == null ? -1 : (an - bn) * sign;
+      return a.vmid - b.vmid;
+    }
     // Cas particulier diskBytes : le « nulls last » s'applique APRÈS le sens du tri.
     if (key === 'diskBytes') {
       const an = a.diskBytes == null;
@@ -329,6 +339,11 @@ export const VM_TABLE_COLUMNS: readonly VmTableColumnDef[] = [
   { id: 'lastBackup', labelKey: 'vm.col.lastBackup', sortKey: 'lastBackup' },
   { id: 'oldestSnapshot', labelKey: 'vm.col.oldestSnapshot', sortKey: 'oldestSnapshot' },
   { id: 'psiWorst', labelKey: 'vm.col.psiWorst', sortKey: 'psiWorst' },
+  // 63 lot 1b — HA (lot 0), format disque (lot 1a Q4), sizing live (modèle 58e,
+  // point courant — le verdict p95 complet reste dans le détail VM).
+  { id: 'ha', labelKey: 'vm.col.ha', sortKey: 'haState' },
+  { id: 'diskFormat', labelKey: 'vm.col.diskFormat' },
+  { id: 'sizing', labelKey: 'vm.col.sizing' },
 ];
 
 /**Ids de colonnes valides (validation user-config — un id inconnu est ignoré au parse). */
