@@ -76,6 +76,8 @@ import { BackupNightBody } from '../components/backup-night-card';
 import { DriftSummaryBody } from '../components/drift-summary-card';
 // 62 OVW-E (plan 62) — lot ① : corps top consommateurs (composant v5 existant).
 import { TopConsumersBody } from '../components/top-consumers';
+// 62 OVW-E (plan 62) — lot ② : score de configuration par cluster.
+import { AuditSummaryBody } from '../components/audit-summary-card';
 import { ShowBackupColToggle, StaleHoursSetting, validStaleHours } from '../components/backup-settings';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
@@ -1060,6 +1062,16 @@ export function OverviewPage() {
       }
       return <TopConsumersBody topVms={vms} topPools={[...pools.values()].sort((a, b) => b.cpuPct - a.cpuPct).slice(0, 6)} />;
     },
+  });
+
+  // 62 OVW-E (plan 62) — lot ② : score de configuration par cluster
+  // (snapshot WS `audit` — zéro API ; gaté module 'audit' au catalogue).
+  parts.set('audit-summary', {
+    render: () => (
+      <AuditSummaryBody
+        eps={scopedEps.map((ep) => ({ id: ep.id, name: ep.name, audit: ep.snapshot?.audit ?? null }))}
+      />
+    ),
   });
 
     // Catalogue = specs (catalogue unique) + rendus — une spec sans rendu est

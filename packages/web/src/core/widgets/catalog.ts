@@ -128,6 +128,10 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   // 'ressources' (à côté des graphiques). En FIN de tableau (invariant
   // insertion `ep-<id>`).
   { id: 'top-consumers', titleKey: 'overview.topConsumers.title', subtitleKey: 'overview.topConsumers.hint', family: 'ressources', defaultInLibrary: true, default: { w: 6, h: 4 }, minW: 4, minH: 3 },
+  // 62 OVW-E (plan 62) — lot ② : score de configuration par cluster
+  // (snapshot.audit WS — zéro API) + pire constat, lien /audit. Gâtée par le
+  // module 'audit' (arbitrage C — visibleWidgetSpecs). En FIN de tableau.
+  { id: 'audit-summary', titleKey: 'overview.auditSummary.title', subtitleKey: 'overview.auditSummary.hint', family: 'securite', module: 'audit', defaultInLibrary: true, default: { w: 6, h: 3 }, minW: 4, minH: 2 },
 ];
 
 /** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */
