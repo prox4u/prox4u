@@ -384,6 +384,34 @@ export function registerInfluxBackupAdminRoutes(app: FastifyInstance, ctx: AppCo
   });
 
   /**
+   * 68 W3 (INF-E V2) — recopie manuelle d'une sauvegarde vers `copyDir`
+   * (réessayage borné côté worker en complément). Miroir strict de verify :
+   * admin, nom validé, fichier présent, tâche K3 `influxdb.backup.copy`,
+   * 202 { id, task } ; occupé → 409 busy.
+   */
+  app.post('/api/admin/influx-backup/copy', async (req, reply) => {
+    const runner = ctx.tasksRunner;
+    if (!runner) return reply.code(503).send({ error: 'unavailable', code: 'tasks-missing' });
+    const body = typeof req.body === 'object' && req.body !== null && !Array.isArray(req.body) ? (req.body as Record<string, unknown>) : null;
+    const file = body?.file;
+    if (typeof file !== 'string' || !BACKUP_FILE_RE.test(file)) {
+      return reply.code(400).send({ error: 'invalid', code: 'bad-file', message: '`file` invalide (format backup-….zip attendu)' });
+    }
+    if (!existsSync(path.join(ctx.config.influx.backupDir, file))) {
+      return reply.code(404).send({ error: 'not-found', code: 'file-not-found' });
+    }
+    try {
+      const task = runner.submit('influxdb.backup.copy', { file }, req.authUser?.id);
+      return reply.code(202).send({ id: task.id, task });
+    } catch (err) {
+      if (err instanceof TaskBusyError) {
+        return reply.code(409).send({ error: 'busy', code: 'busy', active: { id: err.active.id, kind: err.active.kind } });
+      }
+      throw err;
+    }
+  });
+
+  /**
    * INF-E (plan 54 — D10, commit ⑥) — import d'une sauvegarde ZIP externe
    * (admin strict — préfixe /api/admin). Téléversement borné 4 Go (max labo
    * 532 Mo), STREAMÉ vers `<backupDir>/.import-<ts>.part` (jamais en mémoire —

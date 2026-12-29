@@ -3336,6 +3336,8 @@ export const en: Record<string, string> = {
   'influxdb.backups.copy': 'External copy',
   'influxdb.backups.copy.ok': 'Copied on {{date}}',
   'influxdb.backups.copy.ko': 'Failed — {{error}}',
+  'influxdb.backups.copy.retry': 'Re-copy',
+  'influxdb.backups.copy.retryTitle': 'Copy again to the external folder',
   'influxdb.backups.copy.none': 'Not configured',
   'influxdb.backups.delete': 'Delete',
   'influxdb.backups.delete.confirm': 'Delete backup "{{file}}"? This cannot be undone.',

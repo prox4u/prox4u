@@ -149,7 +149,7 @@ interface BackupManifest {
   /** INF-E (D4) — dernier résultat de vérification (réécriture atomique du compagnon). */
   verify?: { at: string; ok: boolean; note?: string };
   /** INF-E (D5) — dernière tentative de copie externe (JAMAIS bloquante : ok=false + motif). */
-  copy?: { dir: string; at: string; ok: boolean; error?: string };
+  copy?: { dir: string; at: string; ok: boolean; error?: string; attempts?: number; lastTryAt?: number };
   /** INF-E (D10 — commit ⑥) — marqueur « importé d'un ZIP externe » (JAMAIS purgé). */
   imported?: boolean;
   /** INF-E (D10 — commit ⑥) — horodatage de l'import. */
@@ -1215,7 +1215,7 @@ export class InfluxArchiver {
    * ZIP corrompu / sans manifeste → ignoré. Tri date décroissante. Défensif :
    * dossier absent → [].
    */
-  listBackups(): Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string; verify?: { at: string; ok: boolean; note?: string }; copy?: { dir: string; at: string; ok: boolean; error?: string } }> {
+  listBackups(): Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string; verify?: { at: string; ok: boolean; note?: string }; copy?: { dir: string; at: string; ok: boolean; error?: string; attempts?: number; lastTryAt?: number } }> {
     const backupDir = this.ctx.config.influx.backupDir;
     let entries: string[] = [];
     try {
@@ -1223,7 +1223,7 @@ export class InfluxArchiver {
     } catch {
       return [];
     }
-    const out: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string; verify?: { at: string; ok: boolean; note?: string }; copy?: { dir: string; at: string; ok: boolean; error?: string } }> = [];
+    const out: Array<{ file: string; db: string; createdAt: string; size: number; tables: number; rows: number; tableList: Array<{ name: string; rows: number }>; auto?: boolean; endpointId?: string; verify?: { at: string; ok: boolean; note?: string }; copy?: { dir: string; at: string; ok: boolean; error?: string; attempts?: number; lastTryAt?: number } }> = [];
     for (const f of entries) {
       if (!/^backup-[\w.-]+\.zip$/.test(f)) continue;
       const full = path.join(backupDir, f);

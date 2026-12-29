@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ArchiveRestore, HardDrive, ShieldCheck, Trash2, Upload } from 'lucide-react';
+import { ArchiveRestore, Copy, HardDrive, ShieldCheck, Trash2, Upload } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
 import { Button } from '../../../components/ui/button';
 import { CollapsibleSection } from '../../../components/ui/collapsible-section';
@@ -121,6 +121,17 @@ export function InfluxBackupsCard({ isAdmin }: Props) {
     try {
       await influxBackupApi.verifyBackup(file);
       setVerifyPending((m) => ({ ...m, [key]: Date.now() }));
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
+
+  // 68 W3 — recopie manuelle (réessai borné automatique en complément).
+  async function doCopy(file: string) {
+    setError(null);
+    try {
+      await influxBackupApi.copyBackup(file);
+      await load();
     } catch (e) {
       setError((e as Error).message);
     }
@@ -331,6 +342,16 @@ export function InfluxBackupsCard({ isAdmin }: Props) {
                                 >
                                   <ShieldCheck className="h-3.5 w-3.5" aria-hidden /> {t('influxdb.backups.verify')}
                                 </Button>
+                                {data.scheduler.copyDir != null && (
+                                  <Button
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => void doCopy(g.last!.file)}
+                                    title={t('influxdb.backups.copy.retryTitle')}
+                                  >
+                                    <Copy className="h-3.5 w-3.5" aria-hidden /> {t('influxdb.backups.copy.retry')}
+                                  </Button>
+                                )}
                                 <Button
                                   variant="outline"
                                   size="sm"

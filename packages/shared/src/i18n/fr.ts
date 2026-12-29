@@ -3338,6 +3338,8 @@ export const fr: Record<string, string> = {
   'influxdb.backups.copy': 'Copie externe',
   'influxdb.backups.copy.ok': 'Copiée le {{date}}',
   'influxdb.backups.copy.ko': 'En échec — {{error}}',
+  'influxdb.backups.copy.retry': 'Recopier',
+  'influxdb.backups.copy.retryTitle': 'Copier à nouveau vers le dossier externe',
   'influxdb.backups.copy.none': 'Non configurée',
   'influxdb.backups.delete': 'Supprimer',
   'influxdb.backups.delete.confirm': 'Supprimer la sauvegarde « {{file}} » ? Action irréversible.',

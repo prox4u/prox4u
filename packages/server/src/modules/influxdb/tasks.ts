@@ -134,7 +134,10 @@ async function applyPostBackupChain(
     try {
       const c = await archiver.copyBackup(file, cfg.copyDir);
       archiver.updateBackupCompanion(file, {
-        copy: c.ok ? { dir: cfg.copyDir, at: at(), ok: true } : { dir: cfg.copyDir, at: at(), ok: false, error: c.error },
+        copy: c.ok
+          ? { dir: cfg.copyDir, at: at(), ok: true }
+          : // 68 W3 — échec suivi : tentative 1 horodatée (réessai borné par le sweep).
+            { dir: cfg.copyDir, at: at(), ok: false, error: c.error, attempts: 1, lastTryAt: Date.now() },
       });
       if (c.ok) {
         ctx.logger.info(`sauvegarde InfluxDB : copie « ${file} » → ${cfg.copyDir}`);
@@ -142,6 +145,10 @@ async function applyPostBackupChain(
         ctx.logger.warn(`sauvegarde InfluxDB : copie « ${file} » → ${cfg.copyDir} EN ÉCHEC — ${c.error} (sauvegarde conservée)`);
       }
     } catch (err) {
+      // 68 W3 — exception inattendue : même suivi (tentative 1 horodatée).
+      archiver.updateBackupCompanion(file, {
+        copy: { dir: cfg.copyDir, at: at(), ok: false, error: (err as Error).message, attempts: 1, lastTryAt: Date.now() },
+      });
       ctx.logger.warn(`sauvegarde InfluxDB : copie « ${file} » impossible — ${(err as Error).message}`);
     }
   }
@@ -220,6 +227,31 @@ export function registerInfluxDbTasks(ctx: AppContext): void {
     const v = await archiver.verifyBackup(file, { signal });
     archiver.updateBackupCompanion(file, { verify: { at: new Date().toISOString(), ok: v.ok, note: v.note } });
     return v;
+  });
+
+  // 68 W3 — recopie manuelle / réessai borné (INF-E V2) : copie UN fichier
+  // existant vers cfg.copyDir ; échec → compagnon maj (attempts/lastTryAt).
+  runner.register('influxdb.backup.copy', async ({ task }: TaskHandlerContext) => {
+    const archiver = requireArchiver(ctx);
+    const file = paramsOf(task).file;
+    if (typeof file !== 'string' || !BACKUP_FILE_RE.test(file)) {
+      throw new Error('paramètres invalides : file');
+    }
+    const cfg = ctx.influxBackupStore?.get();
+    if (!cfg?.copyDir) throw new Error('copyDir non configuré (admin → Sauvegarde InfluxDB)');
+    const c = await archiver.copyBackup(file, cfg.copyDir);
+    const at = new Date().toISOString();
+    if (c.ok) {
+      archiver.updateBackupCompanion(file, { copy: { dir: cfg.copyDir, at, ok: true } });
+      return { ok: true };
+    }
+    // Échec : attempts incrémentés (l'état historique sans suivi compte pour 1).
+    const prev = archiver.listBackups().find((b) => b.file === file)?.copy;
+    const attempts = (prev && !prev.ok ? prev.attempts ?? 1 : 0) + 1;
+    archiver.updateBackupCompanion(file, {
+      copy: { dir: cfg.copyDir, at, ok: false, error: c.error, attempts, lastTryAt: Date.now() },
+    });
+    return { ok: false, error: c.error, attempts };
   });
 
   runner.register('influxdb.restore', async ({ task, report, signal }: TaskHandlerContext) => {

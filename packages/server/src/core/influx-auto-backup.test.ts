@@ -248,6 +248,11 @@ function autoBackupEntry(db: string, ageMs: number, endpointId?: string): Record
   };
 }
 
+/** 68 W3 — variante avec état de copie (sweep réessai). */
+function autoBackupWithCopy(db: string, ageMs: number, copy: Record<string, unknown>, endpointId?: string): Record<string, unknown> {
+  return { ...autoBackupEntry(db, ageMs, endpointId), copy };
+}
+
 const isoDow = (d: Date): number => {
   const x = d.getDay();
   return x === 0 ? 7 : x;
@@ -494,5 +499,60 @@ describe('InfluxArchiver.pruneAutoBackups', () => {
     writeBackup(backupDir, 'backup-raw-2026-12-22-010000.zip', { db: 'raw', createdAt: '2026-12-22T01:00:00.000Z', auto: true, tables: [] });
     expect(archiverWith(backupDir).pruneAutoBackups(7)).toEqual({ deleted: [], kept: 1 });
     expect(archiverWith(path.join(dir, 'absent')).pruneAutoBackups(7)).toEqual({ deleted: [], kept: 0 });
+  });
+});
+
+
+describe('68 W3 — sweep réessai copie (runTick)', () => {
+  it('copie échouée (sous cap + throttle écoulé) → submit influxdb.backup.copy', () => {
+    const h = makeTickHarness({
+      clients: singleClient('raw'),
+      listBackups: [autoBackupWithCopy('raw', 3_600_000, { dir: '/tmp/copies', at: new Date().toISOString(), ok: false, error: 'x', attempts: 1, lastTryAt: Date.now() - 20 * 60_000 })],
+    });
+    h.store.set({ enabled: true, intervalHours: 24, keepPerDb: 7, copyDir: '/tmp/copies' });
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledWith('influxdb.backup.copy', { file: 'backup-raw-x.zip' }, expect.anything());
+  });
+
+  it('cap atteint (attempts ≥ 3) → AUCUN submit', () => {
+    const h = makeTickHarness({
+      clients: singleClient('raw'),
+      listBackups: [autoBackupWithCopy('raw', 3_600_000, { dir: '/tmp/copies', at: new Date().toISOString(), ok: false, error: 'x', attempts: 3, lastTryAt: Date.now() - 20 * 60_000 })],
+    });
+    h.store.set({ enabled: true, intervalHours: 24, keepPerDb: 7, copyDir: '/tmp/copies' });
+    h.auto.runTick();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  it('throttle non écoulé (< 15 min) → AUCUN submit', () => {
+    const h = makeTickHarness({
+      clients: singleClient('raw'),
+      listBackups: [autoBackupWithCopy('raw', 3_600_000, { dir: '/tmp/copies', at: new Date().toISOString(), ok: false, error: 'x', attempts: 1, lastTryAt: Date.now() - 60_000 })],
+    });
+    h.store.set({ enabled: true, intervalHours: 24, keepPerDb: 7, copyDir: '/tmp/copies' });
+    h.auto.runTick();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  it('copyDir absent → AUCUN submit même si copie échouée', () => {
+    const h = makeTickHarness({
+      clients: singleClient('raw'),
+      listBackups: [autoBackupWithCopy('raw', 3_600_000, { dir: '/tmp/copies', at: new Date().toISOString(), ok: false, error: 'x', attempts: 1, lastTryAt: Date.now() - 20 * 60_000 })],
+    });
+    h.store.set({ enabled: true, intervalHours: 24, keepPerDb: 7 });
+    h.auto.runTick();
+    expect(h.submit).not.toHaveBeenCalled();
+  });
+
+  it('sauvegarde DUE en même temps → la sauvegarde prime, pas le sweep (une tâche K3)', () => {
+    const h = makeTickHarness({
+      clients: singleClient('raw'),
+      listBackups: [autoBackupWithCopy('raw', 25 * 3_600_000, { dir: '/tmp/copies', at: new Date().toISOString(), ok: false, error: 'x', attempts: 1, lastTryAt: Date.now() - 20 * 60_000 })],
+      intervalHours: 24,
+    });
+    h.store.set({ enabled: true, intervalHours: 24, keepPerDb: 7, copyDir: '/tmp/copies' });
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    expect(h.submit).toHaveBeenCalledWith('influxdb.backup', expect.objectContaining({ db: 'raw' }), expect.anything());
   });
 });

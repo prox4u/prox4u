@@ -6,6 +6,9 @@ import {
   deriveBackupStatus,
   DAY_MS,
   HOUR_MS,
+  copyRetryDue,
+  COPY_RETRY_MAX,
+  COPY_RETRY_THROTTLE_MS,
   nextCronAfter,
   nextPolicyRun,
   normalizeBackupPolicy,
@@ -373,5 +376,29 @@ describe('68 W1 — scheduler cron (INF-E V2)', () => {
     if ('error' in daily) return;
     expect(daily.entries[0].cron).toBeUndefined();
     expect(BACKUP_POLICY_SCHEDULES).toContain('cron');
+  });
+});
+
+describe('68 W3 — copyRetryDue (réessai borné de copie externe)', () => {
+  const T0 = 1_767_225_600_000;
+  it('absent / réussie → pas de réessai', () => {
+    expect(copyRetryDue(null, T0)).toBe(false);
+    expect(copyRetryDue(undefined, T0)).toBe(false);
+    expect(copyRetryDue({ ok: true }, T0)).toBe(false);
+  });
+  it('échec sans suivi (état historique) → réessai immédiat', () => {
+    expect(copyRetryDue({ ok: false }, T0)).toBe(true);
+  });
+  it('cap atteint → plus de réessai automatique (manuel uniquement)', () => {
+    expect(copyRetryDue({ ok: false, attempts: COPY_RETRY_MAX, lastTryAt: T0 - COPY_RETRY_THROTTLE_MS - 1 }, T0)).toBe(false);
+    expect(copyRetryDue({ ok: false, attempts: COPY_RETRY_MAX - 1, lastTryAt: T0 - COPY_RETRY_THROTTLE_MS - 1 }, T0)).toBe(true);
+  });
+  it('throttle : trop tôt → false ; écoulé → true', () => {
+    expect(copyRetryDue({ ok: false, attempts: 1, lastTryAt: T0 - 60_000 }, T0)).toBe(false);
+    expect(copyRetryDue({ ok: false, attempts: 1, lastTryAt: T0 - COPY_RETRY_THROTTLE_MS }, T0)).toBe(true);
+  });
+  it('bornes personnalisables', () => {
+    expect(copyRetryDue({ ok: false, attempts: 2 }, T0, 2)).toBe(false);
+    expect(copyRetryDue({ ok: false, attempts: 1, lastTryAt: T0 - 1000 }, T0, 3, 500)).toBe(true);
   });
 });

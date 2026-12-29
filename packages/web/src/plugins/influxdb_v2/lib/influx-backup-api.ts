@@ -121,6 +121,14 @@ export const influxBackupApi = {
     });
   },
 
+  /** 68 W3 (INF-E V2) — recopie manuelle vers copyDir (tâche K3 `influxdb.backup.copy`). */
+  copyBackup(file: string): Promise<InfluxBackupVerifyResponse> {
+    return request<InfluxBackupVerifyResponse>('/api/admin/influx-backup/copy', {
+      method: 'POST',
+      body: JSON.stringify({ file }),
+    });
+  },
+
   /** INF-E (D6) — suppression manuelle d'une sauvegarde (sync, audit). */
   deleteBackup(file: string): Promise<{ deleted: string }> {
     return request<{ deleted: string }>('/api/admin/influx-backup/delete', {

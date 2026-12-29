@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { nextPolicyRun } from '@prox4u/shared';
+import { copyRetryDue, nextPolicyRun } from '@prox4u/shared';
 import type { AppContext } from './poller.js';
 import { shardClientsWithIds } from './influx-shards.js';
 import type { InfluxArchiver } from './influx-archiver.js';
@@ -345,14 +345,14 @@ export class InfluxAutoBackup {
     const now = Date.now();
     // Dernière sauvegarde AUTO par groupe — manifestes sur DISQUE (source de
     // vérité, survit aux redémarrages). listBackups ne lève jamais.
-    const lastByGroup = new Map<string, { createdAtMs: number; size: number }>();
+    const lastByGroup = new Map<string, { createdAtMs: number; size: number; file: string; copy?: { ok: boolean; attempts?: number; lastTryAt?: number } }>();
     for (const b of this.archiver.listBackups()) {
       if (b.auto !== true) continue; // manuelles/importées → hors planificateur
       const key = `${b.endpointId ?? ''}|${b.db}`;
       const t = Date.parse(b.createdAt);
       const createdAtMs = Number.isFinite(t) ? t : 0;
       const cur = lastByGroup.get(key);
-      if (!cur || createdAtMs > cur.createdAtMs) lastByGroup.set(key, { createdAtMs, size: b.size });
+      if (!cur || createdAtMs > cur.createdAtMs) lastByGroup.set(key, { createdAtMs, size: b.size, file: b.file, copy: b.copy });
     }
     const policies = new Map((this.policyStore?.get() ?? []).map((e) => [e.db, e]));
     const intervalMs = cfg.intervalHours * 3_600_000;
@@ -419,6 +419,23 @@ export class InfluxAutoBackup {
           }
           this.lastAttemptAt.set(key, now);
           errors.push(`${endpointId ?? 'global'}/${db} : soumission en échec — ${(err as Error).message}`.slice(0, 200));
+        }
+      }
+    }
+
+    // 68 W3 — réessai borné des copies externes : dernière sauvegarde AUTO par
+    // groupe avec copie EN ÉCHEC (attempts < cap, throttle écoulé) → tâche
+    // `influxdb.backup.copy`. Seulement si AUCUNE sauvegarde n'est soumise
+    // (verrou K3 — une tâche à la fois) ; occupé → tick suivant (throttle).
+    if (cfg.copyDir && submitted === 0) {
+      for (const last of lastByGroup.values()) {
+        if (!copyRetryDue(last.copy, now)) continue;
+        try {
+          runner.submit('influxdb.backup.copy', { file: last.file }, AUTO_BACKUP_ACTOR);
+          submitted++;
+        } catch (err) {
+          if (err instanceof TaskBusyError) break;
+          errors.push(`réessai copie « ${last.file} » en échec — ${(err as Error).message}`.slice(0, 200));
         }
       }
     }

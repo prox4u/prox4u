@@ -488,6 +488,30 @@ export function deriveBackupStatus(input: BackupStatusInput): BackupGroupStatus 
 // ---------------------------------------------------------------------------
 
 /** État d'un groupe (instance, base) — carte « Sauvegardes ». */
+/**
+ * 68 W3 — réessai borné de la copie externe (INF-E V2) : une copie EN ÉCHEC
+ * est retentée au plus {@link COPY_RETRY_MAX} fois, avec au moins
+ * {@link COPY_RETRY_THROTTLE_MS} entre deux tentatives (anti-tempête si la
+ * cible reste injoignable). `attempts`/`lastTryAt` sont add-only dans le
+ * compagnon (absents = état historique : 1 tentative initiale, pas de suivi).
+ */
+export const COPY_RETRY_MAX = 3;
+export const COPY_RETRY_THROTTLE_MS = 15 * 60_000;
+
+/** true si une nouvelle tentative de copie est DÉUE (échec + sous le cap + throttle écoulé). */
+export function copyRetryDue(
+  copy: { ok: boolean; attempts?: number; lastTryAt?: number } | null | undefined,
+  nowMs: number,
+  maxAttempts: number = COPY_RETRY_MAX,
+  throttleMs: number = COPY_RETRY_THROTTLE_MS,
+): boolean {
+  if (!copy || copy.ok) return false; // pas de copie ou copie réussie → rien à réessayer
+  const attempts = copy.attempts ?? 1; // état historique (sans suivi) = 1 tentative faite
+  if (attempts >= maxAttempts) return false; // cap atteint → réessai MANUEL uniquement
+  if (copy.lastTryAt == null) return true; // échec initial sans horodatage → réessai immédiat
+  return nowMs - copy.lastTryAt >= throttleMs;
+}
+
 export interface BackupGroupState {
   /** null = instance globale (endpoint du shard sinon — sélecteur → INF-F). */
   endpointId: string | null;
@@ -505,7 +529,7 @@ export interface BackupGroupState {
   /** Vérification de la dernière sauvegarde (compagnon — D4) — null = jamais vérifiée. */
   verify: { at: string; ok: boolean; note?: string } | null;
   /** Copie externe de la dernière sauvegarde (D5 — JAMAIS bloquante) — null = sans copie. */
-  copy: { dir: string; at: string; ok: boolean; error?: string } | null;
+  copy: { dir: string; at: string; ok: boolean; error?: string; attempts?: number; lastTryAt?: number } | null;
 }
 
 /** Réponse GET /api/influx-backup/status (auth module — pas admin). */

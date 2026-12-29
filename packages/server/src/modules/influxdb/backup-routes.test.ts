@@ -542,6 +542,40 @@ describe('GET/PUT /api/admin/influx-backup/policy (INF-E plan 54 — D2)', () =>
   });
 });
 
+describe('68 W3 — POST /api/admin/influx-backup/copy (INF-E V2)', () => {
+  it('valide → 202 { id, task } kind copy ; nom invalide → 400 ; absent → 404 ; occupé → 409', async () => {
+    const backupDir = path.join(dir, 'backups');
+    mkdirSync(backupDir, { recursive: true });
+    writeFileSync(path.join(backupDir, 'backup-raw-v.zip'), 'ZIP-factice');
+    const submit = vi.fn(
+      (kind: string, params?: unknown, actor?: string) => ({
+        id: 't-c', kind, status: 'queued', createdAt: new Date().toISOString(), params, actor,
+      }),
+    );
+    const { ctx } = makeCtx({ backupDir, runner: { submit } });
+    const app = await boot(ctx);
+    const ok = await app.inject({ method: 'POST', url: '/api/admin/influx-backup/copy', payload: { file: 'backup-raw-v.zip' } });
+    expect(ok.statusCode).toBe(202);
+    expect(ok.json().id).toBe('t-c');
+    expect(ok.json().task.kind).toBe('influxdb.backup.copy');
+    expect(submit).toHaveBeenCalledWith('influxdb.backup.copy', { file: 'backup-raw-v.zip' }, 'u1');
+    for (const payload of [{ file: '../../etc/passwd' }, { file: 'evil.zip' }, { file: 42 }, {}]) {
+      const res = await app.inject({ method: 'POST', url: '/api/admin/influx-backup/copy', payload });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'bad-file' });
+    }
+    const missing = await app.inject({ method: 'POST', url: '/api/admin/influx-backup/copy', payload: { file: 'backup-inconnu.zip' } });
+    expect(missing.statusCode).toBe(404);
+    expect(missing.json()).toMatchObject({ code: 'file-not-found' });
+    submit.mockImplementation(() => {
+      throw new TaskBusyError({ id: 't-x', kind: 'influxdb.restore', status: 'running', createdAt: '' } as never);
+    });
+    const busy = await app.inject({ method: 'POST', url: '/api/admin/influx-backup/copy', payload: { file: 'backup-raw-v.zip' } });
+    expect(busy.statusCode).toBe(409);
+    await app.close();
+  });
+});
+
 describe('POST /api/admin/influx-backup/verify (INF-E plan 54 — D4)', () => {
   it('valide → 202 { id, task } (submit acteur) ; nom invalide → 400 ; absent → 404 ; runner absent → 503 ; occupé → 409', async () => {
     const backupDir = path.join(dir, 'backups');
