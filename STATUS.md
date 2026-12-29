@@ -6145,6 +6145,21 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## 🔧 Micro-fix — 2026-12-29 : doublon « Mur d'écrans v1 ×2 » (catalogue modules)
+
+- **Symptôme** : la famille « Mur d'écrans » affiche 2 entrées « v1 ».
+- **Cause** : `DEFAULT_MODULES` (shared) code la famille `wall` ; le plugin réel
+  est `wall_v1`. `reconcileModules` (store auth) **re-crée** l'entrée famille
+  absente à chaque chargement + la donne à tous les users (globale) — toute
+  chirurgie data est annulée par conception. Le fantôme `wall` (aucun plugin)
+  s'affichait « v1 » comme le vrai `wall_v1`.
+- **Fix (règle UI, décision utilisateur)** : `module-catalog` masque une entrée
+  catalogue **sans plugin enregistré** quand une autre version de sa famille en
+  a un (fantôme inerte en base — aucune chirurgie data ; famille sans aucun
+  plugin = laissée intacte). Suppression du `wall` de `data/auth.json` tentée
+  2× puis abandonnée (reconcile la recrée) — backup `/tmp/opencode/`.
+- Gates web : tsc 0 · 35/35 · build ✓.
+
 ## ✅ Fait — 2026-12-29 : plan 70 livré (G4 — page InfluxDB par onglets, influxdb_v3) — PLAN 70 CLOS
 
 - **Périmètre** : dernier chantier restant de la famille influxdb (plan 07 §G4) —

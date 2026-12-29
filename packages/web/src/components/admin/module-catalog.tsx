@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Check, ChevronDown, ChevronRight, X } from 'lucide-react';
-import { groupPluginFamilies, type ModuleDef } from '@prox4u/shared';
+import { groupPluginFamilies, parsePluginVersion, type ModuleDef } from '@prox4u/shared';
 import type { Plugin } from '../../core/plugin/types';
 import { adminApi } from '../../lib/auth-api';
 import { useAuth } from '../../store/auth';
@@ -92,8 +92,24 @@ export function ModuleCatalog({ modules, plugins, onDone }: Props) {
   const manifestById = new Map(plugins.map((p) => [p.manifest.id, p.manifest]));
   const byId = new Map(modules.map((m) => [m.id, m]));
 
+  // Masque les entrées « fantôme » : une entrée catalogue SANS plugin enregistré
+  // (id exact absent) est cachée quand une AUTRE version de sa famille en a un —
+  // ex. la famille `wall` (re-créée par reconcileModules depuis DEFAULT_MODULES)
+  // face au vrai plugin `wall_v1` : sans ce filtre, les deux s'affichent « v1 »
+  // (doublon). Le fantôme reste inerte en base (aucun plugin ne le porte) ; une
+  // famille SANS aucun plugin enregistré (versions gelées non enregistrées) est
+  // laissée intacte (aucune entrée cachée).
+  const pluginIds = new Set(plugins.map((p) => p.manifest.id));
+  const familyHasPlugin = new Set<string>();
+  for (const m of modules) {
+    if (pluginIds.has(m.id)) familyHasPlugin.add(parsePluginVersion(m.id).family);
+  }
+  const visibleModules = modules.filter(
+    (m) => pluginIds.has(m.id) || !familyHasPlugin.has(parsePluginVersion(m.id).family),
+  );
+
   // Familles A→Z ; versions dans l'ordre croissant (groupPluginFamilies).
-  const families: Array<[string, ModuleDef[]]> = groupPluginFamilies(modules.map((m) => m.id))
+  const families: Array<[string, ModuleDef[]]> = groupPluginFamilies(visibleModules.map((m) => m.id))
     .map(([family, ids]) => [family, ids.map((id) => byId.get(id)!).filter(Boolean)] as [string, ModuleDef[]])
     .sort(([a], [b]) => a.localeCompare(b));
 
