@@ -84,23 +84,49 @@ health_check() {
 # ================================================================================
 flow_install() {
   echo; echo "== Flux 1 — INSTALLER (serveur neuf greenfield) =="
-  step "préflight doctor (bloquant si ❌)" bash "$KIT_DIR/00-doctor.sh" || {
-    warn "doctor signale des blocages — corriger avant de continuer (relancer le wizard)"
-    return 1
-  }
+  if [[ "$DRY_RUN" -eq 1 ]]; then
+    info "[dry-run] préflight doctor (bloquant si ❌) : bash $KIT_DIR/00-doctor.sh"
+  else
+    info "préflight doctor (bloquant si ❌ = exit 2 ; avertissements = exit 1, on poursuit)"
+    bash "$KIT_DIR/00-doctor.sh"
+    local rc=$?
+    if (( rc >= 2 )); then
+      warn "doctor : BLOCAGES (exit $rc) — corriger avant de continuer (relancer le wizard)"
+      return 1
+    fi
+    (( rc == 1 )) && warn "doctor : avertissements (exit 1) — poursuite possible"
+  fi
   step "docker + compose (03-docker-install.sh)" sudo_maybe bash "$KIT_DIR/03-docker-install.sh"
   step "build production (25-build.sh)" bash "$KIT_DIR/25-build.sh" "$INSTALL_DIR"
   step "configuration .env (30-env-setup.sh)" bash "$KIT_DIR/30-env-setup.sh" "$INSTALL_DIR"
   step "certificats auto-signés app+InfluxDB (40-tls-init.sh)" bash "$KIT_DIR/40-tls-init.sh" "$INSTALL_DIR"
-  step "InfluxDB : docker compose up -d influxdb" bash -c "cd '$INSTALL_DIR' && docker compose up -d influxdb"
-  if [[ "$DRY_RUN" -eq 0 ]]; then
-    info "attente du conteneur prox4u-influxdb healthy (≤ 90 s)"
-    for _ in $(seq 1 18); do
-      H=$(docker inspect -f '{{.State.Health.Status}}' prox4u-influxdb 2>/dev/null || echo absent)
-      [[ "$H" == "healthy" ]] && break
-      sleep 5
-    done
-    [[ "${H:-absent}" == "healthy" ]] && ok "InfluxDB healthy" || warn "InfluxDB non healthy (${H:-absent}) — docker compose logs influxdb"
+  # InfluxDB DÉJÀ OPÉRATIONNEL (conteneur local qui tourne ou serveur externe
+  # pointé par INFLUX_URL) ? → compose up + attente healthy sautés (données
+  # préservées de toute façon — compose up ne recrée pas un conteneur existant).
+  local SKIP_INFLUX=0 code_influx
+  if [[ "$DRY_RUN" -eq 0 && -f "$INSTALL_DIR/.env" ]]; then
+    set -a; # shellcheck disable=SC1091
+    source "$INSTALL_DIR/.env"; set +a
+    code_influx=$(curl -sk --max-time 5 -o /dev/null -w '%{http_code}' -X POST "${INFLUX_URL}/api/v3/query_sql" \
+      -H "Authorization: Bearer ${INFLUX_TOKEN}" -H 'Content-Type: application/json' \
+      -d "{\"db\":\"${INFLUX_RAW_DB:-raw}\",\"q\":\"SELECT 1\"}" 2>/dev/null || echo 000)
+    if [[ "$code_influx" == "200" ]]; then
+      SKIP_INFLUX=1
+      ok "InfluxDB déjà opérationnel (${INFLUX_URL:-?}) — compose up + attente healthy sautés"
+    fi
+  fi
+  if [[ "$SKIP_INFLUX" -eq 0 ]]; then
+    step "InfluxDB : docker compose up -d influxdb" bash -c "cd '$INSTALL_DIR' && docker compose up -d influxdb"
+    if [[ "$DRY_RUN" -eq 0 ]]; then
+      info "attente du conteneur prox4u-influxdb healthy (≤ 90 s)"
+      local H
+      for _ in $(seq 1 18); do
+        H=$(docker inspect -f '{{.State.Health.Status}}' prox4u-influxdb 2>/dev/null || echo absent)
+        [[ "$H" == "healthy" ]] && break
+        sleep 5
+      done
+      [[ "${H:-absent}" == "healthy" ]] && ok "InfluxDB healthy" || warn "InfluxDB non healthy (${H:-absent}) — docker compose logs influxdb"
+    fi
   fi
   step "token InfluxDB admin (50-influxdb-init.sh)" bash "$KIT_DIR/50-influxdb-init.sh" "$INSTALL_DIR"
   step "service systemd (install-service.sh)" sudo_maybe bash "$KIT_DIR/install-service.sh"
