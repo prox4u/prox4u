@@ -4,7 +4,6 @@ import { networkPlugin } from '../../plugins/network';
 import { storagePlugin } from '../../plugins/storage';
 import { vmViewPlugin } from '../../plugins/vm-view';
 import { vmViewPluginV2 } from '../../plugins/vm-view_v2';
-import { vmViewPluginV3 } from '../../plugins/vm-view_v3';
 import { vmViewPluginV5 } from '../../plugins/vm-view_v5';
 import { proxmoxInventoryPlugin } from '../../plugins/proxmox-inventory';
 import { centreonNscaPlugin } from '../../plugins/centreon-nsca';
@@ -50,7 +49,7 @@ export const PLUGINS: Plugin[] = [
   // + v5 (plan 32 VMS-B : multi-clusters B1, grands parcs B2, recherche étendue B3,
   //   arbre pool/tag + a11y + indicateurs nœuds B4, monitors à visibilité B5 —
   //   v4 GELÉE en rollback, mêmes clés user-config → continuité des dispositions).
-  ...(FEATURES.USE_PLUGIN_VM_VIEW ? [vmViewPlugin, vmViewPluginV2, vmViewPluginV3, vmViewPluginV5] : []),
+  ...(FEATURES.USE_PLUGIN_VM_VIEW ? [vmViewPlugin, vmViewPluginV2, vmViewPluginV5] : []),
   // Famille proxmox-inventory : inventaire consolidé (une machine par ligne + export).
   ...(FEATURES.USE_PLUGIN_PROXMOX_INVENTORY ? [proxmoxInventoryPlugin] : []),
   // Famille centreon-nsca : alarmes & checks passifs NSCA (règles → Centreon)
