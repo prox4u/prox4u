@@ -6145,6 +6145,23 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 63 lot 3b livré (perf item 4 — montage paresseux)
+
+> Spec 02 §D — items 2+4 ; le banc (3a) montre le côté données non瓶颈.
+
+- **Item 4 (livré)** : `LazyWidgetBody` dans `core/widgets/widget-grid.tsx` —
+  la closure `render` n'est appelée qu'une fois la carte VUE (Intersection-
+  Observer, marge 200 px), puis reste montée (pas de churn). Recette live :
+  3 canvas montés au premier paint (900 px), 4 après scroll — les en-têtes
+  (frames) restent, les corps sont paresseux ; capture `inf-w-16`.
+- **Item 2 (REPORTÉ, choix argued)** : le refactor complet « sortir les
+  données des closures » touche ~30 closures lisant 27 entrées volatiles au
+  moment du rendu — refactor à haut risque sur la page principale, sans gain
+  mesurable côté données (banc 3a) ; le gain rendu exige la souscription
+  PAR widget (store) + validation au React profiler → micro-lot dédié
+  (`3b-2`) avec plan écrit, pas de commit précipité sur la page phare.
+- Gates : web tsc 0 + 34/34 + build.
+
 ## ✅ Fait — 2026-12-29 : plan 63 lot 3a livré (banc de mesure)
 
 > Prérequis des items perf spec 02 §D — mesurer avant d'optimiser.

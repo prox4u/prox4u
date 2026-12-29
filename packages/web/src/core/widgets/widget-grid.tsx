@@ -1,4 +1,4 @@
-import { useMemo, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { GripVertical, X } from 'lucide-react';
 import { useContainerWidth, ResponsiveGridLayout, type Breakpoints, type LayoutItem } from 'react-grid-layout';
 import { useTranslation } from 'react-i18next';
@@ -9,6 +9,38 @@ import type { CoreWidgetDef, WidgetRenderCtx } from './types';
 /** Breakpoints / colonnes identiques aux grilles existantes (Vue d'ensemble v1, dashboard endpoint). */
 const BREAKPOINTS: Breakpoints = { lg: 1200, md: 800, sm: 400 };
 const BREAKPOINT_COLS: Breakpoints = { lg: 12, md: 8, sm: 4 };
+
+/**
+ * 63 lot 3b (spec 02 §D item 4) — montage PARESSEUX du corps de widget : la
+ * closure `render` n'est appelée (et le corps monté) qu'une fois la carte
+ * VUE (IntersectionObserver, marge 200 px) — puis reste montée (pas de
+ * churn unmount/remount ni de re-fetch). Grilles longues (30+ widgets) :
+ * le premier paint ne monte que les cartes visibles. Add-only.
+ */
+function LazyWidgetBody({ render }: { render: () => ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [seen, setSeen] = useState(false);
+  useEffect(() => {
+    if (seen) return;
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setSeen(true); // environnement sans IO (tests) → monter immédiatement
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setSeen(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: '200px 0px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [seen]);
+  return <div ref={ref} className="h-full">{seen ? render() : null}</div>;
+}
 
 interface FrameProps {
   def: CoreWidgetDef;
@@ -144,7 +176,7 @@ export function WidgetGridLayout({ catalog, config, ctx, onLayoutChange, onRemov
                 if (window.confirm(t('widgets.remove.confirm', { title: def.title }))) onRemove(item.widgetId);
               }}
             >
-              {def.render(ctx)}
+              <LazyWidgetBody render={() => def.render(ctx)} />
             </WidgetFrame>
           </div>
         );
