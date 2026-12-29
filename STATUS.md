@@ -6177,6 +6177,9 @@ déploiement depuis /storage, chevron seul — tous ✓.
   service labo tourne en nohup ; rien à corriger côté code.
 - Gates : shared 1614 · server 1451 · web tsc 0 + 35/35 + build · i18n
   FR==EN (3236 clés).
+- **Login admin confirmé par l'utilisateur 2026-12-29** (incident du 28/12 :
+  service tombé, pas mot de passe — hash identique au backup 05/12, service
+  relancé en nohup).
 
 ## ✅ Fait — 2026-12-29 : plan 67 clos au constat (banc rendu — stop rule) — 3b-item2 NON refactoré
 
