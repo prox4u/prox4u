@@ -6145,6 +6145,33 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 60 Phase 7 P2 livré (SIM V2 + réserve stockage) — 58+60 CLÔTURÉS — PHASE 7 P2 TERMINÉ
+
+> ① `55bb481` fenêtre PBS + coût marginal ; ② `98de693` comparaison A/B/baseline +
+> exports CSV/XLS/PDF ; ③ `e11ad76` réserve stockage S1→S4 ; ④ `3a08aac` docs FR/EN.
+
+- **SIM V2** : shared NOUVEAU `backup-sim.ts` (`backupWindowBusySec`,
+  `backupWindowDays` jour civil + débordement créneau Q4 tous workers,
+  `marginalCostBreakdown` 1er backup plein vs deltas, `diffScenarioMetrics`) ;
+  NOUVEAU `spreadsheet.ts` (SpreadsheetML générique — `invToSpreadsheetML` 58b
+  refactoré en délégation, sortie identique) ; NOUVEAU `pdf-text.ts` (writer PDF
+  texte PUR zéro dépendance : Courier, translittération ASCII, échappement,
+  coupure 54 lignes/page — Q1 CSV+XLS+PDF) ; web sim-section : panneau fenêtre
+  (créneau h/jour, 7 jours, badge débordement), coût marginal (€/Go/mois),
+  leviers B + tableau A/B/baseline (divergences surlignées), exports 3 formats.
+- **Réserve stockage** : badge « inventaire en cache (5 min) » (Q2) + refresh
+  manuel ; `clusterFilter` dashboard = whitelist ids endpoints connus (injection
+  testée : 400) ; `exportCsv` simplifié ; statuts VM paused/unknown distincts.
+- **Recette live** : fenêtre PBS réelle (7 jours, 0 h 2 m/j, tâches réelles),
+  coût 15/60/75 €, comparaison A/B/baseline (58,4 Go vs 135 Go vs 2,4 To,
+  divergences surlignées), exports PDF (`%PDF-1.4`) + XLS (5 lignes valides) +
+  CSV téléchargés, badge stockage visible — captures `inf-s-01/02/03`.
+- **Service relancé par l'agent** (nohup `node packages/server/dist/index.js`,
+  `NODE_ENV=production` — le unit systemd n'était pas installé dans ce scope ;
+  à réinstaller via `deploiement/install-service.sh` si persistance requise).
+- Gates : shared 1547/1547 · server tsc 0 + 1429/1429 · web tsc 0 + 34/34 +
+  build · i18n 3091=3091.
+
 ## ✅ Fait — 2026-12-28 : plan 58 phase 7 P1 — chantier 58a VMS-E livré (détail VM enrichi) — 58a CLÔTURÉ
 
 > ① `976e755` E1+E3 (shared `vmProtectionSummary` + widget `vm-protection` +
