@@ -2753,6 +2753,8 @@ export const en: Record<string, string> = {
   'drift.cat.notify': 'Notifications',
   'drift.cat.metrics-server': 'Metrics servers',
   'drift.cat.nodeconfig': 'Node config (dns/time/apt)',
+  'drift.cat.nodefirewall': 'Node firewall',
+  'drift.cat.vmfirewall': 'Per-VM firewall',
   // --- DRF-B (plan 32) — page drift_v2 : vue liste/objet, gravité, exports, détail ---
   'drift.view.list': 'List',
   'drift.view.object': 'Object',

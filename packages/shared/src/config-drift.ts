@@ -58,7 +58,10 @@ export type DriftCategory =
   | 'replication'
   | 'notify'
   | 'metrics-server'
-  | 'nodeconfig';
+  | 'nodeconfig'
+  // 61 DRF-F2 (plan 61) — firewalls (nœud + par VM, ordre réel D4) :
+  | 'nodefirewall'
+  | 'vmfirewall';
 
 /** Ordre stable des catégories (UI + filtres). */
 export const DRIFT_CATEGORIES: DriftCategory[] = [
@@ -77,6 +80,8 @@ export const DRIFT_CATEGORIES: DriftCategory[] = [
   'notify',
   'metrics-server',
   'nodeconfig',
+  'nodefirewall',
+  'vmfirewall',
 ];
 
 /** Un écart entre la baseline et le dernier snapshot. */
@@ -172,7 +177,9 @@ const VM_TRANSIENT_KEYS = ['lock', 'pending', 'runningmachine', 'runningcpu'];
 function buildVolatileKeys(category: DriftCategory): Set<string> {
   const keys = new Set(['digest', 'version']);
   if (category !== 'ha') keys.add('state');
-  if (category !== 'firewall') keys.add('pos');
+  // 61 DRF-F2 (plan 61) — `pos` significatif pour TOUS les firewalls (ordre =
+  // configuration, D4) : exclus uniquement hors firewall.
+  if (category !== 'firewall' && category !== 'nodefirewall' && category !== 'vmfirewall') keys.add('pos');
   if (category === 'vm') for (const k of VM_TRANSIENT_KEYS) keys.add(k);
   return keys;
 }
@@ -641,7 +648,16 @@ export function driftSeverity(path: string, category: DriftCategory): DriftSever
   if (/^vm\.\d+\.(description|tags|name)$/.test(path)) return 'low';
   // Catégories sécurité (le `category` encode le préfixe du chemin — y compris
   // les formes à identifiant `ha[vm:101]…`, `storage[nfs1]…`).
-  if (category === 'dc' || category === 'firewall' || category === 'acl' || category === 'ha' || category === 'storage' || category === 'user')
+  if (
+    category === 'dc' ||
+    category === 'firewall' ||
+    category === 'acl' ||
+    category === 'ha' ||
+    category === 'storage' ||
+    category === 'user' ||
+    category === 'nodefirewall' ||
+    category === 'vmfirewall'
+  )
     return 'crit';
   return 'medium';
 }

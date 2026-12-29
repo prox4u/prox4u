@@ -44,6 +44,13 @@ function fullPaths(): Record<string, unknown> {
     '/nodes/pve1/dns': [{ searchdomain: 'labo' }],
     '/nodes/pve1/time': [{ voms: 1, pool: 'pool.ntp.org' }],
     '/nodes/pve1/apt/repositories': [{ index: 0, Type: 'deb', URI: 'http://pve' }],
+    // 61 DRF-F2 (plan 61) — firewalls (ordre = config, D4).
+    '/nodes/pve1/firewall/rules': [{ pos: 0, action: 'ACCEPT' }],
+    '/nodes/pve1/firewall/options': { enable: 1, policy_in: 'DROP' },
+    '/nodes/pve1/qemu/101/firewall/rules': [{ pos: 0, action: 'ACCEPT' }],
+    '/nodes/pve1/qemu/101/firewall/options': { enable: 1 },
+    '/nodes/pve1/qemu/102/firewall/rules': [{ pos: 0, action: 'DROP' }],
+    '/nodes/pve1/qemu/102/firewall/options': { enable: 0 },
   };
 }
 
@@ -68,7 +75,7 @@ async function baseline(): Promise<DriftSnapshot> {
 }
 
 describe('collectDriftSnapshot — snapshot complet', () => {
-  it('tout répond → 15 catégories, partial ABSENT, shapes parsées (storage/backup)', async () => {
+  it('tout répond → 17 catégories, partial ABSENT, shapes parsées (storage/backup)', async () => {
     const snap = await collectDriftSnapshot({ source: fullSource(), guests: GUESTS }, NOW);
     expect(snap).not.toBeNull();
     expect(snap!.partial).toBeUndefined();
@@ -82,12 +89,14 @@ describe('collectDriftSnapshot — snapshot complet', () => {
       'metrics-server',
       'network',
       'nodeconfig',
+      'nodefirewall',
       'notify',
       'pool',
       'replication',
       'storage',
       'user',
       'vm',
+      'vmfirewall',
       'vnet',
     ]);
     expect(snap!.categories.vnet).toMatchObject({ vnets: [{ vnet: 'vbr1' }], subnets: { vbr1: [{ subnet: '10.0.0.0/24' }] } });
@@ -181,7 +190,7 @@ describe('collectDriftSnapshot — D1 échec ≠ vide', () => {
     const base = await baseline();
     const carried = await collectDriftSnapshot({ source: down, guests: GUESTS }, NOW, base);
     expect(carried).not.toBeNull();
-    expect(carried!.partial!.categories).toHaveLength(14); // toutes sauf vm (géré par vmid)
+    expect(carried!.partial!.categories).toHaveLength(16); // toutes sauf vm (géré par vmid)
     expect(carried!.partial!.vmids).toEqual([101, 102]);
     expect(driftDiffSnapshots(base, carried!)).toEqual([]); // 0 écart sur panne passagère
   });

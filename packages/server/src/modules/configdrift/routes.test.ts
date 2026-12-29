@@ -135,7 +135,7 @@ describe('GET /api/config-drift', () => {
     expect(body.endpoints).toHaveLength(4); // e1, e2, e-rich (DRF-D1), e-cmp (DRF-D3)
     expect(body.endpoints[0]).toMatchObject({ endpointId: 'e1', hasBaseline: true, diffCount: 2 });
     expect(body.endpoints[1]).toMatchObject({ endpointId: 'e2', hasBaseline: false, diffCount: 0 });
-    expect(body.categories).toHaveLength(15);
+    expect(body.categories).toHaveLength(17);
     await app.close();
   });
 

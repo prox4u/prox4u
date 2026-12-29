@@ -239,6 +239,63 @@ export async function collectDriftSnapshot(
     }
   }
 
+  // ---------------------------------------------------------------------------
+  // 61 DRF-F2 (plan 61) — firewall par nœud + par VM (spec 11 §F). L'ordre des
+  // règles EST la configuration (D4) : les listes ne sont PAS triées (pos
+  // conservé). Volume d'appels : 2/nœud + 2/VM → mapLimit borné (D7) ; toggle
+  // drift.json `disabledCategories` (nodefirewall/vmfirewall). D1 : un échec
+  // sur UN élément → catégorie ENTIÈRE partial (reprise), jamais une carte
+  // partielle qui parserait en « tout supprimé ».
+  // ---------------------------------------------------------------------------
+  if (!disabled.has('nodefirewall')) {
+    const nodes = [...new Set(deps.guests.map((g) => g.node))];
+    const byNode: Record<string, unknown> = {};
+    let anyFailed = false;
+    await mapLimit(nodes, AGENT_CONCURRENCY, async (node) => {
+      const [rules, options] = await Promise.all([
+        deps.source.getPveJson(`/nodes/${encodeURIComponent(node)}/firewall/rules`),
+        deps.source.getPveJson(`/nodes/${encodeURIComponent(node)}/firewall/options`),
+      ]);
+      if (rules == null || options == null) {
+        anyFailed = true;
+        return;
+      }
+      byNode[node] = { rules, options };
+    });
+    if (anyFailed) {
+      partial.categories.push('nodefirewall');
+      const old = prevCats?.nodefirewall;
+      if (old !== undefined) carried.nodefirewall = old;
+    } else {
+      take('nodefirewall', byNode);
+    }
+  }
+
+  if (!disabled.has('vmfirewall')) {
+    // Clé = `<node>/<type>/<vmid>` (stable, sans ambiguïté qemu/lxc).
+    const byGuest: Record<string, unknown> = {};
+    let anyFailed = false;
+    await mapLimit(deps.guests, AGENT_CONCURRENCY, async (g) => {
+      const base = `/nodes/${encodeURIComponent(g.node)}/${g.type === 'qemu' ? 'qemu' : 'lxc'}/${g.vmid}/firewall`;
+      const [rules, options] = await Promise.all([
+        deps.source.getPveJson(`${base}/rules`),
+        deps.source.getPveJson(`${base}/options`),
+      ]);
+      if (rules == null || options == null) {
+        anyFailed = true;
+        return;
+      }
+      byGuest[`${g.node}/${g.type}/${g.vmid}`] = { rules, options };
+    });
+    if (anyFailed) {
+      partial.categories.push('vmfirewall');
+      const old = prevCats?.vmfirewall;
+      if (old !== undefined) carried.vmfirewall = old;
+    } else {
+      take('vmfirewall', byGuest);
+    }
+  }
+
   // Config VM par guest — D7 : appels bornés (mapLimit), D1 : échec par vmid.
   const vmFresh: Record<string, unknown> = {};
   const vmCarried: Record<string, unknown> = {};
