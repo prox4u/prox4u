@@ -32,3 +32,8 @@ skills/git/
 scripts/backup-gitea.sh
 skills/README.md
 skills/general/SKILL.md
+
+# plan 73 — backups clusters.json (SECRETS) + swap vim
+clusters.json.bak*
+*.swp
+.clusters.json.swp
