@@ -7,7 +7,7 @@ import { Input, Select } from '../ui/input';
 import { Badge } from '../ui/badge';
 import { fetchInfluxTables } from '../../core/api/apiClient';
 import type { BackupKeepPolicy, BackupPolicyEntry } from '@prox4u/shared';
-import { influxBackupApi, type InfluxBackupConfig, type InfluxBackupState } from '../../plugins/influxdb/lib/influx-backup-api';
+import { influxBackupApi, type InfluxBackupConfig, type InfluxBackupState } from '../../plugins/influxdb_v2/lib/influx-backup-api';
 
 interface Props {
   onDone: () => void;

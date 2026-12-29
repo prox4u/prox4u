@@ -5,7 +5,7 @@ import { Button } from '../ui/button';
 import { CollapsibleSection } from '../ui/collapsible-section';
 import { Input, Select } from '../ui/input';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../ui/table';
-import { influxShardsApi, type InfluxShard } from '../../plugins/influxdb/lib/influx-shards-api';
+import { influxShardsApi, type InfluxShard } from '../../plugins/influxdb_v2/lib/influx-shards-api';
 
 interface Props {
   onDone: () => void;

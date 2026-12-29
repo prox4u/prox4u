@@ -7,7 +7,7 @@ import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Skeleton } from '../../../components/ui/skeleton';
 import type { BackupGroupState, InfluxBackupStatusResponse } from '@prox4u/shared';
 import { fetchInfluxBackups } from '../../../core/api/apiClient';
-import { influxBackupApi } from '../../influxdb/lib/influx-backup-api';
+import { influxBackupApi } from '../lib/influx-backup-api';
 import { fetchInfluxBackupStatus } from '../lib/influx-backup-status-api';
 import { useVisibilityInterval } from '../lib/use-visibility-interval';
 

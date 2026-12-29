@@ -4,7 +4,7 @@ import { Plus, Trash2 } from 'lucide-react';
 import { suggestCenteronHost, type CentreonConfig, type CentreonPoller, type VmMapping } from '@prox4u/shared';
 import { Button } from '../ui/button';
 import { Input, Select } from '../ui/input';
-import { alarmsApi, type CentreonEnvSecrets } from '../../plugins/centreon-nsca/lib/nsca-api';
+import { alarmsApi, type CentreonEnvSecrets } from '../../plugins/centreon-nsca_v2/lib/nsca-api';
 
 interface Props {
   onDone: () => void;
@@ -27,7 +27,7 @@ export function NscaConfig({ onDone }: Props) {
   const [envSecrets, setEnvSecrets] = useState<CentreonEnvSecrets | null>(null);
   const [pollers, setPollers] = useState<CentreonPoller[]>([]);
   const [mappings, setMappings] = useState<VmMapping[]>([]);
-  const [vms, setVms] = useState<import('../../plugins/centreon-nsca/lib/nsca-api').TargetVm[]>([]);
+  const [vms, setVms] = useState<import('../../plugins/centreon-nsca_v2/lib/nsca-api').TargetVm[]>([]);
   const [newPollerName, setNewPollerName] = useState('');
   const [newPollerIp, setNewPollerIp] = useState('');
   const [newMapVm, setNewMapVm] = useState('');
