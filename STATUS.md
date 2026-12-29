@@ -6145,6 +6145,43 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 72 livré A0+A+B+D (outillage déploiement greenfield) — lot C en attente
+
+- **Contexte** : question utilisateur « quels outils pour faciliter config/déploiement ? » +
+  comparatif argued PegaProx (`deploy.sh` all-in-one, checks tôt, update archives) / ProxMenux
+  (installeur offline-first, lanceur `menu` unique). Contrainte greenfield actée : « il n'y a
+  rien chez le client sauf Proxmox et Centreon ». Décisions TLS : domaine interne `prox4u.m6`
+  (ACME public exclu) · PKI client · délivrance MANUELLE (A2) · PEM/CRT souples · clé+CSR
+  générés côté serveur · Caddy. Flux « ajouter un cluster / un nœud » intégrés (demande
+  utilisateur). Plan : `/home/opencode/.opencode/plan/plan/72-outillage-deploiement-detail.md`.
+- **A0 `edf4e3e`** : `03-docker-install.sh` — install docker+compose idempotent (skip si
+  présent, apt/dnf/yum, repli hors-ligne affiché, enable --now, usermod groupe, --user/--dry-run).
+  Gate : bash -n + labo skip-propre exit 0 (docker 29.9.0).
+- **A `4e1bbfb`** : `00-doctor.sh` — préflight READ-ONLY 5 sections (S1 système · S2 config
+  .env/clusters.json/stores JSON/chmod · S3 InfluxDB+PVE `/cluster/resources`+PBS 2 séparateurs+
+  service · S4 expiry cert J-30 app+PKI+SAN · S5 topologie vs API + nœuds sans Telegraf
+  `query_sql` JSON) — codes 0/1/2, `--json`, `--quiet`. Gate : labo **23 ok / 2 warn vrais
+  positifs** (endpoint `proxmox` sans topologie) exit 1 · 26 résultats JSON · **chmod labo 600
+  sur 3 fichiers signalés** (admin-token.json 666, clés tls 644 — service = owner, sans risque).
+  Bugs corrigés en course : sonde PVE `/cluster/resources` (pas `/version` qui ne liste pas les
+  nœuds) · PBS séparateur `:` d'abord échec → `=` puis `:` (comme pbs-client.ts) · parsing
+  query_sql = tableau JSON (pas CSV).
+- **B `95c7810`** : `22-wizard.sh` — 5 flux orchestrant l'existant (install greenfield complet ·
+  cluster : upsert clusters.json python backup+600 + 11 --write + option PBS + restart/health ·
+  nodes : 11 --write + commande Telegraf exacte root-par-nœud + doctor · tls : DNS getent +
+  clé/CSR openssl SAN + dépôt fullchain expiry/SAN + reload Caddy si lot C · centreon : guide 70
+  + probe API X-AUTH-TOKEN) — menu texte, `--dry-run`, `--yes`, relançable, add-only.
+  Gates : bash -n + **5/5 dry-runs exit 0** + **E2E cluster endpoint jetable** (`e2e-jetable` :
+  upsert ✓, échec 11 propre sur URL injoignable ✓, restore clusters.json ✓, health 200 ✓,
+  labo nettoyé).
+- **D** : DEPLOY.md §0 (préflight/bootstrap/wizard, tableau des 5 flux, TLS PKI client) +
+  ligne §1 docker + matrice §12 · DEPLOY.en.md §0 miroir · STATUS + MASTER.
+- **Commit unique restant** : `docs(deploy plan 72 D)`.
+- **Lot C EN ATTENTE** (déclencheurs tracés) : `42-tls-pki.sh` (Caddy + PEM manuel + csr/renew)
+  — serveur cible choisi + cert PKI client reçu + DNS interne résolvable.
+- **Pièges outillés au passage** : `docker compose up -d influxdb` était manuel (compose up
+  chaîné par le wizard + attente healthy) ; `50-influxdb-init.sh` = token seulement.
+
 ## ✅ Fait — 2026-12-29 : plan 71 livré (DRF-V2 E1+E2(b) + OVW récence) — PLAN 71 CLOS
 
 - **Contexte** : les reports « V2 » à déclencheurs de l'inventaire utilisateur — périmètre

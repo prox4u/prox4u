@@ -28,6 +28,18 @@ Target server (app)                Proxmox VE servers × N
 
 ---
 
+## 0. Preflight & guided onboarding (plan 72)
+
+Two new entry points for a **greenfield** deployment (fresh server; the client only has Proxmox and Centreon) — the rest of this procedure is unchanged.
+
+- **`00-doctor.sh`** — read-only preflight ("is everything ready?"): system (node, pnpm, docker+compose, InfluxDB container healthy, domain DNS if Caddy deployed, port 8080, systemd, disk/RAM) · configuration (`.env` required keys, `clusters.json` fields/tokens/topology keywords, JSON validation of all `data/*.json` stores, sensitive-file permissions ≤ 600) · services (InfluxDB + token, PVE API per endpoint, PBS, systemd unit) · **TLS certificate expiry at J-30** (app cert + client-PKI cert if `/etc/prox4u/tls/fullchain.pem`, SAN check) · **topology vs API** (PVE nodes missing from `clusters.json`) and **nodes without a Telegraf agent** (`system` table, last 30 minutes). Exit codes: 0 green · 1 warnings · 2 blocking. Flags: `--json`, `--quiet`. **Writes nothing.**
+- **`03-docker-install.sh`** — installs Docker + the compose plugin on a fresh server (idempotent, apt/dnf/yum, `--dry-run`); the §1 Docker prerequisite is now automated.
+- **`22-wizard.sh`** — onboarding wizard, one entry point, 5 guided flows over the existing kit scripts (confirmation per step, re-runnable): `install` (greenfield chain doctor → docker → build → env → TLS → `docker compose up -d influxdb` + healthy wait → token → service → health check) · `cluster` (guide 10 on the PVE node as root → `clusters.json` upsert with backup → 11 topology → optional PBS → restart + check) · `nodes` (11 `--write` → exact Telegraf command to run **as root on each new node** → doctor) · `tls` (internal-domain DNS check → key + CSR generation with SAN — **the key never leaves the server** → send the CSR to the client PKI → deposit the signed cert → expiry + SAN → Caddy reload if deployed) · `centreon` (guide 70 on the Centreon central → admin-tab configuration → REST API probe). Flags: `--dry-run`, `--yes`.
+
+**Public TLS (client PKI)**: an internal domain (e.g. `prox4u.m6`) rules out public ACME — the certificate is issued **manually by the client's PKI** (the `tls` flow above). The Caddy reverse proxy (`42-tls-pki.sh`, plan 72 lot C) is **pending**: target server chosen + client certificate received. `40-tls-init.sh` (self-signed) remains the lab/offline fallback.
+
+---
+
 ## 1. Target server prerequisites
 
 | Prerequisite | Version | Installation |

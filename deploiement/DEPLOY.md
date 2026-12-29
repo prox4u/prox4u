@@ -6,6 +6,9 @@ Procédure bout-en-bout pour déployer l'application sur un serveur dédié, **h
 
 > **Ce dossier `deploiement/` est le livrable de déploiement — tout y est, autonome. On déplace le dossier entier sur la cible et on déploie depuis lui** :
 > - `DEPLOY.md` — cette procédure ;
+> - `00-doctor.sh` — **préflight read-only** : « tout est-il prêt ? » (§0) ;
+> - `03-docker-install.sh` — installe Docker + plugin compose sur un serveur neuf (idempotent) (§0/§1) ;
+> - `22-wizard.sh` — **wizard d'onboarding** : un point d'entrée, 5 flux guidés (§0) ;
 > - `10-proxmox-token.sh` — à exécuter **sur chaque serveur Proxmox** (§2) ;
 > - `11-proxmox-topology.sh` — à exécuter **sur le serveur applicatif** : sonde topologie lecture seule + génération du bloc `topology` de `clusters.json` (§2.1) ;
 > - `12-pbs-token.sh` — à exécuter **sur le serveur PBS** (Proxmox Backup Server) : compte + token API lecture seule, section `pbs` de `clusters.json` (§2.2) ;
@@ -28,13 +31,67 @@ Serveur cible (app)                Serveurs Proxmox VE × N
 
 ---
 
+## 0. Préflight & onboarding guidé (plan 72)
+
+Deux entrées nouvelles pour un déploiement **greenfield** (serveur neuf, client n'ayant que
+Proxmox et Centreon) — tout le reste de cette procédure inchangé.
+
+### 0.1 Préflight read-only — `00-doctor.sh`
+
+```bash
+./deploiement/00-doctor.sh            # lisible (✅/⚠️/❌) — codes : 0 vert · 1 avertissements · 2 blocage
+./deploiement/00-doctor.sh --json     # sortie machine · --quiet : avertissements/blocages seuls
+```
+
+**N'ÉCRIT RIEN** (GET/PING uniquement). 5 sections : système (node, pnpm, docker+compose,
+conteneur InfluxDB healthy, DNS du domaine si Caddy déployé, port 8080, systemd, disque/RAM) ·
+configuration (`.env` clés requises/CHANGE_ME, `clusters.json` champs+tokens+mots-clés
+topologie, validation JSON de tous les stores `data/*.json` + configs racine, permissions
+sensibles ≤ 600) · services (InfluxDB + token, API PVE par endpoint via `/cluster/resources`,
+PBS — deux séparateurs d'auth essayés, service systemd) · **TLS : expiry du certificat à
+J-30** (certificat app + certificat PKI client si `/etc/prox4u/tls/fullchain.pem`, contrôle
+SAN) · **topologie vs API** (nœuds PVE absents de `clusters.json`) et **nœuds sans agent
+Telegraf** (table `system` des 30 dernières minutes dans InfluxDB).
+
+### 0.2 Bootstrap greenfield — Docker (`03-docker-install.sh`)
+
+Le prérequis « Docker + compose » (§1) est désormais **installé automatiquement** sur un
+serveur neuf : `sudo ./deploiement/03-docker-install.sh` (idempotent — skip si déjà présent,
+apt/dnf/yum détectés, `--dry-run`, service activé, user au groupe docker). Hors-ligne : le
+script s'arrête proprement et affiche la marche à suivre (paquets à déposer à la main).
+
+### 0.3 Wizard — `22-wizard.sh` (5 flux)
+
+```bash
+./deploiement/22-wizard.sh            # menu texte · ou flux direct : install|cluster|nodes|tls|centreon
+# options : --dry-run (affiche la chaîne sans exécuter) · --yes (confirme tout)
+```
+
+Orchestre les scripts de ce kit **avec confirmation par étape** — aucune logique métier
+dupiquée, relançable (étapes déjà faites sautées) :
+
+| Flux | Chaîne |
+|---|---|
+| `install` | doctor (bloquant si ❌) → 03 docker → 25 build → 30 env → 40 TLS auto-signé → `docker compose up -d influxdb` (+ attente *healthy*) → 50 token → install-service → vérif `/api/health` |
+| `cluster` | guide 10 (root **sur le PVE**, scp+ssh) → upsert `clusters.json` (backup `.bak`, chmod 600) → 11 topologie → option PBS (12, root **sur le PBS**) → restart + vérif |
+| `nodes` | 11 `--write` sur l'endpoint choisi → **commande Telegraf exacte à exécuter en root sur chaque nouveau nœud** (impossible à distance) → doctor (topologie + agents) |
+| `tls` | résolution DNS du domaine interne (sinon : entrée à demander au client) → génération **clé + CSR** openssl (SAN `DNS:<domaine>`, la clé ne quitte **jamais** le serveur) → envoi du CSR à la PKI client → dépôt du cert signé (`/etc/prox4u/tls/fullchain.pem`) → expiry + SAN → reload Caddy si déployé |
+| `centreon` | guide 70 (root **sur le central Centreon**) → config onglet admin « Centreon (NSCA) » → probe API REST (`X-AUTH-TOKEN`) |
+
+**TLS public (PKI client)** : le domaine interne (ex. `prox4u.m6`) exclut l'ACME public —
+le certificat est délivré **manuellement par la PKI du client** (flux `tls` ci-dessus).
+Le reverse proxy Caddy (`42-tls-pki.sh`, lot 72 C) est **en attente** : serveur cible choisi
++ certificat client reçu. `40-tls-init.sh` (auto-signé) reste le repli labo/hors-ligne.
+
+---
+
 ## 1. Prérequis du serveur cible
 
 | Prérequis | Version | Installation |
 |---|---|---|
 | Node.js | ≥ 20 (imposé par `engines` de `package.json`) | paquet système recommandé (Nodesource) → `/usr/bin/node` |
 | pnpm | ≥ 9 (épinglé 12.4.2 via `packageManager`) | `npm install -g pnpm` (ou `corepack enable`) |
-| Docker + plugin compose | récent | `docker compose version` doit répondre |
+| Docker + plugin compose | récent | `docker compose version` doit répondre — **ou `03-docker-install.sh` qui l'installe** (§0.2) |
 
 ## 2. Tokens Proxmox — par cluster, sans GUI
 
@@ -754,7 +811,7 @@ fallback table `token` ≤ 20.x), auto-vérifié contre la nouvelle API (`/api/l
 | `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package.json` | dépendances épinglées |
 | `.env.example`, `clusters.example.json`, `audit.example.json`, `sites.example.json`, `health.example.json` | templates de configuration |
 | `audit.json`, `health.json`, `sites.json`, `overcommit.json` | configs par défaut (sans secret, hot-reload) |
-| `deploiement/` (scripts 10→70, units, DEPLOY.md) | kit de déploiement |
+| `deploiement/` (scripts 00→70, units, DEPLOY.md) | kit de déploiement (préflight `00-doctor.sh`, docker `03-docker-install.sh`, wizard `22-wizard.sh`) |
 | `docker-compose.yml`, `up.sh`, `server.sh` | démarrage (InfluxDB + application) |
 
 **Générés sur la cible** (hors git — recréés par les scripts / l'app) :
