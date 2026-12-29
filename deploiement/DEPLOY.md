@@ -322,6 +322,12 @@ rétention **immuable**. L'app gère ces manques sans dépendance (détail :
 
 ## 6. Endpoints surveillés
 
+> **UI (plan 73)** : l'onglet admin **« Serveurs surveillés »** (/admin) fait ce collage
+> depuis l'interface — CRUD `clusters.json` (endpoints + PBS + topologie), tokens en
+> **écriture-seule** (jamais relus), bouton **Tester** (sonde lecture seule), **Sonder PVE**
+> (pré-remplit la topologie), **Appliquer sans redémarrage** (rechargement à chaud du
+> poller). Les scripts CLI ci-dessous restent la voie hors-UI / bootstrap.
+
 ```bash
 cd /opt/prox4u
 cp clusters.example.json clusters.json    # remplir un bloc par cluster (§2)

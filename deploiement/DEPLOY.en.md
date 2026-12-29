@@ -276,6 +276,8 @@ and **time** limits that matter: `--query-file-limit` (default 432 files = 72 h;
 
 ## 6. Monitored endpoints
 
+> **UI (plan 73)**: the admin tab **« Monitored servers »** (/admin) does this pasting from the interface — `clusters.json` CRUD (endpoints + PBS + topology), **write-only** tokens (never read back), **Test** button (read-only probe), **Probe PVE** (prefills the topology), **Apply without restart** (hot reload of the poller). The CLI scripts below remain the no-UI / bootstrap path.
+
 ```bash
 cd /opt/prox4u
 cp clusters.example.json clusters.json    # fill in one block per cluster (§2)

@@ -6145,6 +6145,39 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 73 livré (admin « Serveurs surveillés » — CRUD clusters.json + reload à chaud) — PLAN 73 CLOS
+
+- **Contexte** : question utilisateur « page admin pour compléter .env / nœuds Proxmox /
+  serveur de backup » → clarification (ce sont `clusters.json` + `pbs`, pas `.env`) +
+  comparatif existant (onglets admin ×16, zod `clustersSchema`, audit HMAC). Décisions
+  utilisateur : ①+② ensemble, **tokens write-only**, ③ (.env) REPORTÉ. Plan 73.
+- **Server `e2988e6`** : module `endpointsadmin` — 8 routes admin (GET sans secrets
+  `stripSecrets`/hasToken · POST endpoints+pbs `tokenValue` vide=conservé · DELETE garde
+  ≥1 endpoint + refs PBS nettoyées + default reclé · probe/probe-topology/probe-pbs sondes
+  lecture seule · **reload à chaud**) ; mutations pures (`epUpsert`/`epRemove`/`pbsUpsert`/
+  `pbsRemove`/`splitComment` règles DEPLOY §6/`assertCaFileSafe` anti-traversée) ; schémas zod
+  entrée (secrets optionnels) ; écriture atomique backup `.bak` + chmod 600 + validation
+  `clustersSchema` AVANT écriture ; `Poller.reloadEndpoints` (**état conservé par id**,
+  pbsClients invalidé) ; `buildRuntimes`/`loadSites` extraits de index.ts (boot inchangé) +
+  `clustersDocToConfigs` extrait de config.ts. **DÉVIATION documentée** : pas de shared pur
+  (zod server-only, mutations sans consommateur web).
+- **Web `4376b93`** : onglet « Serveurs surveillés » (`ServersAdmin`) — listes + badges
+  hasToken, formulaire endpoint avec topologie éditable + **Sonder PVE** (fusion : valeurs
+  ≠ A_CHANGER conservées), Tester, PBS serves/shares, suppression en 2 temps, bandeau dirty
+  + **« Appliquer (sans redémarrage) »** → reload ; adminApi ×8 ; i18n 42 clés FR/EN.
+- **Bugs attrapés par les gates/live** : `getPveJson` résout le payload **déjà déballé**
+  (`doGet`→`json.data`) ; build PVE 9.2.2 labo → **501** sur `/cluster/version` ET
+  `/cluster/nodes` → sonde sur `/version` + `/nodes` ; DELETE du dernier endpoint = 422
+  (invariant min(1)) ; `probe` sur URL injoignable → `ok:false` (null ≠ échec).
+- **Gates** : shared build + **1623** · server tsc 0 + **17** module + **1488** régression ·
+  web tsc 0 + **35/35** + build · i18n FR==EN. **Live** : GET sans secrets · probe-topology
+  clusterproxmox 2 nœuds · probe réel version 9.2.2/2 nœuds · probe-pbs KO ok:false ·
+  CRUD jetable `e2e-ui` (POST→GET filtré→reload added→DELETE→reload removed) · clusters.json
+  final intact (2 endpoints + PBS) · audits `endpoints.delete`/`endpoints.reload` tracés.
+- **Docs** : DEPLOY.md/EN §6 mention croisée UI · STATUS + MASTER.
+- **Reporté** : ③ éditeur `.env` (lot séparé — redondant kit, risqué) ; lot 72 C (`42-tls-pki.sh`)
+  toujours en attente de ses déclencheurs.
+
 ## ✅ Fait — 2026-12-29 : plan 72 livré A0+A+B+D (outillage déploiement greenfield) — lot C en attente
 
 - **Contexte** : question utilisateur « quels outils pour faciliter config/déploiement ? » +
