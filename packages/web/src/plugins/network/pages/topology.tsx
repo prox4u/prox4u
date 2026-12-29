@@ -10,6 +10,8 @@ import { Badge } from '../../../components/ui/badge';
 import { TopologyFlow, type TopologyFilter, type TopologySelection } from '../components/topology-flow';
 // 61 TOP-F5 (plan 61) — panneau diff quotidien.
 import { TopologyDiffPanel } from '../components/topology-diff-panel';
+// 61 TOP-F6 (plan 61) — panneau chemin VM↔VM.
+import { TopologyPathPanel } from '../components/topology-path-panel';
 import { NetworkInventory } from '../components/network-inventory';
 import { MultiSelect, type MultiGroup } from '../components/multi-select';
 import { useMulti } from '../../../core/data/use-endpoint';
@@ -418,6 +420,9 @@ export function TopologyPage() {
               {/* 61 TOP-F5 (plan 61) — diff de topologie dans le temps
                   (dernier point quotidien vs veille — keep 30 j serveur). */}
               <TopologyDiffPanel endpointId={topo.endpointId} />
+
+              {/* 61 TOP-F6 (plan 61) — chemin VM↔VM (verdict L2/L3 assumed). */}
+              <TopologyPathPanel topology={topo} />
 
               {/* Légende */}
               <div className="flex flex-wrap items-center gap-4 text-[11px] text-muted-foreground">

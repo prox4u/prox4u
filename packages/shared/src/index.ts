@@ -199,6 +199,8 @@ export { whatIfSynthesisRow, sortWhatIfSynthesis, type WhatIfSynthesisRow } from
 export { driftRevertHint, shQuote, type DriftRevertHint } from './drift-revert.js';
 // 61 TOP-F5 (plan 61) — diff de topologie dans le temps (PUR).
 export { diffTopology, type TopologyChange } from './topology-diff.js';
+// 61 TOP-F6 (plan 61) — chemin VM↔VM : verdict L2 définitif / L3 assumed (PUR).
+export { vmPathVerdict, type VmPathResult } from './topology-path.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
