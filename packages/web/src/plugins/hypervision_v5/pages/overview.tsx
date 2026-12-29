@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Profiler, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowRight, Info, Loader2, X, Library } from 'lucide-react';
@@ -725,6 +725,26 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
   // 62 OVW-E (plan 62, arbitrage C) — droits de module : filtre du catalogue.
   const { visibleModuleIds } = useAuth();
   const multi = useMulti();
+  // 67 W0 — banc de mesure (plan 67, gated `?prof=1` — neutre en prod) :
+  // Profiler React + compteurs reconstructions/durée catalogue + long-tasks.
+  const prof = useMemo(
+    () => typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('prof'),
+    [],
+  );
+  const profOnRender = useCallback((_id: string, phase: string, actual: number) => {
+    const w = window as unknown as { __prof?: Array<{ phase: string; actual: number; at: number }> };
+    (w.__prof ??= []).push({ phase, actual: Math.round(actual * 100) / 100, at: Math.round(performance.now()) });
+  }, []);
+  useEffect(() => {
+    if (!prof) return;
+    const w = window as unknown as { __longTasks?: number[] };
+    w.__longTasks ??= [];
+    const po = new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) w.__longTasks?.push(Math.round(e.duration));
+    });
+    po.observe({ entryTypes: ['longtask'] });
+    return () => po.disconnect();
+  }, [prof]);
   const { rows: sysRows, loading: sysLoading } = useNodeSystem();
   const { data: invData } = useInventory();
   const { data: sensorsData, loading: sensorsLoading } = useNodeSensors();
@@ -872,6 +892,7 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
   const timelineEpIds = useMemo(() => scopedEps.map((ep) => ep.id), [scopedEps]);
 
   const catalog = useMemo<CoreWidgetDef[]>(() => {
+    const profT0 = prof ? performance.now() : 0;
     type WidgetParts = { extra?: CoreWidgetDef['extra']; render: CoreWidgetDef['render'] };
     const parts = new Map<string, WidgetParts>();
     for (const metric of ['cpu', 'ram', 'storage'] as const) {
@@ -1156,10 +1177,20 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
         render: p.render,
       });
     }
+    if (prof) {
+      const w = window as unknown as { __catMs?: number[] };
+      (w.__catMs ??= []).push(Math.round((performance.now() - profT0) * 100) / 100);
+    }
     return defs;
   }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, invData, scopedIdSet, t, config, multi, multi?.endpointMeta, backupsLoading, backupFleet, kpiStale, backupClusters, clustersStale, pbsRows, backupNodeMap, backupCoverageByEp, epNames, visibleModuleIds, costsEps, timelineEpIds]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
+  // 67 W0 — banc : nombre de reconstructions du catalogue (gated ?prof=1).
+  useEffect(() => {
+    if (!prof) return;
+    const w = window as unknown as { __catBuilds?: number };
+    w.__catBuilds = (w.__catBuilds ?? 0) + 1;
+  }, [catalog, prof]);
   const defaultLayout = useMemo(() => overviewDefaultLayout(scopedIdsKey ? scopedEps : []), [scopedIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // FUSION « utilisateurs présents et futurs » : positions stockées priment ;
@@ -1349,7 +1380,7 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
     );
   }
 
-  return (
+  const profBody = (
     <div className={kiosk ? 'fixed inset-0 z-50 overflow-y-auto bg-background p-4' : 'space-y-4'}>
       {/* 64 W2 — kiosk (mur d'écrans) : barre HAUTE — retour app + pages +
           ajout (duplication de la page courante). Rappel clavier en pied. */}
@@ -1469,5 +1500,13 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
         )}
       </div>
     </div>
+  );
+
+  // 67 W0 — banc (gated ?prof=1) : Profiler sur toute la sous-arbre de la page.
+  if (!prof) return profBody;
+  return (
+    <Profiler id="ovw" onRender={profOnRender}>
+      {profBody}
+    </Profiler>
   );
 }
