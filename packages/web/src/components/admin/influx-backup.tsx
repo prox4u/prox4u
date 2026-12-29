@@ -43,6 +43,8 @@ interface PolicyDraft {
   keepCount: string; // '' = repli keepPerDb global
   keepDays: string; // '' = pas de limite par âge
   tables: string[]; // sélection (vide = toutes — D12)
+  /** 68 W2 — plages PAR table (datetime-local ; vide = non borné). */
+  ranges: Record<string, { from: string; to: string }>;
   enabled: boolean;
 }
 
@@ -56,6 +58,7 @@ function entryToDraft(e: BackupPolicyEntry): PolicyDraft {
     keepCount: e.keep?.count != null ? String(e.keep.count) : '',
     keepDays: e.keep?.days != null ? String(e.keep.days) : '',
     tables: e.tables ? [...e.tables] : [],
+    ranges: rangesToDraft(e.ranges),
     enabled: e.enabled !== false,
   };
 }
@@ -74,11 +77,36 @@ function draftToEntry(d: PolicyDraft): BackupPolicyEntry {
     ...(d.schedule === 'weekly' ? { weekday: d.weekday } : {}),
     ...(Object.keys(keep).length > 0 ? { keep } : {}),
     ...(d.tables.length > 0 ? { tables: [...d.tables] } : {}),
+    ...(rangesToEntry(d.ranges) ? { ranges: rangesToEntry(d.ranges) } : {}), // 68 W2
     enabled: d.enabled,
   };
 }
 
-const emptyDraft = (): PolicyDraft => ({ db: '', schedule: 'daily', time: '02:00', cron: '', weekday: 1, keepCount: '', keepDays: '', tables: [], enabled: true });
+const emptyDraft = (): PolicyDraft => ({ db: '', schedule: 'daily', time: '02:00', cron: '', weekday: 1, keepCount: '', keepDays: '', tables: [], ranges: {}, enabled: true });
+
+/** 68 W2 — datetime-local ⇄ epoch s (null = non borné). */
+const isoLocal = (ms: number | null | undefined): string => {
+  if (ms == null) return '';
+  const d = new Date(ms * 1000);
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const epochOf = (v: string): number | null => (v === '' ? null : Math.floor(new Date(v).getTime() / 1000));
+const rangesToDraft = (r?: Record<string, { from: number | null; to: number | null }>): Record<string, { from: string; to: string }> => {
+  const out: Record<string, { from: string; to: string }> = {};
+  for (const [k, v] of Object.entries(r ?? {})) out[k] = { from: isoLocal(v.from), to: isoLocal(v.to) };
+  return out;
+};
+const rangesToEntry = (r: Record<string, { from: string; to: string }>): Record<string, { from: number | null; to: number | null }> | undefined => {
+  const out: Record<string, { from: number | null; to: number | null }> = {};
+  for (const [k, v] of Object.entries(r)) {
+    const f = epochOf(v.from);
+    const t = epochOf(v.to);
+    if (f === null && t === null) continue;
+    out[k] = { from: f, to: t };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+};
 
 export function InfluxBackup({ onDone }: Props) {
   const { t } = useTranslation();
@@ -149,6 +177,19 @@ export function InfluxBackup({ onDone }: Props) {
   function setPolicyField(idx: number, patch: Partial<PolicyDraft>) {
     setPolicySaved(false);
     setPolicyDrafts((ds) => (ds ? ds.map((d, i) => (i === idx ? { ...d, ...patch } : d)) : ds));
+  }
+
+  /** 68 W2 — mutation d'une borne d'une plage par table. */
+  function setPolicyRange(idx: number, table: string, side: 'from' | 'to', v: string) {
+    setPolicySaved(false);
+    setPolicyDrafts((ds) =>
+      ds &&
+      ds.map((d, i) => {
+        if (i !== idx) return d;
+        const cur = d.ranges[table] ?? { from: '', to: '' };
+        return { ...d, ranges: { ...d.ranges, [table]: { ...cur, [side]: v } } };
+      }),
+    );
   }
 
   function addPolicyEntry() {
@@ -473,6 +514,35 @@ export function InfluxBackup({ onDone }: Props) {
                       </div>
                     )}
                   </div>
+
+                  {/* 68 W2 — plages PAR table (vide = plage complète). */}
+                  <details className="rounded-lg border p-2">
+                    <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">
+                      {t('influxBackup.policy.rangesTitle')}
+                      {Object.values(d.ranges).filter((r) => r.from !== '' || r.to !== '').length > 0 && (
+                        <Badge tone="default">
+                          {Object.values(d.ranges).filter((r) => r.from !== '' || r.to !== '').length}
+                        </Badge>
+                      )}
+                    </summary>
+                    <p className="mt-1 text-[11px] text-muted-foreground">{t('influxBackup.policy.rangesHint')}</p>
+                    {d.tables.length === 0 ? (
+                      <p className="mt-1 text-[11px] text-muted-foreground">— {t('influxBackup.policy.rangesNeedTables')}</p>
+                    ) : (
+                      <div className="mt-2 space-y-1">
+                        {d.tables.map((table) => {
+                          const r = d.ranges[table] ?? { from: '', to: '' };
+                          return (
+                            <div key={table} className="grid grid-cols-[7rem_1fr_1fr] items-center gap-1">
+                              <span className="truncate font-mono text-[11px]" title={table}>{table}</span>
+                              <Input type="datetime-local" value={r.from} onChange={(e) => setPolicyRange(idx, table, 'from', e.target.value)} />
+                              <Input type="datetime-local" value={r.to} onChange={(e) => setPolicyRange(idx, table, 'to', e.target.value)} />
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </details>
 
                   <div className="flex items-center justify-between gap-2">
                     <label className="flex items-center gap-2 text-[11px]">

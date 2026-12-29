@@ -189,6 +189,10 @@ export function registerInfluxDbTasks(ctx: AppContext): void {
       ...(endpointId !== null ? { endpointId } : {}),
       ...(p.auto === true ? { auto: true } : {}),
       ...(tables ? { tables } : {}),
+      // 68 W2 — plages par table add-only (le store politique a déjà normalisé).
+      ...(p.ranges && typeof p.ranges === 'object' && !Array.isArray(p.ranges)
+        ? { ranges: p.ranges as Record<string, { from: number | null; to: number | null }> }
+        : {}),
       onTable: (done, total, table) => report({ current: done, total, label: table }),
     });
     // INF-E (plan 54 — D3b/Q5) — rétention après CHAQUE sauvegarde réussie

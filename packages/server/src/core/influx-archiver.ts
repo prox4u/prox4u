@@ -888,6 +888,9 @@ export class InfluxArchiver {
        *  (absent = TOUTES ; noms inconnus ignorés — le manifeste ne liste que
        *  le réellement sauvegardé, le dialogue de restauration reste exact). */
       tables?: string[];
+      /** 68 W2 — plage PAR table (epoch s, [from,to)) : les lignes hors plage
+       *  ne sont PAS écrites dans le CSV de cette table (add-only). */
+      ranges?: Record<string, { from: number | null; to: number | null }> | null;
     },
   ): Promise<{ file: string; tables: Array<{ table: string; rows: number }>; totalRows: number }> {
     const influx = opts?.client ?? this.ctx.influx;
@@ -950,7 +953,7 @@ export class InfluxArchiver {
       let done = 0;
       for (const p of prepared) {
         throwIfAborted();
-        let rows = 0;
+        let dumped = 0; // 68 W2 — lignes RÉELLEMENT écrites (filtre ranges inclus)
         if (p.from && p.max) {
           // Borne haute EXCLUSIVE (time < to) → max + 1 pour inclure la dernière
           // ligne (sinon la ligne à max(time) est perdue). Identique à la v1.
@@ -964,13 +967,23 @@ export class InfluxArchiver {
           // Les colonnes du schéma sont le contrat de la table (même manifeste) ;
           // cellule NULL → vide (la restauration omet le tag — round-trip fidèle).
           const columns = this.csvColumns(p.schema);
-          rows = await influx.forEachSqlChunk<SqlRow>(
+          await influx.forEachSqlChunk<SqlRow>(
             db,
             (_f, _t) => `SELECT * FROM ${quoteIdent(p.table)} WHERE time >= '${_f}' AND time < '${_t}' ORDER BY time`,
             p.from,
             to,
             async (chunkRows) => {
               if (chunkRows.length === 0) return;
+              // 68 W2 — plage PAR table : filtre ligne à ligne (add-only).
+              const rng = opts?.ranges?.[p.table];
+              const rowsIn = rng
+                ? chunkRows.filter((row) => {
+                    const ts = influxTsToUnix(row.time as string | number | null);
+                    return (rng.from === null || ts >= rng.from) && (rng.to === null || ts < rng.to);
+                  })
+                : chunkRows;
+              if (rowsIn.length === 0) return;
+              dumped += rowsIn.length;
               if (!entry) {
                 entry = makeEntry(`${p.table}.csv`);
                 await entry.push(strToU8(columns.join(',') + '\n'));
@@ -978,7 +991,7 @@ export class InfluxArchiver {
               // Push par tranches bornées (CSV_PUSH_ROWS) — bloc synchrone
               // construction+deflate limité (cf. pushCsvRows).
               const e = entry;
-              await this.pushCsvRows(chunkRows, columns, (body) => e.push(strToU8(body)));
+              await this.pushCsvRows(rowsIn, columns, (body) => e.push(strToU8(body)));
             },
             { chunkDays: BACKUP_CHUNK_DAYS },
           );
@@ -989,10 +1002,12 @@ export class InfluxArchiver {
           if (written) await written.end();
         }
         // Table vide : dans le manifeste (rows: 0, sans CSV) — schéma préservé.
-        p.schema.rows = rows;
+        // 68 W2 — `dumped` (pas le total des chunks) : le manifeste compte les
+        // lignes ÉCRITES (le filtre ranges peut en retirer).
+        p.schema.rows = dumped;
         manifest.tables.push(p.schema);
-        tableResults.push({ table: p.table, rows });
-        totalRows += rows;
+        tableResults.push({ table: p.table, rows: dumped });
+        totalRows += dumped;
         done += 1;
         opts?.onTable?.(done, prepared.length, p.table);
       }

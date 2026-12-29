@@ -400,6 +400,7 @@ export class InfluxAutoBackup {
               db,
               ...(endpointId ? { endpointId } : {}),
               ...(entry?.tables ? { tables: entry.tables } : {}),
+              ...(entry?.ranges ? { ranges: entry.ranges } : {}), // 68 W2 — add-only
               auto: true,
             },
             AUTO_BACKUP_ACTOR,

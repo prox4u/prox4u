@@ -345,6 +345,44 @@ describe('InfluxArchiver', () => {
     expect(companion.tables.map((t) => t.name)).toEqual(['cpu']);
   });
 
+  it('68 W2 — ranges PAR table : lignes hors plage non écrites (manifeste honnête)', async () => {
+    const t0 = 1767225600;
+    const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');
+    const backupDir = path.join(dir, 'backups');
+    const archiver = new InfluxArchiver(
+      makeCtx(
+        dir,
+        async () => [],
+        {
+          listTables: async () => ['cpu'],
+          tableSchema: async () => ({ time: 'time', tags: [], fields: [{ name: 'usage', type: 'float64' }] }),
+          querySql: async () => [{ min: iso(t0), max: iso(t0 + 200) }],
+          forEachSqlChunk: async (
+            _db: string,
+            _b: (f: string, t: string) => string,
+            from: number,
+            _to: number,
+            onChunk: (chunkRows: SqlRow[], cf: number, ct: number) => void | Promise<void>,
+          ) => {
+            await onChunk(
+              [{ time: iso(t0), usage: 1 }, { time: iso(t0 + 100), usage: 2 }, { time: iso(t0 + 200), usage: 3 }],
+              from,
+              from + 300,
+            );
+            return 3;
+          },
+        },
+        backupDir,
+      ),
+    );
+    const r = await archiver.backupDatabase('raw', { ranges: { cpu: { from: t0 + 50, to: t0 + 150 } } });
+    expect(r.tables[0].rows).toBe(1); // seule la ligne t0+100 dans [t0+50, t0+150)
+    const zip = unzipSync(readFileSync(path.join(backupDir, r.file)));
+    const csv = strFromU8(zip['cpu.csv']).trim().split('\n');
+    expect(csv).toHaveLength(2); // en-tête + 1 ligne
+    expect(csv[1]).toContain('2');
+  });
+
   it('backupDatabase : échec en cours → .part supprimé, ni ZIP ni compagnon', async () => {
     const t0 = 1767225600;
     const iso = (ts: number) => new Date(ts * 1000).toISOString().replace('.000Z', 'Z');

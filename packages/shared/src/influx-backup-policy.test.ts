@@ -346,6 +346,20 @@ describe('68 W1 — scheduler cron (INF-E V2)', () => {
     expect(nextPolicyRun({ schedule: 'cron', time: '00:00', cron: undefined }, from)).toBe(from + DAY_MS);
   });
 
+  it('68 W2 — ranges : forme bornée + clés table + to>from ; vide → absent', () => {
+    const ok = normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', ranges: { cpu: { from: 100, to: 200 } } }]);
+    expect('error' in ok).toBe(false);
+    if ('error' in ok) return;
+    expect(ok.entries[0].ranges).toEqual({ cpu: { from: 100, to: 200 } });
+    expect(normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', ranges: [] }])).toMatchObject({ error: expect.stringContaining('ranges') });
+    expect(normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', ranges: { 'bad name': { from: 0 } } }])).toMatchObject({ error: expect.stringContaining('ranges') });
+    expect(normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', ranges: { cpu: { from: 200, to: 100 } } }])).toMatchObject({ error: expect.stringContaining('ranges') });
+    const empty = normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', ranges: {} }]);
+    expect('error' in empty).toBe(false);
+    if ('error' in empty) return;
+    expect(empty.entries[0].ranges).toBeUndefined();
+  });
+
   it('normalizeBackupPolicy : cron accepté/validé ; retiré sinon ; weekday retiré', () => {
     const ok = normalizeBackupPolicy([{ db: 'raw', schedule: 'cron', cron: '30 4 * * *', enabled: true }]);
     expect('error' in ok).toBe(false);

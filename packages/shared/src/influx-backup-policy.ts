@@ -81,11 +81,19 @@ export interface BackupPolicyEntry {
   keep?: BackupKeepPolicy;
   /** Sous-ensemble de tables à sauvegarder (absent = TOUTES, D12). */
   tables?: string[];
+  /** 68 W2 — plage PAR table (epoch s, [from,to)) — absent/sans clé = complète. */
+  ranges?: Record<string, BackupPolicyRange>;
   /** Défaut `true` (D2). */
   enabled: boolean;
 }
 
 /** Entrée BRUTE (JSON fichier / corps PUT — forme non fiable). */
+/** 68 W2 — plage bornée par table (epoch secondes, [from, to) ; null = non borné). */
+export interface BackupPolicyRange {
+  from: number | null;
+  to: number | null;
+}
+
 export interface BackupPolicyEntryInput {
   db?: unknown;
   schedule?: unknown;
@@ -95,6 +103,8 @@ export interface BackupPolicyEntryInput {
   weekday?: unknown;
   keep?: unknown;
   tables?: unknown;
+  /** 68 W2 — { table: { from, to } } (epoch s). */
+  ranges?: unknown;
   enabled?: unknown;
 }
 
@@ -220,6 +230,28 @@ export function normalizeBackupPolicy(raw: unknown): BackupPolicyResult {
       return { error: `${at} : \`enabled\` doit être un booléen` };
     }
 
+    // --- ranges (68 W2 — add-only ; forme bornée, clés = noms de tables) -------
+    let ranges: Record<string, BackupPolicyRange> | undefined;
+    if (o.ranges !== undefined && o.ranges !== null) {
+      if (typeof o.ranges !== 'object' || Array.isArray(o.ranges)) {
+        return { error: `${at} : \`ranges\` doit être un objet { table: { from, to } }` };
+      }
+      ranges = {};
+      for (const [tbl, r] of Object.entries(o.ranges as Record<string, unknown>)) {
+        if (typeof tbl !== 'string' || !BACKUP_POLICY_TABLE_RE.test(tbl)) {
+          return { error: `${at} : \`ranges\` : nom de table invalide (${tbl})` };
+        }
+        const rr = (typeof r === 'object' && r !== null ? r : {}) as { from?: unknown; to?: unknown };
+        const rf = rr.from === undefined || rr.from === null ? null : Number(rr.from);
+        const rt = rr.to === undefined || rr.to === null ? null : Number(rr.to);
+        if (rf !== null && (!Number.isFinite(rf) || rf < 0)) return { error: `${at} : \`ranges[${tbl}].from\` doit être un epoch secondes ≥ 0` };
+        if (rt !== null && (!Number.isFinite(rt) || rt < 0)) return { error: `${at} : \`ranges[${tbl}].to\` doit être un epoch secondes ≥ 0` };
+        if (rf !== null && rt !== null && rt <= rf) return { error: `${at} : \`ranges[${tbl}].to\` doit être > \`from\`` };
+        ranges[tbl] = { from: rf, to: rt };
+      }
+      if (Object.keys(ranges).length === 0) ranges = undefined;
+    }
+
     entries.push({
       db: o.db,
       schedule,
@@ -228,6 +260,7 @@ export function normalizeBackupPolicy(raw: unknown): BackupPolicyResult {
       ...(weekday !== undefined ? { weekday } : {}),
       ...(keep !== undefined ? { keep } : {}),
       ...(tables !== undefined ? { tables } : {}),
+      ...(ranges !== undefined ? { ranges } : {}), // 68 W2 — add-only
       enabled: o.enabled === undefined ? true : o.enabled,
     });
   }
