@@ -4,7 +4,7 @@ import { VmViewPage } from './pages/vm-view';
 
 /**
  * Plugin Vue VM v5 — copie de la v4 + chantier VMS-B (plan 32, vague 2, spé
- * plan 06 B1–B5). v4 reste INTACTE en rollback (`?v=vm-view_v4`) ; les scopes
+ * plan 06 B1–B5). v4 supprimée au plan 62 lot ⑦ ; les scopes
  * user-config de page (`vmView`/`nodeView`/`vmSummary`/`nodeSummary`) sont
  * RÉUTILISÉS (mêmes catalogues de widgets) + nouvelle clé racine `vmTree`
  * (branches ouvertes de l'arbre, B4).

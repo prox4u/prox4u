@@ -58,14 +58,14 @@ import { FwDecodeBlock } from '../components/node-net-card';
 import { CapacityBody, HostDetailsBody, StatBody, VmTableBody, nodeDefaultLayout } from '../components/node-widgets';
 import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
-/** Tick de rafraîchissement des graphiques (identique au Monitor nœud vm-view_v4). */
+/** Tick de rafraîchissement des graphiques (identique au Monitor nœud (ex vm-view_v4)). */
 const REFRESH_MS = 60_000;
 
 /**
  * Page NŒUD v4 — grille unifiée personnalisable par utilisateur :
  * les 4 KPIs d'état courant + la table VMs + TOUS les graphiques du Monitor nœud
  * (système, CPU par cœur, I/O par disque, réseau par interface, températures,
- * SMART, ZFS ARC, charge, swap — réemployés depuis vm-view_v4) sont
+ * SMART, ZFS ARC, charge, swap — migrés plan 62 lot ⑦) sont
  * déplaçables/retraitables. Persistance par compte, clé v5 « nodePageV5 »
  * (un layout par « endpointId/nomDuNœud »).
  *
@@ -99,7 +99,7 @@ export function NodePage() {
   const [sysRows, setSysRows] = useState<NodeSystemRow[]>([]);
   const [sysLoading, setSysLoading] = useState(true);
 
-  // ── Graphiques agent hôte (hooks PAR échelle, tick 60 s) — réemployés depuis vm-view_v4 ──
+  // ── Graphiques agent hôte (hooks PAR échelle, tick 60 s) — ex vm-view_v4 ──
   const diskio = useNodeDiskio(nodeId ?? '', tfsKey);
   const net = useNodeNet(nodeId ?? '', tfsKey);
   const temps = useNodeTemps(nodeId ?? '', tfsKey);
