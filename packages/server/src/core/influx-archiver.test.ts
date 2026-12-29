@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync, Zip, ZipDeflate } from 'fflate';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AppContext } from './poller.js';
 import { escapeFieldString, type SqlRow } from './influx.js';
@@ -745,8 +745,11 @@ describe('InfluxArchiver', () => {
       ),
     );
     await expect(archiver.restoreBackup(file, { signal: ac.signal })).rejects.toThrow(/cancelled/);
-    expect(lp).toHaveLength(1); // seulement le 1er lot (1000 lignes) déjà vidangé
-    expect(lp[0]).toHaveLength(1000);
+    expect(lp).toHaveLength(1); // seulement le 1er lot déjà vidangé — le reste ne part pas
+    // 65 W1bis — granularité = morceaux décompressés (plus le chunking 16 Ko
+    // compressé qui garantissait exactement 1000) ; le contrat est « lot courant
+    // non vide, pas la suite » (2500 lignes → 1 seul appel writeLp).
+    expect(lp[0].length).toBeGreaterThan(0);
   });
 
   it('restoreBackup : tag NULL / colonne absente du CSV → tag omis (valeur vide = lp invalide)', async () => {
@@ -807,6 +810,41 @@ describe('InfluxArchiver', () => {
     for (const [name, content] of Object.entries(csvs)) zip[name] = strToU8(content);
     zip['manifest.json'] = strToU8(JSON.stringify(manifest)); // P4 : manifeste en dernier
     writeFileSync(path.join(backupDir, file), Buffer.from(zipSync(zip)));
+  }
+
+  /**
+   * 65 W1bis — ZIP au format du writer DE PROD (`streamZip` : ZipDeflate en
+   * flux → data descriptors bit3, tailles réelles dans le seul répertoire
+   * central). Régression : l'Unzip incrémental fflate tronquait ce format
+   * (EOF mesuré sur les backups réels) — le restore lit désormais par
+   * répertoire central.
+   */
+  function makeStreamingZipDir(
+    backupDir: string,
+    file: string,
+    manifest: Record<string, unknown>,
+    csvs: Record<string, string>,
+  ): void {
+    mkdirSync(backupDir, { recursive: true });
+    const out: Uint8Array[] = [];
+    const z = new Zip((err, chunk) => {
+      if (err) throw err;
+      if (chunk && chunk.length > 0) out.push(chunk);
+    });
+    for (const [name, content] of Object.entries({ ...csvs, 'manifest.json': JSON.stringify(manifest) })) {
+      const f = new ZipDeflate(name, { level: 6 });
+      z.add(f);
+      f.push(strToU8(content), true);
+    }
+    z.end();
+    const total = out.reduce((n, c) => n + c.length, 0);
+    const buf = new Uint8Array(total);
+    let o = 0;
+    for (const c of out) {
+      buf.set(c, o);
+      o += c.length;
+    }
+    writeFileSync(path.join(backupDir, file), Buffer.from(buf));
   }
 
   interface MockTableSchema {
@@ -1222,6 +1260,30 @@ describe('InfluxArchiver', () => {
       archiver.restoreBackup('backup-raw-x.zip', { ranges: { hors: { from: 0, to: 10 } } }),
     ).rejects.toThrow(/ranges: table hors manifeste/);
     expect(calls.writeLp).toHaveLength(0);
+  });
+
+  it('65 W1bis : ZIP streaming (data descriptors bit3 — format writer prod) → restore par répertoire central', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const t0 = 1767225600;
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 2, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    makeStreamingZipDir(backupDir, 'backup-raw-x.zip', manifest, {
+      't1.csv': `time,f\n${isoOf(t0)},1\n${isoOf(t0 + 1)},2\n`,
+      'ignored.csv': 'time,f\n2026-01-01T00:00:00Z,9\n', // hors manifeste — jamais lue
+    });
+    // Sanity : le ZIP porte bien bit3 (data descriptors — en-tête local à csize 0).
+    const raw = readFileSync(path.join(backupDir, 'backup-raw-x.zip'));
+    expect(raw.readUInt16LE(6) & 8).toBe(8);
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip');
+    expect(res.tables).toMatchObject([{ table: 't1', rows: 2, written: 2, skipped: 0 }]);
+    expect(calls.writeLp[0].lines).toEqual([`t1 f=1 ${nsOf(t0)}`, `t1 f=2 ${nsOf(t0 + 1)}`]);
+    expect(calls.writeLp[0].precision).toBe('ns');
   });
 
   it('INF-D onTable : progression par table (done/total/table)', async () => {

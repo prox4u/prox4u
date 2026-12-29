@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { createInflateRaw } from 'node:zlib';
 import { pipeline } from 'stream/promises';
-import { Unzip, UnzipInflate, Zip, ZipDeflate, strFromU8, strToU8, unzipSync } from 'fflate';
+import { Zip, ZipDeflate, strFromU8, strToU8, unzipSync } from 'fflate';
 import { RESTORE_TARGET_DB_RE, retentionPruneCount, type BackupKeepPolicy, type RestoreReport, type RestoreTarget } from '@prox4u/shared';
 import { escapeFieldString, escapeTag, influxTsToUnix, type InfluxClient, type InfluxFieldType, type SqlRow } from './influx.js';
 import { shardClientsWithIds } from './influx-shards.js';
@@ -397,6 +397,36 @@ function readZipCentral(fd: number): ZipCentralEntry[] {
  * createInflateRaw) et 0 (store) ; LÈVE si l'entrée dépasse le plafond (entrée
  * démesurée → refus franc). Mémoire bornée à maxBytes.
  */
+/**
+ * 65 W1bis — déverse les données COMPRESSÉES d'UNE entrée (offset + taille du
+ * RÉPERTOIRE CENTRAL — robustes aux data descriptors bit3 émis par le writer
+ * en flux `streamZip` ; l'`Unzip` incrémental fflate les tronquait : EOF mesuré
+ * sur cpu.csv des backups réels) vers `onData(morceaux décompressés, final)`.
+ * Mémoire bornée : morceaux + backpressure `awaitCredit` (même contrat que
+ * l'ancien Unzip). Méthodes 8 (deflate) / 0 (store) ; autre → lève.
+ */
+async function streamZipEntryData(
+  full: string,
+  entry: ZipCentralEntry,
+  onData: (chunk: Uint8Array, final: boolean) => void,
+  awaitCredit?: () => Promise<void> | void,
+): Promise<void> {
+  if (entry.method !== 8 && entry.method !== 0) {
+    throw new Error(`méthode ZIP non supportée (${entry.method}) pour « ${entry.name} »`);
+  }
+  const rs = createReadStream(full, { start: entry.dataOffset, end: entry.dataOffset + entry.compSize - 1 });
+  const src = entry.method === 8 ? rs.pipe(createInflateRaw()) : rs;
+  try {
+    for await (const chunk of src as AsyncIterable<Buffer>) {
+      onData(chunk, false);
+      await awaitCredit?.();
+    }
+  } finally {
+    rs.destroy();
+  }
+  onData(new Uint8Array(0), true);
+}
+
 async function readEntryBytes(full: string, entry: ZipCentralEntry, maxBytes = 4 * 1024 * 1024): Promise<Buffer> {
   if (entry.compSize === 0) return Buffer.alloc(0);
   if (entry.compSize > maxBytes) throw new Error(`entrée « ${entry.name} » trop volumineuse (> ${maxBytes} o)`);
@@ -1161,91 +1191,6 @@ export class InfluxArchiver {
   }
 
   /**
-   * Lecture d'un ZIP EN FLUX (plan 20, lot 20.2 — INF-A/I1b) : le fichier est
-   * poussé à un `Unzip` incrémental morceau borné par morceau (avec
-   * `register(UnzipInflate)` — OBLIGATOIRE, nos ZIP sont en deflate ; l'`Unzip`
-   * nu n'enregistre que le pass-through 0). Pour chaque entrée rencontrée,
-   * `onEntry(name, subscribe)` est appelé SYNCHRONEMENTE : elle branche son
-   * handler de données via `subscribe(onData)` (onData est appelé de façon
-   * synchrone avec les morceaux décompressés pendant le push — P2).
-   *
-   * Backpressure : `awaitCredit` est appelé (et attendu) après chaque push — il
-   * laisse le consommateur rattraper (vidange de la file line-protocol) sans
-   * quoi elle déborderait. `signal` vérifié entre les morceaux (annulation
-   * coopérative). Mémoire bornée : un morceau décompressé + ce que le
-   * consommateur rétient (plus jamais le ZIP entier).
-   */
-  private async streamZipEntries(
-    full: string,
-    onEntry: (name: string, subscribe: (onData: (chunk: Uint8Array, final: boolean) => void) => void) => void,
-    opts?: { signal?: AbortSignal; awaitCredit?: () => Promise<void> | void },
-  ): Promise<void> {
-    const signal = opts?.signal;
-    const awaitCredit = opts?.awaitCredit;
-    const uz = new Unzip((file) => {
-      onEntry(file.name, (onData) => {
-        file.ondata = (err, chunk, final) => {
-          if (err) throw err;
-          onData(chunk ?? new Uint8Array(0), final);
-        };
-        file.start();
-      });
-    });
-    uz.register(UnzipInflate); // deflate (compression 8) — requis pour les ZIP ZipDeflate (P1)
-    const size = statSync(full).size;
-    let read = 0;
-    // Morceaux de LECTURE bornés à 16 Ko (défaut 64 Ko) : un push de 64 Ko
-    // décompresse ~400 Ko → un seul bloc synchrone inflate+parse de ~90 ms
-    // (mesuré, test dérive 20.2). 16 Ko → ~100 Ko décompressés → blocs ~20 ms :
-    // la boucle d'événements reste responsive (< 100 ms) quel que soit le ZIP.
-    const stream = createReadStream(full, { highWaterMark: 16 * 1024 });
-    try {
-      for await (const chunk of stream) {
-        if (signal?.aborted) throw new Error('restore cancelled');
-        read += chunk.length;
-        uz.push(chunk as Uint8Array, read >= size); // final=true sur le morceau qui clôt le fichier
-        await awaitCredit?.(); // consommateur : vidange de la file + yield boucle d'événements
-      }
-    } finally {
-      stream.destroy();
-    }
-  }
-
-  /**
-   * Passe 1 (v1 sans compagnon, P4) : extrait `manifest.json` du ZIP en flux,
-   * en COULANT les autres entrées (décompressées puis jetées — mémoire bornée,
-   * CPU uniquement). Renvoie null si absent / illisible (le caller lève
-   * « backup sans manifeste »). Les v2 (compagnon présent) n'appellent pas ceci.
-   */
-  private async extractManifestStreamed(full: string, signal?: AbortSignal): Promise<BackupManifest | null> {
-    let manifest: BackupManifest | null = null;
-    await this.streamZipEntries(
-      full,
-      (name, subscribe) => {
-        if (name !== 'manifest.json') {
-          subscribe(() => undefined); // coule : décompresse puis jette (mémoire bornée)
-          return;
-        }
-        const decoder = new TextDecoder('utf-8'); // UTF-8 scindé entre morceaux (P3 bis)
-        let text = '';
-        subscribe((chunk, final) => {
-          text += decoder.decode(chunk, { stream: !final });
-          if (final) {
-            try {
-              const parsed = JSON.parse(text) as BackupManifest;
-              if (parsed && Array.isArray(parsed.tables)) manifest = parsed;
-            } catch {
-              // manifeste illisible → null
-            }
-          }
-        });
-      },
-      { signal },
-    );
-    return manifest;
-  }
-
-  /**
    * Liste des sauvegardes (GET /api/influxdb/backups) : lit le manifeste
    * COMPAGNON `<base>.manifest.json` de chaque ZIP de `backupDir` (I3, plan 20)
    * — le ZIP n'est PLUS ouvert du tout pour les sauvegardes v2. ZIP v1 (sans
@@ -1588,8 +1533,9 @@ export class InfluxArchiver {
   /**
    * Restaure une sauvegarde (POST /api/influxdb/actions/database/restore),
    * version EN FLUX (plan 20, lot 20.2 — INF-A/I1b) : le ZIP n'est JAMAIS
-   * chargé en entier — lecture par morceaux bornés via streamZipEntries
-   * (Unzip incrémental), chaque CSV parsé ligne par ligne (parseur
+   * chargé en entier — lecture par morceaux bornés via le RÉPERTOIRE
+   * CENTRAL (65 W1bis — data descriptors bit3 OK), chaque CSV parsé ligne
+   * par ligne (parseur
    * incrémental), réinjection line-protocol par lots de 1000 (writeLp,
    * précision seconde). Mémoire bornée à un morceau décompressé + un lot lp.
    *
@@ -1685,7 +1631,8 @@ export class InfluxArchiver {
         // compagnon corrompu → repli sur le manifeste interne du ZIP
       }
     }
-    if (!manifest) manifest = await this.extractManifestStreamed(full, signal);
+    // 65 W1bis — v1 (sans compagnon) : manifeste via RÉPERTOIRE CENTRAL (bit3 OK).
+    if (!manifest) manifest = await this.readZipManifest(full);
     if (!manifest) throw new Error(`backup sans manifeste: ${file}`);
     const m = manifest; // const (narrowing capturé par les closures)
     // INF-F (plan 55 — D1/D2) : la restauration est ROUTÉE vers l'instance
@@ -1818,9 +1765,7 @@ export class InfluxArchiver {
       selected.map((t) => [t.name, t] as [string, BackupTableManifest]),
     );
     let doneTables = 0;
-    await this.streamZipEntries(
-      full,
-      (name, subscribe) => {
+    const onCsvEntry = (name: string, subscribe: (onData: (chunk: Uint8Array, final: boolean) => void) => void) => {
         if (name === 'manifest.json') {
           subscribe(() => undefined); // déjà lu en amont → coule
           return;
@@ -1837,14 +1782,21 @@ export class InfluxArchiver {
         let timeIdx = -1;
         let tagIdxs: number[] = [];
         let fieldIdxs: Array<{ f: { name: string; type: InfluxFieldType }; idx: number }> = [];
-        let written = 0;
-        let valid = 0;
-        let skipped = 0;
-        let emptyTagOmitted = 0;
-        let subSecondRows = 0;
-        let nsPreserved = false;
-        let schemaOk = true;
+        // 65 W1bis — compteurs ENREGISTRÉS À L'AVANCE : le drain (awaitCredit)
+        // tourne PENDANT le flux ; son catch `rejected` doit trouver la table
+        // (race masquée par l'ancien chunking 16 Ko sur fichiers minuscules).
         const ignored: TableCounters['ignored'] = { 'no-timestamp': 0, 'no-fields': 0, 'out-of-range': 0, rejected: 0 };
+        const c: TableCounters = {
+          written: 0,
+          valid: 0,
+          skipped: 0,
+          ignored,
+          emptyTagOmitted: 0,
+          subSecondRows: 0,
+          nsPreserved: false,
+          schemaOk: true,
+        };
+        counters.set(t.name, c);
         subscribe((chunk, final) => {
           const rows = parser.push(decoder.decode(chunk, { stream: !final }));
           if (final) rows.push(...parser.flush());
@@ -1857,7 +1809,7 @@ export class InfluxArchiver {
               fieldIdxs = t.fields.map((f) => ({ f, idx: h.indexOf(f.name) }));
               // D4 schemaOk : TOUTES les colonnes du manifeste présentes dans
               // l'en-tête CSV (time déclaré, tags, champs).
-              schemaOk =
+              c.schemaOk =
                 (t.time ? timeIdx >= 0 : true) &&
                 tagIdxs.every((i) => i >= 0) &&
                 fieldIdxs.every(({ idx }) => idx >= 0);
@@ -1876,19 +1828,19 @@ export class InfluxArchiver {
             }
             if (!ts) {
               ignored['no-timestamp'] += 1;
-              skipped++;
+              c.skipped++;
               continue;
             }
             // Sous-seconde : ISO décimal OU ns entiers (granularité ns par nature).
-            if (nsStr !== null || hasSubSecondPrecision(rawTime)) subSecondRows++;
-            if (nsStr !== null) nsPreserved = true;
+            if (nsStr !== null || hasSubSecondPrecision(rawTime)) c.subSecondRows++;
+            if (nsStr !== null) c.nsPreserved = true;
             // 65 W1 (INF-D V2) — plage PAR table (prime sur la globale D3).
             const tr = ranges?.[t.name];
             const effFrom = tr !== undefined ? tr.from : from;
             const effTo = tr !== undefined ? tr.to : to;
             if ((effFrom !== null && ts < effFrom) || (effTo !== null && ts >= effTo)) {
               ignored['out-of-range'] += 1;
-              skipped++;
+              c.skipped++;
               continue;
             }
             // Tag NULL/absent (cellule CSV vide — IOx omet les clés NULL des
@@ -1908,7 +1860,7 @@ export class InfluxArchiver {
               }
               tagParts.push(`${t.tags[i]}=${escapeTag(v)}`);
             }
-            if (hadEmptyTag) emptyTagOmitted++;
+            if (hadEmptyTag) c.emptyTagOmitted++;
             const tagPart = tagParts.join(',');
             const fieldParts: string[] = [];
             for (const { f, idx } of fieldIdxs) {
@@ -1920,28 +1872,44 @@ export class InfluxArchiver {
             }
             if (fieldParts.length === 0) {
               ignored['no-fields'] += 1; // line-protocol exige ≥ 1 champ
-              skipped++;
+              c.skipped++;
               continue;
             }
             // 65 W1 — preserve : ns tels quels (chaîne CSV) sinon seconde EXACTE
             // (ts×10⁹, sans perte pour des entiers < 2^53×256) ; seconds : legacy.
             const lpTs = ns === 'preserve' ? (nsStr ?? String(ts * 1_000_000_000)) : String(ts);
             const lp = [t.name, tagPart].filter(Boolean).join(',') + ` ${fieldParts.join(',')} ${lpTs}`;
-            valid++; // D4 : essai à blanc = « écrirait » ; sinon = écrit
+            c.valid++; // D4 : essai à blanc = « écrirait » ; sinon = écrit
             if (!dryRun) {
               queue.push({ table: t.name, lp });
-              written++;
+              c.written++;
             }
           }
           if (final) {
-            counters.set(t.name, { written, valid, skipped, ignored, emptyTagOmitted, subSecondRows, nsPreserved, schemaOk });
+            counters.set(t.name, c); // déjà enregistré (mutation en direct 65 W1bis)
             doneTables++;
             opts?.onTable?.(doneTables, selected.length, t.name);
           }
         });
-      },
-      { signal, awaitCredit: drain },
-    );
+    };
+    // 65 W1bis — driver par RÉPERTOIRE CENTRAL : seules les entrées
+    // SÉLECTIONNÉES sont lues (mémoire + temps bornés), tailles/offsets exacts
+    // même avec data descriptors (bit3 — writer en flux).
+    const fd = openSync(full, 'r');
+    try {
+      const central = new Map(readZipCentral(fd).map((e) => [e.name, e] as const));
+      for (const t of selected) {
+        const entry = central.get(`${t.name}.csv`);
+        if (!entry) throw new Error(`backup sans entrée CSV : ${t.name}.csv`);
+        await new Promise<void>((resolve, reject) => {
+          onCsvEntry(`${t.name}.csv`, (onData) => {
+            streamZipEntryData(full, entry, onData, drain).then(resolve, reject);
+          });
+        });
+      }
+    } finally {
+      closeSync(fd);
+    }
     await drain(); // résiduel (dernier lot < 1000)
     return {
       db: targetDb,
