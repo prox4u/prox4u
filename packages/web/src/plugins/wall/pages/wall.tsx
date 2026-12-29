@@ -7,8 +7,9 @@ import { OverviewPage } from '../../hypervision_v5/pages/overview';
  * bibliothèque), masquant en-tête / périmètre / chrome. Échap ou bouton =
  * sortie.
  *
- * Module dédié (`wall_v1`) : contrôle d'accès propre (catalogue modules) et
- * entrée de menu de premier rang — retour utilisateur 29/12.
+ * Module dédié (`wall` — id famille depuis B6) : contrôle d'accès propre
+ * (catalogue modules) et entrée de menu de premier rang — retour utilisateur
+ * 29/12.
  * Déviation documentée : les 4 écrans figés (KPIs / matrice / top / alarmes)
  * ont été remplacés par le kiosk de la grille — le mur porte LES graphiques
  * de l'opérateur, pas des vues figées.
