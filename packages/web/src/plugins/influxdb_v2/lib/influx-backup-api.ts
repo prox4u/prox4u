@@ -97,6 +97,12 @@ export const influxBackupApi = {
     });
   },
 
+  /** 69 W2 (INF-F) — ids des instances (shards configurés) pour le sélecteur. */
+  async getShardEndpointIds(): Promise<string[]> {
+    const res = await request<{ shards: Array<{ endpointId?: string }> }>('/api/admin/influx-shards');
+    return (res.shards ?? []).map((x) => x.endpointId).filter((x): x is string => typeof x === 'string');
+  },
+
   /** INF-E (D2) — GET politique par base (entrées + chemin du fichier). */
   getPolicy(): Promise<InfluxBackupPolicyResponse> {
     return request<InfluxBackupPolicyResponse>('/api/admin/influx-backup/policy');

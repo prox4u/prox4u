@@ -45,6 +45,8 @@ interface PolicyDraft {
   tables: string[]; // sélection (vide = toutes — D12)
   /** 68 W2 — plages PAR table (datetime-local ; vide = non borné). */
   ranges: Record<string, { from: string; to: string }>;
+  /** 69 W2 — instances ciblées (ids shards ; vide = TOUTES les instances). */
+  endpoints: string[];
   enabled: boolean;
 }
 
@@ -59,6 +61,7 @@ function entryToDraft(e: BackupPolicyEntry): PolicyDraft {
     keepDays: e.keep?.days != null ? String(e.keep.days) : '',
     tables: e.tables ? [...e.tables] : [],
     ranges: rangesToDraft(e.ranges),
+    endpoints: e.endpoints ? [...e.endpoints] : [], // 69 W2
     enabled: e.enabled !== false,
   };
 }
@@ -78,11 +81,12 @@ function draftToEntry(d: PolicyDraft): BackupPolicyEntry {
     ...(Object.keys(keep).length > 0 ? { keep } : {}),
     ...(d.tables.length > 0 ? { tables: [...d.tables] } : {}),
     ...(rangesToEntry(d.ranges) ? { ranges: rangesToEntry(d.ranges) } : {}), // 68 W2
+    ...(d.endpoints.length > 0 ? { endpoints: [...d.endpoints] } : {}), // 69 W2
     enabled: d.enabled,
   };
 }
 
-const emptyDraft = (): PolicyDraft => ({ db: '', schedule: 'daily', time: '02:00', cron: '', weekday: 1, keepCount: '', keepDays: '', tables: [], ranges: {}, enabled: true });
+const emptyDraft = (): PolicyDraft => ({ db: '', schedule: 'daily', time: '02:00', cron: '', weekday: 1, keepCount: '', keepDays: '', tables: [], ranges: {}, endpoints: [], enabled: true });
 
 /** 68 W2 — datetime-local ⇄ epoch s (null = non borné). */
 const isoLocal = (ms: number | null | undefined): string => {
@@ -124,6 +128,8 @@ export function InfluxBackup({ onDone }: Props) {
   const [policySaved, setPolicySaved] = useState(false);
   /** Index des entrées dont la liste de tables est dépliée (chargée à la demande). */
   const [tablesOpen, setTablesOpen] = useState<Set<number>>(new Set());
+  /** 69 W2 — ids des instances (shards) pour le sélecteur d'entrée. */
+  const [shardIds, setShardIds] = useState<string[]>([]);
   const [tablesMap, setTablesMap] = useState<Record<number, string[]>>({});
 
   const apply = useCallback((res: { config: InfluxBackupConfig; state: InfluxBackupState | null; file: string }) => {
@@ -145,6 +151,12 @@ export function InfluxBackup({ onDone }: Props) {
       setPolicyError(null);
     } catch (e) {
       setPolicyError((e as Error).message);
+    }
+    // 69 W2 — instances disponibles (non bloquant : sélecteur vide si absent).
+    try {
+      setShardIds(await influxBackupApi.getShardEndpointIds());
+    } catch {
+      setShardIds([]);
     }
   }, [apply]);
 
@@ -234,6 +246,18 @@ export function InfluxBackup({ onDone }: Props) {
       ds
         ? ds.map((d, i) =>
             i === idx ? { ...d, tables: on ? [...d.tables, table] : d.tables.filter((x) => x !== table) } : d,
+          )
+        : ds,
+    );
+  }
+
+  /** 69 W2 — bascule d'une instance ciblée par entrée. */
+  function toggleEndpoint(idx: number, id: string, on: boolean) {
+    setPolicySaved(false);
+    setPolicyDrafts((ds) =>
+      ds
+        ? ds.map((d, i) =>
+            i === idx ? { ...d, endpoints: on ? [...d.endpoints, id] : d.endpoints.filter((x) => x !== id) } : d,
           )
         : ds,
     );
@@ -514,6 +538,31 @@ export function InfluxBackup({ onDone }: Props) {
                       </div>
                     )}
                   </div>
+
+                  {/* 69 W2 — instances ciblées (vide = TOUTES les instances). */}
+                  <details className="rounded-lg border p-2">
+                    <summary className="cursor-pointer text-[11px] font-medium text-muted-foreground">
+                      {t('influxBackup.policy.endpointsTitle')}
+                      {d.endpoints.length > 0 && <Badge tone="default">{d.endpoints.length}</Badge>}
+                    </summary>
+                    <p className="mt-1 text-[11px] text-muted-foreground">{t('influxBackup.policy.endpointsHint')}</p>
+                    {shardIds.length === 0 ? (
+                      <p className="mt-1 text-[11px] text-muted-foreground">— {t('influxBackup.policy.endpointsNone')}</p>
+                    ) : (
+                      <div className="mt-2 space-y-1">
+                        {shardIds.map((id) => (
+                          <label key={id} className="flex items-center gap-2 text-[11px]">
+                            <input
+                              type="checkbox"
+                              checked={d.endpoints.includes(id)}
+                              onChange={(e) => toggleEndpoint(idx, id, e.target.checked)}
+                            />
+                            {id}
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </details>
 
                   {/* 68 W2 — plages PAR table (vide = plage complète). */}
                   <details className="rounded-lg border p-2">

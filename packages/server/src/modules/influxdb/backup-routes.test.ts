@@ -56,7 +56,7 @@ function makeCtx(
     /** INF-E (D7) — TaskStore (list des tâches failed pour l'état carte). */
     tasks?: { list: (filter?: unknown) => Array<Record<string, unknown>> } | null;
     /** INF-E (D7) — routeurs de shards (shardClientsWithIds). */
-    influxShards?: { allWithIds: () => Array<{ client: Record<string, unknown>; endpointId: string | null }> } | null;
+    influxShards?: { allWithIds: () => Array<{ client: Record<string, unknown>; endpointId: string | null }>; shardEndpointIds?: () => string[] } | null;
     /** INF-E (D4) — runner de tâches (submit pour la route verify). */
     runner?: { submit: ReturnType<typeof vi.fn> } | null;
   } = {},
@@ -525,6 +525,40 @@ describe('GET/PUT /api/admin/influx-backup/policy (INF-E plan 54 — D2)', () =>
     expect(policy.get()).toEqual([]);
     expect(auto.reschedule).not.toHaveBeenCalled();
     await app.close();
+  });
+
+  it('69 W2 — PUT endpoints : inconnu → 400 unknown-instance ; shard réel → 200', async () => {
+    const policy = new InfluxBackupPolicyStore(path.join(dir, 'influx-backup-policy.json'), logger);
+    policy.init();
+    const { ctx } = makeCtx({
+      policy,
+      influxShards: { allWithIds: () => [], shardEndpointIds: () => ['ep-a'] },
+    });
+    const app = await boot(ctx);
+    const bad = await app.inject({
+      method: 'PUT', url: '/api/admin/influx-backup/policy',
+      payload: { entries: [{ db: 'raw', schedule: 'daily', time: '02:00', endpoints: ['inconnu'] }] },
+    });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ code: 'unknown-instance' });
+    expect(bad.json().message).toContain('inconnu');
+    const ok = await app.inject({
+      method: 'PUT', url: '/api/admin/influx-backup/policy',
+      payload: { entries: [{ db: 'raw', schedule: 'daily', time: '02:00', endpoints: ['ep-a'] }] },
+    });
+    expect(ok.statusCode).toBe(200);
+    expect(policy.get()[0].endpoints).toEqual(['ep-a']);
+    // Sans shard configuré → tout idEndpoints est inconnu (échec immédiat).
+    const { ctx: ctx2 } = makeCtx({ policy, influxShards: null });
+    const app2 = await boot(ctx2);
+    const bad2 = await app2.inject({
+      method: 'PUT', url: '/api/admin/influx-backup/policy',
+      payload: { entries: [{ db: 'raw', schedule: 'daily', time: '02:00', endpoints: ['ep-a'] }] },
+    });
+    expect(bad2.statusCode).toBe(400);
+    expect(bad2.json()).toMatchObject({ code: 'unknown-instance' });
+    await app.close();
+    await app2.close();
   });
 
   it('68 W1 — PUT cron VALIDE → 200 + entrée persistée avec cron', async () => {

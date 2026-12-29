@@ -343,6 +343,22 @@ export function registerInfluxBackupAdminRoutes(app: FastifyInstance, ctx: AppCo
     if ('error' in norm) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-influx-backup-policy', message: norm.error });
     }
+    // 69 W2 (INF-F D2) — ids `endpoints` validés contre les instances RÉELLES
+    // (shards configurés) : échec immédiat plutôt qu'une politique muette.
+    const shardIds = new Set(ctx.influxShards?.shardEndpointIds() ?? []);
+    for (const e of norm.entries) {
+      for (const id of e.endpoints ?? []) {
+        if (!shardIds.has(id)) {
+          return reply
+            .code(400)
+            .send({
+              error: 'invalid',
+              code: 'unknown-instance',
+              message: `instance « ${id} » inconnue (shards configurés : ${[...shardIds].join(', ') || 'aucun'})`,
+            });
+        }
+      }
+    }
     const before = policy.get();
     policy.set(norm.entries);
     // Application immédiate : échéances/rétention recalculées au prochain tick.
