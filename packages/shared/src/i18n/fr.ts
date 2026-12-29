@@ -2293,6 +2293,8 @@ export const fr: Record<string, string> = {
   'influxdb.actions.dropTable': 'Supprimer une table',
   'influxdb.actions.db': 'Base',
   'influxdb.actions.table': 'Table',
+  'influxdb.actions.instance': 'Instance',
+  'influxdb.actions.instance.hint': 'Instance globale par défaut — n’affecte que cette action.',
   'influxdb.actions.retention': 'Rétention',
   'influxdb.actions.retention.hint': 'Format InfluxDB (ex. 2y, 365d). Vide = rétention infinie.',
   'influxdb.actions.from': 'Du',

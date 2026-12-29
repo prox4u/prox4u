@@ -84,6 +84,8 @@ export function InfluxActionsPanel({
   const [retention, setRetention] = useState('');
   // drop-db : sauvegarde préalable (checkbox)
   const [dropBackup, setDropBackup] = useState(false);
+  /** 69 W3 (INF-F D3) — instance cible des actions (globale par défaut). */
+  const [actionShard, setActionShard] = useState('global');
   // INF-C (plan 29) : retape du nom (base ou table) — débloque « Continuer » des
   // actions destructives ; réinitialisée à l'ouverture de chaque dialog.
   const [retype, setRetype] = useState('');
@@ -361,13 +363,14 @@ export function InfluxActionsPanel({
         { k: t('influxdb.actions.retention'), v: ret },
       ];
       if (dropBackup) details.push({ k: t('influxdb.actions.dropDb.backupCheckbox'), v: '✓' });
+      if (actionShard !== 'global') details.push({ k: t('influxdb.actions.instance'), v: actionShard });
       const n = await countTables(db);
       if (n !== null) details.push({ k: t('influxdb.actions.tables'), v: n });
       requestAction(
         'database/recreate',
         // `force: true` : le dialog web EST la confirmation explicite (retape du nom
         // + étape de validation) ; le garde-fou serveur cible les appels API directs.
-        { db, ...(retention ? { retention } : {}), backup: dropBackup, force: true },
+        { db, ...(retention ? { retention } : {}), backup: dropBackup, force: true, ...(actionShard !== 'global' ? { shard: actionShard } : {}) },
         details,
         { db, retention: ret },
         dropBackup ? 'influxdb.actions.recreate.whatBackup' : undefined,
@@ -376,18 +379,24 @@ export function InfluxActionsPanel({
     } else if (dialog === 'drop-db') {
       const details: Array<{ k: string; v: string }> = [{ k: t('influxdb.actions.db'), v: db }];
       if (dropBackup) details.push({ k: t('influxdb.actions.dropDb.backupCheckbox'), v: '✓' });
+      if (actionShard !== 'global') details.push({ k: t('influxdb.actions.instance'), v: actionShard });
       const n = await countTables(db);
       if (n !== null) details.push({ k: t('influxdb.actions.tables'), v: n });
       requestAction(
         'database/drop',
-        { db, backup: dropBackup, force: true },
+        { db, backup: dropBackup, force: true, ...(actionShard !== 'global' ? { shard: actionShard } : {}) },
         details,
         { db },
         dropBackup ? 'influxdb.actions.dropDb.whatBackup' : undefined,
         dropBackup ? 'influxdb.actions.dropDb.impactBackup' : undefined,
       );
     } else if (dialog === 'backup') {
-      requestAction('database/backup', { db }, [{ k: t('influxdb.actions.db'), v: db }], { db });
+      requestAction(
+        'database/backup',
+        { db, ...(actionShard !== 'global' ? { shard: actionShard } : {}) },
+        [{ k: t('influxdb.actions.db'), v: db }, ...(actionShard !== 'global' ? [{ k: t('influxdb.actions.instance'), v: actionShard }] : [])],
+        { db },
+      );
     } else if (dialog === 'restore') {
       const b = backups.find((x) => x.file === restoreFile);
       if (b) {
@@ -446,11 +455,12 @@ export function InfluxActionsPanel({
         { k: t('influxdb.actions.table'), v: table },
       ];
       if (dropBackup) details.push({ k: t('influxdb.actions.dropDb.backupCheckbox'), v: '✓' });
+      if (actionShard !== 'global') details.push({ k: t('influxdb.actions.instance'), v: actionShard });
       const n = await countTables(db);
       if (n !== null) details.push({ k: t('influxdb.actions.tables'), v: n });
       requestAction(
         'table/drop',
-        { db, table, backup: dropBackup },
+        { db, table, backup: dropBackup, ...(actionShard !== 'global' ? { shard: actionShard } : {}) },
         details,
         { db, table },
         dropBackup ? 'influxdb.actions.dropTable.whatBackup' : undefined,
@@ -621,6 +631,20 @@ export function InfluxActionsPanel({
                 ))}
               </Select>
             </label>
+            {restoreShards.length > 0 && (
+              <label className="block space-y-1 text-sm">
+                <span className="text-muted-foreground">{t('influxdb.actions.instance')}</span>
+                <Select value={actionShard} onChange={(e) => setActionShard(e.target.value)} className="w-full">
+                  <option value="global">{t('influxdb.restore.instance.global')}</option>
+                  {restoreShards.map((x) => (
+                    <option key={x.endpointId} value={x.endpointId}>
+                      {x.endpointId}
+                    </option>
+                  ))}
+                </Select>
+                <span className="text-xs text-muted-foreground">{t('influxdb.actions.instance.hint')}</span>
+              </label>
+            )}
             <label className="block space-y-1 text-sm">
               <span className="text-muted-foreground">{t('influxdb.actions.retention')}</span>
               <Input value={retention} onChange={(e) => setRetention(e.target.value)} placeholder="2y" />
@@ -665,6 +689,20 @@ export function InfluxActionsPanel({
                 ))}
               </Select>
             </label>
+            {restoreShards.length > 0 && (
+              <label className="block space-y-1 text-sm">
+                <span className="text-muted-foreground">{t('influxdb.actions.instance')}</span>
+                <Select value={actionShard} onChange={(e) => setActionShard(e.target.value)} className="w-full">
+                  <option value="global">{t('influxdb.restore.instance.global')}</option>
+                  {restoreShards.map((x) => (
+                    <option key={x.endpointId} value={x.endpointId}>
+                      {x.endpointId}
+                    </option>
+                  ))}
+                </Select>
+                <span className="text-xs text-muted-foreground">{t('influxdb.actions.instance.hint')}</span>
+              </label>
+            )}
             <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-sm hover:bg-secondary/50">
               <input
                 type="checkbox"
@@ -704,6 +742,20 @@ export function InfluxActionsPanel({
                 ))}
               </Select>
             </label>
+            {restoreShards.length > 0 && (
+              <label className="block space-y-1 text-sm">
+                <span className="text-muted-foreground">{t('influxdb.actions.instance')}</span>
+                <Select value={actionShard} onChange={(e) => setActionShard(e.target.value)} className="w-full">
+                  <option value="global">{t('influxdb.restore.instance.global')}</option>
+                  {restoreShards.map((x) => (
+                    <option key={x.endpointId} value={x.endpointId}>
+                      {x.endpointId}
+                    </option>
+                  ))}
+                </Select>
+                <span className="text-xs text-muted-foreground">{t('influxdb.actions.instance.hint')}</span>
+              </label>
+            )}
             <div className="flex justify-end gap-2">
               <Button variant="outline" size="sm" onClick={() => setDialog(null)}>
                 {t('common.cancel')}
@@ -981,6 +1033,20 @@ export function InfluxActionsPanel({
                 ))}
               </Select>
             </label>
+            {restoreShards.length > 0 && (
+              <label className="block space-y-1 text-sm">
+                <span className="text-muted-foreground">{t('influxdb.actions.instance')}</span>
+                <Select value={actionShard} onChange={(e) => setActionShard(e.target.value)} className="w-full">
+                  <option value="global">{t('influxdb.restore.instance.global')}</option>
+                  {restoreShards.map((x) => (
+                    <option key={x.endpointId} value={x.endpointId}>
+                      {x.endpointId}
+                    </option>
+                  ))}
+                </Select>
+                <span className="text-xs text-muted-foreground">{t('influxdb.actions.instance.hint')}</span>
+              </label>
+            )}
             <label className="block space-y-1 text-sm">
               <span className="text-muted-foreground">{t('influxdb.actions.table')}</span>
               <Input value={table} onChange={(e) => setTable(e.target.value)} placeholder="influxdb_self" />

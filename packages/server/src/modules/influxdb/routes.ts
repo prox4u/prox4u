@@ -5,7 +5,7 @@ import type { ExpectedNode, FreshnessDatum, InfluxConsolidationState, InfluxCoun
 import { buildFreshnessModel, buildInfluxResources, computeInfluxSizing, computeWindowLoss, emptyLossWindow, FRESHNESS_THRESHOLD_FACTOR, INFLUX_FRESHNESS_SOURCES, normalizeRestoreOptions } from '@prox4u/shared';
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
-import { influxTsToUnix, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
+import { influxTsToUnix, type InfluxClient, type InfluxQueryStats, type InfluxWriteStats } from '../../core/influx.js';
 import { fanOutQuery, shardClients } from '../../core/influx-shards.js';
 import type { InfluxAutoBackupState } from '../../core/influx-auto-backup.js';
 import { TERMINAL_STATUSES, TaskBusyError, type SystemTask, type TaskStatus } from '../../core/task-store.js';
@@ -106,6 +106,21 @@ function influxReady(ctx: AppContext): boolean {
 const NAME_RE = /^[a-zA-Z0-9_-]+$/;
 function validName(s: unknown): s is string {
   return typeof s === 'string' && s.length > 0 && s.length <= 64 && NAME_RE.test(s);
+}
+
+/**
+ * 69 W3 (INF-F D3) — `shard` ADD-ONLY : instance cible d'une action (shard
+ * nommé — CONNU — ou globale par défaut). Échec immédiat sur id inconnu
+ * (D2 plan 69 : `forEndpoint` retomberait silencieusement sur la globale —
+ * jamais pour une action explicite).
+ */
+function shardTarget(ctx: AppContext, shard: unknown): { client: InfluxClient; endpointId: string | null } | { error: string } {
+  if (shard === undefined || shard === null || shard === '') return { client: ctx.influx, endpointId: null };
+  if (typeof shard !== 'string' || !validName(shard)) return { error: 'instance invalide' };
+  if (!ctx.influxShards?.shardEndpointIds().includes(shard)) {
+    return { error: `instance « ${shard} » inconnue (shard non configuré)` };
+  }
+  return { client: ctx.influxShards.forEndpoint(shard), endpointId: shard };
 }
 
 /** Rétention InfluxDB (ex. `2y`, `365d`) — absente = infinie. */
@@ -963,12 +978,16 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
 
   app.post('/api/influxdb/actions/database/recreate', async (req, reply) => {
     if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
-    const body = (req.body ?? {}) as { db?: string; retention?: string; force?: boolean; backup?: boolean };
+    const body = (req.body ?? {}) as { db?: string; retention?: string; force?: boolean; backup?: boolean; shard?: unknown };
     if (!validName(body.db)) return reply.code(400).send({ error: 'invalid', code: 'bad-db' });
     if (body.retention !== undefined && !RETENTION_RE.test(body.retention)) {
       return reply.code(400).send({ error: 'invalid', code: 'bad-retention' });
     }
-    const dbs = await ctx.influx.listDatabases();
+    // 69 W3 (INF-F D3) — `shard` add-only : TOUTE l'action (vérif, pré-sauvegarde,
+    // drop+create) suit la cible — cohérence exigeante sur action destructive.
+    const tgt = shardTarget(ctx, body.shard);
+    if ('error' in tgt) return reply.code(400).send({ error: 'invalid', code: 'unknown-instance', message: tgt.error });
+    const dbs = await tgt.client.listDatabases();
     if (!dbs.some((d) => d.name === body.db)) return reply.code(404).send({ error: 'not-found', code: 'db-not-found' });
     // INF-C : base active → `force: true` explicite requis ; tâche en cours sur la
     // même base → 409 (pas d'action destructive pendant un traitement).
@@ -983,28 +1002,36 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     let backupFile: string | null = null;
     if (body.backup) {
       if (!ctx.archiver) return reply.code(503).send({ error: 'unavailable', code: 'archiver-missing' });
-      const b = await ctx.archiver.backupDatabase(body.db);
+      // 69 W3 — pré-sauvegarde sur la cible (sans shard : appel mono-argument
+      // STRICTEMENT identique à l'historique — add-only intégral).
+      const b = tgt.endpointId
+        ? await ctx.archiver.backupDatabase(body.db, { client: tgt.client, endpointId: tgt.endpointId })
+        : await ctx.archiver.backupDatabase(body.db);
       backupFile = b.file;
     }
-    await ctx.influx.dropDatabase(body.db);
-    await ctx.influx.createDatabase(body.db, body.retention);
-    auditAction(ctx, req, 'database/recreate', { db: body.db, retention: body.retention ?? null, backup: backupFile });
+    await tgt.client.dropDatabase(body.db);
+    await tgt.client.createDatabase(body.db, body.retention);
+    auditAction(ctx, req, 'database/recreate', { db: body.db, retention: body.retention ?? null, backup: backupFile, ...(tgt.endpointId ? { shard: tgt.endpointId } : {}) });
     return { ok: true, db: body.db, retention: body.retention ?? null, backup: backupFile };
   });
 
   app.post('/api/influxdb/actions/database/backup', async (req, reply) => {
     if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
     if (!ctx.archiver) return reply.code(503).send({ error: 'unavailable', code: 'archiver-missing' });
-    const body = (req.body ?? {}) as { db?: string };
+    const body = (req.body ?? {}) as { db?: string; shard?: unknown };
     if (!validName(body.db)) return reply.code(400).send({ error: 'invalid', code: 'bad-db' });
-    const dbs = await ctx.influx.listDatabases();
+    // 69 W3 (INF-F D3) — `shard` add-only : cible l'instance du shard (connue).
+    const tgt = shardTarget(ctx, body.shard);
+    if ('error' in tgt) return reply.code(400).send({ error: 'invalid', code: 'unknown-instance', message: tgt.error });
+    const dbs = await tgt.client.listDatabases();
     if (!dbs.some((d) => d.name === body.db)) return reply.code(404).send({ error: 'not-found', code: 'db-not-found' });
     // Lot 20.4 : passe par une tâche `influxdb.backup` (socle K3 — progression
     // par table, annulable) ; JSON de réponse inchangé (plan 07 A2.8).
-    const r = await submitAndWait(ctx, req, reply, 'influxdb.backup', { db: body.db });
+    // 69 W3 — `endpointId` add-only (le handler cible le client du shard).
+    const r = await submitAndWait(ctx, req, reply, 'influxdb.backup', { db: body.db, ...(tgt.endpointId ? { endpointId: tgt.endpointId } : {}) });
     if (r === WAIT_FAILED) return;
     const res = r as { file: string; tables: Array<{ table: string; rows: number }>; totalRows: number };
-    auditAction(ctx, req, 'database/backup', { db: body.db, file: res.file, tables: res.tables.length, rows: res.totalRows });
+    auditAction(ctx, req, 'database/backup', { db: body.db, file: res.file, tables: res.tables.length, rows: res.totalRows, ...(tgt.endpointId ? { shard: tgt.endpointId } : {}) });
     return { ok: true, db: body.db, file: res.file, dir: ctx.config.influx.backupDir, tables: res.tables, totalRows: res.totalRows };
   });
 
@@ -1076,9 +1103,12 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
 
   app.post('/api/influxdb/actions/database/drop', async (req, reply) => {
     if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
-    const body = (req.body ?? {}) as { db?: string; backup?: boolean; force?: boolean };
+    const body = (req.body ?? {}) as { db?: string; backup?: boolean; force?: boolean; shard?: unknown };
     if (!validName(body.db)) return reply.code(400).send({ error: 'invalid', code: 'bad-db' });
-    const dbs = await ctx.influx.listDatabases();
+    // 69 W3 (INF-F D3) — `shard` add-only : toute l'action suit la cible.
+    const tgt = shardTarget(ctx, body.shard);
+    if ('error' in tgt) return reply.code(400).send({ error: 'invalid', code: 'unknown-instance', message: tgt.error });
+    const dbs = await tgt.client.listDatabases();
     if (!dbs.some((d) => d.name === body.db)) return reply.code(404).send({ error: 'not-found', code: 'db-not-found' });
     // INF-C : base active → `force: true` explicite requis ; tâche en cours sur la
     // même base → 409.
@@ -1092,37 +1122,48 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     let backupFile: string | null = null;
     if (body.backup) {
       if (!ctx.archiver) return reply.code(503).send({ error: 'unavailable', code: 'archiver-missing' });
-      const b = await ctx.archiver.backupDatabase(body.db);
+      // 69 W3 — pré-sauvegarde sur la cible (sans shard : appel mono-argument
+      // STRICTEMENT identique à l'historique — add-only intégral).
+      const b = tgt.endpointId
+        ? await ctx.archiver.backupDatabase(body.db, { client: tgt.client, endpointId: tgt.endpointId })
+        : await ctx.archiver.backupDatabase(body.db);
       backupFile = b.file;
     }
-    await ctx.influx.dropDatabase(body.db);
-    auditAction(ctx, req, 'database/drop', { db: body.db, backup: backupFile });
+    await tgt.client.dropDatabase(body.db);
+    auditAction(ctx, req, 'database/drop', { db: body.db, backup: backupFile, ...(tgt.endpointId ? { shard: tgt.endpointId } : {}) });
     return { ok: true, db: body.db, backup: backupFile };
   });
 
   app.post('/api/influxdb/actions/table/drop', async (req, reply) => {
     if (!influxReady(ctx)) return reply.code(404).send({ error: 'not-found', code: 'influx-disabled' });
-    const body = (req.body ?? {}) as { db?: string; table?: string; backup?: boolean };
+    const body = (req.body ?? {}) as { db?: string; table?: string; backup?: boolean; shard?: unknown };
     if (!validName(body.db) || !validName(body.table)) return reply.code(400).send({ error: 'invalid', code: 'bad-name' });
+    // 69 W3 (INF-F D3) — `shard` add-only : toute l'action suit la cible.
+    const tgt = shardTarget(ctx, body.shard);
+    if ('error' in tgt) return reply.code(400).send({ error: 'invalid', code: 'unknown-instance', message: tgt.error });
     // INF-C : tâche en cours sur la même base → 409 ; base puis table doivent
     // exister avant le drop (avant : drop silencieux sur une table absente).
     if (taskBusyOnDb(ctx, body.db)) {
       return reply.code(409).send({ error: 'busy', code: 'task-running', message: 'une tâche est déjà en cours sur cette base' });
     }
-    const dbs = await ctx.influx.listDatabases();
+    const dbs = await tgt.client.listDatabases();
     if (!dbs.some((d) => d.name === body.db)) return reply.code(404).send({ error: 'not-found', code: 'db-not-found' });
-    const tables = await ctx.influx.listTables(body.db);
+    const tables = await tgt.client.listTables(body.db);
     if (!tables.includes(body.table)) return reply.code(404).send({ error: 'not-found', code: 'table-not-found' });
     // INF-C : sauvegarde préalable (`backup: true`) — sauvegarde la base ENTIÈRE
     // (la table est restaurable depuis elle ; pas de restauration à la table).
     let backupFile: string | null = null;
     if (body.backup) {
       if (!ctx.archiver) return reply.code(503).send({ error: 'unavailable', code: 'archiver-missing' });
-      const b = await ctx.archiver.backupDatabase(body.db);
+      // 69 W3 — pré-sauvegarde sur la cible (sans shard : appel mono-argument
+      // STRICTEMENT identique à l'historique — add-only intégral).
+      const b = tgt.endpointId
+        ? await ctx.archiver.backupDatabase(body.db, { client: tgt.client, endpointId: tgt.endpointId })
+        : await ctx.archiver.backupDatabase(body.db);
       backupFile = b.file;
     }
-    await ctx.influx.dropTable(body.db, body.table);
-    auditAction(ctx, req, 'table/drop', { db: body.db, table: body.table, backup: backupFile });
+    await tgt.client.dropTable(body.db, body.table);
+    auditAction(ctx, req, 'table/drop', { db: body.db, table: body.table, backup: backupFile, ...(tgt.endpointId ? { shard: tgt.endpointId } : {}) });
     return { ok: true, db: body.db, table: body.table, backup: backupFile };
   });
 

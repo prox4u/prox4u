@@ -2292,6 +2292,8 @@ export const en: Record<string, string> = {
   'influxdb.actions.dropTable': 'Drop table',
   'influxdb.actions.db': 'Database',
   'influxdb.actions.table': 'Table',
+  'influxdb.actions.instance': 'Instance',
+  'influxdb.actions.instance.hint': 'Global instance by default — only affects this action.',
   'influxdb.actions.retention': 'Retention',
   'influxdb.actions.retention.hint': 'InfluxDB format (e.g. 2y, 365d). Empty = infinite retention.',
   'influxdb.actions.from': 'From',

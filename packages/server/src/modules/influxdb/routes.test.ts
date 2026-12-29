@@ -154,6 +154,8 @@ interface MockOpts {
   containerName?: string;
   /** INF-E (plan 54 — D4/D5) : config store factice pour les tests de chaîne post-sauvegarde */
   backupCfg?: import('../../core/influx-auto-backup.js').InfluxBackupConfig;
+  /** 69 W3 — ids de shards montés (routeur factice : liste + cible). */
+  shardIds?: string[];
 }
 
 function makeCtx(over: MockOpts = {}): AppContext {
@@ -290,6 +292,17 @@ function makeCtx(over: MockOpts = {}): AppContext {
     ctx.tasksRunner = new TaskRunner(ctx.tasks, { logger });
     registerInfluxDbTasks(ctx);
     ctx.tasksRunner.start();
+  }
+  // 69 W3 — routeur de shards factice (ids connus ; cible = client global).
+  if (over.shardIds) {
+    const ids = over.shardIds;
+    (ctx as { influxShards?: unknown }).influxShards = {
+      shardEndpointIds: () => ids,
+      forEndpoint: (id?: string) => (ids.includes(id ?? '') ? ctx.influx : ctx.influx),
+      allWithIds: () => ids.map((id) => ({ client: ctx.influx, endpointId: id })),
+      hasShards: () => true,
+      reload: () => {},
+    };
   }
   (ctx as unknown as { __querySql: ReturnType<typeof vi.fn> }).__querySql = querySql;
   return ctx;
@@ -1227,6 +1240,33 @@ describe('POST /api/influxdb/actions/*', () => {
       { id: 'u1', username: 'tester' }, 'influxdb.action', 'database/backup',
       { db: 'raw', file: 'backup-raw-2026-11-25-190000.zip', tables: 1, rows: 5 },
     );
+    await app.close();
+  });
+
+  it('69 W3 — shard add-only : inconnu → 400 ; connu → tâche ciblée (endpointId)', async () => {
+    const ctx = makeCtx({ shardIds: ['ep-a'] });
+    const app = await boot(ctx, admin);
+    const bad = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/backup', payload: { db: 'raw', shard: 'nope' } });
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json()).toMatchObject({ code: 'unknown-instance' });
+    const ok = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/backup', payload: { db: 'raw', shard: 'ep-a' } });
+    expect(ok.statusCode).toBe(200);
+    const backup = (ctx.archiver as unknown as { backupDatabase: ReturnType<typeof vi.fn> }).backupDatabase;
+    expect(backup.mock.calls[0][1]).toEqual(expect.objectContaining({ endpointId: 'ep-a' }));
+    // recreate/drop : même garde (id inconnu → 400 avant toute écriture).
+    for (const [url, payload] of [
+      ['database/recreate', { db: 'raw', backup: false, force: true, shard: 'nope' }],
+      ['database/drop', { db: 'raw', backup: true, force: true, shard: 'nope' }],
+      ['table/drop', { db: 'raw', table: 'node_metrics', backup: true, shard: 'nope' }],
+    ] as const) {
+      const res = await app.inject({ method: 'POST', url: `/api/influxdb/actions/${url}`, payload });
+      expect(res.statusCode).toBe(400);
+      expect(res.json()).toMatchObject({ code: 'unknown-instance' });
+    }
+    // drop ciblé : pré-sauvegarde + drop sur le client de la cible.
+    const dropOk = await app.inject({ method: 'POST', url: '/api/influxdb/actions/database/drop', payload: { db: 'raw', backup: true, force: true, shard: 'ep-a' } });
+    expect(dropOk.statusCode).toBe(200);
+    expect(backup.mock.calls[backup.mock.calls.length - 1][1]).toEqual(expect.objectContaining({ endpointId: 'ep-a' }));
     await app.close();
   });
 
