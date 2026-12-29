@@ -6145,6 +6145,40 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 69 livré (INF-F — sélecteur d'instance par politique + actions ciblées shard) — PLAN 69 CLOS
+
+- **Constat fondation** : la cible d'instance côté **restauration** était déjà
+  livrée (plan 55 — option `instance` + sélecteur UI) → INF-F limité au
+  versant politique + sauvegarde manuelle.
+- **W1** `f9cb4ad` : `endpoints?: string[]` add-only sur `BackupPolicyEntry`
+  + fonction PURE `resolvePolicyForInstance` (**spécifique prime** ; l'instance
+  globale jamais ciblable) + normalize anti-ambiguïté (doublon db toléré si
+  les deux ciblées, recouvrement d'ids refusé) + worker/statut par groupe +
+  **correctif `enabled:false`** (champ ignoré depuis plan 54 — D4).
+- **W2** `979db8d` : PUT policy valide les ids contre `shardEndpointIds()`
+  (400 `unknown-instance` — D2 échec immédiat, pas d'entrée muette) + bloc
+  « Instances ciblées » dans l'éditeur admin + i18n.
+- **W3** `1f6d5ae` : `shard` add-only sur backup + recreate + drop +
+  table/drop (D3 **étendu** utilisateur — pré-sauvegardes cohérentes avec la
+  cible ; appel legacy strictement mono-argument sans shard) + sélecteur
+  « Instance » dans les 4 dialogues web (visible seulement si shards) + i18n.
+- **W4** : docs FR/EN (notice influxdb — §5 actions + §10 politique) +
+  STATUS + MASTER.
+- **Décisions figées** : D1 liste `endpoints` · D2 `shardEndpointIds()` ·
+  D3 backup+recreate/drop · D4 fix `enabled` dans 69.
+- Gates : shared 1621 · server 1456 · web tsc 0 + 35/35 + build · i18n
+  FR==EN (3241 clés).
+- **Recette labo** : politique — endpoints inconnu 400 / vide 400 / sans
+  endpoints 200 (compat) / cleanup ✓ ; actions — shard inconnu 400
+  `unknown-instance` ×3 ✓ ; **sweep W3 observé en live** (`influxdb.backup.copy`
+  succeeded spontaneously). E2E multi-instances impossible en labo (aucun
+  shard — pas de 2ᵉ instance InfluxDB) : couverture par tests purs + fakes.
+- **Anomalie labo (non résolue, non bloquante)** : le backup `raw` en labo
+  échoue en boucle avec le message « interrompue par un redémarrage du serveur » (K10)
+  SANS redémarrage (progress ~25/27, table `system` 201 k lignes) — un seul
+  processus vérifié ; chemin legacy W3 strictement couvert par les 1456 tests
+  (dont l'appel mono-argument historique). À creuser hors plan 69.
+
 ## ✅ Fait — 2026-12-29 : plan 68 livré (INF-E V2 — cron + plages par table + copie bornée) — PLAN 68 CLOS
 
 - **W1** `7433c70` : `schedule:'cron'` — parser 5 champs shared PUR

@@ -91,7 +91,7 @@ Deux cartes complètent la santé globale :
 
 Le panneau **Actions** n'est visible que si votre compte est **admin** ou membre d'un des groupes autorisés (défaut : **Administrateurs**, **Exploitations**).
 
-1. **Toutes les actions passent par une étape de validation** : avant l'exécution, un dialog explique **ce qui va se produire** et l'**impact** (réversible ou non), avec un **niveau de risque** (🟢 Sûre / 🟠 Attention / 🔴 Critique) et les paramètres de l'action — boutons **Annuler / Continuer**.
+1. **Toutes les actions passent par une étape de validation** : avant l'exécution, un dialog explique **ce qui va se produire** et l'**impact** (réversible ou non), avec un **niveau de risque** (🟢 Sûre / 🟠 Attention / 🔴 Critique) et les paramètres de l'action — boutons **Annuler / Continuer**. Depuis **INF-F**, les actions « Sauvegarder une base », « Recréer une base », « Supprimer une base » et « Supprimer une table » exposent en plus un sélecteur **« Instance »** (instance cible — visible **uniquement si des shards sont configurés**, sinon : instance globale, comportement historique exact) ; la **pré-sauvegarde** des actions destructives suit la même cible ; la restauration gérait déjà sa cible d’instance (inchangée) ; un id inconnu → refus **400**.
 2. **Actions sûres** (🟢) :
    - **Forcer un flush** : vide immédiatement la file d'écriture ;
    - **Archiver maintenant** : déclenche un cycle d'archivage ;
@@ -263,7 +263,19 @@ global** :
   fenêtre **du / au** (locale) borne sa sauvegarde — `[du, au)` ; champs vides
   = table complète. Le **manifeste compte les lignes réellement écrites**
   (les lignes hors plage ne sont pas dans le CSV) ;
-- **Activée** : désactive temporairement une entrée sans la supprimer.
+- **Activée** : désactive temporairement une entrée sans la supprimer — une
+  entrée désactivée est **réellement ignorée** par le planificateur (avant :
+  le champ « Activée » était ignoré — la politique s’appliquait quand même) ;
+- **Instances ciblées** (INF-F) : une entrée peut borner sa portée à des
+  **instances** précises — bloc repliable « Instances ciblées » dans l’éditeur
+  (cases à cocher = **shards configurés** ; « aucun shard configuré » si le
+  sharding est dormant) ; **vide / absent = toutes les instances**
+  (comportement historique inchangé) ; si une entrée générale et une entrée
+  ciblée existent pour la même base, la **ciblée prime** pour les instances
+  listées ; deux politiques ne peuvent pas couvrir la même instance
+  (recouvrement **refusé** à la validation) ; l’instance **globale** n’est
+  jamais ciblable par `endpoints` ; un id de shard inconnu (shard non
+  configuré) → refus **400** explicite.
 
 La rétention s'exécute **après chaque sauvegarde réussie** (automatique
 **ou manuelle**), **jamais après un échec**.

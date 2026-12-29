@@ -91,7 +91,7 @@ Two cards complete the global health:
 
 The **Actions** panel is only visible if your account is an **admin** or a member of one of the authorized groups (default: **Administrateurs**, **Exploitations**).
 
-1. **Every action goes through a validation step**: before execution, a dialog explains **what will happen** and the **impact** (reversible or not), with a **risk level** (🟢 Safe / 🟠 Caution / 🔴 Critical) and the action's parameters — **Cancel / Continue** buttons.
+1. **Every action goes through a validation step**: before execution, a dialog explains **what will happen** and the **impact** (reversible or not), with a **risk level** (🟢 Safe / 🟠 Caution / 🔴 Critical) and the action's parameters — **Cancel / Continue** buttons. Since **INF-F**, the **Backup a database**, **Recreate database**, **Drop database** and **Drop table** actions also expose an **"Instance"** selector (target instance — visible **only if shards are configured**, otherwise: global instance, exact historical behaviour); the **prior backup** of destructive actions follows the same target; restore already handled its own instance target (unchanged); an unknown id → **400** rejection.
 2. **Safe actions** (🟢):
    - **Force flush**: empties the write queue immediately;
    - **Archive now**: triggers an archiving cycle;
@@ -250,7 +250,18 @@ double backup); unlisted databases keep the **global interval**:
   window (local) bounds its backup — `[from, to)`; empty fields = full table.
   The **manifest counts the rows actually written** (out-of-range rows are not
   in the CSV);
-- **Enabled**: temporarily disables an entry without removing it.
+- **Enabled**: temporarily disables an entry without removing it — a
+  disabled entry is **actually ignored** by the scheduler (before: the field
+  was ignored — the policy still applied);
+- **Targeted instances** (INF-F): an entry can bound its scope to precise
+  **instances** — collapsible **"Targeted instances"** block in the editor
+  (checkboxes = **configured shards**; "no shard configured" if sharding is
+  dormant); **empty / absent = all instances** (historical behaviour
+  unchanged); if a general entry and a targeted entry exist for the same
+  database, the **targeted one wins** for the listed instances; two policies
+  cannot cover the same instance (overlap **refused** at validation); the
+  **global** instance is never targetable via `endpoints`; an unknown shard
+  id (shard not configured) → explicit **400** rejection.
 
 Retention runs **after every successful backup** (automatic **or manual**),
 **never after a failure**.
