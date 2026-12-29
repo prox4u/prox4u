@@ -3,7 +3,7 @@
 La **détection de dérive** de Proxmox : une photographie de la configuration du parc, prise à **intervalle réglable** (défaut **6 heures**), comparée à une **baseline** de référence — chaque écart est listé et peut déclencher une alarme.
 
 - **Qui s'en sert** : l'exploitant qui veut savoir « qu'est-ce qui a changé depuis la dernière fois que tout était normal ? » et l'admin qui valide les changements planifiés.
-- **Ce que ça fait** : snapshote 8 catégories de configuration PVE (lecture seule), les normalise (clés volatiles retirées **par catégorie**, listes comparées **par identifiant**, secrets hachés) et compare à la baseline. Les écarts alimentent la page et une métrique d'alarme.
+- **Ce que ça fait** : snapshote 17 catégories de configuration PVE (8 historiques + 9 ajoutées au plan 61 : VNets SDN, pools, utilisateurs/groupes/rôles, réplication, notifications, serveurs de métriques, config nœud, firewall nœud, firewall par VM) (lecture seule), les normalise (clés volatiles retirées **par catégorie**, listes comparées **par identifiant**, secrets hachés) et compare à la baseline. Les écarts alimentent la page et une métrique d'alarme.
 
 ---
 
@@ -19,6 +19,8 @@ Ouvrez **Dérive de configuration** dans le menu. Sélectionnez l'endpoint ; la 
 - la table des écarts : opération (**+** ajouté, **−** supprimé, **~** modifié, **⇄** réordonné — ex. règles firewall dont l'ordre a changé sans que le contenu change), catégorie, **gravité** (critique / moyenne / faible — règles par défaut : sécurité = critique, champs descriptifs = faible), **chemin** (ex. `vm.101.cores`, `storage[nfs1].content`, `ha[vm:101]` — les listes sont identifiées par une clé stable, pas par leur position), valeur **avant → après** (tronquée, survol = complète), **première apparition** (âge relatif) et nœud pour les configs VM.
 
 La table est **triable** (chemin, catégorie, gravité, première apparition — en-têtes accessibles au clavier) et **paginée** (50 / 100 / 250 par page). La **recherche** filtre le chemin et les valeurs ; les filtres **gravité** et **catégorie** se cumulent avec elle. Tout l'état (endpoint, filtres, recherche, vue) vit dans **l'URL** (`?ep/cat/q/sev/view`) — une vue partageable ou mise en favori.
+
+**Retour arrière (plan 61, DRF-G)** : la colonne **« Retour arrière »** propose, pour les écarts simples réversibles (clé scalaire de config VM/DC, `content` d'un stockage), la **commande qui rétablirait l'ancienne valeur** (`qm set`/`pct set`/`pvesh set`/`pvesm set`, échappement shell) — bouton **Copier**, à **vérifier avant exécution** (jamais exécutée par Prox4u). Valeurs hachées (secrets), listes complexes (firewall/ACL) et ajouts/suppressions → **« retour manuel »** (whitelist stricte, fonction pure `driftRevertHint`).
 
 **Cliquer sur un écart** (souris ou clavier) ouvre le **détail avant/après côte à côte** — le JSON est mis en forme quand la valeur est du JSON. La bascule **Liste / Objet** regroupe les écarts **par objet** (VM, datastore, zone SDN, options datacenter…) dans des sections repliables, avec un lien direct vers la **VM** (Vue VM) ou le **datastore** (page Stockage). Les boutons **CSV** / **JSON** exportent la **vue filtrée** (CSV `;` + BOM, compatible Excel FR ; JSON = métadonnées + filtres + écarts).
 
@@ -138,7 +140,7 @@ d'alarme. Le panneau **« Fenêtres planifiées »** (onglet Écarts) réutilise
 
 La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture côté PVE) :
 
-1. **À l'intervalle réglé** (tick du poller ; défaut **6 h**, ajustable via `data/drift.json`, plancher 15 min), par endpoint : config VM (`qm`/`pct config` par guest), définitions de stockages, réseau SDN (zones/controllers), options datacenter, firewall (règles + options), règles HA, jobs de backup, accès/ACL — les catégories sont lues en **parallèle** (concurrence bornée) ;
+1. **À l'intervalle réglé** (tick du poller ; défaut **6 h**, ajustable via `data/drift.json`, plancher 15 min), par endpoint : config VM (`qm`/`pct config` par guest), définitions de stockages, réseau SDN (zones/controllers), options datacenter, firewall cluster (règles + options), règles HA, jobs de backup, accès/ACL — **plus, depuis le plan 61 (DRF-F)** : VNets SDN + sous-réseaux, pools, utilisateurs/groupes/rôles, jobs de réplication, notifications (targets/matchers), serveurs de métriques, config par nœud (dns/heure/apt), **firewall par nœud et par VM** (l'ordre des règles EST la configuration, `pos` conservé — concurrence bornée D7, chaque catégorie désactivable via `drift.json` → `disabledCategories`) — les catégories sont lues en **parallèle** ;
 2. **Normalisation** : clés volatiles retirées **par catégorie** (`digest`+`version` partout ; `state` CONSERVÉ pour les règles HA — un `started`→`disabled` est un vrai changement ; `pos` CONSERVÉ pour le firewall — la position est l'identité d'une règle ; clés passagères retirées pour les VM ; clés à valeur `undefined` ignorées — sémantique JSON, plus de diffs fantômes), listes comparées **par identifiant stable** (ex. `storage.nfs1`, `ha[vm:101]` — sinon un réordonnancement PVE parserait en dérive), **valeurs sensibles hachées (SHA-256)** — jamais de mot de passe au repos ;
 3. **Comparaison** à la baseline → écarts `{chemin, op, avant, après}` ; une règle firewall réordonnée (contenu inchangé, position changé) donne l'opération **`moved`** (⇄) ; premier snapshot = **baseline automatique** (pas d'alerte au démarrage) ; les **exclusions `drift.json`** sont appliquées à l'écriture (les écarts exclus ne sont jamais journalisés) ET en lecture (effet immédiat à l'UI et à la métrique d'alarme) ;
 4. **Posture conservatrice (échec ≠ vide)** : une catégorie dont la lecture échoue marque le snapshot **`partial`** et l'**instantané précédent est repris** (jamais re-haché vide — ce qui parserait en « tout supprimé ») ; un `[]` réussi = vide réel, conservé ; endpoint injoignable sans état précédent → pas d'écrasement.
@@ -153,6 +155,7 @@ La collecte est **100 % lecture seule** (décision Prox4u : aucune écriture cô
 |---|---|---|
 | Intervalle de snapshot | `data/drift.json` (admin, rechargé à chaud) | 6 h (plancher 15 min) |
 | Exclusions de bruit | `data/drift.json` → `exclusions` (admin, rechargé à chaud) | aucune (tous les écarts comptés) |
+| Catégories désactivées | `data/drift.json` → `disabledCategories` (plan 61) | aucune (toutes actives) |
 | Baseline initiale | automatique | premier snapshot |
 | Reset baseline | page (admin uniquement) | manuel, audit HMAC |
 | Acceptation à l'unité | page (admin uniquement) + `POST /api/admin/config-drift/accept` | manuel, audit HMAC + journal des acceptations |

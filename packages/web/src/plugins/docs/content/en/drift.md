@@ -3,7 +3,7 @@
 Proxmox **drift detection**: a snapshot of your infrastructure configuration, taken at a **configurable interval** (default **6 hours**), compared to a **baseline** reference — every difference is listed and can trigger an alarm.
 
 - **Who uses it**: the operator who wants to know « what changed since everything was last known good? » and the admin who validates planned changes.
-- **What it does**: snapshots 8 PVE configuration categories (read-only), normalizes them (volatile keys removed **per category**, lists compared **by identifier**, secrets hashed) and compares to the baseline. Differences feed the page and an alarm metric.
+- **What it does**: snapshots 17 PVE configuration categories (read-only; 8 legacy + 9 added by plan 61: SDN VNets, pools, users/groups/roles, replication, notifications, metrics servers, node config, node firewall, per-VM firewall), normalizes them (volatile keys removed **per category**, lists compared **by identifier**, secrets hashed) and compares to the baseline. Differences feed the page and an alarm metric.
 
 ---
 
@@ -19,6 +19,8 @@ Open **Config drift** from the menu. Select the endpoint; the page shows:
 - the differences table: operation (**+** added, **−** removed, **~** changed, **⇄** reordered — e.g. firewall rules whose order changed without their content changing), category, **severity** (critical / medium / low — default rules: security = critical, descriptive fields = low), **path** (e.g. `vm.101.cores`, `storage[nfs1].content`, `ha[vm:101]` — lists are keyed by a stable identifier, not by position), **before → after** value (truncated, hover = full), **first seen** (relative age) and node for VM configs.
 
 The table is **sortable** (path, category, severity, first seen — keyboard-accessible headers) and **paginated** (50 / 100 / 250 per page). **Search** filters paths and values; **severity** and **category** filters stack with it. All state (endpoint, filters, search, view) lives in the **URL** (`?ep/cat/q/sev/view`) — a shareable or bookmarkable view.
+
+**Revert help (plan 61, DRF-G)**: the **« Revert »** column suggests, for simple reversible differences (scalar VM/DC config key, storage `content`), the **command that would restore the old value** (`qm set`/`pct set`/`pvesh set`/`pvesm set`, shell escaping) — **Copy** button, to **verify before execution** (never executed by Prox4u). Hashed values (secrets), complex lists (firewall/ACL) and adds/removes → **« manual revert »** (strict whitelist, pure `driftRevertHint`).
 
 **Click a difference** (mouse or keyboard) to open the **before/after detail side by side** — JSON is pretty-printed when the value is JSON. The **List / Object** toggle groups differences **by object** (VM, datastore, SDN zone, datacenter options…) into collapsible sections, with a direct link to the **VM** (VM view) or the **datastore** (Storage page). The **CSV** / **JSON** buttons export the **filtered view** (CSV `;` + BOM, Excel FR friendly; JSON = metadata + filters + differences).
 
@@ -135,7 +137,7 @@ windows** (S7 foundation):
 
 Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 
-1. **At the configured interval** (poller tick; default **6 h**, adjustable via `data/drift.json`, floor 15 min), per endpoint: VM configs (`qm`/`pct config` per guest), storage definitions, SDN network (zones/controllers), datacenter options, firewall (rules + options), HA rules, backup jobs, access/ACL — categories are read in **parallel** (bounded concurrency);
+1. **At the configured interval** (poller tick; default **6 h**, adjustable via `data/drift.json`, floor 15 min), per endpoint: VM configs (`qm`/`pct config` per guest), storage definitions, SDN network (zones/controllers), datacenter options, cluster firewall (rules + options), HA rules, backup jobs, access/ACL — **plus, since plan 61 (DRF-F)**: SDN VNets + subnets, pools, users/groups/roles, replication jobs, notifications (targets/matchers), metrics servers, per-node config (dns/time/apt), **per-node and per-VM firewall** (rule ORDER is the configuration, `pos` kept — bounded concurrency D7, each category disableable via `drift.json` → `disabledCategories`) — categories are read in **parallel**;
 2. **Normalization**: volatile keys removed **per category** (`digest`+`version` everywhere; `state` KEPT for HA rules — a `started`→`disabled` is a real change; `pos` KEPT for the firewall — a rule's position is its identity; transient keys removed for VMs; keys with an `undefined` value ignored — JSON semantics, no phantom differences), lists compared **by stable identifier** (e.g. `storage.nfs1`, `ha[vm:101]` — otherwise a PVE reordering would parse as drift), **sensitive values hashed (SHA-256)** — no password at rest;
 3. **Comparison** to the baseline → differences `{path, op, before, after}`; a firewall rule reordered (content unchanged, position changed) yields the **`moved`** operation (⇄); first snapshot = **automatic baseline** (no alert at startup); the **`drift.json` exclusions** are applied at write time (excluded differences are never journaled) AND at read time (immediate effect on the UI and the alarm metric);
 4. **Conservative posture (failure ≠ empty)**: a category whose read fails marks the snapshot **`partial`** and the **previous snapshot is resumed** (never re-hashed empty — which would parse as « everything removed »); a successful `[]` = real empty, kept; unreachable endpoint with no previous state → no overwrite.
@@ -150,6 +152,7 @@ Collection is **100 % read-only** (Prox4u decision: no write on the PVE side):
 |---|---|---|
 | Snapshot interval | `data/drift.json` (admin, hot-reloaded) | 6 h (floor 15 min) |
 | Noise exclusions | `data/drift.json` → `exclusions` (admin, hot-reloaded) | none (all differences counted) |
+| Disabled categories | `data/drift.json` → `disabledCategories` (plan 61) | none (all active) |
 | Initial baseline | automatic | first snapshot |
 | Baseline reset | page (admin only) | manual, HMAC audit |
 | Per-unit acceptance | page (admin only) + `POST /api/admin/config-drift/accept` | manual, HMAC audit + acceptance journal |

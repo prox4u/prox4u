@@ -58,6 +58,12 @@ En dessous du schéma, l'encart **Points de défaillance uniques** classe les é
    - **bascule impossible** — capacité insuffisante ailleurs (rouge) ;
    - **X VMs à basculer — capacité libre des autres sites utilisée à Y %** (orange).
 
+### 6bis. Export image, diff quotidien et chemin VM↔VM (plan 61)
+
+- **Export du schéma** : boutons **PNG / SVG** en surimpression du graphe (`fitView` avant capture) — documentation/audit ;
+- **« Ce qui a changé depuis hier »** : diff PUR entre le dernier instantané quotidien et la veille (VLAN ±, pont ±, VM déplacée de pont, NIC DOWN/UP) — persistance quotidienne bornée **30 j** (`data/topology-history/`, worker serveur) ; silencieux sans changement ;
+- **« Chemin VM ↔ VM »** : verdict **L2 définitif** (même pont + VLAN + nœud) ou **L3 supposé** (même sous-réseau — routage non visible par l'API PVE, jamais sur-promis) ; sinon « aucun chemin connu ».
+
 ### 6. Consulter les détails d'un élément
 
 Le clic sur un élément du schéma ouvre le panneau **Détails** :

@@ -58,6 +58,12 @@ Below the diagram, the **Single points of failure** panel ranks elements by **bl
    - **failover impossible** — insufficient capacity elsewhere (red);
    - **X VMs to fail over — other sites' free capacity used at Y %** (orange).
 
+### 6bis. Image export, daily diff and VM↔VM path (plan 61)
+
+- **Diagram export**: **PNG / SVG** buttons overlaid on the graph (`fitView` before capture) — documentation/audit;
+- **« What changed since yesterday »**: PURE diff between the last daily snapshot and yesterday (VLAN ±, bridge ±, VM moved between bridges, NIC DOWN/UP) — daily persistence bounded to **30 d** (`data/topology-history/`, server worker); silent without change;
+- **« VM ↔ VM path »**: **definitive L2** verdict (same bridge + VLAN + node) or **assumed L3** (same subnet — routing not visible from the PVE API, never over-promised); otherwise « no known path ».
+
 ### 6. View an element's details
 
 Clicking an element in the diagram opens the **Details** panel:

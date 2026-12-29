@@ -64,6 +64,22 @@ La section repliable **« Résilience RTO/RPO »** (en bas de page, masquée en 
 
 Les templates sont exclus. Modèle pur shared testé (`resilience.ts`) ; route `GET /api/whatif/resilience?endpoint=` (caches : backup 15 min, collecte whatif 5 min).
 
+### 6. Hypothèses (avant / après) — plan 61
+
+La section repliable **« Hypothèses (avant / après) »** permet de simuler une **modification sans toucher PVE** (« + HA sur les VMs 101, 102 », « + réplication », « stockage partagé ») : le patch mute une **copie** de l'entrée du moteur et le pipeline est rejoué — une seule source de vérité. Les hypothèses sont **nommées et persistées** (`data/whatif-hypotheses.json`, partagées, suppression admin), exécutables sur l'élément/scénario courants avec le **gain** (deltas d'outcomes + score SPOF). Périmètre = ce que le modèle porte (HA ±, réplication, partages) — la **RAM n'est pas portée** par le modèle (hypothèse hors périmètre, documentée).
+
+### 7. Évolution de résilience (90 j) — plan 61
+
+La section **« Évolution de résilience (90 j) »** affiche la courbe quotidienne (score SPOF max, VMs affectées, VMs critiques exposées) — instantané écrit par un **worker serveur** (keep 90 j, `data/whatif-history/`) ; le passé n'est pas reconstruit. Quand une VM critique **apparaît exposée** vs la veille, un événement timeline **« Résilience »** (kind `whatif`) est journalisé.
+
+### 8. Synthèse tous clusters — plan 61
+
+En vue **« Tous les clusters »**, la section **« Synthèse — tous les clusters »** donne une ligne par endpoint : top SPOF (panne de nœud), VMs critiques exposées, **verdict PRA** (pire absorption), RTO/RPO max — clic ligne → drill-down du cluster.
+
+### 9. Export des résultats — plan 61
+
+Les boutons **CSV / XLS / PDF** (en-tête) exportent les outcomes **triés/filtrés affichés** avec en-tête d'audit (périmètre, scénario, élément, date des données) — preuve d'arbitrage.
+
 ---
 
 ## Le modèle (documenté)

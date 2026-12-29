@@ -6145,6 +6145,35 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 61 Phase 7 P3 livré (piste Résilience) — WIF-F, DRF-F/G, TOP-F4/F5/F6
+
+> ① `949df11` hypothèses avant/après ; ② `e526550` historique 90 j + timeline
+> whatif ; ③ `669774a` Synthèse tous clusters ; ④ `c66a1a4` exports CSV/XLS/PDF ;
+> ⑤ `63364c5` DRF-F1 (7 sources) ; ⑥ `2f750a2` DRF-F2 (firewalls) ; ⑦ `0c0a2af`
+> DRF-G (retour arrière) ; ⑧ `e8f4ece` TOP-F4 (PNG/SVG) ; ⑨ `058076d` TOP-F5
+> (diff 30 j) ; ⑩ `8476f7d` TOP-F6 (chemin VM↔VM) ; ⑪ docs + clôture.
+
+- **WIF-F** : hypothèses nommées (`data/whatif-hypotheses.json`, patch PUR
+  `applyWhatIfPatch` + rejeu du pipeline partagé — RAM hors modèle documentée),
+  avant/après + gain live (« +réplication 101 » : down −1, moved +1, score
+  9.0→8.1) ; historique quotidien 90 j (worker K2, `data/whatif-history/`,
+  kind timeline `whatif` add-only) ; Synthèse tous clusters (pire verdict PRA,
+  RTO/RPO max) ; exports CSV/XLS/PDF (writers 58/60 réemploys).
+- **DRF-F/G** : 17 catégories (9 nouvelles : VNets+subnets, pools,
+  users/groups/roles, réplication, notifications, metrics servers, config
+  nœud, firewall nœud, firewall par VM — `pos` CONSERVÉ D4, toggle
+  `drift.json` disabledCategories) ; **17 catégories live au labo, jeton OK** ;
+  retour arrière : `driftRevertHint` PUR (whitelist stricte + échappement,
+  secrets/listes → manuel) + bouton Copier.
+- **TOP** : export PNG/SVG (`html-to-image`, fitView) ; diff quotidien 30 j
+  (`diffTopology` PUR, worker K2) ; chemin VM↔VM (L2 définitif / L3 `assumed`
+  — « ne pas sur-promettre ») ; verdict L2 live (100↔101 vmbr0 VLAN natif).
+- **Recette live** : captures `inf-w-01→07` (hypothèses gain, historique,
+  Synthèse 2 clusters, exports 3 formats validés fichier, catégories dérive,
+  export topo, chemin VM↔VM).
+- Gates : shared 1569/1569 · server tsc 0 + 1438/1438 · web tsc 0 + 34/34 +
+  build · i18n 3162=3162. Service relancé par l'agent (nohup).
+
 ## ✅ Fait — 2026-12-29 : plan 60 Phase 7 P2 livré (SIM V2 + réserve stockage) — 58+60 CLÔTURÉS — PHASE 7 P2 TERMINÉ
 
 > ① `55bb481` fenêtre PBS + coût marginal ; ② `98de693` comparaison A/B/baseline +
