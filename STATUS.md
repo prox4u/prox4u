@@ -6145,6 +6145,17 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 67 clos au constat (banc rendu — stop rule) — 3b-item2 NON refactoré
+
+- **W0** `af649ea` : harnais `?prof=1` gated (Profiler + compteurs
+  reconstructions/durée catalogue + long-tasks — neutre en prod).
+- **Baseline 22 s** (`inf-67-bench-baseline.json`) : catalogue ~0,42 ms moyennes
+  × ~7 reconstructions / 22 s ≈ **3 ms / 22 s** ; long-tasks 0 → le coût ciblé
+  par le refactor 3b-item2 (closures paresseuses) est NÉGLIGEABLE.
+- **Stop rule plan 67 §3 déclenchée** : refactor NON exécuté — optimiser à
+  ~1 ms/rebuild sur la page phare = risque non rentable. Anomalie notée :
+  `onRender` Profiler React 18.3 prod ne fire pas (harnais conservé gated).
+
 ## ✅ Fait — 2026-12-29 : plan 66 W1+W2+W3 livrés (dashboard sur le mur) — PLAN 66 CLOS
 
 - **W1** `d7d31b4` : famille catalogue « dashboard » — `dash-fleet-cpu/ram/disk`
