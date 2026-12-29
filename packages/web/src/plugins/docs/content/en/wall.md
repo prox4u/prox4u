@@ -34,6 +34,16 @@
 
 ---
 
+### 6. Dashboard pages (General & Clusters)
+
+On **first access** (wall config not yet present), three pages are created:
+**Overview** (mirror of the overview grid), **General** and **Clusters**.
+**General** shows the **fleet** curves (CPU / RAM / storage — weighted
+aggregates across all clusters, no per-card selector); **Clusters** shows
+**one CPU curve per cluster** (capped at 6 clusters; beyond that, added one by
+one from the library). These widgets belong to the new **Dashboard** family in
+the library — addable to any page.
+
 ## What happens behind the scenes
 
 - Rendered widgets come from the **shared overview catalog** (same bodies, same real-time data via the host WebSocket) — no duplicated rendering.

@@ -34,6 +34,17 @@
 
 ---
 
+### 6. Pages « dashboard » (Général & Clusters)
+
+Au **premier accès** (config mur pas encore présente), trois pages sont créées :
+**Overview** (miroir de la grille de la vue d'ensemble), **Général** et
+**Clusters**. **Général** affiche les courbes **fleet** (CPU / RAM / stockage —
+agrégats pondérés de tous les clusters, sans sélecteur par carte) ;
+**Clusters** affiche **une courbe CPU par cluster** (borné à 6 clusters ; au-
+delà, ajoutés une par une depuis la bibliothèque). Ces widgets appartiennent à
+la nouvelle famille **Dashboard** de la bibliothèque — ajoutables sur n'importe
+quelle page.
+
 ## Ce qui se passe en fond
 
 - Les widgets affichés sont ceux du **catalogue partagé** de la vue d'ensemble (mêmes corps, mêmes données temps réel via le WebSocket du host) — aucune duplication de rendu.

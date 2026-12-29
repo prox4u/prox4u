@@ -6145,6 +6145,18 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 66 W1+W2+W3 livrés (dashboard sur le mur) — PLAN 66 CLOS
+
+- **W1** `d7d31b4` : famille catalogue « dashboard » — `dash-fleet-cpu/ram/disk`
+  (agrégat fleet pondéré, sans sélecteur par carte) + `dash-cluster-<id>`
+  (une courbe CPU par cluster, cap `MAX_GRID_CLUSTERS = 6`) ; corps réemployés
+  `ResourceChartBody` ; tests catalogue (37 specs + cap).
+- **W2** `cec5ee8` : seed premier accès (config `wall` ABSENTE uniquement —
+  migration tolérante) : pages « Overview » / « Général » / « Clusters » ;
+  recette live captures `inf-66w2-wall-general/clusters` (2 clusters du labo).
+- **W3** : docs FR/EN (notice mur §6 « Pages dashboard ») + STATUS + MASTER.
+- Gates : shared 1603 · web tsc 0 + 35/35 + build.
+
 ## ✅ Fait — 2026-12-29 : plan 65 livré (INF-D V2 ns + plages par table + fix W1bis + garde-fou cron) — PLAN 65 CLOS
 
 - **W1** `c241b2f`+`ffdf5bb`+`450faec` : shared `ns`/`ranges` add-only (défaut
