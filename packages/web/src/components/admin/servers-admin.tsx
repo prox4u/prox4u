@@ -355,23 +355,19 @@ export function ServersAdmin() {
                   </div>
                 </TableCell>
               </TableRow>
-              {/* Plan 73 (retour utilisateur) — topologie DÉTAILLÉE en sous-ligne
-                  sous le cluster (même contenu que le formulaire d'édition) :
-                  un nœud par puce « name — site / bâtiment / salle (+ url) ». */}
-              {ep.topology && ep.topology.nodes.length > 0 && (
-                <TableRow key={`${ep.id}-topo`} className="border-t-0 bg-secondary/20 hover:bg-secondary/20">
-                  <TableCell colSpan={8} className="py-1">
-                    <div className="flex flex-wrap gap-x-4 gap-y-0.5 pl-2">
-                      {ep.topology.nodes.map((n) => (
-                        <span key={n.name} className="font-mono text-[11px] text-muted-foreground">
-                          {n.name} — {n.site} / {n.batiment} / {n.salle}
-                          {n.url ? ` · ${n.url}` : ''}
-                        </span>
-                      ))}
-                    </div>
+              {/* Plan 73 (retours utilisateur) — topologie DÉTAILLÉE sous le
+                  cluster : UNE SOUS-LIGNE PAR NŒUD (même contenu que le
+                  formulaire d'édition) : name — site / bâtiment / salle (+ url). */}
+              {(ep.topology?.nodes ?? []).map((n) => (
+                <TableRow key={`${ep.id}-topo-${n.name}`} className="border-t-0 bg-secondary/20 hover:bg-secondary/20">
+                  <TableCell colSpan={8} className="py-0.5">
+                    <span className="pl-6 font-mono text-[11px] text-muted-foreground">
+                      {n.name} — {n.site} / {n.batiment} / {n.salle}
+                      {n.url ? ` · ${n.url}` : ''}
+                    </span>
                   </TableCell>
                 </TableRow>
-              )}
+              ))}
               </>
             ))}
           </TableBody>
