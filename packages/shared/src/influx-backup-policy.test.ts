@@ -11,6 +11,7 @@ import {
   COPY_RETRY_THROTTLE_MS,
   nextCronAfter,
   nextPolicyRun,
+  resolvePolicyForInstance,
   normalizeBackupPolicy,
   parseCron,
   parseCronField,
@@ -400,5 +401,81 @@ describe('68 W3 — copyRetryDue (réessai borné de copie externe)', () => {
   it('bornes personnalisables', () => {
     expect(copyRetryDue({ ok: false, attempts: 2 }, T0, 2)).toBe(false);
     expect(copyRetryDue({ ok: false, attempts: 1, lastTryAt: T0 - 1000 }, T0, 3, 500)).toBe(true);
+  });
+});
+
+describe('69 W1 — INF-F : sélecteur d\'instance par politique', () => {
+  const E = (o: Record<string, unknown>) =>
+    ({ db: 'raw', schedule: 'daily', time: '02:00', enabled: true, ...o }) as unknown as import('./influx-backup-policy').BackupPolicyEntry;
+
+  it('resolvePolicyForInstance : sans endpoints = toutes instances', () => {
+    const e = E({});
+    expect(resolvePolicyForInstance([e], 'raw', null)).toBe(e);
+    expect(resolvePolicyForInstance([e], 'raw', 'ep-a')).toBe(e);
+  });
+
+  it('resolvePolicyForInstance : endpoints ne couvre que les instances listées (jamais la globale)', () => {
+    const e = E({ endpoints: ['ep-a'] });
+    expect(resolvePolicyForInstance([e], 'raw', 'ep-a')).toBe(e);
+    expect(resolvePolicyForInstance([e], 'raw', null)).toBeNull();
+    expect(resolvePolicyForInstance([e], 'raw', 'ep-b')).toBeNull();
+  });
+
+  it('resolvePolicyForInstance : spécifique prime sur la générale', () => {
+    const gen = E({ schedule: 'daily' });
+    const tgt = E({ schedule: 'weekly', weekday: 3, endpoints: ['ep-a'] });
+    expect(resolvePolicyForInstance([gen, tgt], 'raw', 'ep-a')).toBe(tgt);
+    expect(resolvePolicyForInstance([tgt, gen], 'raw', 'ep-a')).toBe(tgt); // ordre fichier indifférent
+    expect(resolvePolicyForInstance([gen, tgt], 'raw', 'ep-b')).toBe(gen);
+  });
+
+  it('resolvePolicyForInstance : enabled:false jamais retenue (correctif 69 W1)', () => {
+    const off = E({ enabled: false });
+    const on = E({ endpoints: ['ep-a'] });
+    expect(resolvePolicyForInstance([off], 'raw', null)).toBeNull();
+    expect(resolvePolicyForInstance([off, on], 'raw', 'ep-a')).toBe(on);
+    expect(resolvePolicyForInstance([off], 'raw', 'ep-a')).toBeNull();
+  });
+
+  it('resolvePolicyForInstance : autre db / liste vide → null', () => {
+    expect(resolvePolicyForInstance([E({ db: 'agg' })], 'raw', null)).toBeNull();
+    // endpoints vide = DÉFENSIFEMENT général (la route refuse [] — normalize).
+    const empty = E({ endpoints: [] });
+    expect(resolvePolicyForInstance([empty], 'raw', 'ep-a')).toBe(empty);
+  });
+
+  it('normalize : endpoints valides conservés ; vide/id invalide/doublon → erreur', () => {
+    const ok = normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', endpoints: ['ep-a', 'ep-b'] }]);
+    expect('error' in ok).toBe(false);
+    if ('error' in ok) return;
+    expect(ok.entries[0].endpoints).toEqual(['ep-a', 'ep-b']);
+    expect(normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', endpoints: [] }])).toMatchObject({ error: expect.stringContaining('endpoints') });
+    expect(normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', endpoints: ['bad id'] }])).toMatchObject({ error: expect.stringContaining('endpoints') });
+    expect(normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', endpoints: ['a', 'a'] }])).toMatchObject({ error: expect.stringContaining('DOUBLE') });
+    expect(normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', endpoints: 'ep-a' }])).toMatchObject({ error: expect.stringContaining('endpoints') });
+  });
+
+  it('normalize : anti-ambiguïté même db (2 sans endpoints / recouvrement)', () => {
+    const two = normalizeBackupPolicy([
+      { db: 'raw', schedule: 'daily', time: '02:00' },
+      { db: 'raw', schedule: 'weekly', time: '04:00', weekday: 3 },
+    ]);
+    expect(two).toMatchObject({ error: expect.stringContaining('DOUBLE') });
+    const overlap = normalizeBackupPolicy([
+      { db: 'raw', schedule: 'daily', time: '02:00', endpoints: ['ep-a'] },
+      { db: 'raw', schedule: 'weekly', time: '04:00', weekday: 3, endpoints: ['ep-a', 'ep-b'] },
+    ]);
+    expect(overlap).toMatchObject({ error: expect.stringContaining('DOUBLE') });
+    const disjoint = normalizeBackupPolicy([
+      { db: 'raw', schedule: 'daily', time: '02:00', endpoints: ['ep-a'] },
+      { db: 'raw', schedule: 'weekly', time: '04:00', weekday: 3, endpoints: ['ep-b'] },
+    ]);
+    expect('error' in disjoint).toBe(false);
+    // générale + ciblée disjointe → OK (spécifique prime — déterministe).
+    const mixed = normalizeBackupPolicy([
+      { db: 'raw', schedule: 'daily', time: '02:00' },
+      { db: 'raw', schedule: 'weekly', time: '04:00', weekday: 3, endpoints: ['ep-a'] },
+    ]);
+    expect('error' in mixed).toBe(false);
   });
 });

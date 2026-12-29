@@ -44,6 +44,7 @@ export {
   copyRetryDue,
   COPY_RETRY_MAX,
   COPY_RETRY_THROTTLE_MS,
+  resolvePolicyForInstance,
   HOUR_MS,
   DAY_MS,
   policyWindowMs,

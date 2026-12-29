@@ -556,3 +556,65 @@ describe('68 W3 — sweep réessai copie (runTick)', () => {
     expect(h.submit).toHaveBeenCalledWith('influxdb.backup', expect.objectContaining({ db: 'raw' }), expect.anything());
   });
 });
+
+
+describe('69 W1 — INF-F : politique par instance (worker)', () => {
+  it("endpoints=['ep-a'] → seule le groupe ep-a suit la politique (globale = intervalle)", () => {
+    const h = makeTickHarness({
+      clients: fakeClients(),
+      listBackups: [
+        // globale : toutes récentes (1 h) → pas échues (intervalle 24 h)
+        autoBackupEntry('raw', 3_600_000),
+        autoBackupEntry('consolidated', 3_600_000),
+        autoBackupEntry('rrd', 3_600_000),
+        // ep-a : raw VIEUX (politique daily échue) ; agg-b/rrd récentes
+        autoBackupWithCopy('raw', 25 * 3_600_000, { dir: '/x', at: '', ok: true }, 'ep-a'),
+        autoBackupEntry('agg-b', 3_600_000, 'ep-a'),
+        autoBackupEntry('rrd', 3_600_000, 'ep-a'),
+      ],
+      policies: [{ db: 'raw', schedule: 'daily', time: '02:00', enabled: true, endpoints: ['ep-a'] }],
+    });
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    expect(h.submit).toHaveBeenCalledWith(
+      'influxdb.backup',
+      expect.objectContaining({ db: 'raw', endpointId: 'ep-a' }),
+      expect.anything(),
+    );
+  });
+
+  it('entrées endpoints disjointes même db → chacune ciblée (pas d\'ambiguïté)', () => {
+    const h = makeTickHarness({
+      clients: fakeClients(),
+      listBackups: [
+        autoBackupEntry('raw', 3_600_000),
+        autoBackupEntry('consolidated', 3_600_000),
+        autoBackupEntry('rrd', 3_600_000),
+        autoBackupEntry('raw', 25 * 3_600_000, 'ep-a'),
+        autoBackupEntry('agg-b', 3_600_000, 'ep-a'),
+        autoBackupEntry('rrd', 3_600_000, 'ep-a'),
+      ],
+      policies: [
+        { db: 'raw', schedule: 'daily', time: '02:00', enabled: true, endpoints: ['ep-a'] },
+        { db: 'raw', schedule: 'daily', time: '02:00', enabled: true, endpoints: ['ep-b'] },
+      ],
+    });
+    h.auto.runTick();
+    // ep-a échue → soumise AVEC endpointId ; ep-b n'existe pas (hors clients) → rien.
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    expect(h.submit).toHaveBeenCalledWith('influxdb.backup', expect.objectContaining({ endpointId: 'ep-a' }), expect.anything());
+  });
+
+  it('enabled:false → politique ignorée (repli intervalle global — correctif 69 W1)', () => {
+    const h = makeTickHarness({
+      clients: singleClient('raw'),
+      listBackups: [autoBackupEntry('raw', 25 * 3_600_000)],
+      policies: [{ db: 'raw', schedule: 'daily', time: '02:00', enabled: false }],
+    });
+    h.auto.runTick();
+    expect(h.submit).toHaveBeenCalledTimes(1);
+    const params = h.submit.mock.calls[0][1] as Record<string, unknown>;
+    expect(params).toMatchObject({ db: 'raw', auto: true });
+    expect(params.endpointId).toBeUndefined(); // globale — pas de politique ciblée
+  });
+});

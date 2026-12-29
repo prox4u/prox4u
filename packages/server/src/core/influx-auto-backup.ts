@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { copyRetryDue, nextPolicyRun } from '@prox4u/shared';
+import { copyRetryDue, nextPolicyRun, resolvePolicyForInstance } from '@prox4u/shared';
 import type { AppContext } from './poller.js';
 import { shardClientsWithIds } from './influx-shards.js';
 import type { InfluxArchiver } from './influx-archiver.js';
@@ -354,7 +354,9 @@ export class InfluxAutoBackup {
       const cur = lastByGroup.get(key);
       if (!cur || createdAtMs > cur.createdAtMs) lastByGroup.set(key, { createdAtMs, size: b.size, file: b.file, copy: b.copy });
     }
-    const policies = new Map((this.policyStore?.get() ?? []).map((e) => [e.db, e]));
+    // 69 W1 (INF-F) — politique EFFECTIVE par groupe (instance × base) : les
+    // entrées portent `endpoints` (ids shards) — absentes = toutes instances.
+    const policyEntries = this.policyStore?.get() ?? [];
     const intervalMs = cfg.intervalHours * 3_600_000;
     const errors: string[] = [];
     let submitted = 0;
@@ -364,7 +366,7 @@ export class InfluxAutoBackup {
       const dbs = [...new Set([client.rawDb, client.aggDb, client.rrdDb])];
       for (const db of dbs) {
         const key = `${endpointId ?? ''}|${db}`;
-        const entry = policies.get(db);
+        const entry = resolvePolicyForInstance(policyEntries, db, endpointId);
         const last = lastByGroup.get(key);
         // Échéance (D2/D3) : politique → nextPolicyRun ; global → intervalle
         // depuis la dernière réussite ; jamais sauvegardée → immédiate (rattrapage).

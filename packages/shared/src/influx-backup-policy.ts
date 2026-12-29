@@ -83,6 +83,8 @@ export interface BackupPolicyEntry {
   tables?: string[];
   /** 68 W2 — plage PAR table (epoch s, [from,to)) — absent/sans clé = complète. */
   ranges?: Record<string, BackupPolicyRange>;
+  /** 69 W1 (INF-F) — instances ciblées (ids shards) — absent/vide = TOUTES. */
+  endpoints?: string[];
   /** Défaut `true` (D2). */
   enabled: boolean;
 }
@@ -105,11 +107,39 @@ export interface BackupPolicyEntryInput {
   tables?: unknown;
   /** 68 W2 — { table: { from, to } } (epoch s). */
   ranges?: unknown;
+  /** 69 W1 (INF-F) — tableau d'ids d'instances (shards). */
+  endpoints?: unknown;
   enabled?: unknown;
 }
 
 /** Résultat de normalisation : `{ entries }` ou `{ error }` (la route mappe en 400). */
 export type BackupPolicyResult = { entries: BackupPolicyEntry[] } | { error: string };
+
+/**
+ * 69 W1 (INF-F) — politique EFFECTIVE d'un groupe (instance × base), PURE.
+ * Règles :
+ * - `enabled:false` → jamais retenue (correctif — le champ était ignoré) ;
+ * - entrée AVEC `endpoints` non vide → ne couvre que les instances listées
+ *   (l'instance globale — `endpointId:null` — n'est JAMAIS ciblable : les ids
+ *   validés sont des ids de shards — D2 plan 69) ;
+ * - **spécifique prime** : une entrée avec endpoints couvrant l'instance
+ *   l'emporte sur une entrée sans endpoints ; à spécificité égale, la
+ *   PREMIÈRE en ordre fichier (déterministe) ;
+ * - aucune candidate → null (intervalle global).
+ */
+export function resolvePolicyForInstance(
+  entries: readonly BackupPolicyEntry[],
+  db: string,
+  endpointId: string | null,
+): BackupPolicyEntry | null {
+  const candidates = entries.filter((e) => e.db === db && e.enabled !== false);
+  const targeted = candidates.find(
+    (e) => endpointId != null && e.endpoints != null && e.endpoints.length > 0 && e.endpoints.includes(endpointId),
+  );
+  if (targeted) return targeted;
+  const general = candidates.find((e) => e.endpoints == null || e.endpoints.length === 0);
+  return general ?? null;
+}
 
 // ---------------------------------------------------------------------------
 // Normalisation + validation (PURE — la route mappe `error` en 400)
@@ -138,7 +168,7 @@ export function normalizeBackupPolicy(raw: unknown): BackupPolicyResult {
     return { error: `trop d’entrées (${raw.length} > ${BACKUP_POLICY_MAX_ENTRIES})` };
   }
   const entries: BackupPolicyEntry[] = [];
-  const seen = new Set<string>();
+  const seenDbs = new Map<string, boolean>(); // 69 W1 — db → entrée ciblée (endpoints non vides)
   for (const [i, item] of raw.entries()) {
     const o = (typeof item === 'object' && item !== null && !Array.isArray(item) ? item : {}) as BackupPolicyEntryInput;
     const at = `entrée #${i + 1}`;
@@ -147,8 +177,32 @@ export function normalizeBackupPolicy(raw: unknown): BackupPolicyResult {
     if (typeof o.db !== 'string' || !BACKUP_POLICY_DB_RE.test(o.db)) {
       return { error: `${at} : \`db\` requis (1-64 car. : [a-zA-Z0-9_-])` };
     }
-    if (seen.has(o.db)) return { error: `${at} : \`db\` « ${o.db} » en DOUBLE` };
-    seen.add(o.db);
+    // --- endpoints (69 W1 INF-F — add-only ; ids d'instances, non vide) --------
+    let endpoints: string[] | undefined;
+    if (o.endpoints !== undefined && o.endpoints !== null) {
+      if (!Array.isArray(o.endpoints) || o.endpoints.length === 0) {
+        return { error: `${at} : \`endpoints\` doit être un tableau NON VIDE d'ids (absent = toutes les instances)` };
+      }
+      const seenIds = new Set<string>();
+      endpoints = [];
+      for (const id of o.endpoints as unknown[]) {
+        if (typeof id !== 'string' || !BACKUP_POLICY_DB_RE.test(id)) {
+          return { error: `${at} : \`endpoints\` : id d'instance invalide (${String(id)})` };
+        }
+        if (seenIds.has(id)) return { error: `${at} : \`endpoints\` : id en DOUBLE (${id})` };
+        seenIds.add(id);
+        endpoints.push(id);
+      }
+    }
+
+    // 69 W1 (INF-F) — doublon `db` : REJETÉ seulement si les DEUX entrées sont
+    // générales (recouvrement total ambigu). Générale + ciblée = déterministe
+    // (spécifique prime — resolvePolicyForInstance) ; ciblée + ciblée = le
+    // recouvrement d'ids est rejeté en fin de normalisation.
+    if (seenDbs.has(o.db) && seenDbs.get(o.db) === false && endpoints === undefined) {
+      return { error: `${at} : \`db\` « ${o.db} » en DOUBLE` };
+    }
+    if (endpoints === undefined) seenDbs.set(o.db, false);
 
     // --- schedule (68 W1 : cron ACCEPTÉ + expression validée) -------------------
     let schedule: BackupPolicySchedule;
@@ -261,9 +315,27 @@ export function normalizeBackupPolicy(raw: unknown): BackupPolicyResult {
       ...(keep !== undefined ? { keep } : {}),
       ...(tables !== undefined ? { tables } : {}),
       ...(ranges !== undefined ? { ranges } : {}), // 68 W2 — add-only
+      ...(endpoints !== undefined ? { endpoints } : {}), // 69 W1 — add-only
       enabled: o.enabled === undefined ? true : o.enabled,
     });
   }
+  // 69 W1 (INF-F) — anti-ambiguïté même db : deux entrées SANS endpoints
+  // (recouvrement total) OU endpoints qui se recouvrent → coverage floue.
+  const byDb = new Map<string, BackupPolicyEntry[]>();
+  for (const e of entries) byDb.set(e.db, [...(byDb.get(e.db) ?? []), e]);
+  for (const [db, list] of byDb) {
+    if (list.length < 2) continue;
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i].endpoints ?? [];
+        const b = list[j].endpoints ?? [];
+        if (a.some((id) => b.includes(id))) {
+          return { error: `entrée « ${db} » : \`endpoints\` en DOUBLE entre deux politiques (instance couverte deux fois)` };
+        }
+      }
+    }
+  }
+
   return { entries };
 }
 

@@ -17,6 +17,7 @@ import {
   policyWindowMs,
   type BackupGroupState,
   type InfluxBackupStatusResponse,
+  resolvePolicyForInstance,
 } from '@prox4u/shared';
 
 /**
@@ -200,7 +201,8 @@ export function registerInfluxBackupAdminRoutes(app: FastifyInstance, ctx: AppCo
       return reply.code(503).send({ error: 'unavailable', message: 'store/archiver des sauvegardes non monté' });
     }
     const cfg = store.get();
-    const policies = new Map((ctx.influxBackupPolicy?.get() ?? []).map((e) => [e.db, e]));
+    // 69 W1 (INF-F) — politique effective PAR groupe (même résolution que le worker).
+    const policyEntries = ctx.influxBackupPolicy?.get() ?? [];
     const now = Date.now();
 
     // Dernière sauvegarde AUTO par groupe (manifestes compagnons — même source
@@ -245,7 +247,7 @@ export function registerInfluxBackupAdminRoutes(app: FastifyInstance, ctx: AppCo
     for (const { client, endpointId } of shardClientsWithIds(ctx)) {
       for (const db of [...new Set([client.rawDb, client.aggDb, client.rrdDb])]) {
         const key = `${endpointId ?? ''}|${db}`;
-        const entry = policies.get(db) ?? null;
+        const entry = resolvePolicyForInstance(policyEntries, db, endpointId);
         const last = lastByGroup.get(key) ?? null;
         const lastSuccessAt = last?.createdAtMs ?? null;
         const lastFailedAt = lastFailedByGroup.get(key) ?? null;
