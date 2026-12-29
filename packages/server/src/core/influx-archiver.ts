@@ -1795,7 +1795,8 @@ export class InfluxArchiver {
         if (signal?.aborted) throw new Error('restore cancelled'); // annulation entre les lots
         const batch = queue.splice(0, 1000);
         try {
-          await influx.writeLp(targetDb, batch.map((b) => b.lp));
+          // 65 W1 — précision homogène par mode de restauration (add-only).
+          await influx.writeLp(targetDb, batch.map((b) => b.lp), ns === 'preserve' ? 'ns' : 's');
         } catch (err) {
           // Lot refusé par InfluxDB (D5 `rejected`) : lignes comptées (écrites
           // → rejetées) + avertissement porteur du message ; le RESTE continue
@@ -1865,13 +1866,13 @@ export class InfluxArchiver {
             const rawTime = timeIdx >= 0 ? row[timeIdx] ?? null : null;
             // 65 W1 (INF-D V2) — time ns ENTIER (chaîne du parseur CSV) :
             // influxTsToUnix ne le reconnaît pas (Date.parse → NaN) → conversion
-            // epoch s ici ; ns réécrits tels quels en mode 'preserve'.
-            let nsTs: number | null = null;
+            // epoch s ici. La chaîne ORIGINALE est conservée (aucune perte de
+            // précision : Number() arrondirait au double le plus proche).
+            let nsStr: string | null = null;
             let ts = influxTsToUnix(rawTime);
             if (ns === 'preserve' && typeof rawTime === 'string' && /^\d{16,}$/.test(rawTime.trim())) {
-              const n = Number(rawTime.trim());
-              ts = Math.floor(n / 1e9);
-              nsTs = n;
+              nsStr = rawTime.trim();
+              ts = Math.floor(Number(nsStr) / 1e9);
             }
             if (!ts) {
               ignored['no-timestamp'] += 1;
@@ -1879,7 +1880,8 @@ export class InfluxArchiver {
               continue;
             }
             // Sous-seconde : ISO décimal OU ns entiers (granularité ns par nature).
-            if (nsTs !== null || hasSubSecondPrecision(rawTime)) subSecondRows++;
+            if (nsStr !== null || hasSubSecondPrecision(rawTime)) subSecondRows++;
+            if (nsStr !== null) nsPreserved = true;
             // 65 W1 (INF-D V2) — plage PAR table (prime sur la globale D3).
             const tr = ranges?.[t.name];
             const effFrom = tr !== undefined ? tr.from : from;
@@ -1921,7 +1923,10 @@ export class InfluxArchiver {
               skipped++;
               continue;
             }
-            const lp = [t.name, tagPart].filter(Boolean).join(',') + ` ${fieldParts.join(',')} ${nsTs ?? ts}`;
+            // 65 W1 — preserve : ns tels quels (chaîne CSV) sinon seconde EXACTE
+            // (ts×10⁹, sans perte pour des entiers < 2^53×256) ; seconds : legacy.
+            const lpTs = ns === 'preserve' ? (nsStr ?? String(ts * 1_000_000_000)) : String(ts);
+            const lp = [t.name, tagPart].filter(Boolean).join(',') + ` ${fieldParts.join(',')} ${lpTs}`;
             valid++; // D4 : essai à blanc = « écrirait » ; sinon = écrit
             if (!dryRun) {
               queue.push({ table: t.name, lp });

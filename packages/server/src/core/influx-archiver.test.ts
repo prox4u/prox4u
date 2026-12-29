@@ -533,8 +533,8 @@ describe('InfluxArchiver', () => {
     ]);
     expect(calls.lp).toHaveLength(1);
     expect(calls.lp[0]).toEqual([
-      `cpu,node=n1 usage=1.5,label="a,b" ${t0}`, // string avec virgule + tag
-      `cpu,node=n1 usage=2.5 ${t0 + 300}`, // label vide → champ omis
+      `cpu,node=n1 usage=1.5,label="a,b" ${nsOf(t0)}`, // string avec virgule + tag
+      `cpu,node=n1 usage=2.5 ${nsOf(t0 + 300)}`, // label vide → champ omis
     ]);
   });
 
@@ -567,7 +567,7 @@ describe('InfluxArchiver', () => {
     );
     const res = await archiver.restoreBackup(file);
     expect(res.tables).toMatchObject([{ table: 't1', rows: 2, written: 1, skipped: 1 }]);
-    expect(lp[0]).toEqual([`t1 f=42 ${1767225601}`]);
+    expect(lp[0]).toEqual([`t1 f=42 ${nsOf(1767225601)}`]);
   });
 
   it('restoreBackup : fichier absent → erreur « backup not found »', async () => {
@@ -621,8 +621,8 @@ describe('InfluxArchiver', () => {
     expect(res.db).toBe('raw');
     expect(res.tables).toMatchObject([{ table: 'cpu', rows: 2, written: 2, skipped: 0 }]);
     expect(lp.flat()).toEqual([
-      `cpu,node=n1 usage=1.5,label="a,b" ${t0}`,
-      `cpu,node=n1 usage=2.5 ${t0 + 300}`,
+      `cpu,node=n1 usage=1.5,label="a,b" ${nsOf(t0)}`,
+      `cpu,node=n1 usage=2.5 ${nsOf(t0 + 300)}`,
     ]);
   });
 
@@ -682,9 +682,9 @@ describe('InfluxArchiver', () => {
     // escapeFieldString (règles d'échappement testées dans influx.test.ts — ici
     // on vérifie le CSV, pas l'échappement).
     expect(lp.flat()).toEqual([
-      `t1 s=${escapeFieldString('a,b')},n=1 ${t0}`,
-      `t1 s=${escapeFieldString('line1\nline2')},n=2 ${t0 + 1}`,
-      `t1 s=${escapeFieldString('say "hi"')},n=3 ${t0 + 2}`,
+      `t1 s=${escapeFieldString('a,b')},n=1 ${nsOf(t0)}`,
+      `t1 s=${escapeFieldString('line1\nline2')},n=2 ${nsOf(t0 + 1)}`,
+      `t1 s=${escapeFieldString('say "hi"')},n=3 ${nsOf(t0 + 2)}`,
     ]);
   });
 
@@ -786,9 +786,9 @@ describe('InfluxArchiver', () => {
     const res = await archiver.restoreBackup(file);
     expect(res.tables).toMatchObject([{ table: 'vm_metrics', rows: 3, written: 3, skipped: 0 }]);
     expect(lp.flat()).toEqual([
-      `vm_metrics,node=proxmox cpu_pct=1.5 ${1767225600}`, // cluster absent du CSV → omis
-      `vm_metrics,node=pve2 cpu_pct=2.5 ${1767225601}`,
-      `vm_metrics cpu_pct=3.5 ${1767225602}`, // node vide → omis ; 1 champ suffisant
+      `vm_metrics,node=proxmox cpu_pct=1.5 ${nsOf(1767225600)}`, // cluster absent du CSV → omis
+      `vm_metrics,node=pve2 cpu_pct=2.5 ${nsOf(1767225601)}`,
+      `vm_metrics cpu_pct=3.5 ${nsOf(1767225602)}`, // node vide → omis ; 1 champ suffisant
     ]);
   });
 
@@ -816,6 +816,9 @@ describe('InfluxArchiver', () => {
   }
 
   /** Mock InfluxClient qui ENREGISTRE tous les appels (sauvegarde + restauration). */
+  /** 65 W1 — seconde exacte en ns (chaîne, sans arrondi double). */
+  const nsOf = (ts: number) => `${ts}000000000`;
+
   function makeRestoreMock(opts?: {
     existingDbs?: string[];
     schemaFor?: Record<string, MockTableSchema>;
@@ -824,7 +827,7 @@ describe('InfluxArchiver', () => {
     calls: {
       createDatabase: string[];
       createTable: Array<[string, string]>;
-      writeLp: Array<{ db: string; lines: string[] }>;
+      writeLp: Array<{ db: string; lines: string[]; precision: string }>;
       dropTable: Array<[string, string]>;
       listDatabases: number;
       tableSchema: Array<[string, string]>;
@@ -834,7 +837,8 @@ describe('InfluxArchiver', () => {
     const calls = {
       createDatabase: [] as string[],
       createTable: [] as Array<[string, string]>,
-      writeLp: [] as Array<{ db: string; lines: string[] }>,
+      writeLp: [] as Array<{ db: string; lines: string[]; precision: string }>,
+      // (precision add-only 65 W1 — défaut 's'.)
       dropTable: [] as Array<[string, string]>,
       listDatabases: 0,
       tableSchema: [] as Array<[string, string]>,
@@ -858,8 +862,8 @@ describe('InfluxArchiver', () => {
       createTable: async (db: string, table: string) => {
         calls.createTable.push([db, table]);
       },
-      writeLp: async (db: string, lines: string[]) => {
-        calls.writeLp.push({ db, lines: [...lines] });
+      writeLp: async (db: string, lines: string[], precision?: string) => {
+        calls.writeLp.push({ db, lines: [...lines], precision: precision ?? 's' });
       },
       dropTable: async (db: string, table: string) => {
         calls.dropTable.push([db, table]);
@@ -1000,7 +1004,7 @@ describe('InfluxArchiver', () => {
     expect(calls.createTable.map(([, t]) => t)).toEqual(['t2']); // seule t2 créée
     expect(res.tables).toHaveLength(1);
     expect(res.tables[0].table).toBe('t2');
-    expect(calls.writeLp[0].lines).toEqual([`t2 f=2 ${1767225600}`]);
+    expect(calls.writeLp[0].lines).toEqual([`t2 f=2 ${nsOf(1767225600)}`]);
   });
 
   it('INF-D tables : nom hors manifeste → erreur (liste blanche D2)', async () => {
@@ -1037,7 +1041,7 @@ describe('InfluxArchiver', () => {
     expect(res.tables[0].valid).toBe(1);
     expect(res.tables[0].ignored['out-of-range']).toBe(2);
     expect(res.tables[0].skipped).toBe(2);
-    expect(calls.writeLp[0].lines).toEqual([`t1 f=2 ${t0 + 100}`]);
+    expect(calls.writeLp[0].lines).toEqual([`t1 f=2 ${nsOf(t0 + 100)}`]);
   });
 
   it('INF-D dryRun : aucune écriture (ni createDatabase, ni writeLp), rapport valid/ignored', async () => {
@@ -1120,8 +1124,104 @@ describe('InfluxArchiver', () => {
     const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
     const res = await archiver.restoreBackup('backup-raw-x.zip');
     expect(res.tables[0].subSecondRows).toBe(1);
-    // Écriture en SECONDE (floor) : la fraction est perdue (signal seulement).
-    expect(calls.writeLp[0].lines).toEqual([`t1 f=1 ${t0}`, `t1 f=2 ${t0 + 1}`]);
+    // 65 W1 — fraction ISO perdue (floor) mais seconde exacte réécrite en ns.
+    expect(calls.writeLp[0].lines).toEqual([`t1 f=1 ${nsOf(t0)}`, `t1 f=2 ${nsOf(t0 + 1)}`]);
+  });
+
+  it('65 W1 : ns ENTIER du CSV réécrit tel quel (precision ns + nsPreserved + subSecondRows)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 2, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    // L1 : ns entier avec fraction de seconde ; L2 : ns entier pile à la seconde.
+    const csv = 'time,f\n1767225600123456789,1\n1767225601000000000,2\n';
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': csv });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip');
+    expect(res.tables[0].subSecondRows).toBe(2); // granularité ns par nature
+    expect(res.tables[0].nsPreserved).toBe(true);
+    // Chaînes ns RÉÉCRITES TELLES QUELLES (aucun arrondi double) + precision ns.
+    expect(calls.writeLp[0].lines).toEqual(['t1 f=1 1767225600123456789', 't1 f=2 1767225601000000000']);
+    expect(calls.writeLp[0].precision).toBe('ns');
+  });
+
+  it("65 W1 : ns='seconds' → comportement historique (precision s ; ns entier = no-timestamp)", async () => {
+    const backupDir = path.join(dir, 'backups');
+    const t0 = 1767225600;
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 2, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    const csv = `time,f\n${isoOf(t0)},1\n1767225600123456789,2\n`;
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': csv });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip', { ns: 'seconds' });
+    expect(res.tables[0].nsPreserved).toBe(false);
+    // L2 (ns entier) : non reconnu en mode seconds → no-timestamp (historique).
+    expect(res.tables[0].written).toBe(1);
+    expect(res.tables[0].ignored['no-timestamp']).toBe(1);
+    expect(calls.writeLp[0].lines).toEqual([`t1 f=1 ${t0}`]);
+    expect(calls.writeLp[0].precision).toBe('s');
+  });
+
+  it('65 W1 : plage PAR table prime sur la globale (ranges[t] > from/to globaux)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const t0 = 1767225600;
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [
+        { name: 't1', rows: 2, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] },
+        { name: 't2', rows: 2, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] },
+      ],
+    };
+    // Globale [t0+50, t0+150) ; plage dédiée t1 [t0, t0+50) → t1 ne garde QUE t0,
+    // t2 suit la globale (t0+100).
+    const csv = `time,f\n${isoOf(t0)},X\n${isoOf(t0 + 100)},Y\n`;
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, {
+      't1.csv': csv.replace('X', '1').replace('Y', '2'),
+      't2.csv': csv.replace('X', '3').replace('Y', '4'),
+    });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    const res = await archiver.restoreBackup('backup-raw-x.zip', {
+      from: t0 + 50,
+      to: t0 + 150,
+      ranges: { t1: { from: t0, to: t0 + 50 } },
+    });
+    const byTable = new Map(res.tables.map((t) => [t.table, t]));
+    expect(byTable.get('t1')?.written).toBe(1);
+    expect(byTable.get('t1')?.ignored['out-of-range']).toBe(1); // t0+100 hors [t0, t0+50)
+    expect(byTable.get('t2')?.written).toBe(1);
+    expect(byTable.get('t2')?.ignored['out-of-range']).toBe(1); // t0 hors globale
+    const lpAll = calls.writeLp.flatMap((c) => c.lines);
+    expect(lpAll).toContain(`t1 f=1 ${nsOf(t0)}`);
+    expect(lpAll).toContain(`t2 f=4 ${nsOf(t0 + 100)}`);
+  });
+
+  it('65 W1 : ranges clé hors manifeste → erreur (liste blanche)', async () => {
+    const backupDir = path.join(dir, 'backups');
+    const manifest = {
+      db: 'raw',
+      createdAt: '2026-01-01T00:00:00.000Z',
+      influxVersion: null,
+      tables: [{ name: 't1', rows: 1, time: 'time', tags: [], fields: [{ name: 'f', type: 'float64' }] }],
+    };
+    makeRestoreZip(backupDir, 'backup-raw-x.zip', manifest, { 't1.csv': 'time,f\n2026-01-01T00:00:00Z,1\n' });
+    const { calls, influx } = makeRestoreMock();
+    const archiver = new InfluxArchiver(makeCtx(dir, async () => [], influx, backupDir));
+    await expect(
+      archiver.restoreBackup('backup-raw-x.zip', { ranges: { hors: { from: 0, to: 10 } } }),
+    ).rejects.toThrow(/ranges: table hors manifeste/);
+    expect(calls.writeLp).toHaveLength(0);
   });
 
   it('INF-D onTable : progression par table (done/total/table)', async () => {

@@ -318,9 +318,14 @@ export class InfluxClient {
     }
   }
 
-  /** Écrit un lot de lignes line-protocol (précision seconde). */
-  async writeLp(db: string, lines: string[]): Promise<void> {
-    const url = `${this.cfg.url}/api/v3/write_lp?db=${encodeURIComponent(db)}&precision=s`;
+  /**
+   * Écrit un lot de lignes line-protocol. 65 W1 (INF-D V2) — paramètre
+   * ADD-ONLY `precision` (défaut 's' = comportement historique) : la
+   * restauration en mode ns utilise 'ns' (homogène : les secondes exactes
+   * sont alors écrites ts×10⁹).
+   */
+  async writeLp(db: string, lines: string[], precision: 's' | 'ns' = 's'): Promise<void> {
+    const url = `${this.cfg.url}/api/v3/write_lp?db=${encodeURIComponent(db)}&precision=${precision}`;
     const res = await fetch(url, {
       method: 'POST',
       headers: { Authorization: `Bearer ${this.cfg.token}`, 'Content-Type': 'text/plain' },
