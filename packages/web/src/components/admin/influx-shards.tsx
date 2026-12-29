@@ -19,9 +19,11 @@ interface Draft {
   rawDb: string;
   aggDb: string;
   caCert: string;
+  /** B5 — nom EXPLICITE du nœud PVE portant l'instance (capacité disque ; vide = déduit de l'URL). */
+  hostLabel: string;
 }
 
-const EMPTY_DRAFT: Draft = { endpointId: '', url: '', token: '', rawDb: '', aggDb: '', caCert: '' };
+const EMPTY_DRAFT: Draft = { endpointId: '', url: '', token: '', rawDb: '', aggDb: '', caCert: '', hostLabel: '' };
 
 /**
  * Onglet Administration « Shards InfluxDB » (GitHub #18, Phase 0 dormant).
@@ -75,6 +77,7 @@ export function InfluxShards({ onDone }: Props) {
       rawDb: s.rawDb ?? '',
       aggDb: s.aggDb ?? '',
       caCert: s.caCert ?? '',
+      hostLabel: s.hostLabel ?? '',
     });
     setEditing(true);
     setSaved(false);
@@ -100,6 +103,7 @@ export function InfluxShards({ onDone }: Props) {
     if (draft.rawDb.trim()) shard.rawDb = draft.rawDb.trim();
     if (draft.aggDb.trim()) shard.aggDb = draft.aggDb.trim();
     if (draft.caCert.trim()) shard.caCert = draft.caCert.trim();
+    if (draft.hostLabel.trim()) shard.hostLabel = draft.hostLabel.trim();
     setBusy(true);
     setError(null);
     try {
@@ -280,6 +284,16 @@ export function InfluxShards({ onDone }: Props) {
                     onChange={(e) => setDraftField('caCert', e.target.value)}
                     placeholder="data/tls/influxdb-cert.pem"
                   />
+                </div>
+                {/* B5 — mapping capacité disque : nœud PVE explicite (vide = déduit de l'URL). */}
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">{t('influxShards.hostLabel')}</label>
+                  <Input
+                    value={draft.hostLabel}
+                    onChange={(e) => setDraftField('hostLabel', e.target.value)}
+                    placeholder={t('influxShards.hostLabelPlaceholder')}
+                  />
+                  <p className="text-[10px] text-muted-foreground">{t('influxShards.hostLabelHint')}</p>
                 </div>
                 <div className="space-y-1">
                   <label className="text-xs font-medium">{t('influxShards.rawDb')}</label>

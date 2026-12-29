@@ -12,6 +12,8 @@ export interface InfluxShard {
   aggDb?: string;
   rrdDb?: string;
   caCert?: string;
+  /** B5 — nom EXPLICITE du nœud PVE portant l'instance (mapping capacité disque ; défaut = déduit de l'URL). */
+  hostLabel?: string;
 }
 
 export interface InfluxShardsResponse {

@@ -6,6 +6,7 @@ import { Button } from '../../../components/ui/button';
 import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
+import { formatBytes } from '../../../lib/utils';
 import { influxShardsApi, type InfluxShardInstanceStatus } from '../lib/influx-shards-api';
 
 /** Identifiant stable d'une ligne : endpointId du shard, ou « global » pour l'instance globale. */
@@ -75,6 +76,8 @@ export function InfluxInstancesCard({ selected, onSelect }: { selected: string |
                 <TableHead>{t('influxdb.instances.col.instance')}</TableHead>
                 <TableHead>{t('influxdb.instances.col.etat')}</TableHead>
                 <TableHead>{t('influxdb.instances.col.bases')}</TableHead>
+                <TableHead>{t('influxdb.instances.col.queue')}</TableHead>
+                <TableHead>{t('influxdb.instances.col.disk')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -112,6 +115,42 @@ export function InfluxInstancesCard({ selected, onSelect }: { selected: string |
                             </span>
                           ))}
                         </span>
+                      )}
+                    </TableCell>
+                    {/* B5 — charge/santé : file d'écriture (stats getStats, in-memory).
+                        Add-only : stats absente (serveur antérieur) → « — ». */}
+                    <TableCell>
+                      {inst.stats ? (
+                        <span className="flex flex-col items-start gap-0.5">
+                          <span className="font-mono text-sm">{inst.stats.queueDepth}</span>
+                          {inst.stats.dropped > 0 || inst.stats.failedBatches > 0 ? (
+                            <span className="text-xs text-crit">
+                              {t('influxdb.instances.queueIssues', { dropped: inst.stats.dropped, failed: inst.stats.failedBatches })}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">{t('influxdb.instances.queueUnit')}</span>
+                          )}
+                        </span>
+                      ) : (
+                        <span className="text-sm text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    {/* B5 — capacité : disque rootfs du nœud portant l'instance
+                        (Telegraf). Non mappé/ambigu (null) → « — » (jamais un chiffre faux). */}
+                    <TableCell>
+                      {inst.hostDisk ? (
+                        <span className="flex flex-col items-start gap-0.5" title={inst.hostDisk.node}>
+                          <span className="font-mono text-sm">
+                            {formatBytes(inst.hostDisk.usedBytes)} / {formatBytes(inst.hostDisk.totalBytes)}
+                          </span>
+                          <span className="text-xs text-muted-foreground">
+                            {inst.hostDisk.totalBytes > 0
+                              ? `${Math.round((inst.hostDisk.usedBytes / inst.hostDisk.totalBytes) * 100)} % · ${inst.hostDisk.node}`
+                              : inst.hostDisk.node}
+                          </span>
+                        </span>
+                      ) : (
+                        <span className="text-sm text-muted-foreground">—</span>
                       )}
                     </TableCell>
                   </TableRow>

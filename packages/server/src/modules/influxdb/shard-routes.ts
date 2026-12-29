@@ -1,5 +1,6 @@
 import type { FastifyInstance } from 'fastify';
-import { shardClientsWithIds, type InfluxShardConfig } from '../../core/influx-shards.js';
+import { fanOutQuery, shardClientsWithIds, type InfluxShardConfig } from '../../core/influx-shards.js';
+import type { InfluxClient } from '../../core/influx.js';
 import type { AppContext } from '../../core/poller.js';
 
 /**
@@ -38,13 +39,77 @@ function knownEndpointIds(ctx: AppContext): Set<string> {
   return new Set(ctx.endpoints.map((e) => e.id));
 }
 
+/**
+ * B5 (lot 29/12 — fan-out Instances) — disque hôte par nœud (capacité).
+ *
+ * Source : table Telegraf `disk` (rootfs `path = '/'`), DERNIER point par nœud
+ * (fenêtre 15 min — Telegraf tick ≤ 60 s). FAN-OUT global + shards : le routage
+ * Telegraf vers un shard est une étape de déploiement (Phase 1) — les données
+ * peuvent vivre dans l'une ou l'autre ; la fusion par tag `node` est idempotente.
+ * Échec total / table absente (pas de Telegraf) → map VIDE → « — » partout
+ * (dégradation honnête, jamais un chiffre faux).
+ */
+async function loadHostDiskByNode(
+  ctx: AppContext,
+): Promise<Map<string, { node: string; usedBytes: number; totalBytes: number; freeBytes: number }>> {
+  const out = new Map<string, { node: string; usedBytes: number; totalBytes: number; freeBytes: number }>();
+  try {
+    const rows = await fanOutQuery<{ node: string; total: number; used: number; free: number }>(
+      ctx,
+      'raw',
+      `SELECT node, total, used, free FROM disk WHERE path = '/' AND time >= now() - INTERVAL '15 minutes' QUALIFY row_number() OVER (PARTITION BY node ORDER BY time DESC) = 1`,
+    );
+    for (const r of rows) {
+      const node = String(r.node ?? '');
+      if (!node) continue;
+      out.set(node.toLowerCase(), {
+        node,
+        usedBytes: Number(r.used) || 0,
+        totalBytes: Number(r.total) || 0,
+        freeBytes: Number(r.free) || 0,
+      });
+    }
+  } catch {
+    // table `disk` absente (pas de Telegraf) / instances injoignables → « — ».
+  }
+  return out;
+}
+
+/**
+ * Mapping instance → nœud Telegraf : `hostLabel` explicite (config shard) sinon
+ * l'hôte de l'URL — match EXACT ou PREMIER LABEL (insensible à la casse :
+ * `pve1.lab` → `pve1`). UN seul match sinon null (« — » : ambigu = pas de
+ * chiffre). `hostLabel` posé mais inconnu → null (pas de repli URL implicite —
+ * l'explicite prime, l'honnête prime).
+ */
+function hostDiskFor(
+  url: string,
+  hostLabel: string | undefined,
+  diskByNode: Map<string, { node: string; usedBytes: number; totalBytes: number; freeBytes: number }>,
+): { node: string; usedBytes: number; totalBytes: number; freeBytes: number } | null {
+  let hostname = '';
+  try {
+    hostname = new URL(url).hostname;
+  } catch {
+    return null;
+  }
+  const explicit = typeof hostLabel === 'string' ? hostLabel.trim() : '';
+  const wanted = (explicit.length > 0 ? explicit : hostname).toLowerCase();
+  if (!wanted) return null;
+  const first = wanted.split('.')[0];
+  const matches = [...diskByNode.values()].filter(
+    (d) => d.node.toLowerCase() === wanted || d.node.toLowerCase() === first,
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
 /** Valide un shard (body) → { shard } ou { error, code, message }. */
 function validateShard(ctx: AppContext, body: unknown): { shard?: InfluxShardConfig; error?: string; code?: string; message?: string } {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return { error: 'invalid', code: 'bad-shard', message: 'le corps doit être un objet shard' };
   }
   const o = body as Record<string, unknown>;
-  const { endpointId, url, token, caCert } = o;
+  const { endpointId, url, token, caCert, hostLabel } = o;
   if (typeof endpointId !== 'string' || endpointId.length === 0 || endpointId.length > 64) {
     return { error: 'invalid', code: 'bad-endpoint', message: '`endpointId` requis (slug de l’endpoint)' };
   }
@@ -70,6 +135,18 @@ function validateShard(ctx: AppContext, body: unknown): { shard?: InfluxShardCon
     if (typeof caCert !== 'string') return { error: 'invalid', code: 'bad-caCert', message: '`caCert` doit être une chaîne (chemin)' };
     if (caCert.length > 0) shard.caCert = caCert;
   }
+  // B5 — hostLabel optionnel : nom EXPLICITE du nœud PVE portant l'instance
+  // (mapping capacité disque). Vide = absent (déduit de l'URL côté statut).
+  if (hostLabel !== undefined) {
+    if (typeof hostLabel !== 'string') {
+      return { error: 'invalid', code: 'bad-hostLabel', message: '`hostLabel` doit être une chaîne' };
+    }
+    const hl = hostLabel.trim();
+    if (hl.length > 0) {
+      if (hl.length > 64) return { error: 'invalid', code: 'bad-hostLabel', message: '`hostLabel` trop long (≤ 64)' };
+      shard.hostLabel = hl;
+    }
+  }
   return { shard };
 }
 
@@ -92,22 +169,46 @@ export function registerInfluxShardAdminRoutes(app: FastifyInstance, ctx: AppCon
    * influxdb_v3 : ping + bases par instance (globale + shards). Boucle bornée
    * (instances = shards configurés — peu nombreuses), admin strict. ADD-ONLY :
    * les routes existantes sont inchangées.
+   *
+   * B5 (lot 29/12 — fan-out Instances) — add-only : `stats` (compteurs
+   * d'écriture getStats, in-memory par client) + `hostDisk` (capacité disque
+   * rootfs du nœud Telegraf portant l'instance — mapping URL/hostLabel, « — »
+   * si ambigu). Une instance injoignable garde ses stats (mémoire locale).
    */
   app.get('/api/admin/influx-shards/status', async () => {
+    const diskByNode = await loadHostDiskByNode(ctx);
+    const hostLabels = new Map(
+      (ctx.influxShardStore?.getShards() ?? [])
+        .filter((s) => typeof s.hostLabel === 'string' && s.hostLabel.trim().length > 0)
+        .map((s) => [s.endpointId, s.hostLabel as string]),
+    );
     const instances: Array<{
       endpointId: string | null;
       ok: boolean;
       error?: string;
       databases: Array<{ name: string; retention: string | null }>;
+      stats: ReturnType<InfluxClient['getStats']>;
+      hostDisk: { node: string; usedBytes: number; totalBytes: number; freeBytes: number } | null;
     }> = [];
     for (const { client, endpointId } of shardClientsWithIds(ctx)) {
+      let ok = true;
+      let error: string | undefined;
+      let databases: Array<{ name: string; retention: string | null }> = [];
       try {
         await client.ping();
-        const dbs = await client.listDatabases();
-        instances.push({ endpointId, ok: true, databases: dbs });
+        databases = await client.listDatabases();
       } catch (err) {
-        instances.push({ endpointId, ok: false, error: (err as Error).message, databases: [] });
+        ok = false;
+        error = (err as Error).message;
       }
+      instances.push({
+        endpointId,
+        ok,
+        ...(error !== undefined ? { error } : {}),
+        databases,
+        stats: client.getStats(),
+        hostDisk: hostDiskFor(client.url, endpointId !== null ? hostLabels.get(endpointId) : undefined, diskByNode),
+      });
     }
     return { instances };
   });

@@ -12,6 +12,8 @@ export interface InfluxShard {
   aggDb?: string;
   rrdDb?: string;
   caCert?: string;
+  /** B5 — nom EXPLICITE du nœud PVE portant l'instance (mapping capacité disque ; défaut = déduit de l'URL). */
+  hostLabel?: string;
 }
 
 export interface InfluxShardsResponse {
@@ -29,6 +31,24 @@ export interface InfluxShardInstanceStatus {
   ok: boolean;
   error?: string;
   databases: Array<{ name: string; retention: string | null }>;
+  /**
+   * B5 — compteurs d'écriture (getStats, in-memory par client — exposés même
+   * si le ping échoue). ADD-ONLY (absent sur un serveur antérieur → « — »).
+   */
+  stats?: {
+    queueDepth: number;
+    enqueued: number;
+    flushed: number;
+    dropped: number;
+    failedBatches: number;
+    lastDropAt: number | null;
+    lastErrorAt: number | null;
+  } | null;
+  /**
+   * B5 — capacité disque rootfs du nœud Telegraf portant l'instance (mapping
+   * hostLabel/URL → tag `node` ; null = non mappé ou ambigu → « — »).
+   */
+  hostDisk?: { node: string; usedBytes: number; totalBytes: number; freeBytes: number } | null;
 }
 
 export interface InfluxShardStatusResponse {

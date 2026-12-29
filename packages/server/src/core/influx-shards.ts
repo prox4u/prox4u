@@ -46,6 +46,15 @@ export interface InfluxShardConfig {
   rrdDb?: string;
   /** certificat auto-signé de l'instance (chemin absolu) — défaut = CA global. */
   caCert?: string;
+  /**
+   * B5 (lot 29/12 — fan-out Instances) — nom EXPLICITE du nœud PVE qui fait
+   * tourner l'instance : sert au mapping capacité disque (table Telegraf `disk`,
+   * tag `node`) dans GET /api/admin/influx-shards/status. Défaut = déduit de
+   * l'hôte de l'URL (match exact ou premier label, insensible à la casse) ;
+   * `hostLabel` a priorité quand il est posé (s'il ne matche aucun nœud →
+   * « — », jamais un chiffre faux).
+   */
+  hostLabel?: string;
 }
 
 /** Type de base (sert le fan-out : chaque client a ses propres noms de bases). */
