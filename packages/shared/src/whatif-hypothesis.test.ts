@@ -59,9 +59,19 @@ describe('whatIfOutcomeCounts (61 WIF-F1 gain)', () => {
         { kind: 'down', criticality: 1 },
         { kind: 'protection-lost', criticality: 4 },
         { kind: 'moved', criticality: 2 },
+        { kind: 'manual-recovery', criticality: 1 },
         { kind: 'unknown', criticality: 5 },
       ],
     });
-    expect(r).toEqual({ down: 2, protectionLost: 1, moved: 1, restarted: 0, degraded: 0, unknown: 1, criticalExposed: 2 });
+    expect(r).toEqual({
+      down: 2,
+      protectionLost: 1,
+      moved: 1,
+      restarted: 0,
+      degraded: 0,
+      unknown: 1,
+      criticalExposed: 2,
+      manualRecovery: 1, // W4 (plan 63 lot 2)
+    });
   });
 });

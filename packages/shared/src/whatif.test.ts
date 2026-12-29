@@ -143,9 +143,9 @@ describe('simulateWhatIf — storage_failure', () => {
     }
   });
 
-  it('réplication fraîche → moved (calculated) même sans HA', () => {
+  it('réplication fraîche SANS règle HA → manual-recovery (W4 plan 63 lot 2)', () => {
     const r = simulateWhatIf(baseInput({ vms: [vm({ vmid: 200, diskStorages: ['local-lvm'] })], replicatedVmids: [200] }));
-    expect(r.outcomes[0]).toMatchObject({ kind: 'moved', reason: 'ha-replicated', assertion: 'calculated' });
+    expect(r.outcomes[0]).toMatchObject({ kind: 'manual-recovery', reason: 'replicated-no-ha', assertion: 'calculated' });
   });
 
   it('réplication prioritaire sur HA local', () => {
@@ -311,6 +311,10 @@ describe('rankWhatIfSpof', () => {
         { storage: 'ds-nu', type: 'zfs', shared: false },
       ],
       haSids: [],
+      haRules: [
+        { sid: 'vm:101', state: 'started' },
+        { sid: 'vm:102', state: 'started' },
+      ],
       replicatedVmids: [101, 102],
       criticality: WHATIF_DEFAULT_CRITICALITY,
     };
@@ -397,6 +401,7 @@ describe('SPOF_WEIGHTS', () => {
       restarted: 0.3,
       unknown: 0.8,
       'protection-lost': 0.6, // WIF-D (plan 46) — add-only à l'échelle W1.
+      'manual-recovery': 0.7, // W4 (plan 63 lot 2) — add-only.
     });
     // Les défauts intégrés de la config portent la MÊME échelle (source réglable).
     expect(WHATIF_DEFAULT_CRITICALITY.outcomeWeights).toEqual(SPOF_WEIGHTS);
@@ -517,7 +522,7 @@ describe('simulateWhatIf — node_failure (WIF-E1, plan 45)', () => {
     baseInput({ scenario: 'node_failure', element: { kind: 'node', id: 'pve1' }, storages: SHARED, ...over });
 
   it('réplication fraîche → moved (ha-replicated)', () => {
-    const r = simulateWhatIf(nodeInput({ vms: [vm({ vmid: 101, diskStorages: ['local-lvm'] })], replicatedVmids: [101] }));
+    const r = simulateWhatIf(nodeInput({ vms: [vm({ vmid: 101, diskStorages: ['local-lvm'] })], haRules: [{ sid: 'vm:101', state: 'started' }], replicatedVmids: [101] }));
     expect(r.outcomes).toHaveLength(1);
     expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'moved', reason: 'ha-replicated' });
   });
@@ -794,5 +799,36 @@ describe('whatIfElementId / parseWhatIfElementId — backup (WIF-D, plan 46)', (
     const id = whatIfElementId({ kind: 'backup', id: 'Backup-FS-300go', server: 'ServeurBackup' });
     expect(id).toBe('backup:ServeurBackup/Backup-FS-300go');
     expect(parseWhatIfElementId(id)).toMatchObject({ kind: 'backup', id: 'ServeurBackup/Backup-FS-300go' });
+  });
+});
+
+describe('W4 (plan 63 lot 2) — réplication sans HA = bascule manuelle', () => {
+  const vmRep = { vmid: 101, node: 'n1', diskStorages: ['local-lvm'] } as never;
+
+  it('node_failure : répliquée SANS règle HA → manual-recovery (jamais moved)', () => {
+    const r = simulateWhatIf(
+      baseInput({ scenario: 'node_failure', element: { kind: 'node', id: 'n1' }, vms: [vmRep], replicatedVmids: [101] }),
+    );
+    expect(r.outcomes).toHaveLength(1);
+    expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'manual-recovery', reason: 'replicated-no-ha', assertion: 'calculated' });
+    expect(r.spofScore).toBeCloseTo(0.7);
+  });
+
+  it('node_failure : répliquée AVEC règle HA active → moved (inchangé)', () => {
+    const r = simulateWhatIf(
+      baseInput({
+        scenario: 'node_failure',
+        element: { kind: 'node', id: 'n1' },
+        vms: [vmRep],
+        replicatedVmids: [101],
+        haRules: [{ sid: 'vm:101', state: 'started' }],
+      }),
+    );
+    expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'moved', reason: 'ha-replicated' });
+  });
+
+  it('storage_failure : répliquée SANS règle HA → manual-recovery', () => {
+    const r = simulateWhatIf(baseInput({ vms: [vmRep], replicatedVmids: [101] }));
+    expect(r.outcomes[0]).toMatchObject({ vmid: 101, kind: 'manual-recovery' });
   });
 });

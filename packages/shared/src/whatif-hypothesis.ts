@@ -85,6 +85,8 @@ export function whatIfOutcomeCounts(result: { outcomes: Array<{ kind: string; cr
   degraded: number;
   unknown: number;
   criticalExposed: number;
+  /** W4 (plan 63 lot 2) — bascules manuelles du réplica (réplication sans HA). */
+  manualRecovery: number;
 } {
   let down = 0;
   let protectionLost = 0;
@@ -93,8 +95,10 @@ export function whatIfOutcomeCounts(result: { outcomes: Array<{ kind: string; cr
   let degraded = 0;
   let unknown = 0;
   let criticalExposed = 0;
+  let manualRecovery = 0;
   for (const o of result.outcomes) {
     if (o.kind === 'down') down += 1;
+    else if (o.kind === 'manual-recovery') manualRecovery += 1;
     else if (o.kind === 'protection-lost') protectionLost += 1;
     else if (o.kind === 'moved') moved += 1;
     else if (o.kind === 'restarted') restarted += 1;
@@ -102,5 +106,5 @@ export function whatIfOutcomeCounts(result: { outcomes: Array<{ kind: string; cr
     else if (o.kind === 'unknown') unknown += 1;
     if (o.criticality >= 3 && (o.kind === 'down' || o.kind === 'protection-lost')) criticalExposed += 1;
   }
-  return { down, protectionLost, moved, restarted, degraded, unknown, criticalExposed };
+  return { down, protectionLost, moved, restarted, degraded, unknown, criticalExposed, manualRecovery };
 }

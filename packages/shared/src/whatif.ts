@@ -59,7 +59,7 @@ export type WhatIfScenario =
   // de disques → « aucun impact » permanent — conservé pour compatibilité API).
   | 'backup_failure';
 
-export type WhatIfOutcomeKind = 'down' | 'degraded' | 'moved' | 'restarted' | 'unknown' | 'protection-lost';
+export type WhatIfOutcomeKind = 'down' | 'degraded' | 'moved' | 'restarted' | 'unknown' | 'protection-lost' | 'manual-recovery';
 
 export type WhatIfAssertion = 'known' | 'calculated' | 'assumed';
 
@@ -67,6 +67,8 @@ export type WhatIfAssertion = 'known' | 'calculated' | 'assumed';
 export type WhatIfReasonCode =
   /** Job de réplication actif (dernier résultat ok) — la VM bascule. */
   | 'ha-replicated'
+  /** W4 (plan 63 lot 2) — répliquée SANS règle HA : promotion manuelle du réplica. */
+  | 'replicated-no-ha'
   /**
    * W5.3 (plan 29) — panne d'élément LOCAL au nœud + disques sur stockage
    * partagé : la HA relance la VM ailleurs, disques accessibles → bascule.
@@ -222,7 +224,7 @@ export interface WhatIfCriticalityConfig {
 export const WHATIF_DEFAULT_CRITICALITY: WhatIfCriticalityConfig = {
   tagWeights: { critical: 3, important: 2 },
   vms: {},
-  outcomeWeights: { down: 1, restarted: 0.3, degraded: 0.4, moved: 0.05, unknown: 0.8, 'protection-lost': 0.6 },
+  outcomeWeights: { down: 1, restarted: 0.3, degraded: 0.4, moved: 0.05, unknown: 0.8, 'protection-lost': 0.6, 'manual-recovery': 0.7 },
 };
 
 /**
@@ -235,6 +237,9 @@ export const WHATIF_DEFAULT_CRITICALITY: WhatIfCriticalityConfig = {
  */
 export const SPOF_WEIGHTS: Record<WhatIfOutcomeKind, number> = {
   down: 1,
+  // W4 (plan 63 lot 2) — réplication sans HA : bascule MANUELLE (promotion du
+  // réplica) entre `unknown` et `degraded` (plan 10 : 0,7).
+  'manual-recovery': 0.7,
   moved: 0.05,
   degraded: 0.4,
   restarted: 0.3,
@@ -558,12 +563,18 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
         push(vm, 'unknown', 'config-unreadable', 'assumed');
         continue;
       }
+      const ha = haByVmid.get(vm.vmid) ?? null;
       if (replicated.has(vm.vmid)) {
-        // Réplication fraîche → la copie cible est joignable après la panne.
-        push(vm, 'moved', 'ha-replicated', 'calculated');
+        // W4 (plan 63 lot 2) — réplication fraîche : avec règle HA active →
+        // bascule ; SANS règle HA → la copie existe mais la bascule est MANUELLE
+        // (promotion du réplica) — jamais supposer une bascule automatique.
+        if (ha != null) {
+          push(vm, 'moved', 'ha-replicated', 'calculated');
+        } else {
+          push(vm, 'manual-recovery', 'replicated-no-ha', 'calculated');
+        }
         continue;
       }
-      const ha = haByVmid.get(vm.vmid) ?? null;
       if (ha == null) {
         push(vm, 'down', 'no-ha-down', 'assumed');
       } else if (ha.groupNodes != null && ha.groupNodes.length > 0 && ha.groupNodes.every((n) => n === element.id)) {
@@ -608,8 +619,13 @@ export function simulateWhatIf(input: WhatIfInput): WhatIfResult {
       }
       if (!vm.diskStorages.includes(element.id)) continue;
       if (replicated.has(vm.vmid)) {
-        // Réplication fraîche → la copie cible est joignable après la panne.
-        push(vm, 'moved', 'ha-replicated', 'calculated');
+        // W4 (plan 63 lot 2) — réplication fraîche : avec règle HA active →
+        // bascule ; SANS règle HA → promotion MANUELLE du réplica.
+        if ((haByVmid.get(vm.vmid) ?? null) != null) {
+          push(vm, 'moved', 'ha-replicated', 'calculated');
+        } else {
+          push(vm, 'manual-recovery', 'replicated-no-ha', 'calculated');
+        }
         continue;
       }
       const ha = haByVmid.get(vm.vmid) ?? null;
@@ -883,6 +899,8 @@ export function rankWhatIfSpof(input: Omit<WhatIfInput, 'element'>, candidates: 
  */
 const WHY_STEPS: Record<WhatIfReasonCode, string[]> = {
   'ha-replicated': ['whatif.why.disks-on-element', 'whatif.why.replication-fresh'],
+  // W4 (plan 63 lot 2) — réplication fraîche SANS règle HA : promotion manuelle.
+  'replicated-no-ha': ['whatif.why.disks-on-element', 'whatif.why.replication-fresh', 'whatif.why.ha-disabled'],
   'ha-shared-moved': [
     'whatif.why.disks-on-element',
     'whatif.why.replication-fresh',

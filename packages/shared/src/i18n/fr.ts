@@ -3122,6 +3122,8 @@ export const fr: Record<string, string> = {
   'whatif.kind.unknown': 'Inconnu',
   'whatif.kind.protection-lost': 'Protection perdue',
   'whatif.reason.ha-replicated': 'Job de réplication frais — la VM bascule vers la cible de réplication',
+  'whatif.kind.manual-recovery': 'Bascule manuelle (réplica)',
+  'whatif.reason.replicated-no-ha': 'Répliquée sans règle HA — promotion manuelle du réplica après la panne',
   'whatif.reason.ha-shared-moved': 'Panne d’élément local au nœud + disques sur stockage partagé — la HA relance la VM ailleurs, disques accessibles',
   'whatif.reason.ha-restart': 'Règle HA mais datastore non partagé — redémarrage auto, démarrage incertain',
   'whatif.reason.ha-no-storage': 'Règle HA mais disques sur le stockage local en panne (sans réplication) — la HA relancera la VM mais ses disques sont perdus',

@@ -6145,6 +6145,22 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 63 lot 2a livré (WIF W4 — bascule manuelle)
+
+> Backlog V2 — réplication SANS règle HA ≠ bascule automatique.
+
+- shared whatif.ts : kind `manual-recovery` + poids 0,7 (plan 10) + raison
+  `replicated-no-ha` + WHY_STEPS ; branches node_failure/storage_failure
+  conditionnées par la règle HA — répliquée AVEC HA → `moved` inchangé,
+  SANS HA → `manual-recovery` (jamais supposer une bascule automatique) ;
+- shared whatif-hypothesis.ts : compteur `manualRecovery` ;
+  server routes.ts : champ `gain.manualRecovery` ;
+- web whatif_v2 : KIND_CLASS/KIND_ORDER (entre unknown et protection-lost) ;
+- i18n 3206=3206 ; gates : shared 1595 · server 1438/1438 · web tsc 0 + 34/34
+  + build — recette live : /api/whatif opérationnel ; 0 job de réplication au
+  labo → aucun outcome manual-recovery en direct (état honnête ; chemin couvert
+  par tests unitaires + routes).
+
 ## ✅ Fait — 2026-12-29 : plan 63 lot 0 livré (collecte HA + réplication par VM)
 
 > Pré-requis lots 1/2 du backlog V2 — collecte transverse, une fois pour toutes.

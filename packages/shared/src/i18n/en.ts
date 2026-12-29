@@ -3120,6 +3120,8 @@ export const en: Record<string, string> = {
   'whatif.kind.unknown': 'Unknown',
   'whatif.kind.protection-lost': 'Protection lost',
   'whatif.reason.ha-replicated': 'Fresh replication job — the VM moves to the replication target',
+  'whatif.kind.manual-recovery': 'Manual failover (replica)',
+  'whatif.reason.replicated-no-ha': 'Replicated without an HA rule — manual replica promotion after the failure',
   'whatif.reason.ha-shared-moved': 'Node-local element failure + disks on shared storage — HA restarts the VM elsewhere, disks accessible',
   'whatif.reason.ha-restart': 'HA rule but non-shared datastore — auto restart, start uncertain',
   'whatif.reason.ha-no-storage': 'HA rule but disks on the failed local storage (no replication) — HA would restart the VM but its disks are lost',

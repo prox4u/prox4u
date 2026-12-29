@@ -52,6 +52,9 @@ const KIND_CLASS: Record<string, string> = {
   // WIF-D (plan 46) — perte de protection : la VM tourne, la gravité porte sur
   // le RPO/RTO (détail dans le bandeau verdict + la raison).
   'protection-lost': 'text-warn border-warn/40 bg-warn/10',
+  // W4 (plan 63 lot 2) — bascule manuelle du réplica : la VM est injoignable
+  // jusqu'à la promotion manuelle (gravité > protection perdue).
+  'manual-recovery': 'text-warn border-warn/40 bg-warn/10',
 };
 
 const ASSERTION_CLASS: Record<string, string> = {
@@ -64,10 +67,11 @@ const ASSERTION_CLASS: Record<string, string> = {
 const KIND_ORDER: Record<WhatIfOutcomeKind, number> = {
   down: 0,
   unknown: 1,
-  'protection-lost': 2, // WIF-D (plan 46) — entre `unknown` et `degraded`.
-  degraded: 3,
-  restarted: 4,
-  moved: 5,
+  'manual-recovery': 2, // W4 (plan 63 lot 2) — entre `unknown` et `protection-lost`.
+  'protection-lost': 3, // WIF-D (plan 46) — entre `manual-recovery` et `degraded`.
+  degraded: 4,
+  restarted: 5,
+  moved: 6,
 };
 
 /** Top N du classement avant « voir tout » (W9.5). */

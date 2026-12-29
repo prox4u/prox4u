@@ -219,11 +219,11 @@ describe('GET /api/whatif', () => {
     await app2.app.close();
   });
 
-  it('réplication fraîche → moved (calculated) même sans HA', async () => {
+  it('réplication fraîche SANS règle HA → manual-recovery (W4 plan 63 lot 2)', async () => {
     const { app, dir } = await buildApp('user', { replicated: [101] });
     const res = await app.inject({ method: 'GET', url: '/api/whatif?endpoint=e1&element=local-lvm' });
     const body = res.json() as { outcomes: Array<{ vmid: number; kind: string; reason: string; assertion: string }> };
-    expect(body.outcomes[0]).toMatchObject({ vmid: 101, kind: 'moved', reason: 'ha-replicated', assertion: 'calculated' });
+    expect(body.outcomes[0]).toMatchObject({ vmid: 101, kind: 'manual-recovery', reason: 'replicated-no-ha', assertion: 'calculated' });
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });
@@ -845,7 +845,7 @@ describe('/api/whatif/hypotheses (61 WIF-F1)', () => {
     await a.app.close();
   });
 
-  it('POST .../run : « +réplication sur 101 » → down 101 bascule en moved (gain réel, sans toucher PVE)', async () => {
+  it('POST .../run : « +réplication sur 101 » → down 101 devient manual-recovery (gain réel, sans toucher PVE)', async () => {
     const { app, dir } = await buildApp('user');
     // 101 a ses disques sur local-lvm (LOCAL) : la HA seule ne suffirait pas
     // (disques perdus — sémantique documentée node_failure) ; la réplication
@@ -862,10 +862,12 @@ describe('/api/whatif/hypotheses (61 WIF-F1)', () => {
       countsAfter: { down: number; moved: number };
       gain: { down: number; moved: number };
     };
-    // Sans patch : 101 down (panne nœud, disques locaux). Avec réplication : moved.
+    // Sans patch : 101 down (panne nœud, disques locaux). Avec réplication SANS
+    // règle HA : manual-recovery (W4 plan 63 lot 2 — promotion manuelle du réplica).
     expect(body.countsBefore.down).toBe(body.countsAfter.down + 1);
     expect(body.gain.down).toBe(-1);
-    expect(body.gain.moved).toBe(1);
+    expect(body.gain.moved).toBe(0);
+    expect(body.gain.manualRecovery).toBe(1);
     rmSync(dir, { recursive: true, force: true });
     await app.close();
   });

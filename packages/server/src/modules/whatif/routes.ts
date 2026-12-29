@@ -552,6 +552,8 @@ export function registerWhatIf(
       restarted: countsAfter.restarted - countsBefore.restarted,
       degraded: countsAfter.degraded - countsBefore.degraded,
       unknown: countsAfter.unknown - countsBefore.unknown,
+      // W4 (plan 63 lot 2) — delta des bascules manuelles du réplica.
+      manualRecovery: countsAfter.manualRecovery - countsBefore.manualRecovery,
       criticalExposed: countsAfter.criticalExposed - countsBefore.criticalExposed,
       spofScore:
         Number(after.body.spofScore ?? 0) - Number(before.body.spofScore ?? 0),
