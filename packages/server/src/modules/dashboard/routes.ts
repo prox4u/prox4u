@@ -94,6 +94,11 @@ function rrdTimeframe(tf: MetricsTimeframe): 'hour' | 'day' | 'week' | 'month' |
  * tag `cluster`) sont attribuées à l'endpoint par défaut.
  */
 function clusterFilter(ctx: AppContext, epId: string): string {
+  // 60 P2 S2 (plan 60) — whitelist des ids CONNUS (config endpoints) avant
+  // concaténation SQL : id inconnu (query utilisateur) → filtre vide sûr.
+  const known = new Set(ctx.endpoints.map((e) => e.id));
+  known.add(ctx.config.defaultEndpointId);
+  if (!known.has(epId)) return '1=0';
   return `COALESCE(cluster, '${ctx.config.defaultEndpointId}') = '${epId}'`;
 }
 

@@ -372,7 +372,7 @@ export function StorageInventory({ endpoints, endpointNames, view, onViewChange,
 
         <button
           onClick={exportCsv}
-          disabled={visibleGroups.some((g) => g.row.vms.length > 0 || g.children.some((c) => c.vms.length > 0)) ? false : true}
+          disabled={!visibleGroups.some((g) => g.row.vms.length > 0 || g.children.some((c) => c.vms.length > 0))}
           className="flex items-center gap-1.5 rounded-md border bg-card px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
         >
           <Download className="h-3 w-3" />
@@ -844,7 +844,13 @@ function VmListBody({
               <TableCell className="text-right font-mono text-[11px] tabular-nums">{formatBytes(v.diskBytes)}</TableCell>
               <TableCell className="text-xs text-muted-foreground">{v.node}</TableCell>
               <TableCell>
-                <Badge tone={v.status === 'running' ? 'ok' : 'default'}>{t(`storage.vmstatus.${v.status === 'running' ? 'running' : 'stopped'}`)}</Badge>
+                <Badge tone={v.status === 'running' ? 'ok' : v.status === 'paused' ? 'warn' : 'default'}>
+                  {t(
+                    `storage.vmstatus.${
+                      v.status === 'running' ? 'running' : v.status === 'paused' ? 'paused' : v.status === 'unknown' ? 'unknown' : 'stopped'
+                    }`,
+                  )}
+                </Badge>
               </TableCell>
             </tr>
           ))}

@@ -115,6 +115,11 @@ export function StoragePage() {
               <RefreshCw className={cn('h-3 w-3', loading && 'animate-spin')} />
               {t('storage.refresh')}
             </button>
+          {/* 60 P2 S1 (plan 60) — fraîcheur : l'inventaire est en cache REST 5 min
+              (les volumes restent live WS 5 s) — badge explicite, pas d'auto-refresh. */}
+          <span className="self-start rounded-md border bg-card px-2 py-1.5 text-[11px] text-muted-foreground">
+            {t('storage.fresh.cache')}
+          </span>
           </div>
         </div>
       )}
