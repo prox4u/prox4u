@@ -2748,6 +2748,13 @@ export const fr: Record<string, string> = {
   'drift.cat.ha': 'Règles HA',
   'drift.cat.backup': 'Jobs backup',
   'drift.cat.acl': 'Accès / ACL',
+  'drift.cat.vnet': 'SDN VNets',
+  'drift.cat.pool': 'Pools',
+  'drift.cat.user': 'Utilisateurs / groupes / rôles',
+  'drift.cat.replication': 'Réplication',
+  'drift.cat.notify': 'Notifications',
+  'drift.cat.metrics-server': 'Serveurs de métriques',
+  'drift.cat.nodeconfig': 'Config nœud (dns/heure/apt)',
   // --- DRF-B (plan 32) — page drift_v2 : vue liste/objet, gravité, exports, détail ---
   'drift.view.list': 'Liste',
   'drift.view.object': 'Objet',

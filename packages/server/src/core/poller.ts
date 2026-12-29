@@ -1276,7 +1276,12 @@ export class Poller implements CollectedData {
       const guests: DriftGuest[] = st.lastVms.map((v) => ({ vmid: v.vmid, node: v.node, type: v.type }));
       // D1 (plan 29) : `prev` = dernier snapshot (ou baseline) — les éléments
       // non lus de ce passage sont repris de `prev` (aucun faux « tout supprimé »).
-      const snap = await collectDriftSnapshot({ source: rt.source, guests }, now, state.lastSnapshot ?? state.baseline);
+      // 61 DRF-F1 (plan 61) : catégories désactivées via drift.json.
+      const snap = await collectDriftSnapshot(
+        { source: rt.source, guests, disabledCategories: this.ctx.driftConfig?.getDisabledCategories?.() },
+        now,
+        state.lastSnapshot ?? state.baseline,
+      );
       if (snap == null) return; // endpoint down / rien ne répond → pas d'écrasement
       store.purgeAged(rt.id, now);
       // D6-lite : la purge peut avoir retiré des diffs figés du fichier — la
@@ -1367,7 +1372,8 @@ export class Poller implements CollectedData {
     // omise (qui parserait en « catégorie supprimée » au prochain écart).
     const prevState = store.load(endpointId);
     const snap = await collectDriftSnapshot(
-      { source: st.rt.source, guests },
+      // 61 DRF-F1 (plan 61) : catégories désactivées via drift.json.
+      { source: st.rt.source, guests, disabledCategories: this.ctx.driftConfig?.getDisabledCategories?.() },
       now,
       prevState.lastSnapshot ?? prevState.baseline,
     );
@@ -1404,7 +1410,8 @@ export class Poller implements CollectedData {
     // éléments non lus (aucun faux « tout supprimé »).
     const prevState = store.load(endpointId);
     const snap = await collectDriftSnapshot(
-      { source: st.rt.source, guests },
+      // 61 DRF-F1 (plan 61) : catégories désactivées via drift.json.
+      { source: st.rt.source, guests, disabledCategories: this.ctx.driftConfig?.getDisabledCategories?.() },
       now,
       prevState.lastSnapshot ?? prevState.baseline,
     );

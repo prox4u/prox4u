@@ -42,10 +42,42 @@
 import type { MaintenanceWindow } from './maintenance.js';
 
 /** Catégories snapshottées (spec PegaProx — les 8, décision utilisateur). */
-export type DriftCategory = 'vm' | 'storage' | 'network' | 'dc' | 'firewall' | 'ha' | 'backup' | 'acl';
+export type DriftCategory =
+  | 'vm'
+  | 'storage'
+  | 'network'
+  | 'dc'
+  | 'firewall'
+  | 'ha'
+  | 'backup'
+  | 'acl'
+  // 61 DRF-F1 (plan 61) — sources légères (spec 11 §F) :
+  | 'vnet'
+  | 'pool'
+  | 'user'
+  | 'replication'
+  | 'notify'
+  | 'metrics-server'
+  | 'nodeconfig';
 
 /** Ordre stable des catégories (UI + filtres). */
-export const DRIFT_CATEGORIES: DriftCategory[] = ['vm', 'storage', 'network', 'dc', 'firewall', 'ha', 'backup', 'acl'];
+export const DRIFT_CATEGORIES: DriftCategory[] = [
+  'vm',
+  'storage',
+  'network',
+  'dc',
+  'firewall',
+  'ha',
+  'backup',
+  'acl',
+  'vnet',
+  'pool',
+  'user',
+  'replication',
+  'notify',
+  'metrics-server',
+  'nodeconfig',
+];
 
 /** Un écart entre la baseline et le dernier snapshot. */
 export interface DriftDiff {
@@ -155,6 +187,10 @@ const LIST_SORT_KEYS: Partial<Record<DriftCategory, string[]>> = {
   acl: ['path', 'ugid', 'roleid', 'type'],
   backup: ['id'],
   storage: ['storage'],
+  // 61 DRF-F1 (plan 61) — tri stable des nouvelles listes.
+  vnet: ['vnet'],
+  pool: ['poolid'],
+  replication: ['id'],
 };
 
 /**
@@ -167,12 +203,25 @@ const LIST_ID_KEYS: Partial<Record<DriftCategory, string[]>> = {
   ha: ['sid'],
   acl: ['path', 'ugid', 'roleid', 'type'],
   backup: ['id'],
+  // 61 DRF-F1 (plan 61) — appariement par identifiant des nouvelles listes.
+  vnet: ['vnet'],
+  pool: ['poolid'],
+  replication: ['id'],
 };
 
 /** Sous-listes identifiées (une catégorie « objet » peut porter plusieurs listes). */
 const SUBLIST_ID_KEYS: Record<string, string[]> = {
   'network.zones': ['zone'],
   'network.controllers': ['controller'],
+  // 61 DRF-F1 (plan 61) — catégories composites.
+  'user.users': ['userid'],
+  'user.groups': ['groupid'],
+  'user.roles': ['roleid'],
+  'notify.targets': ['name'],
+  'notify.matchers': ['name'],
+  'vnet.vnets': ['vnet'],
+  'vnet.subnets': ['vnet', 'subnet'],
+  'nodeconfig.nodes': [],
 };
 
 /**
@@ -592,7 +641,8 @@ export function driftSeverity(path: string, category: DriftCategory): DriftSever
   if (/^vm\.\d+\.(description|tags|name)$/.test(path)) return 'low';
   // Catégories sécurité (le `category` encode le préfixe du chemin — y compris
   // les formes à identifiant `ha[vm:101]…`, `storage[nfs1]…`).
-  if (category === 'dc' || category === 'firewall' || category === 'acl' || category === 'ha' || category === 'storage') return 'crit';
+  if (category === 'dc' || category === 'firewall' || category === 'acl' || category === 'ha' || category === 'storage' || category === 'user')
+    return 'crit';
   return 'medium';
 }
 

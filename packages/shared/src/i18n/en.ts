@@ -2746,6 +2746,13 @@ export const en: Record<string, string> = {
   'drift.cat.ha': 'HA rules',
   'drift.cat.backup': 'Backup jobs',
   'drift.cat.acl': 'Access / ACL',
+  'drift.cat.vnet': 'SDN VNets',
+  'drift.cat.pool': 'Pools',
+  'drift.cat.user': 'Users / groups / roles',
+  'drift.cat.replication': 'Replication',
+  'drift.cat.notify': 'Notifications',
+  'drift.cat.metrics-server': 'Metrics servers',
+  'drift.cat.nodeconfig': 'Node config (dns/time/apt)',
   // --- DRF-B (plan 32) — page drift_v2 : vue liste/objet, gravité, exports, détail ---
   'drift.view.list': 'List',
   'drift.view.object': 'Object',

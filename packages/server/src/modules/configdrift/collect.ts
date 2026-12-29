@@ -83,6 +83,12 @@ export interface DriftGuest {
 export interface DriftCollectDeps {
   source: DataSource;
   guests: DriftGuest[];
+  /**
+   * 61 DRF-F1 (plan 61) — catégories DÉSACTIVÉES dans `drift.json`
+   * (`disabledCategories`) : ni lues ni rapportées en partial (défaut [] =
+   * toutes actives — comportement pré-61 pour les catégories historiques).
+   */
+  disabledCategories?: string[];
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -113,9 +119,12 @@ export async function collectDriftSnapshot(
   /** Catégories lues à ce passage — à hacher + normaliser. */
   const fresh: Partial<Record<DriftCategory, unknown>> = {};
   const prevCats = prev?.categories;
+  // 61 DRF-F1 (plan 61) — toggle par catégorie (drift.json `disabledCategories`).
+  const disabled = new Set(deps.disabledCategories ?? []);
 
   /** D1 : lecture échouée (`null`) → partial + reprise de `prev` si présente. */
   const take = (cat: DriftCategory, value: unknown): void => {
+    if (disabled.has(cat)) return; // désactivée : ni lue, ni partial, ni reprise
     if (value != null) {
       fresh[cat] = value;
       return;
@@ -149,6 +158,86 @@ export async function collectDriftSnapshot(
   take('firewall', fwRules != null && fwOptions != null ? { rules: fwRules, options: fwOptions } : null);
   const backupList = asJsonList(backupRaw);
   take('backup', backupList != null ? parseBackupJobs(backupList) : null);
+
+  // ---------------------------------------------------------------------------
+  // 61 DRF-F1 (plan 61) — sources légères (spec 11 §F). D1 s'applique :
+  // échec (null) → partial + reprise de prev ; chaque catégorie est
+  // désactivable via `drift.json` (disabledCategories). Les sous-listes par
+  // identifiant (vnets→subnets, nœuds→dns/time/apt) sont lues en mapLimit.
+  // ---------------------------------------------------------------------------
+  const [vnetsRaw, poolsRaw, usersRaw, groupsRaw, rolesRaw, replicationRaw, notifyTargetsRaw, notifyMatchersRaw, metricsSrvRaw] =
+    await Promise.all([
+      deps.source.getPveJson('/cluster/sdn/vnets'),
+      deps.source.getPveJson('/pools'),
+      deps.source.getPveJson('/access/users'),
+      deps.source.getPveJson('/access/groups'),
+      deps.source.getPveJson('/access/roles'),
+      deps.source.getPveJson('/cluster/replication'),
+      deps.source.getPveJson('/cluster/notifications/targets'),
+      deps.source.getPveJson('/cluster/notifications/matchers'),
+      deps.source.getPveJson('/cluster/metrics/server'),
+    ]);
+  take('vnet', vnetsRaw);
+  take('pool', poolsRaw);
+  take('user', usersRaw != null && groupsRaw != null && rolesRaw != null ? { users: usersRaw, groups: groupsRaw, roles: rolesRaw } : null);
+  take('replication', replicationRaw);
+  take('notify', notifyTargetsRaw != null && notifyMatchersRaw != null ? { targets: notifyTargetsRaw, matchers: notifyMatchersRaw } : null);
+  take('metrics-server', metricsSrvRaw);
+
+  // Sous-réseaux par VNET (mapLimit borné — D7) ; VNET en échec → vnet partial.
+  if (!disabled.has('vnet')) {
+    const vnetList = asJsonList(vnetsRaw);
+    if (vnetList != null) {
+      const vnetNames = vnetList.map((v) => String(v.vnet ?? '')).filter((x) => x !== '');
+      const subnetsByVnet: Record<string, unknown> = {};
+      let anyFailed = false;
+      await mapLimit(vnetNames, AGENT_CONCURRENCY, async (vnet) => {
+        const subs = await deps.source.getPveJson(`/cluster/sdn/vnets/${encodeURIComponent(vnet)}/subnets`);
+        if (subs == null) {
+          anyFailed = true;
+          return;
+        }
+        subnetsByVnet[vnet] = subs;
+      });
+      if (anyFailed) {
+        // Sous-lecture en échec → catégorie ENTIÈRE partial (reprise entière).
+        delete fresh.vnet;
+        partial.categories.push('vnet');
+        const old = prevCats?.vnet;
+        if (old !== undefined) carried.vnet = old;
+      } else {
+        fresh.vnet = { vnets: vnetList, subnets: subnetsByVnet };
+      }
+    }
+  }
+
+  // Config par nœud (dns/time/apt) — nœuds déduits des guests ; mapLimit borné.
+  // D1 : un nœud en échec → catégorie ENTIÈRE partial (reprise de prev), jamais
+  // une carte partielle qui parserait en « tout supprimé » sur ce nœud.
+  if (!disabled.has('nodeconfig')) {
+    const nodes = [...new Set(deps.guests.map((g) => g.node))];
+    const byNode: Record<string, unknown> = {};
+    let anyFailed = false;
+    await mapLimit(nodes, AGENT_CONCURRENCY, async (node) => {
+      const [dns, time, apt] = await Promise.all([
+        deps.source.getPveJson(`/nodes/${encodeURIComponent(node)}/dns`),
+        deps.source.getPveJson(`/nodes/${encodeURIComponent(node)}/time`),
+        deps.source.getPveJson(`/nodes/${encodeURIComponent(node)}/apt/repositories`),
+      ]);
+      if (dns == null || time == null || apt == null) {
+        anyFailed = true;
+        return;
+      }
+      byNode[node] = { dns, time, apt };
+    });
+    if (anyFailed) {
+      partial.categories.push('nodeconfig');
+      const old = prevCats?.nodeconfig;
+      if (old !== undefined) carried.nodeconfig = old;
+    } else {
+      take('nodeconfig', byNode);
+    }
+  }
 
   // Config VM par guest — D7 : appels bornés (mapLimit), D1 : échec par vmid.
   const vmFresh: Record<string, unknown> = {};

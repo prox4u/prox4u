@@ -346,7 +346,7 @@ describe('driftCountByCategory + driftEmptyState', () => {
     const counts = driftCountByCategory(diffs);
     expect(counts.dc).toBe(2);
     expect(counts.ha).toBe(1);
-    expect(DRIFT_CATEGORIES).toHaveLength(8);
+    expect(DRIFT_CATEGORIES).toHaveLength(15);
   });
 
   it('état vide', () => {

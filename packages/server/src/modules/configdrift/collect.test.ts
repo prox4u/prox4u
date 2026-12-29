@@ -30,6 +30,20 @@ function fullPaths(): Record<string, unknown> {
     '/cluster/ha/resources': [{ sid: 'vm:101', state: 'started', max_relocate: 1 }],
     '/cluster/backup': [{ id: 'nightly', schedule: '02:00', storage: 'local' }],
     '/access/acl': [{ path: '/', ugid: 'a@pam', roleid: 'PVEAdmin', type: 'user' }],
+    // 61 DRF-F1 (plan 61) — sources légères.
+    '/cluster/sdn/vnets': [{ vnet: 'vbr1', zone: 'prod', type: 'vlan', tag: 10 }],
+    '/cluster/sdn/vnets/vbr1/subnets': [{ subnet: '10.0.0.0/24', type: 'ip' }],
+    '/pools': [{ poolid: 'labo', comment: 'par def' }],
+    '/access/users': [{ userid: 'a@pam', enable: 1 }],
+    '/access/groups': [{ groupid: 'admins' }],
+    '/access/roles': [{ roleid: 'PVEAdmin', privileges: { '/': 'Sys.Audit' } }],
+    '/cluster/replication': [{ id: 'job1', type: 'local', enabled: 1 }],
+    '/cluster/notifications/targets': [{ name: 'mail-root', server: '/nodes/local' }],
+    '/cluster/notifications/matchers': [{ name: 'm1', matches: '*' }],
+    '/cluster/metrics/server': [{ digest: 1, type: 'inbox', verify_fingerprint: 'x' }],
+    '/nodes/pve1/dns': [{ searchdomain: 'labo' }],
+    '/nodes/pve1/time': [{ voms: 1, pool: 'pool.ntp.org' }],
+    '/nodes/pve1/apt/repositories': [{ index: 0, Type: 'deb', URI: 'http://pve' }],
   };
 }
 
@@ -54,11 +68,30 @@ async function baseline(): Promise<DriftSnapshot> {
 }
 
 describe('collectDriftSnapshot — snapshot complet', () => {
-  it('tout répond → 8 catégories, partial ABSENT, shapes parsées (storage/backup)', async () => {
+  it('tout répond → 15 catégories, partial ABSENT, shapes parsées (storage/backup)', async () => {
     const snap = await collectDriftSnapshot({ source: fullSource(), guests: GUESTS }, NOW);
     expect(snap).not.toBeNull();
     expect(snap!.partial).toBeUndefined();
-    expect(Object.keys(snap!.categories).sort()).toEqual(['acl', 'backup', 'dc', 'firewall', 'ha', 'network', 'storage', 'vm']);
+    // 61 DRF-F1 (plan 61) : les 7 nouvelles sources sont collectées.
+    expect(Object.keys(snap!.categories).sort()).toEqual([
+      'acl',
+      'backup',
+      'dc',
+      'firewall',
+      'ha',
+      'metrics-server',
+      'network',
+      'nodeconfig',
+      'notify',
+      'pool',
+      'replication',
+      'storage',
+      'user',
+      'vm',
+      'vnet',
+    ]);
+    expect(snap!.categories.vnet).toMatchObject({ vnets: [{ vnet: 'vbr1' }], subnets: { vbr1: [{ subnet: '10.0.0.0/24' }] } });
+    expect(snap!.categories.nodeconfig).toMatchObject({ pve1: { dns: [{ searchdomain: 'labo' }] } });
     // storage/backup passent par les parsers PARTAGÉS (shapes = getStorageDefs/getBackupJobs).
     expect(snap!.categories.storage).toEqual([
       expect.objectContaining({ storage: 'local', content: ['iso', 'images'], nodes: ['pve1'], type: 'dir' }),
@@ -148,7 +181,7 @@ describe('collectDriftSnapshot — D1 échec ≠ vide', () => {
     const base = await baseline();
     const carried = await collectDriftSnapshot({ source: down, guests: GUESTS }, NOW, base);
     expect(carried).not.toBeNull();
-    expect(carried!.partial!.categories).toHaveLength(7); // toutes sauf vm (géré par vmid)
+    expect(carried!.partial!.categories).toHaveLength(14); // toutes sauf vm (géré par vmid)
     expect(carried!.partial!.vmids).toEqual([101, 102]);
     expect(driftDiffSnapshots(base, carried!)).toEqual([]); // 0 écart sur panne passagère
   });
@@ -195,5 +228,38 @@ describe('collectDriftSnapshot — D7 parallélisme borné', () => {
     expect(Object.keys(snap!.categories.vm as Record<string, unknown>)).toHaveLength(many.length);
     expect(maxInflight).toBeGreaterThan(1); // parallèle (pas de boucle séquentielle)
     expect(maxInflight).toBeLessThanOrEqual(AGENT_CONCURRENCY); // borné
+  });
+});
+describe('61 DRF-F1 (plan 61) — nouvelles sources + toggle drift.json', () => {
+  it('disabledCategories : catégories désactivées ni lues, ni partial, ni reprises', async () => {
+    const base = await baseline();
+    const next = await collectDriftSnapshot(
+      { source: fakeSource({ paths: fullPaths(), vmConfigs: FULL_VMS }), guests: GUESTS, disabledCategories: ['user', 'vnet', 'nodeconfig'] },
+      NOW,
+      base,
+    );
+    expect(next!.partial).toBeUndefined();
+    expect(next!.categories.user).toBeUndefined();
+    expect(next!.categories.vnet).toBeUndefined();
+    expect(next!.categories.nodeconfig).toBeUndefined();
+    // les autres sont toujours collectées
+    expect(next!.categories.pool).toBeDefined();
+  });
+
+  it('user : composite (users/groups/roles) — un sous-lecture en échec → partial', async () => {
+    const next = await collectDriftSnapshot(
+      { source: fakeSource({ paths: { ...fullPaths(), '/access/groups': null }, vmConfigs: FULL_VMS }), guests: GUESTS },
+      NOW,
+      null,
+    );
+    expect(next!.partial!.categories).toContain('user');
+    expect(next!.categories.user).toBeUndefined();
+  });
+
+  it('nodeconfig : échec dns sur UN nœud → catégorie ENTIÈRE partial (reprise), pas de carte partielle', async () => {
+    const paths: Record<string, unknown> = { ...fullPaths(), '/nodes/pve1/dns': null };
+    const next = await collectDriftSnapshot({ source: fakeSource({ paths, vmConfigs: FULL_VMS }), guests: GUESTS }, NOW, null);
+    expect(next!.categories.nodeconfig).toBeUndefined();
+    expect(next!.partial!.categories).toContain('nodeconfig');
   });
 });

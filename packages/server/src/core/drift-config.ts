@@ -25,6 +25,12 @@ export interface DriftConfigFile {
   intervalHours?: number;
   /** DRF-C/C2 — motifs de chemins exclus du comptage/d'alarme (défaut []). */
   exclusions?: string[];
+  /**
+   * 61 DRF-F1 (plan 61) — catégories NON collectées (défaut [] = toutes
+   * actives). Utile pour les sources gourmandes en appels (firewall par VM)
+   * ou non désirées au labo ; hot-reload mtime comme le reste.
+   */
+  disabledCategories?: string[];
 }
 
 /** DRF-C/C2 — plafond du nombre de motifs d'exclusion (borne défensive). */
@@ -83,6 +89,23 @@ export class DriftConfigStore {
       if (t === '' || out.includes(t)) continue;
       out.push(t);
       if (out.length >= DRIFT_MAX_EXCLUSIONS) break;
+    }
+    return out;
+  }
+
+  /**
+   * 61 DRF-F1 (plan 61) — catégories désactivées (chaînes seules, trimées,
+   * dédoublonnées). Absent / non-tableau → [] (toutes actives).
+   */
+  getDisabledCategories(): string[] {
+    const raw = this.read().disabledCategories;
+    if (!Array.isArray(raw)) return [];
+    const out: string[] = [];
+    for (const v of raw) {
+      if (typeof v !== 'string') continue;
+      const t = v.trim();
+      if (t === '' || out.includes(t)) continue;
+      out.push(t);
     }
     return out;
   }
