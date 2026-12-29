@@ -2879,6 +2879,8 @@ export const fr: Record<string, string> = {
   'drift.planned.filterTitle': 'N’afficher que les écarts apparus pendant une fenêtre de maintenance active.',
   'overview.driftSummary.title': 'Dérive de configuration',
   'overview.driftSummary.hint': 'Écarts par cluster — résumé /api/config-drift (5 min). Clic sur une ligne → détail.',
+  'overview.topConsumers.title': 'Top consommateurs (CPU / RAM)',
+  'overview.topConsumers.hint': '10 VMs les plus gourmandes du périmètre + pools agrégés — snapshot WS, zéro API.',
   'drift.search': 'Rechercher un chemin ou une valeur…',
   'drift.export.csv': 'CSV',
   'drift.export.json': 'JSON',

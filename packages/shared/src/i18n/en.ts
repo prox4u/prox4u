@@ -2877,6 +2877,8 @@ export const en: Record<string, string> = {
   'drift.planned.filterTitle': 'Show only differences that appeared during an active maintenance window.',
   'overview.driftSummary.title': 'Configuration drift',
   'overview.driftSummary.hint': 'Diffs per cluster — /api/config-drift summary (5 min). Click a row → detail.',
+  'overview.topConsumers.title': 'Top consumers (CPU / RAM)',
+  'overview.topConsumers.hint': '10 most consuming VMs in scope + aggregated pools — WS snapshot, zero API.',
   'drift.search': 'Search a path or value…',
   'drift.export.csv': 'CSV',
   'drift.export.json': 'JSON',

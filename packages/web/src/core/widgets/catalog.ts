@@ -32,6 +32,12 @@ export interface WidgetSpec {
   minH?: number;
   /** Carte « avancée » → bibliothèque par défaut (mergePageConfig, G.2/G.3). */
   defaultInLibrary?: boolean;
+  /**
+   * 62 OVW-E (plan 62, arbitrage C) — id de module requis pour voir la carte
+   * (filtre `visibleWidgetSpecs` — un widget vers un module non autorisé
+   * n'apparaît pas au catalogue de l'utilisateur). Absent = toujours visible.
+   */
+  module?: string;
 }
 
 /** Endpoint minimal pour les specs dynamiques `ep-<id>` (Snapshot WS). */
@@ -116,6 +122,12 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   // add-only ; bibliothèque par défaut (D3 — n'altère pas la grille par défaut) ;
   // NOUVELLE famille 'drift'. En FIN de tableau (invariant insertion `ep-<id>`).
   { id: 'drift-summary', titleKey: 'overview.driftSummary.title', subtitleKey: 'overview.driftSummary.hint', family: 'drift', defaultInLibrary: true, default: { w: 12, h: 4 }, minW: 6, minH: 3 },
+  // 62 OVW-E (plan 62) — lot ① : top VMs/pools CPU-RAM du périmètre
+  // (snapshot WS `topVms`/`topPools` par endpoint — zéro API, zéro module
+  // externe). Widget NOUVEAU add-only ; bibliothèque par défaut ; famille
+  // 'ressources' (à côté des graphiques). En FIN de tableau (invariant
+  // insertion `ep-<id>`).
+  { id: 'top-consumers', titleKey: 'overview.topConsumers.title', subtitleKey: 'overview.topConsumers.hint', family: 'ressources', defaultInLibrary: true, default: { w: 6, h: 4 }, minW: 4, minH: 3 },
 ];
 
 /** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */

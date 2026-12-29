@@ -18,6 +18,7 @@ import type {
   OvercommitScale,
   OverviewScope,
   PageConfig,
+  PoolAggregate,
   SeverityOrNa,
   WidgetItem,
 } from '@prox4u/shared';
@@ -40,8 +41,12 @@ import {
   serializeScopeParam,
   topologySituation,
   usageSeverity,
+  // 62 OVW-E (plan 62, arbitrage C) — filtrage des cartes par droits module.
+  visibleWidgetSpecs,
 } from '@prox4u/shared';
 import { useMulti, useOvercommitConfig } from '../../../core/data/use-endpoint';
+// 62 OVW-E (plan 62, arbitrage C) — droits de module (filtre du catalogue).
+import { useAuth } from '../../../store/auth';
 import { useDashboard } from '../../../core/data/dashboard';
 import { fetchBackups, fetchNodeSensors, fetchNodeSystem, fetchProxmoxInventory, fetchPbs, fetchTasks, type TasksResponse } from '../../../core/api/apiClient';
 import { RecentTasksBody, LastMigrationsBody } from '../components/tasks-card';
@@ -69,6 +74,8 @@ import { BackupNightBody } from '../components/backup-night-card';
 // DRF-D2 (plan 52) — carte « Dérive de configuration » (famille 'drift',
 // bibliothèque par défaut — D3).
 import { DriftSummaryBody } from '../components/drift-summary-card';
+// 62 OVW-E (plan 62) — lot ① : corps top consommateurs (composant v5 existant).
+import { TopConsumersBody } from '../components/top-consumers';
 import { ShowBackupColToggle, StaleHoursSetting, validStaleHours } from '../components/backup-settings';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
@@ -691,6 +698,8 @@ function useBackupsOverview(): { backups: BackupsResponse | null; pbs: PbsRespon
 
 export function OverviewPage() {
   const { t } = useTranslation();
+  // 62 OVW-E (plan 62, arbitrage C) — droits de module : filtre du catalogue.
+  const { visibleModuleIds } = useAuth();
   const multi = useMulti();
   const { rows: sysRows, loading: sysLoading } = useNodeSystem();
   const { data: invData } = useInventory();
@@ -1034,10 +1043,31 @@ export function OverviewPage() {
     // au niveau VM (inventaire = vue filtrante complète).
     parts.set('vms-by-tag', { render: () => <VmsByTagBody data={invData} scopeIds={scopedIdSet} /> });
 
+  // 62 OVW-E (plan 62) — lot ① : top consommateurs du PÉRIMÈTRE (fusion des
+  // snapshots WS `topVms`/`topPools` par endpoint — zéro API). Tri CPU desc.
+  parts.set('top-consumers', {
+    render: () => {
+      const vms = scopedEps
+        .flatMap((ep) => ep.snapshot?.topVms ?? [])
+        .sort((a, b) => b.cpuPct - a.cpuPct || b.memBytes - a.memBytes)
+        .slice(0, 10);
+      const pools = new Map<string, PoolAggregate>();
+      for (const ep of scopedEps) {
+        for (const p of ep.snapshot?.topPools ?? []) {
+          const cur = pools.get(p.pool);
+          if (cur == null || p.cpuPct > cur.cpuPct) pools.set(p.pool, p);
+        }
+      }
+      return <TopConsumersBody topVms={vms} topPools={[...pools.values()].sort((a, b) => b.cpuPct - a.cpuPct).slice(0, 6)} />;
+    },
+  });
+
     // Catalogue = specs (catalogue unique) + rendus — une spec sans rendu est
     // ignorée (sécurité : jamais de crash si une spec est ajoutée sans corps).
+    // 62 OVW-E (plan 62, arbitrage C) — filtrage par droits de module : une
+    // carte exigeant un module non autorisé n'apparaît pas au catalogue.
     const defs: CoreWidgetDef[] = [];
-    for (const spec of overviewSpecs(scopedEps)) {
+    for (const spec of visibleWidgetSpecs(overviewSpecs(scopedEps), visibleModuleIds)) {
       const p = parts.get(spec.id);
       if (!p) continue;
       defs.push({
@@ -1054,7 +1084,7 @@ export function OverviewPage() {
       });
     }
     return defs;
-  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, invData, scopedIdSet, t, config, multi, multi?.endpointMeta, backupsLoading, backupFleet, kpiStale, backupClusters, clustersStale, pbsRows, backupNodeMap, backupCoverageByEp, epNames]);
+  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, invData, scopedIdSet, t, config, multi, multi?.endpointMeta, backupsLoading, backupFleet, kpiStale, backupClusters, clustersStale, pbsRows, backupNodeMap, backupCoverageByEp, epNames, visibleModuleIds]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = useMemo(() => overviewDefaultLayout(scopedIdsKey ? scopedEps : []), [scopedIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps

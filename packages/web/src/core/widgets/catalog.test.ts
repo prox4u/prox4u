@@ -14,10 +14,10 @@ const EPS_2 = [
 ];
 
 describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
-  it('29 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27/33/49/52', () => {
-    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(29);
+  it('30 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27/33/49/52', () => {
+    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(30);
     const ids = OVERVIEW_WIDGET_SPECS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(29);
+    expect(new Set(ids).size).toBe(30);
     expect(ids).toEqual([
       'res-cpu',
       'res-ram',
@@ -56,6 +56,7 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
       'resilience',
       // DRF-D2 (plan 52) — carte « Dérive de configuration » (add-only, magasin, NOUVELLE famille 'drift').
       'drift-summary',
+    'top-consumers',
     ]);
   });
 
@@ -111,12 +112,12 @@ describe('overviewDynamicSpecs / overviewSpecs (S6.4)', () => {
 
   it('overviewSpecs : ep-<id> insérés après influxdb (ordre du catalogue historique)', () => {
     const ids = overviewSpecs(EPS_2).map((s) => s.id);
-    expect(ids).toHaveLength(31); // 29 statiques + 2 ep-<id>
+    expect(ids).toHaveLength(32); // 30 statiques + 2 ep-<id>
     expect(ids.indexOf('ep-e1')).toBe(ids.indexOf('influxdb') + 1);
     expect(ids.indexOf('recent-tasks')).toBe(ids.indexOf('ep-e2') + 1);
   });
 
-  it('overviewSpecs sans endpoints : 29 specs statiques', () => {
-    expect(overviewSpecs([])).toHaveLength(29);
+  it('overviewSpecs sans endpoints : 30 specs statiques', () => {
+    expect(overviewSpecs([])).toHaveLength(30);
   });
 });
