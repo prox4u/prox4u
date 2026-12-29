@@ -14,10 +14,10 @@ const EPS_2 = [
 ];
 
 describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
-  it('31 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27/33/49/52', () => {
-    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(31);
+  it('32 specs statiques, ids uniques, ordre = catalogue historique v4/v5 + plans 21/22/24/27/33/49/52', () => {
+    expect(OVERVIEW_WIDGET_SPECS).toHaveLength(32);
     const ids = OVERVIEW_WIDGET_SPECS.map((s) => s.id);
-    expect(new Set(ids).size).toBe(31);
+    expect(new Set(ids).size).toBe(32);
     expect(ids).toEqual([
       'res-cpu',
       'res-ram',
@@ -58,6 +58,7 @@ describe('OVERVIEW_WIDGET_SPECS (S6.4 — catalogue unique)', () => {
       'drift-summary',
     'top-consumers',
     'audit-summary',
+    'costs-month',
     ]);
   });
 
@@ -113,12 +114,12 @@ describe('overviewDynamicSpecs / overviewSpecs (S6.4)', () => {
 
   it('overviewSpecs : ep-<id> insérés après influxdb (ordre du catalogue historique)', () => {
     const ids = overviewSpecs(EPS_2).map((s) => s.id);
-    expect(ids).toHaveLength(33); // 31 statiques + 2 ep-<id>
+    expect(ids).toHaveLength(34); // 32 statiques + 2 ep-<id>
     expect(ids.indexOf('ep-e1')).toBe(ids.indexOf('influxdb') + 1);
     expect(ids.indexOf('recent-tasks')).toBe(ids.indexOf('ep-e2') + 1);
   });
 
-  it('overviewSpecs sans endpoints : 31 specs statiques', () => {
-    expect(overviewSpecs([])).toHaveLength(31);
+  it('overviewSpecs sans endpoints : 32 specs statiques', () => {
+    expect(overviewSpecs([])).toHaveLength(32);
   });
 });
