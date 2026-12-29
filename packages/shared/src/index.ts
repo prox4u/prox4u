@@ -211,6 +211,8 @@ export { OVERVIEW_PRESETS, packPresetLayout, type OverviewPreset, type PackedWid
 export { parseHaResources, matchReplicationJob, replicationWithoutHa, type HaVmState, type ReplicationJobLike } from './vm-ha-replication.js';
 // 63 lot 1a — format disque par VM : parsing content=images + repli Q4 (PUR).
 export { parseStorageImages, deriveDiskFormatFromStorageType, deriveDiskFormats, mergeDiskFormats, type PveVolumeFormat } from './disk-format.js';
+// 63 lot 3a — banc de mesure : parc synthétique déterministe (PUR).
+export { lcg, syntheticEndpoints, type SyntheticParcOptions } from './synthetic-parc.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';

@@ -6145,6 +6145,22 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 63 lot 3a livré (banc de mesure)
+
+> Prérequis des items perf spec 02 §D — mesurer avant d'optimiser.
+
+- shared PUR `synthetic-parc.ts` : générateur déterministe (LCG) de parcs
+  synthétiques (clusters × nœuds × VMs, snapshots VALIDES pour les modèles
+  purs) + 4 tests (déterminisme, plages, consommation par les modèles) ;
+- `scripts/bench-vue-ensemble.mjs` : timings médians des modèles purs
+  (buildNodeMatrixModel / buildEndpointTableModel / aggregateKpis) à 100 /
+  500 / 2000 nœuds + timings API labo (login test-admin) ;
+- Baseline mesurée : modèles LINÉAIRES et rapides (1,85 ms à 2000 nœuds,
+  table/kpis < 0,1 ms) ; API labo 1–3 ms → le coût perf des items 2+4 est
+  CÔTÉ RENDU (catalogue reconstruit à chaque push WS 5 s + montage de tous
+  les widgets), pas côté données.
+- Gates : shared 1599/1599 + build.
+
 ## ✅ Constat — 2026-12-29 : plan 63 lot 2d déjà couvert (DRF-E2, plan 52)
 
 > Q3 plan 63 (fenêtres planifiées dérive MINIMALES) = exactement le périmètre
