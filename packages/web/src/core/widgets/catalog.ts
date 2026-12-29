@@ -32,6 +32,8 @@ export interface WidgetSpec {
   minH?: number;
   /** Carte « avancée » → bibliothèque par défaut (mergePageConfig, G.2/G.3). */
   defaultInLibrary?: boolean;
+  /** 64 W2 — la carte rend un graphique (rotation du mur filtrée dessus). */
+  chart?: boolean;
   /**
    * 62 OVW-E (plan 62, arbitrage C) — id de module requis pour voir la carte
    * (filtre `visibleWidgetSpecs` — un widget vers un module non autorisé
@@ -59,9 +61,9 @@ export const MAX_GRID_CLUSTERS = 6;
  */
 export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   // Ressources (graphiques 7 j — réglages cluster/timeframe persistés par carte, S6.3)
-  { id: 'res-cpu', titleKey: 'metrics.cpu', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2 },
-  { id: 'res-ram', titleKey: 'metrics.ram', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2 },
-  { id: 'res-storage', titleKey: 'metrics.disk', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2 },
+  { id: 'res-cpu', titleKey: 'metrics.cpu', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2, chart: true },
+  { id: 'res-ram', titleKey: 'metrics.ram', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2, chart: true },
+  { id: 'res-storage', titleKey: 'metrics.disk', family: 'ressources', default: { w: 4, h: 3 }, minW: 3, minH: 2, chart: true },
   // KPIs
   { id: 'kpi-nodes', titleKey: 'kpi.nodes', family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2 },
   { id: 'kpi-cpu', titleKey: 'kpi.cpuRam', family: 'kpis', default: { w: 3, h: 2 }, minW: 2, minH: 2 },

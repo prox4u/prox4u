@@ -628,14 +628,14 @@ export {
   toggleFavorite,
   setVmTreeExpanded,
   parseVmColumnList,
-  setVmTableColumns,
+  setVmTableColumns, setWallConfig,
   setVmTableViews,
   resolveFavorites,
   favoriteKey,
   parseUserConfig,
   parseWidgetSettings,
 } from './user-config.js';
-export type { UserConfigPage, WidgetItem, PageConfig, UserConfig, WidgetDef, FavoriteRef, FavoriteEntry, WidgetSettingValue, VmTableView, VmTableConfig } from './user-config.js';
+export type { UserConfigPage, WidgetItem, PageConfig, UserConfig, WallConfig, WallPageConfig, WidgetDef, FavoriteRef, FavoriteEntry, WidgetSettingValue, VmTableView, VmTableConfig } from './user-config.js';
 export type { SmartDevice, SensorReading, ZfsStatus, FailedUnit, NodeSensorsResponse, SensorAlarmData, SensorThresholds, SensorThresholdEntry, SensorThresholdsResponse, SensorHistoryPoint, SensorHistoryResponse, SmartHistoryResponse } from './node-sensors.js';
 export { sensorKey, effectiveSensorThreshold, tempTone, smartHealthTone, smartTempDisplay } from './node-sensors.js';
 export type { NodeCpuCore, NodeSystemRow, NodeSystemResponse, NodeHardwareRow, NodeHardwareResponse, NodeDiskioRow, NodeDiskioResponse, NodeScopeInfo, VmDiskioPoint, VmDiskioSeries, VmDiskioResponse, PveMapperParse, NodeNetRow, NodeNetResponse, NodeNetIface, NodeNetFwInfo, VmNetPoint, VmNetSeries, VmNetResponse, NodeTempPoint, NodeTempSeries, NodeTempsResponse, SmartTempPoint, SmartTempSeries, SmartTempsResponse, ZfsArcPoint, ZfsArcResponse, NodeHostHistoryPoint, NodeHostHistoryResponse } from './system-metrics.js';

@@ -6145,6 +6145,25 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 64 W2 livré (mur multi-pages + bibliothèque)
+
+> Retour utilisateur : « déplacer/dimensionner les graphiques », « plusieurs
+> fenêtres », « bouton bibliothèque pour choisir les graphiques ».
+
+- shared : `WallConfig`/`WallPageConfig` + `setWallConfig` pur + `wall` dans
+  `parseUserConfig` (borné : ≤12 pages, ids/noms bornés — strict comme le
+  reste) + `WidgetDef.chart` add-only ;
+- web : grille kiosk = page active (drag/resize/persistance PAR page via
+  `updatePage`-équivalent `setWall`) ; seed unique depuis overviewV5 ;
+  rotation 15 s UNIQUEMENT sur les pages à graphiques (drapeau catalogue
+  `chart` sur res-cpu/ram/storage) ; ←/→ manuel toutes pages ; barre haute
+  (retour app + onglets pages + ajout page dupliquante + **Bibliothèque**
+  liée à la page active) ;
+- recette live : tabs Overview/Page 2 persistés au reload (config serveur
+  wall.n=2) ; bibliothèque ouverte sur le mur ; captures `inf-w-21/22` ;
+- gates : shared 1599 · server tsc 0 + 1438 · web tsc 0 + 34/34 + build ·
+  i18n 3217=3217.
+
 ## ✅ Fait — 2026-12-29 : plan 64 W1 livré (module « Mur d'écrans » + menu)
 
 - module dédié `wall_v1` (`plugins/wall/` : manifest, page kiosk, menu

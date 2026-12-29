@@ -182,6 +182,8 @@ export const en: Record<string, string> = {
   'overview.allClusters': 'All clusters',
   'overview.cluster': 'Cluster',
   'overview.wall.exit': 'Exit the screen wall',
+  'overview.wall.addPage': 'Add a page',
+  'overview.wall.newPage': 'Page {{n}}',
   'overview.wall.hint': '← / → : screen · Space: pause · Esc: exit',
   'overview.wall.open': 'Screen wall',
   'overview.clusterCustom': 'Custom per chart',

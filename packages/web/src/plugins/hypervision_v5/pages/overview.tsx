@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowRight, Info, Loader2, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Info, Loader2, X, Library } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import type {
   BackupsResponse,
@@ -47,6 +47,7 @@ import {
   // 62 OVW-E (plan 62) — lot ⑥ : dispositions DSI / Exploitation.
   OVERVIEW_PRESETS,
   packPresetLayout,
+  type WallPageConfig,
 } from '@prox4u/shared';
 import { useMulti, useOvercommitConfig } from '../../../core/data/use-endpoint';
 // 62 OVW-E (plan 62, arbitrage C) — droits de module (filtre du catalogue).
@@ -1136,6 +1137,7 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
         minW: spec.minW,
         minH: spec.minH,
         defaultInLibrary: spec.defaultInLibrary,
+        chart: spec.chart,
         extra: p.extra,
         render: p.render,
       });
@@ -1193,6 +1195,59 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
     if (def) updatePage('overviewV5', undefined, addWidget(merged, def));
   };
   const onReset = () => clearPage('overviewV5', undefined);
+
+  // ── 64 W2 — mur d'écrans MULTI-PAGES (kiosk) : config dédiée racine
+  // `wall` ; seed unique depuis overviewV5 (page 1) — miroir tant qu'aucune
+  // modification n'a lieu sur le mur ; rotation UNIQUEMENT sur les pages à
+  // graphiques (drapeau catalogue `chart`).
+  const wallCfg = useUserConfig((s) => s.config?.wall ?? null);
+  const setWall = useUserConfig((s) => s.setWall);
+  const wallPages = useMemo<WallPageConfig[]>(() => {
+    if (wallCfg?.pages && wallCfg.pages.length > 0) return wallCfg.pages;
+    return [{ id: 'p-overview', name: 'Overview', layout: stored?.layout ?? [], library: stored?.library ?? [] }];
+  }, [wallCfg, stored]);
+  const [wallIdx, setWallIdx] = useState(0);
+  const chartIds = useMemo(() => new Set(catalog.filter((c) => c.chart === true).map((c) => c.id)), [catalog]);
+  const wallRotatable = useMemo(
+    () => wallPages.map((_, i) => i).filter((i) => wallPages[i].layout.some((it) => chartIds.has(it.widgetId))),
+    [wallPages, chartIds],
+  );
+  const wallIdxSafe = Math.min(wallIdx, wallPages.length - 1);
+  const wallPage = wallPages[wallIdxSafe] ?? wallPages[0];
+  const wallMerge = useMemo(() => mergePageConfig(wallPage, catalog, defaultLayout), [wallPage, catalogKey, defaultLayout]);
+  const writeWallPages = (pages: WallPageConfig[]) => setWall({ schema: 1, pages });
+  const onWallLayoutChange = (layout: WidgetItem[]) => {
+    if (layoutsEqual(layout, wallMerge.layout)) return;
+    writeWallPages(wallPages.map((pg, i) => (i === wallIdxSafe ? { ...pg, layout } : pg)));
+  };
+  const onWallAdd = (widgetId: string) => {
+    const def = catalog.find((c) => c.id === widgetId);
+    if (def) writeWallPages(wallPages.map((pg, i) => (i === wallIdxSafe ? { ...pg, ...addWidget(pg, def) } : pg)));
+  };
+  const onWallRemove = (widgetId: string) =>
+    writeWallPages(wallPages.map((pg, i) => (i === wallIdxSafe ? { ...pg, ...removeWidget(pg, widgetId) } : pg)));
+  // 64 W2 — flèches ←/→ : navigation manuelle entre TOUTES les pages du mur.
+  useEffect(() => {
+    if (!kiosk) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'ArrowRight') setWallIdx((i) => (i + 1) % wallPages.length);
+      else if (e.key === 'ArrowLeft') setWallIdx((i) => (i - 1 + wallPages.length) % wallPages.length);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [kiosk, wallPages.length]);
+
+  // Rotation 15 s sur les pages À GRAPHIQUES uniquement (retour utilisateur).
+  useEffect(() => {
+    if (!kiosk || wallRotatable.length < 2) return;
+    const id = setInterval(() => {
+      setWallIdx((cur) => {
+        const pos = wallRotatable.indexOf(cur);
+        return wallRotatable[(pos + 1) % wallRotatable.length];
+      });
+    }, 15_000);
+    return () => clearInterval(id);
+  }, [kiosk, wallRotatable]);
 
   // 62 OVW-E (plan 62) — lot ⑥ : dispositions prêtes à l'emploi (spec 02 §E).
   // Appliquent un PageConfig prédéfini (packing PUR shared) ; l'utilisateur
@@ -1254,14 +1309,43 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
 
   return (
     <div className={kiosk ? 'fixed inset-0 z-50 overflow-y-auto bg-background p-4' : 'space-y-4'}>
-      {/* 63 lot 3c — kiosk (mur d'écrans) : pastille de sortie + rappel clavier. */}
+      {/* 64 W2 — kiosk (mur d'écrans) : barre HAUTE — retour app + pages +
+          ajout (duplication de la page courante). Rappel clavier en pied. */}
       {kiosk && (
-        <div className="fixed bottom-3 right-3 z-50 flex items-center gap-2 rounded-full border bg-background/95 px-3 py-1.5 text-[11px] text-muted-foreground shadow">
-          <span>{t('overview.wall.hint')}</span>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2">
           <Button variant="ghost" size="sm" onClick={() => navigate('/')}>
             <X className="h-3.5 w-3.5" />
             {t('overview.wall.exit')}
           </Button>
+          <div className="flex flex-wrap items-center gap-1">
+            {wallPages.map((pg, i) => (
+              <button
+                key={pg.id}
+                onClick={() => setWallIdx(i)}
+                className={`rounded-full px-2.5 py-1 text-[11px] ${i === wallIdxSafe ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:bg-muted'}`}
+              >
+                {pg.name}
+              </button>
+            ))}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                writeWallPages([
+                  ...wallPages,
+                  { id: `p-${Date.now()}`, name: t('overview.wall.newPage', { n: wallPage.name ? wallPages.length + 1 : 1 }), layout: wallPage.layout, library: wallPage.library },
+                ])
+              }
+            >
+              + {t('overview.wall.addPage')}
+            </Button>
+            {/* 64 W2 — bibliothèque des graphiques pour la page active du mur. */}
+            <Button variant="ghost" size="sm" onClick={() => setLibraryOpen((o) => !o)}>
+              <Library className="h-3.5 w-3.5" />
+              {t('widgets.library')}
+            </Button>
+          </div>
+          <span className="text-[10px] text-muted-foreground">{t('overview.wall.hint')}</span>
         </div>
       )}
       {!kiosk && (
@@ -1326,18 +1410,18 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
         <div className="min-w-0 flex-1">
           <WidgetGridLayout
             catalog={catalog}
-            config={merged}
+            config={kiosk ? wallMerge : merged}
             ctx={{ endpointId: 'all' }}
-            onLayoutChange={onLayoutChange}
-            onRemove={onRemove}
+            onLayoutChange={kiosk ? onWallLayoutChange : onLayoutChange}
+            onRemove={kiosk ? onWallRemove : onRemove}
           />
         </div>
         {libraryOpen && (
           <WidgetLibraryPanel
             catalog={catalog}
-            config={merged}
-            onAdd={onAdd}
-            onRemove={onRemove}
+            config={kiosk ? wallMerge : merged}
+            onAdd={kiosk ? onWallAdd : onAdd}
+            onRemove={kiosk ? onWallRemove : onRemove}
             onClose={() => setLibraryOpen(false)}
           />
         )}

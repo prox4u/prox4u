@@ -202,6 +202,20 @@ export interface VmTableConfig {
   views?: VmTableView[];
 }
 
+/** 64 W2 — une « fenêtre » du mur d'écrans (page de grille dédiée). */
+export interface WallPageConfig {
+  id: string;
+  name: string;
+  layout: WidgetItem[];
+  library: string[];
+}
+
+/** 64 W2 — config multi-pages du mur d'écrans (scope user-config « wall »). */
+export interface WallConfig {
+  schema: 1;
+  pages: WallPageConfig[];
+}
+
 export interface UserConfig {
   schemaVersion: number;
   /**
@@ -232,6 +246,11 @@ export interface UserConfig {
    * préférence d'UI, même contrat que `vmTree`).
    */
   vmTable?: VmTableConfig;
+  /**
+   * 64 W2 (plan 64) — mur d'écrans : config MULTI-PAGES dédiée (objet custom :
+   * pages[] = fenêtres du mur ; scope unique, pas de page user-config).
+   */
+  wall?: WallConfig;
   pages: {
     /** Vue d'ensemble (`/`) — layout unique. */
     overview?: PageConfig;
@@ -284,7 +303,11 @@ export interface WidgetDef {
    * BIBLIOTHÈQUE (et non en bas de grille) dès sa première apparition —
    * l'utilisateur l'ajoute s'il le souhaite. Défaut : false (historique).
    */
-  defaultInLibrary?: boolean;
+  defaultInLibrary?: boolean;  /**
+   * 64 W2 (plan 64) — la carte rend un GRAPHIQUE (courbe) : les pages du mur
+   * ne défilent en rotation que si ≥1 carte graphique (retour utilisateur).
+   */
+  chart?: boolean;
 }
 
 /** Bornes de taille / de complexité (validation serveur + clamp défensif). */
@@ -724,6 +747,16 @@ function vmTableBase(config: UserConfig | null | undefined): UserConfig {
  * → clé supprimée (retour aux défauts `vmTableDefaultColumns`). Les vues
  * (`vmTable.views`) sont CONSERVÉES.
  */
+/** 64 W2 — remplace la config multi-pages du mur d'écrans (clé racine `wall`). */
+export function setWallConfig(config: UserConfig | null | undefined, wall: WallConfig | null): UserConfig {
+  const base: UserConfig = config
+    ? { ...config, pages: { ...config.pages } }
+    : { schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: {}, lastUpdated: '' };
+  if (wall && wall.pages.length > 0) base.wall = wall;
+  else delete base.wall;
+  return base;
+}
+
 export function setVmTableColumns(config: UserConfig | null | undefined, columns: string[]): UserConfig {
   const base = vmTableBase(config);
   const parsed = parseVmColumnList(columns);
@@ -916,6 +949,9 @@ function parsePageConfig(raw: unknown): PageConfig | null {
  * Renvoie `null` si la forme est invalide (→ 400) ; sinon la config clampée /
  * dédoublonnée. `lastUpdated` est ignoré ici (le serveur le pose).
  */
+/** 64 W2 — borne du nombre de pages du mur d'écrans. */
+export const MAX_WALL_PAGES = 12;
+
 export function parseUserConfig(raw: unknown): UserConfig | null {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
@@ -1016,6 +1052,24 @@ export function parseUserConfig(raw: unknown): UserConfig | null {
       map[scope] = pc;
     }
     out.pages[key] = map;
+  }
+
+  // 64 W2 (plan 64) — mur d'écrans : structure bornée (pages id/name +
+  // layout/library). Forme invalide → null → 400 au PUT (strict comme le
+  // reste ; jamais de clé inconnue acceptée aveuglément).
+  if (r.wall !== undefined) {
+    const w = r.wall as Record<string, unknown>;
+    if (typeof w !== 'object' || w === null || Array.isArray(w)) return null;
+    if (w.schema !== 1 || !Array.isArray(w.pages) || w.pages.length > MAX_WALL_PAGES) return null;
+    const pages: WallPageConfig[] = [];
+    for (const pg of w.pages as Array<Record<string, unknown>>) {
+      if (typeof pg !== 'object' || pg === null || Array.isArray(pg)) return null;
+      if (typeof pg.id !== 'string' || pg.id.length === 0 || pg.id.length > 40) return null;
+      if (typeof pg.name !== 'string' || pg.name.length === 0 || pg.name.length > 40) return null;
+      if (!Array.isArray(pg.layout) || !Array.isArray(pg.library)) return null;
+      pages.push({ id: pg.id, name: pg.name, layout: pg.layout as WidgetItem[], library: pg.library as string[] });
+    }
+    out.wall = { schema: 1, pages };
   }
   return out;
 }

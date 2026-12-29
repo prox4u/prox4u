@@ -4,6 +4,7 @@ import {
   setMenuOrder,
   setScopePage,
   setVmTableColumns,
+  setWallConfig,
   setVmTableViews,
   setVmTreeExpanded,
   toggleFavorite,
@@ -72,6 +73,8 @@ interface UserConfigState {
    * `vmTable.views`, max 20) + sauvegarde débridée.
    */
   setVmTableViews: (views: VmTableView[]) => void;
+  /** 64 W2 — remplace la config multi-pages du mur d'écrans (clé `wall`). */
+  setWall: (wall: import('@prox4u/shared').WallConfig | null) => void;
   /** Réinitialisation complète (DELETE → retour aux défauts de toutes les pages). */
   resetAll: () => Promise<void>;
   /** Réinitialisation de l'état local (déconnexion — la config n'appartient plus à cet user). */
@@ -175,6 +178,11 @@ export const useUserConfig = create<UserConfigState>((set, get) => {
 
     setVmTableViews: (views) => {
       set({ config: setVmTableViews(get().config, views), dirty: true, saveState: 'saving' });
+      scheduleSave();
+    },
+
+    setWall: (wall) => {
+      set({ config: setWallConfig(get().config, wall), dirty: true, saveState: 'saving' });
       scheduleSave();
     },
 

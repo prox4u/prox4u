@@ -181,6 +181,8 @@ export const fr: Record<string, string> = {
   'overview.allClusters': 'Tous les clusters',
   'overview.cluster': 'Cluster',
   'overview.wall.exit': 'Quitter le mur d’écrans',
+  'overview.wall.addPage': 'Ajouter une page',
+  'overview.wall.newPage': 'Page {{n}}',
   'overview.wall.hint': '← / → : écran · Espace : pause · Échap : sortie',
   'overview.wall.open': 'Mur d’écrans',
   'overview.clusterCustom': 'Personnalisé par graphique',
