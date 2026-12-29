@@ -168,6 +168,8 @@ export type MetricId =
   // cluster, valeurs GLOBALES identiques pour toute cible — motif D9/influx).
   | 'alarm_send_failures_24h'
   | 'alarm_flaps_24h'
+  // 63 lot 2b (ALM-G V2) — transitions « pas de donnée » sur 24 h (inconnu ≠ ok).
+  | 'alarm_nodata_24h'
   // A3 lot 2 (GitHub #66) — fraîcheur collecte prox4u + boucle de redémarrages.
   | 'snapshot_age'
   | 'restart_loop'
@@ -215,6 +217,7 @@ export const METRIC_IDS: MetricId[] = [
   'group_alarm_count',
   'alarm_send_failures_24h',
   'alarm_flaps_24h',
+  'alarm_nodata_24h',
   'snapshot_age',
   'restart_loop',
   'influx_backup_age_hours',
@@ -269,6 +272,7 @@ const METRIC_UNITS: Record<MetricId, string> = {
   group_alarm_count: '',
   alarm_send_failures_24h: '',
   alarm_flaps_24h: '',
+  alarm_nodata_24h: '',
   snapshot_age: 's',
   restart_loop: '',
   influx_backup_age_hours: 'h',
@@ -534,6 +538,8 @@ export interface AlarmRule {
   lastValue?: number | null;
   stateChangedAt?: number | null;
   lastSendAt?: number | null;
+  /** 63 lot 2b (ALM-G V2) — ring d'échantillons persistés (voir AlarmRuntimeState). */
+  samples?: Array<{ t: number; v: number }> | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -586,6 +592,14 @@ export interface AlarmRuntimeState {
    * Optional (D6 — add-only).
    */
   lastSendAt?: number | null;
+  /**
+   * 63 lot 2b (ALM-G V2) — ring d'ÉCHANTILLONS persistés de la règle
+   * (1 point/minute, 500 conservés ≈ 8 h ; `t` = epoch ms du bucket, `v` =
+   * valeur) — la « preuve visible » de la valeur récente, lue par
+   * `GET /api/alarms/rules/:id/samples` et le graphe du panneau détail.
+   * Optional (D6 — add-only) : absent sur les fichiers runtime antérieurs.
+   */
+  samples?: Array<{ t: number; v: number }> | null;
 }
 
 /** Fichier data/alarm-runtime.json (chmod 600, gitignoré) — état par règle. */
@@ -610,6 +624,8 @@ export const ALARM_RUNTIME_KEYS = [
   'lastValue',
   'stateChangedAt',
   'lastSendAt',
+  // 63 lot 2b (ALM-G V2) — ring d'échantillons persisté (preuve visible).
+  'samples',
 ] as const;
 
 /** Fichier data/centreon-nsca.json (gitignoré, chmod 600). */
@@ -843,6 +859,7 @@ const METRIC_SHORT: Record<MetricId, string> = {
   group_alarm_count: 'GROUP-ALARM',
   alarm_send_failures_24h: 'ENGINE-SEND-FAIL',
   alarm_flaps_24h: 'ENGINE-FLAPS',
+  alarm_nodata_24h: 'ENGINE-NODATA',
   snapshot_age: 'SNAPSHOT-AGE',
   restart_loop: 'RESTART-LOOP',
   influx_backup_age_hours: 'INFLUX-BKP-AGE',
@@ -982,7 +999,7 @@ export function resolveSensorThresholds(
 // s'appliquent tels quels — zéro nouvelle machine à états.
 // ---------------------------------------------------------------------------
 
-export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'pbs_backup_age_hours', 'pbs_job_failures', 'pbs_datastore_maintenance', 'group_alarm_count', 'alarm_send_failures_24h', 'alarm_flaps_24h', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
+export const EVENT_METRICS: MetricId[] = ['task_failed', 'task_failed_window', 'replication_stale', 'clock_drift', 'backup_age', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'pbs_backup_age_hours', 'pbs_job_failures', 'pbs_datastore_maintenance', 'group_alarm_count', 'alarm_send_failures_24h', 'alarm_flaps_24h', 'alarm_nodata_24h', 'snapshot_age', 'restart_loop', 'influx_backup_age_hours', 'influx_consolidation_lag_min', 'influx_source_silent'];
 
 // INF-E (plan 54 — D9) : `influx_backup_age_hours` = valeur CONTINUE (comme
 // `backup_age`/`clock_drift`) — âge en HEURES de la dernière sauvegarde

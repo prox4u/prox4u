@@ -860,7 +860,7 @@ describe('/api/whatif/hypotheses (61 WIF-F1)', () => {
     const body = res.json() as {
       countsBefore: { down: number; moved: number };
       countsAfter: { down: number; moved: number };
-      gain: { down: number; moved: number };
+      gain: { down: number; moved: number; manualRecovery: number };
     };
     // Sans patch : 101 down (panne nœud, disques locaux). Avec réplication SANS
     // règle HA : manual-recovery (W4 plan 63 lot 2 — promotion manuelle du réplica).

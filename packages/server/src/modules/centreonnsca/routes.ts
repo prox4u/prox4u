@@ -407,6 +407,18 @@ export function registerAlarmRoutes(
   });
 
   /**
+   * 63 lot 2b (ALM-G V2) — ring d'échantillons persistés d'une règle
+   * (1 point/minute, 500 conservés ≈ 8 h) : la preuve visible de la valeur
+   * récente (graphe du panneau détail). Vide si aucun échantillon persisté.
+   */
+  app.get('/api/alarms/rules/:id/samples', async (req, reply) => {
+    const { id } = req.params as { id: string };
+    const rule = store.ruleById(id);
+    if (!rule) return reply.code(404).send({ error: 'rule-not-found' });
+    return { ruleId: id, samples: rule.samples ?? [] };
+  });
+
+  /**
    * Création d'une règle + provisioning Centreon (CLAPI ou REST) + déploiement.
    * Robustesse : échec de provisioning → règle enregistrée, statut « erreur »
    * + message (aucun crash). Le mapping VM→hôte est upserté (override manuel).

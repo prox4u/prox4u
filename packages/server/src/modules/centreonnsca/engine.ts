@@ -105,6 +105,8 @@ import type { NscaStore } from './store.js';
  */
 
 const SAMPLE_HORIZON_MS = 4 * 3_600_000; // garde 4 h d'échantillons max
+/** 63 lot 2b (ALM-G V2) — ring persisté par règle : 500 points ≈ 8 h à 1/min. */
+const SAMPLE_RING_MAX = 500;
 
 /**
  * Fenêtre figée de la métrique `task_failed` (piste A3, GitHub #47) : seules
@@ -196,6 +198,9 @@ export class AlarmEngine {
    * « pas de donnée » se fait à `now - noDataSince ≥ noDataSeconds`.
    */
   private noDataSince = new Map<string, number>();
+
+  /** 63 lot 2b (ALM-G V2) — ring d'échantillons en mémoire (seedé depuis le runtime). */
+  private sampleRings = new Map<string, Array<{ t: number; v: number }>>();
   /**
    * R4 (ALM-B.1) — dernier échantillon non-null vu par règle (mémoire) :
    * persisté dans le runtime à la bascule (« pas de donnée depuis … »).
@@ -219,7 +224,7 @@ export class AlarmEngine {
    * veille (approximation bornée, documentée). Compteurs IN-MEMORY entre les
    * flushs (throttle 30 s) — un redémarrage perd au plus 30 s de comptage.
    */
-  private healthBuckets = new Map<string, { sendFailures: number; flaps: number; tickFailures: number }>();
+  private healthBuckets = new Map<string, { sendFailures: number; flaps: number; tickFailures: number; nodata: number }>();
   private healthLoaded = false;
   private healthLastFlush = 0;
 
@@ -232,7 +237,7 @@ export class AlarmEngine {
     this.healthLoaded = true;
     try {
       const raw = JSON.parse(readFileSync(path.join(this.dataDir, 'alarm-engine-health.json'), 'utf8')) as {
-        buckets?: Record<string, { sendFailures?: number; flaps?: number; tickFailures?: number }>;
+        buckets?: Record<string, { sendFailures?: number; flaps?: number; tickFailures?: number; nodata?: number }>;
       };
       const cutoff = this.healthDay(new Date(Date.now() - 2 * 86_400_000));
       for (const [day, b] of Object.entries(raw.buckets ?? {})) {
@@ -241,6 +246,7 @@ export class AlarmEngine {
           sendFailures: b.sendFailures ?? 0,
           flaps: b.flaps ?? 0,
           tickFailures: b.tickFailures ?? 0,
+          nodata: b.nodata ?? 0,
         });
       }
     } catch {
@@ -248,10 +254,10 @@ export class AlarmEngine {
     }
   }
 
-  private bumpHealth(key: 'sendFailures' | 'flaps' | 'tickFailures', by = 1): void {
+  private bumpHealth(key: 'sendFailures' | 'flaps' | 'tickFailures' | 'nodata', by = 1): void {
     this.loadHealth();
     const day = this.healthDay(new Date());
-    const b = this.healthBuckets.get(day) ?? { sendFailures: 0, flaps: 0, tickFailures: 0 };
+    const b = this.healthBuckets.get(day) ?? { sendFailures: 0, flaps: 0, tickFailures: 0, nodata: 0 };
     b[key] += by;
     this.healthBuckets.set(day, b);
     const now = Date.now();
@@ -266,11 +272,17 @@ export class AlarmEngine {
   }
 
   /** 6.6 ALM-G — compteurs 24 h (jour + veille) pour les métriques + la carte. */
-  getEngineHealth24h(): { sendFailures: number; flaps: number; tickFailures: number } {
+  getEngineHealth24h(): { sendFailures: number; flaps: number; tickFailures: number; nodata: number } {
     this.loadHealth();
-    const a = this.healthBuckets.get(this.healthDay(new Date())) ?? { sendFailures: 0, flaps: 0, tickFailures: 0 };
-    const b = this.healthBuckets.get(this.healthDay(new Date(Date.now() - 86_400_000))) ?? { sendFailures: 0, flaps: 0, tickFailures: 0 };
-    return { sendFailures: a.sendFailures + b.sendFailures, flaps: a.flaps + b.flaps, tickFailures: a.tickFailures + b.tickFailures };
+    const zero = { sendFailures: 0, flaps: 0, tickFailures: 0, nodata: 0 };
+    const a = this.healthBuckets.get(this.healthDay(new Date())) ?? zero;
+    const b = this.healthBuckets.get(this.healthDay(new Date(Date.now() - 86_400_000))) ?? zero;
+    return {
+      sendFailures: a.sendFailures + b.sendFailures,
+      flaps: a.flaps + b.flaps,
+      tickFailures: a.tickFailures + b.tickFailures,
+      nodata: a.nodata + b.nodata,
+    };
   }
   /** timestamp (ms) du dernier balayage d'orphelins (mémoire — GitHub #21). */
   private lastOrphanSweep = 0;
@@ -672,6 +684,20 @@ export class AlarmEngine {
       // par tick). Échantillonné même en sourdine (R7b) — la colonne reflète
       // le réel ; seule la trame NSCA est suspendue.
       if (value !== rule.lastValue) this.store.updateRule(rule.id, { lastValue: value });
+      // 63 lot 2b (ALM-G V2) — ring d'échantillons PERSISTÉS (1 point/minute,
+      // 500 conservés ≈ 8 h) : la preuve visible de la valeur récente. Écrit
+      // au plus 1×/minute/rège (seedé depuis le runtime au démarrage).
+      const ring = this.sampleRings.get(rule.id) ?? (rule.samples ?? []).slice(-SAMPLE_RING_MAX);
+      const bucket = Math.floor(now / 60_000) * 60_000;
+      const last = ring[ring.length - 1];
+      if (last == null || last.t < bucket) {
+        ring.push({ t: bucket, v: value });
+        while (ring.length > SAMPLE_RING_MAX) ring.shift();
+        this.sampleRings.set(rule.id, ring);
+        this.store.updateRule(rule.id, { samples: ring });
+      } else {
+        this.sampleRings.set(rule.id, ring);
+      }
     }
 
     // R7b (ALM-C) — règle en sourdine (fenêtre de maintenance) : on s'arrête
@@ -714,6 +740,8 @@ export class AlarmEngine {
           // ALM-D — « depuis quand » : horodatage de la bascule.
           stateChangedAt: now,
         });
+        // 63 lot 2b (ALM-G V2) — compteur « pas de donnée » 24 h (inconnu ≠ ok).
+        this.bumpHealth('nodata');
         this.stateLastSend.set(rule.id, now); // le heartbeat d'état re-annoncera ce code
         outbox.push({
           ruleId: rule.id,
@@ -1203,10 +1231,12 @@ export class AlarmEngine {
     // groupId manquant (noData — jamais de faux 0).
     // 6.6 ALM-G (plan 57) — santé du moteur : compteurs 24 h (jour + veille),
     // valeurs GLOBALES identiques pour toute cible cluster (motif D9/influx).
-    if (rule.metric === 'alarm_send_failures_24h' || rule.metric === 'alarm_flaps_24h') {
+    if (rule.metric === 'alarm_send_failures_24h' || rule.metric === 'alarm_flaps_24h' || rule.metric === 'alarm_nodata_24h') {
       if (rule.target.kind !== 'cluster') return null;
       const h = this.getEngineHealth24h();
-      return rule.metric === 'alarm_send_failures_24h' ? h.sendFailures : h.flaps;
+      if (rule.metric === 'alarm_send_failures_24h') return h.sendFailures;
+      if (rule.metric === 'alarm_flaps_24h') return h.flaps;
+      return h.nodata;
     }
     if (rule.metric === 'group_alarm_count') {
       if (rule.target.kind !== 'group' || !rule.target.groupId) return null;

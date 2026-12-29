@@ -182,7 +182,7 @@ export const PBS_METRICS: MetricId[] = ['pbs_backup_age_hours', 'pbs_job_failure
 /** 6.1 ALM-F (plan 57 F2) — métrique agrégée des groupes (cible `kind=group`). */
 export const GROUP_METRICS: MetricId[] = ['group_alarm_count'];
 
-export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'alarm_send_failures_24h', 'alarm_flaps_24h', 'task_failed_window', 'api_latency_ms', 'snapshot_age',
+export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice', 'backup_coverage', 'config_drift', 'config_drift_critical', 'whatif_critical_exposed', 'alarm_send_failures_24h', 'alarm_flaps_24h', 'alarm_nodata_24h', 'task_failed_window', 'api_latency_ms', 'snapshot_age',
   // INF-E (plan 54 — D9) : âge de la dernière sauvegarde InfluxDB réussie (h) —
   // métrique serveur-GLOBALE, cible cluster uniquement (engine `eventMetricValue`),
   // échantillonnée même endpoint down. Oubliée à ④ : la route de création

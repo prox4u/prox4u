@@ -11,6 +11,10 @@ import {
   type AlarmStats,
   type MetricId,
 } from '@prox4u/shared';
+import { useEChart } from '../../../hooks/use-echart';
+import { chartTheme } from '../../../lib/chart-theme';
+import { useTheme } from '../../../store/theme';
+import type { EChartsOption } from 'echarts';
 import { useAlarmsLive } from '../../../core/data/alarms-live';
 import { useDashboard } from '../../../core/data/dashboard';
 import { useAuth } from '../../../store/auth';
@@ -502,6 +506,18 @@ export function RulesPage() {
     return () => { cancelled = true; };
   }, [detailId]);
 
+  // --- 63 lot 2b (ALM-G V2) : ring d'échantillons du panneau détail ---
+  const [samples, setSamples] = useState<Array<{ t: number; v: number }> | null>(null);
+  useEffect(() => {
+    if (detailId == null) { setSamples(null); return; }
+    let cancelled = false;
+    setSamples(null);
+    alarmsApi.samples(detailId)
+      .then((r) => { if (!cancelled) setSamples(r.samples); })
+      .catch(() => { if (!cancelled) setSamples([]); });
+    return () => { cancelled = true; };
+  }, [detailId]);
+
   // --- Actions ligne (v1 conservées) ---
   async function doAck(r: AlarmRule): Promise<void> {
     if (r.acknowledgedAt) await alarmsApi.unack(r.id);
@@ -892,6 +908,7 @@ export function RulesPage() {
             <span className="font-semibold">{t('alarm.engine.title')}</span>
             <span>{t('alarm.engine.send', { n: eh.health.sendFailures })}</span>
             <span>{t('alarm.engine.flaps', { n: eh.health.flaps })}</span>
+            <span>{t('alarm.engine.nodata', { n: eh.health.nodata })}</span>
             <span>{t('alarm.engine.ticks', { n: eh.health.tickFailures })}</span>
             <span>{t('alarm.engine.prov', { n: eh.provFailures })}</span>
             <span className="text-muted-foreground">
@@ -1303,6 +1320,19 @@ export function RulesPage() {
             </>
           )}
 
+          {/* 63 lot 2b (ALM-G V2) — preuve visible : échantillons persistés. */}
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="text-xs font-semibold">{t('alarm.detail.samples')}</div>
+            <span className="text-[10px] text-muted-foreground">{t('alarm.detail.samplesNote')}</span>
+          </div>
+          {samples == null ? (
+            <Skeleton className="mt-2 h-24 w-full" />
+          ) : samples.length === 0 ? (
+            <p className="mt-2 text-xs text-muted-foreground">{t('alarm.detail.samplesEmpty')}</p>
+          ) : (
+            <SamplesChart samples={samples} threshold={detailRow.r.threshold} operator={detailRow.r.operator} recoveryThreshold={detailRow.r.recoveryThreshold ?? null} unit={metricUnit(detailRow.r.metric)} />
+          )}
+
           <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
             <div className="text-xs font-semibold">{t('alarm.detail.transitions')}</div>
             <span className="text-[10px] text-muted-foreground">{t('alarm.detail.graphNote')}</span>
@@ -1338,4 +1368,61 @@ export function RulesPage() {
       )}
     </div>
   );
+}
+
+/**
+ * 63 lot 2b (ALM-G V2) — graphe des échantillons persistés d'une règle
+ * (1 point/minute, ≈ 8 h) + lignes de seuil (effectif + récupération).
+ */
+function SamplesChart({
+  samples,
+  threshold,
+  operator,
+  recoveryThreshold,
+  unit,
+}: {
+  samples: Array<{ t: number; v: number }>;
+  threshold: number;
+  operator: string;
+  recoveryThreshold: number | null;
+  unit: string;
+}) {
+  const { t } = useTranslation();
+  const theme = useTheme((s) => s.theme);
+  const ct = chartTheme(theme);
+  const option = useMemo<EChartsOption>(
+    () => ({
+      grid: { left: 44, right: 10, top: 10, bottom: 22 },
+      xAxis: { type: 'time', axisLabel: { color: ct.axisLabel, fontSize: 10 } },
+      yAxis: { type: 'value', axisLabel: { color: ct.axisLabel, fontSize: 10 }, scale: true },
+      tooltip: { trigger: 'axis' },
+      series: [
+        {
+          name: unit || t('alarm.detail.samples'),
+          type: 'line',
+          smooth: true,
+          symbol: 'none',
+          data: samples.map((p) => [p.t, p.v]),
+          connectNulls: false,
+          lineStyle: { width: 2, color: ct.temp },
+          itemStyle: { color: ct.temp },
+          markLine: {
+            silent: true,
+            symbol: 'none',
+            data: [
+              { yAxis: threshold, lineStyle: { color: '#ef4444', type: 'dashed' as const }, label: { formatter: `${operator}${threshold}`, fontSize: 9, color: '#ef4444' } },
+              ...(recoveryThreshold != null
+                ? [{ yAxis: recoveryThreshold, lineStyle: { color: '#22c55e', type: 'dotted' as const }, label: { formatter: `${recoveryThreshold}`, fontSize: 9, color: '#22c55e' } }]
+                : []),
+            ],
+          },
+        },
+      ],
+    }),
+    [samples, threshold, operator, recoveryThreshold, unit, t, ct],
+  );
+  const ref = useEChart(option);
+  // h-40 : le hook injecte un slider dataZoom (réserve ~48 px en bas) — une
+  // hauteur plus petite écraserait la zone de tracé.
+  return <div ref={ref} className="mt-2 h-40 w-full" />;
 }

@@ -6145,6 +6145,26 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 63 lot 2b livré (ALM-G V2 — échantillons + noData 24 h)
+
+> Backlog V2 — « ce qu'on te dit d'agir est vérifié » : preuve visible +
+> inconnu ≠ ok.
+
+- shared : `AlarmRuntimeState.samples` (add-only — ring 1 point/min, 500
+  conservés ≈ 8 h) + `ALARM_RUNTIME_KEYS` ; métrique `alarm_nodata_24h`
+  (METRIC_IDS + EVENT_METRICS + METRIC_UNITS/SHORT) ; test 21 métriques.
+- server : ring persisté par le moteur (seedé depuis le runtime, écrit ≤ 1×/min
+  par règle) + route `GET /api/alarms/rules/:id/samples` ; compteur `nodata`
+  dans les buckets santé (bump à la bascule « pas de donnée ») + métrique
+  `alarm_nodata_24h` (CLUSTER_METRICS) + engine-health.
+- web : graphe ECharts des échantillons dans le panneau détail (seuil +
+  récupération en lignes de référence) + compteur « noData 24 h » sur la carte
+  santé moteur ; i18n 3210=3210.
+- Recette live : engine-health `nodata: 0` (honnête) ; samples ring 2 points à
+  1 min d'écart sur la règle CPU ia-u24 ; graphe + compteur visibles —
+  capture `inf-w-15`. Gates : shared 1595 · server tsc 0 + 1438 · web tsc 0 +
+  34/34 + build.
+
 ## ✅ Fait — 2026-12-29 : plan 63 lot 2a livré (WIF W4 — bascule manuelle)
 
 > Backlog V2 — réplication SANS règle HA ≠ bascule automatique.

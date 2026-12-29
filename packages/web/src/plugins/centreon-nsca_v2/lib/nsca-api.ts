@@ -204,6 +204,9 @@ export const alarmsApi = {
   /** ALM-D — historique des transitions d'une règle (panneau détail — timeline). */
   history: (id: string) =>
     request<{ ruleId: string; events: AlarmRuleHistoryEvent[] }>(`/api/alarms/rules/${encodeURIComponent(id)}/history`),
+  /** 63 lot 2b (ALM-G V2) — ring d'échantillons persistés (1/min, ≈ 8 h). */
+  samples: (id: string) =>
+    request<{ ruleId: string; samples: Array<{ t: number; v: number }> }>(`/api/alarms/rules/${encodeURIComponent(id)}/samples`),
 
   create: (rule: Omit<AlarmRule, 'id' | 'createdAt' | 'updatedAt' | 'provisionStatus' | 'provisionMessage' | 'lastSendState' | 'lastSendMessage' | 'lastAlarmAt' | 'lastOkSendAt' | 'lastOutput' | 'currentState' | 'acknowledgedAt' | 'acknowledgedBy'>) =>
     request<{ rule: AlarmRule; provision: ProvisionOutcome }>('/api/alarms/rules', { method: 'POST', body: JSON.stringify(rule) }),
@@ -243,7 +246,7 @@ export const alarmsApi = {
   /** 6.6 ALM-G (plan 57) — santé du moteur 24 h + couverture du parc. */
   engineHealth: () =>
     request<{
-      health: { sendFailures: number; flaps: number; tickFailures: number };
+      health: { sendFailures: number; flaps: number; tickFailures: number; nodata: number };
       provFailures: number;
       coverage: { vmsCovered: number; vmsTotal: number; nodesCovered: number; nodesTotal: number; vmPct: number };
     }>('/api/alarms/engine-health'),
