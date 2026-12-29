@@ -195,6 +195,8 @@ export {
 } from './whatif-history.js';
 // 61 WIF-F3 (plan 61) — vue Synthèse tous clusters (pur).
 export { whatIfSynthesisRow, sortWhatIfSynthesis, type WhatIfSynthesisRow } from './whatif-synthesis.js';
+// 61 DRF-G (plan 61) — aide au retour arrière (hint PUR, whitelist stricte).
+export { driftRevertHint, shQuote, type DriftRevertHint } from './drift-revert.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';

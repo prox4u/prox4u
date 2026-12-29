@@ -8,6 +8,7 @@ import {
   buildCsv,
   driftCategoryChartData,
   driftObjectOf,
+  driftRevertHint,
   driftSeverity,
   vmLink,
   type DriftCategory,
@@ -106,6 +107,17 @@ function fmtAgoOf(tms: number | null, t: T): string {
  * Le clic sur la case NE sélectionne pas la ligne (stopPropagation).
  */
 function DiffRow({ r, showCategory, isSel, onSelect, t, checked, onCheck }: { r: DriftRow; showCategory: boolean; isSel: boolean; onSelect: (d: DriftDiff) => void; t: T; checked?: boolean; onCheck?: (d: DriftDiff) => void }) {
+  // 61 DRF-G (plan 61) — aide au retour arrière : hint PUR (whitelist stricte,
+  // échappement) — commande copiable, JAMAIS exécutée (« à vérifier »).
+  const hint = useMemo(() => driftRevertHint(r.d), [r.d]);
+  const [copied, setCopied] = useState(false);
+  const copyHint = () => {
+    if (hint.kind !== 'command') return;
+    void navigator.clipboard.writeText(hint.command ?? '').then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    });
+  };
   return (
     <tr
       role="button"
@@ -167,6 +179,28 @@ function DiffRow({ r, showCategory, isSel, onSelect, t, checked, onCheck }: { r:
         {r.d.firstSeenAt != null ? fmtAgoOf(r.d.firstSeenAt, t) : '—'}
       </td>
       <td className="px-3 py-1.5 text-muted-foreground">{r.d.node ?? '—'}</td>
+      {/* 61 DRF-G (plan 61) — retour arrière : commande copiable (jamais
+          exécutée) ou « retour manuel » si hors whitelist. */}
+      <td className="whitespace-nowrap px-3 py-1.5">
+        {hint.kind === 'command' ? (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              copyHint();
+            }}
+            onKeyDown={(e) => e.stopPropagation()}
+            className="max-w-[220px] truncate rounded border px-1.5 py-0.5 font-mono text-[10px] hover:bg-accent"
+            title={`${hint.command} — ${t('drift.revert.verify')}`}
+          >
+            {copied ? t('drift.revert.copied') : t('drift.revert.copy')}
+          </button>
+        ) : (
+          <span className="text-[10px] text-muted-foreground" title={t(`drift.revert.manual.${hint.reason ?? ''}`)}>
+            {t('drift.revert.manual')}
+          </span>
+        )}
+      </td>
     </tr>
   );
 }
@@ -520,6 +554,8 @@ export function DriftPage() {
       <th className="h-9 px-3 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('drift.col.after')}</th>
       <SortableHead label={t('drift.col.firstSeen')} sortKey="firstSeen" sort={sort} onSort={onSort} initialDir="desc" />
       <th className="h-9 px-3 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('drift.col.node')}</th>
+      {/* 61 DRF-G (plan 61) — colonne retour arrière. */}
+      <th className="h-9 px-3 text-left align-middle text-xs font-medium uppercase tracking-wide text-muted-foreground">{t('drift.col.revert')}</th>
     </tr>
   );
 
