@@ -135,6 +135,9 @@ export const OVERVIEW_WIDGET_SPECS: WidgetSpec[] = [
   // 62 OVW-E (plan 62) — lot ③ : coût du mois / kWh par cluster
   // (/api/costs 30 j — fetch interne). Gâtée par le module 'costs'. En FIN.
   { id: 'costs-month', titleKey: 'overview.costsMonth.title', subtitleKey: 'overview.costsMonth.hint', family: 'securite', module: 'costs', defaultInLibrary: true, default: { w: 6, h: 3 }, minW: 4, minH: 2 },
+  // 62 OVW-E (plan 62) — lot ④ : 10 derniers événements (tâches/alarmes/nœuds/
+  // résilience, 24 h). Gâtée par le module 'timeline'. En FIN.
+  { id: 'timeline-recent', titleKey: 'overview.timelineRecent.title', subtitleKey: 'overview.timelineRecent.hint', family: 'modules', module: 'timeline', defaultInLibrary: true, default: { w: 6, h: 4 }, minW: 4, minH: 3 },
 ];
 
 /** Specs dynamiques : une carte endpoint `ep-<id>` par endpoint (S6.3 G.3). */

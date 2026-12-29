@@ -80,6 +80,8 @@ import { TopConsumersBody } from '../components/top-consumers';
 import { AuditSummaryBody } from '../components/audit-summary-card';
 // 62 OVW-E (plan 62) — lot ③ : coûts du mois par cluster.
 import { CostsSummaryBody } from '../components/costs-summary-card';
+// 62 OVW-E (plan 62) — lot ④ : 10 derniers événements d'exploitation.
+import { TimelineRecentBody } from '../components/timeline-recent-card';
 import { ShowBackupColToggle, StaleHoursSetting, validStaleHours } from '../components/backup-settings';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
@@ -1080,6 +1082,11 @@ export function OverviewPage() {
   // fetch interne échec silencieux ; gaté module 'costs' au catalogue).
   const costsEps = useMemo(() => scopedEps.map((ep) => ({ id: ep.id, name: ep.name })), [scopedEps]);
   parts.set('costs-month', { render: () => <CostsSummaryBody eps={costsEps} /> });
+
+  // 62 OVW-E (plan 62) — lot ④ : 10 derniers événements d'exploitation
+  // (/api/timeline 24 h — fetch interne ; gaté module 'timeline' au catalogue).
+  const timelineEpIds = useMemo(() => scopedEps.map((ep) => ep.id), [scopedEps]);
+  parts.set('timeline-recent', { render: () => <TimelineRecentBody endpointIds={timelineEpIds} /> });
 
     // Catalogue = specs (catalogue unique) + rendus — une spec sans rendu est
     // ignorée (sécurité : jamais de crash si une spec est ajoutée sans corps).
