@@ -6145,6 +6145,21 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## 🔁 Reprise — 2026-12-29 : mur d'écrans = KIOSK de la grille utilisateur
+
+> Retour utilisateur : « le mur est null, je veux pouvoir ajouter des
+> graphiques » — les 4 écrans figés ne portaient PAS les widgets de
+> l'opérateur.
+
+- `OverviewPage({ kiosk })` : conteneur plein écran, en-tête/périmètre/chrome
+  masqués, Échap + pastille de sortie ; la grille affichée = celle de
+  l'utilisateur (disposition + bibliothèque) — ajouter un graphique se fait
+  via « Bibliothèque de graphiques » de la vue d'ensemble, le mur le reflète ;
+- `wall.tsx` = wrapper mince `<OverviewPage kiosk />` ; écrans figés supprimés
+  + 12 clés i18n mortes retirées (3214=3214) ; déviation documentée ;
+- recette live : 23 frames (grille utilisateur), pastille de sortie, sélecteur
+  cluster masqué ; capture `inf-w-19` ; gates web tsc 0 + 34/34 + build.
+
 ## ✅ Fait — 2026-12-29 : plan 63 lot 3c livré (mur d'écrans) + fix audit mdp
 
 > Fusion documentée : le correctif d'angle mort d'audit (incident mots de

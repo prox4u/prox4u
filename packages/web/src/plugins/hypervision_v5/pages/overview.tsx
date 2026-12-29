@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowRight, Info, Loader2, MonitorPlay } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Info, Loader2, MonitorPlay, X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import type {
   BackupsResponse,
@@ -708,8 +708,17 @@ function useBackupsOverview(): { backups: BackupsResponse | null; pbs: PbsRespon
   return { backups, pbs, loading, reload };
 }
 
-export function OverviewPage() {
+export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
   const navigate = useNavigate(); // 63 lot 3c — entrée mur d'écrans
+  // 63 lot 3c (kiosk) — Échap sort du mur d'écrans.
+  useEffect(() => {
+    if (!kiosk) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') navigate('/');
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [kiosk, navigate]);
 
   const { t } = useTranslation();
   // 62 OVW-E (plan 62, arbitrage C) — droits de module : filtre du catalogue.
@@ -1244,8 +1253,19 @@ export function OverviewPage() {
   }
 
   return (
-    <div className="space-y-4">
-      {/* Titre de page à gauche, barre d'outils de personnalisation à droite. */}
+    <div className={kiosk ? 'fixed inset-0 z-50 overflow-y-auto bg-background p-4' : 'space-y-4'}>
+      {/* 63 lot 3c — kiosk (mur d'écrans) : pastille de sortie + rappel clavier. */}
+      {kiosk && (
+        <div className="fixed bottom-3 right-3 z-50 flex items-center gap-2 rounded-full border bg-background/95 px-3 py-1.5 text-[11px] text-muted-foreground shadow">
+          <span>{t('overview.wall.hint')}</span>
+          <Button variant="ghost" size="sm" onClick={() => navigate('/')}>
+            <X className="h-3.5 w-3.5" />
+            {t('overview.wall.exit')}
+          </Button>
+        </div>
+      )}
+      {!kiosk && (
+      /* Titre de page à gauche, barre d'outils de personnalisation à droite. */
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold tracking-tight">{t('nav.overview')}</h1>
@@ -1296,11 +1316,12 @@ export function OverviewPage() {
           />
         </div>
       </div>
+      )}
 
       {/* Plan 21 C1 — périmètre GLOBAL : tous les widgets suivent (clusters/site/env).
           Add-only : le sélecteur d'en-tête (ci-dessus) reste le réglage fin par
           graphique, et `globalPra` reste le widget « parc entier ». */}
-      <ScopeBar eps={eps} meta={multi?.endpointMeta} scope={scope} onChange={applyScope} unresolved={scoped.unresolved} />
+      {!kiosk && <ScopeBar eps={eps} meta={multi?.endpointMeta} scope={scope} onChange={applyScope} unresolved={scoped.unresolved} />}
 
       {/* OVW-A2 — si un endpoint est en erreur ou au snapshot périmé, on affiche
           l'âge des données (les agrégats ne changent pas — exclusion = option V2). */}
