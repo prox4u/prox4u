@@ -8,7 +8,7 @@ import { TasksPage } from './pages/tasks';
  * Source : `GET /cluster/tasks` agrégé (cache poller 60 s, zéro nouvelle
  * collecte). 100 % lecture seule (décision 2026-12-10). Les vignettes
  * « Recent tasks » / « Last migrations » vivent dans la grille
- * hypervision_v4 (widgets recent-tasks / last-migrations).
+ * hypervision_v5 (widgets recent-tasks / last-migrations, ex-v4).
  */
 export const taskCenterPlugin: Plugin = {
   manifest: {

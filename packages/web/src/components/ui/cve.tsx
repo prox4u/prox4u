@@ -5,7 +5,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '.
 
 /**
  * Éléments CVE partagés (piste F2, GitHub #65) — carte overview
- * (hypervision_v4 `cve-nodes-card`) + widget Résumé nœud (vm-view_v4
+ * (hypervision_v5 `cve-nodes-card`, ex-v4) + widget Résumé nœud (ex-vm-view_v4
  * `cve-card`) : badge d'urgence, lien Debian Security Tracker par
  * identifiant, table CVE × paquets installés et ligne d'explication.
  *
