@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Archive, Database, DatabaseBackup, Download, History, RotateCcw, Trash2, Zap } from 'lucide-react';
 import { RESTORE_TARGETS, type RestoreReport, type RestoreTarget } from '@prox4u/shared';
@@ -126,6 +126,15 @@ export function InfluxActionsPanel({
   useEffect(() => {
     onBusyChange?.(busy != null);
   }, [busy, onBusyChange]);
+
+  // 70 W3 (G4) — accessibilité du dialogue de confirmation : focus initial sur
+  // « Continuer » à l'ouverture de l'étape de validation (le composant Dialog
+  // n'a pas de focus trap — on s'y limite, pas de réécriture). Avant le
+  // `return null` conditionnel (règles des hooks).
+  const pendingContinueRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (pending !== null) pendingContinueRef.current?.focus();
+  }, [pending]);
 
   if (!canAct) return null;
 
@@ -1184,7 +1193,8 @@ export function InfluxActionsPanel({
               </div>
               <div>
                 <span className="text-sm font-medium">{t('influxdb.actions.impact')}</span>
-                <p className="mt-1 text-sm text-muted-foreground">{pending.impact}</p>
+                {/* 70 W3 (G4) — id stable référencé par aria-describedby de « Continuer ». */}
+                <p id="influx-pending-impact" className="mt-1 text-sm text-muted-foreground">{pending.impact}</p>
               </div>
               {pending.details && pending.details.length > 0 && (
                 <div className="space-y-1 rounded-md border p-2 text-xs">
@@ -1201,7 +1211,9 @@ export function InfluxActionsPanel({
                   {t('common.cancel')}
                 </Button>
                 <Button
+                  ref={pendingContinueRef}
                   size="sm"
+                  aria-describedby="influx-pending-impact"
                   className={pending.risk === 'critical' ? 'border border-crit/50 bg-crit/10 text-crit hover:bg-crit/20' : undefined}
                   onClick={confirmPending}
                 >

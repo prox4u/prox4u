@@ -7,6 +7,7 @@ import { fetchInfluxDb } from '../../../core/api/apiClient';
 import type { InfluxDbResponse } from '../../../core/api/types';
 import { useAuth } from '../../../store/auth';
 import { TIME_RANGES } from '../../../core/widgets/range-selector';
+import { useVisibilityInterval } from '../lib/use-visibility-interval';
 import { InfluxKpiRow } from '../components/kpi-row';
 import { InfluxHistoryCharts } from '../components/history-charts';
 import { InfluxLossesCard } from '../components/losses-card';
@@ -42,7 +43,8 @@ type InfluxTab = (typeof TABS)[number];
  * dans l'onglet Instances). Vision (KPIs, graphiques, bases, archivage) +
  * action (panneau restreint aux groupes INFLUX_ACTION_GROUPS, canAct serveur)
  * + carte « Réparation & redémarrage » (admin strict pour les opérations).
- * Lecture : GET /api/influxdb (refresh 30 s + après action) ; graphiques :
+ * Lecture : GET /api/influxdb (refresh 30 s SUSPENDU onglet caché — 70 W3 —
+ * + après action + après fin de tâche) ; graphiques :
  * GET /api/influxdb/history (cache serveur 5 min) ; pertes fenêtrées :
  * GET /api/influxdb/losses (INF-B/B2, cache serveur 5 min).
  */
@@ -69,9 +71,12 @@ export function InfluxDbPage() {
 
   useEffect(() => {
     load();
-    const id = setInterval(load, 30_000);
-    return () => clearInterval(id);
   }, [load]);
+
+  // 70 W3 (G4) — refresh SUSPENDU onglet caché (même période 30 s) : le hook
+  // arrête le minuteur tant que l'onglet est caché et recharge immédiatement
+  // au retour visible (hook déjà présent dans le plugin — non branché en v2).
+  useVisibilityInterval(load, 30_000);
 
   // Onglet : défaut `sante` ; valeur inconnue → `sante` ; `instances` admin
   // uniquement (masqué + repli défaut pour un non-admin — D2).
@@ -210,7 +215,9 @@ export function InfluxDbPage() {
             <InfluxBackupsCard isAdmin={isAdmin} />
           )}
 
-          {tab === 'taches' && <InfluxTasksCard canAct={data.canAct} externalBusy={actionBusy} />}
+          {tab === 'taches' && (
+            <InfluxTasksCard canAct={data.canAct} externalBusy={actionBusy} onTasksSettled={load} />
+          )}
 
           {tab === 'instances' && isAdmin && (
             <InfluxInstancesCard selected={instanceSel} onSelect={onInstanceSelect} />

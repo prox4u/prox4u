@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Download, ListChecks, X } from 'lucide-react';
 import { Badge } from '../../../components/ui/badge';
@@ -91,8 +91,21 @@ function downloadOf(task: InfluxTaskRow): string | null {
  * par table, durée, téléchargement et annulation (si canAct). Refresh 5 s tant
  * qu'une tâche est active, sinon 30 s (cadence de la page). ADD-ONLY : la page
  * /influxdb gagne une carte sous le panneau Actions — rien d'existant n'est modifié.
+ *
+ * 70 W3 (G4 plan 70) — prop ADD-ONLY `onTasksSettled` : appelé une fois quand
+ * le refresh rapide passe true→false (dernière tâche active terminée OU action
+ * du panneau terminée) → la page recharge ses données (KPIs, bases…).
  */
-export function InfluxTasksCard({ canAct, externalBusy = false }: { canAct: boolean; externalBusy?: boolean }) {
+export function InfluxTasksCard({
+  canAct,
+  externalBusy = false,
+  onTasksSettled,
+}: {
+  canAct: boolean;
+  externalBusy?: boolean;
+  /** 70 W3 — fin de la dernière tâche active → rechargement léger de la page. */
+  onTasksSettled?: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const lang = i18n.language;
   const [tasks, setTasks] = useState<InfluxTaskRow[] | null>(null);
@@ -128,6 +141,15 @@ export function InfluxTasksCard({ canAct, externalBusy = false }: { canAct: bool
     const id = setInterval(load, fast ? 5_000 : 30_000);
     return () => clearInterval(id);
   }, [load, fast]);
+
+  // 70 W3 (G4) — rechargement léger après fin de tâche : transition true→false
+  // du refresh rapide (dernière tâche active terminée / action terminée) → la
+  // page est notifiée UNE fois (prevFast garde la transition, pas le montage).
+  const prevFast = useRef(false);
+  useEffect(() => {
+    if (prevFast.current && !fast) onTasksSettled?.();
+    prevFast.current = fast;
+  }, [fast, onTasksSettled]);
 
   const cancel = useCallback(
     (id: string) => {
