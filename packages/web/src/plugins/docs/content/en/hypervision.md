@@ -65,9 +65,20 @@ Provides a **real-time view of the entire fleet** (all Proxmox clusters) and let
 
 1. On the overview, cluster and node pages, each block is a **widget** that you can **move** and **resize** (drag the header).
 2. Click on **Chart library** to add or remove widgets, and on **Reset layout** (with confirmation) to go back to the default layout.
-3. The layout is **saved per account and per page** — each user has their own view. The **version 5** overview has its **own layout**, independent from the older versions (v2/v3/v4): changing v5 never changes the previous versions, and vice versa. The first time you open v5, your existing layout is carried over as-is.
+3. The layout is **saved per account and per page** — each user has their own view. The overview has **a single version** (v5): the previous rollback versions (v2/v3/v4) were removed (plan 62, decision D). The first time you open it, your existing layout is carried over as-is.
+4. **Ready-made layouts**: the toolbar carries two buttons — **DSI layout** (KPIs, PRA, backup, costs, audit) and **Operations layout** (alerts, nodes heatmap, tasks, night backups, recent events, drift). One click (with confirmation) replaces the current layout with the model; you can then move/remove anything — **your layout is the one persisted**.
 
 **Per-card settings (version 5)** : on the overview (version 5), the **page header** carries a **cluster selector** that drives the 3 CPU, RAM and disk charts **at once**; each of these charts also has **its own cluster selector and time range** (5 min → all) in its card header, for a fine-grained **independent setting saved per account** (kept after reload and re-login). If the 3 charts use different clusters, the header selector shows « Custom per chart » — pick a value to resynchronise them. A removed widget **comes back with its settings** when you re-add it. The library is **grouped by family** (Resources, KPIs, Nodes, PRA, Security, Modules, Endpoints). Beyond 6 clusters, endpoint cards move to the library by default (re-addable one by one).
+
+**Fleet-wide widgets (plan 62)**: five extra cards read the **WebSocket snapshot** or a light API, and follow the global scope:
+
+- **Top consumers (CPU / RAM)** — the 10 most consuming VMs + aggregated pools (WS snapshot, zero API);
+- **Audit / best-practices** — configuration score per cluster + worst finding, click to the Audit page (gated by the `audit` module);
+- **Costs & energy** — monthly cost (rolling 30 d), kWh and CO₂ per cluster, click to the Costs page (module `costs`);
+- **Recent events** — 10 latest operations events (24 h: tasks, alarms, nodes, what-if), click to Timeline (module `timeline`);
+- **PVE versions** — PVE version homogeneity per cluster (mixed = cross-migration risk).
+
+A widget whose **target module is not authorized** for your account **does not appear** in the library (rights filter).
 
 ### 5. Global scope (clusters / site / environment)
 
@@ -202,7 +213,7 @@ invented minutes); fewer than 2 online nodes or unknown capacity → "insufficie
 | Parameter | Where | Default |
 |---|---|---|
 | Page layout (overview / cluster / node) | per user, saved automatically | default layout |
-| Module version | « My profile → Modules » | v4 (current version) |
+| Module version | « My profile → Modules » | v5 (only version — rollback v2/v3/v4 removed, plan 62) |
 | Overcommit / usage thresholds | `overcommit.json` (hot-reload) | built-in (if absent) |
 | Audit thresholds | `audit.json` (hot-reload) | built-in (if absent) |
 | Health Score — « Backup » penalty | `health.json` (hot-reload) — Administration tab « Health Score » | **disabled by default** |
@@ -215,7 +226,7 @@ invented minutes); fewer than 2 online nodes or unknown capacity → "insufficie
 - **Disk curve** : accumulates since the 1st tick — 7 days for a complete view.
 - **Node network (PVE ≥ 9)** : Proxmox no longer returns per-node traffic ; the curve is the sum of running VMs.
 - **Global PRA** : only if the nodes are spread over **≥ 2 sites** ; requires an **ISO storage** from one site to the other (documented precondition, no config flag).
-- **v4 features** (cluster selector, nodes matrix, Global PRA, Qdevice, InfluxDB widget…) : visible only if the user has selected `hypervision_v4` in « My profile → Modules ».
+- **Module-gated widgets** (Audit, Costs, Timeline): visible only if the user has the target module in « My profile → Modules » — otherwise the card does not appear in the library.
 - **30-day timeframe** : requires InfluxDB started with `--query-file-limit=10000`.
 
 ---

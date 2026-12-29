@@ -65,9 +65,20 @@ Donne une **vue en temps réel de tout le parc** (tous les clusters Proxmox) et 
 
 1. Sur les pages vue d'ensemble, cluster et nœud, chaque bloc est un **widget** que vous pouvez **déplacer** et **redimensionner** (glisser l'en-tête).
 2. Cliquez sur **Bibliothèque** pour ajouter ou retirer des widgets, et sur **Réinitialiser** (avec confirmation) pour revenir à la disposition par défaut.
-3. La disposition est **sauvegardée par compte et par page** — chaque utilisateur a sa propre vue. La **version 5** de la vue d'ensemble a sa **propre disposition**, indépendante de celles des versions plus anciennes (v2/v3/v4) : modifier la v5 ne change jamais les versions précédentes, et inversement. Au premier affichage de la v5, votre disposition existante est reprise telle quelle.
+3. La disposition est **sauvegardée par compte et par page** — chaque utilisateur a sa propre vue. La vue d'ensemble n'a **qu'une version** (v5) : les versions rollback précédentes (v2/v3/v4) ont été supprimées (plan 62, arbitrage D). Au premier affichage, votre disposition existante est reprise telle quelle.
+4. **Dispositions prêtes à l'emploi** : la barre d'outils porte deux boutons — **Dispo. DSI** (KPIs, PRA, backup, coûts, audit) et **Dispo. Exploitation** (alertes, carte de chaleur, tâches, backups nuit, derniers événements, dérive). Un clic (avec confirmation) remplace la disposition courante par le modèle ; vous pouvez ensuite tout déplacer/supprimer — **c'est votre disposition qui persiste**.
 
 **Réglages par carte (version 5)** : dans la vue d'ensemble (version 5), l'**en-tête de la page** porte un **sélecteur de cluster** qui pilote les 3 graphiques CPU, RAM et disque **à la fois** ; chacun de ces graphiques a **aussi son propre sélecteur de cluster et son échelle de temps** (5 min → tout) dans l'en-tête de sa carte, pour un réglage fin **indépendant et sauvegardé par compte** (conservé au rechargement et après reconnexion). Si les 3 graphiques ont des clusters différents, le sélecteur de l'en-tête affiche « Personnalisé par graphique » — choisissez une valeur pour les resynchroniser. Un widget retiré **revient avec ses réglages** quand vous le ré-ajoutez. La bibliothèque est **groupée par famille** (Ressources, KPIs, Nœuds, PRA, Sécurité, Modules, Endpoints). Au-delà de 6 clusters, les cartes endpoint passent en bibliothèque par défaut (ré-ajoutables une par une).
+
+**Widgets « parc entier » (plan 62)** : cinq cartes supplémentaires lisent les données du **snapshot WebSocket** ou une API légère, et suivent le périmètre global :
+
+- **Top consommateurs (CPU / RAM)** — 10 VMs les plus gourmandes + pools agrégés (snapshot WS, zéro API) ;
+- **Audit / best-practices** — score de configuration par cluster + pire constat, clic vers la page Audit (widget gâté par le module `audit`) ;
+- **Coûts & énergie** — coût du mois (30 j glissants), kWh et CO₂ par cluster, clic vers la page Coûts (module `costs`) ;
+- **Derniers événements** — 10 derniers événements d'exploitation (24 h : tâches, alarmes, nœuds, what-if), clic vers la Timeline (module `timeline`) ;
+- **Versions PVE** — homogénéité des versions PVE par cluster (hétérogène = risque de migration croisée).
+
+Un widget dont le **module cible n'est pas autorisé** pour votre compte **n'apparaît pas** dans la bibliothèque (filtre de droits).
 
 ### 5. Périmètre global (clusters / site / environnement)
 
@@ -261,7 +272,7 @@ nœuds en ligne ou capacité inconnue → « données insuffisantes ».
 | Paramètre | Où | Défaut |
 |---|---|---|
 | Disposition des pages (vue d'ensemble / cluster / nœud) | par user, sauvegardée automatiquement | disposition par défaut |
-| Version du module | « Mon profil → Modules » | v4 (version courante) |
+| Version du module | « Mon profil → Modules » | v5 (seule version — rollback v2/v3/v4 supprimés, plan 62) |
 | Seuils de surallocation / d'usage | `overcommit.json` (hot-reload) | intégrés (si absent) |
 | Seuils d'audit | `audit.json` (hot-reload) | intégrés (si absent) |
 | Health Score — pénalité « Backup » | `health.json` (hot-reload) — onglet Administration « Health Score » | **désactivée par défaut** |
@@ -274,7 +285,7 @@ nœuds en ligne ou capacité inconnue → « données insuffisantes ».
 - **Courbe disque** : s'accumule depuis le 1ᵉʳ tick — 7 jours pour une vue complète.
 - **Réseau nœud (PVE ≥ 9)** : Proxmox ne renvoie plus le trafic par nœud ; la courbe est la somme des VMs en marche.
 - **PRA global** : seulement si les nœuds sont répartis sur **≥ 2 sites** ; exige un **stockage ISO** d'un site à l'autre (prérequis documenté, pas de flag de config).
-- **Fonctionnalités v4** (sélecteur de cluster, matrice nœuds, PRA global, Qdevice, widget InfluxDB…) : visibles seulement si l'utilisateur a sélectionné `hypervision_v4` dans « Mon profil → Modules ».
+- **Widgets gâtés par module** (Audit, Coûts, Timeline) : visibles seulement si l'utilisateur a le module cible dans « Mon profil → Modules » — sinon la carte n'apparaît pas dans la bibliothèque.
 - **Timeframe 30 jours** : exige InfluxDB démarré avec `--query-file-limit=10000`.
 
 ---
