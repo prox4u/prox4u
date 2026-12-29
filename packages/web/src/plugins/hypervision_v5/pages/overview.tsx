@@ -82,6 +82,8 @@ import { AuditSummaryBody } from '../components/audit-summary-card';
 import { CostsSummaryBody } from '../components/costs-summary-card';
 // 62 OVW-E (plan 62) — lot ④ : 10 derniers événements d'exploitation.
 import { TimelineRecentBody } from '../components/timeline-recent-card';
+// 62 OVW-E (plan 62) — lot ⑤ : homogénéité des versions PVE par cluster.
+import { PveVersionsBody } from '../components/pve-versions-card';
 import { ShowBackupColToggle, StaleHoursSetting, validStaleHours } from '../components/backup-settings';
 import { Badge } from '../../../components/ui/badge';
 import { Select } from '../../../components/ui/input';
@@ -1087,6 +1089,16 @@ export function OverviewPage() {
   // (/api/timeline 24 h — fetch interne ; gaté module 'timeline' au catalogue).
   const timelineEpIds = useMemo(() => scopedEps.map((ep) => ep.id), [scopedEps]);
   parts.set('timeline-recent', { render: () => <TimelineRecentBody endpointIds={timelineEpIds} /> });
+
+  // 62 OVW-E (plan 62) — lot ⑤ : homogénéité des versions PVE par cluster
+  // (snapshot WS nodes[].version — zéro API ; modèle PUR pveVersionSummary).
+  parts.set('pve-versions', {
+    render: () => (
+      <PveVersionsBody
+        eps={scopedEps.map((ep) => ({ id: ep.id, name: ep.name, nodes: ep.snapshot?.nodes ?? [] }))}
+      />
+    ),
+  });
 
     // Catalogue = specs (catalogue unique) + rendus — une spec sans rendu est
     // ignorée (sécurité : jamais de crash si une spec est ajoutée sans corps).

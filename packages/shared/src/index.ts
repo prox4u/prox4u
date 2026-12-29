@@ -203,6 +203,8 @@ export { diffTopology, type TopologyChange } from './topology-diff.js';
 export { vmPathVerdict, type VmPathResult } from './topology-path.js';
 // 62 OVW-E (plan 62) — filtrage des cartes par droits de module (PUR).
 export { visibleWidgetSpecs, type WidgetSpecLike } from './widget-visibility.js';
+// 62 OVW-E (plan 62) — homogénéité des versions PVE par cluster (PUR).
+export { pveVersionSummary, type PveVersionSummary, type PveVersionNode } from './pve-versions.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
