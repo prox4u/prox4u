@@ -6147,7 +6147,7 @@ déploiement depuis /storage, chevron seul — tous ✓.
 
 ## ✅ Fait — 2026-12-29 : plan 63 lot 3b livré (perf item 4 — montage paresseux)
 
-> Spec 02 §D — items 2+4 ; le banc (3a) montre le côté données non瓶颈.
+> Spec 02 §D — items 2+4 ; le banc (3a) montre que le côté données n'est pas le goulot.
 
 - **Item 4 (livré)** : `LazyWidgetBody` dans `core/widgets/widget-grid.tsx` —
   la closure `render` n'est appelée qu'une fois la carte VUE (Intersection-
