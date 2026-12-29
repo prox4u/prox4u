@@ -1,6 +1,6 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2026-12-28**
+> **Dernière mise à jour : 2026-12-29**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
 
@@ -6144,6 +6144,39 @@ déploiement depuis /storage, chevron seul — tous ✓.
   `accepted` écrivent). **Plan 52 clos avec preuve live.** Reportés : **« DRF-D/E-V2 »** (comparer deux dates quelconques,
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
+
+## ✅ Fait — 2026-12-29 : plan 68 livré (INF-E V2 — cron + plages par table + copie bornée) — PLAN 68 CLOS
+
+- **W1** `7433c70` : `schedule:'cron'` — parser 5 champs shared PUR
+  (`parseCron`/`parseCronField`/`nextCronAfter` heure locale, règle Vixie
+  dom/dow OR) + `nextPolicyRun`/`normalize` add-only + éditeur admin
+  (sélecteur + champ expression) + i18n. Recette live : PUT cron valide 200 /
+  invalide 400 / cleanup.
+- **W2** `e128fe7` : plages PAR table côté sauvegarde — `ranges` add-only
+  (politique + normalize borné), filtre ligne à ligne dans `backupDatabase`
+  (`[from,to)` epoch s), **manifeste = lignes réellement écrites** (`dumped`),
+  pass-through worker/tâche, éditeur admin repliable (datetime-local ⇄ epoch)
+  + i18n.
+- **W3** `3935820` : copie bornée — `copyRetryDue` shared PUR (cap 3 +
+  throttle 15 min), compagnon add-only `attempts`/`lastTryAt`, handler
+  `influxdb.backup.copy` + **sweep worker** (seule tâche d'un tick si aucune
+  sauvegarde due), route `POST /api/admin/influx-backup/copy` (202/400/404/409,
+  miroir verify), bouton **« Recopier »** carte + i18n. Recette live :
+  copyDir cassé (ENOTDIR) → échec suivi `attempts` → 2ᵉ essai manuel →
+  copyDir valide → ok + fichier sur disque → restauration + cleanup.
+- **W4** : docs FR/EN (notice influxdb — planification cron, plages par
+  table, réessai borné) + STATUS + MASTER.
+- **Incident recette (non code)** : `copyDir=/proc/1/forbidden` →
+  `mkdirSync` **se bloque de façon synchrone** sur cette machine (particularité
+  noyau/sandbox `/proc`) → event loop bloquée → appli KO. Réparé : config
+  corrigée sur disque + relance ; recette refaite avec chemin ENOTDIR
+  (échec instantané). `copyBackup` (mkdirSync synchrone) date de D5 (plan 54)
+  — risque préexistant, non aggravé par 68.
+- **A4 reporté avec raison** : `logs/server.log` périmé = relique d'un ancien
+  lancement labo (PID mort du 24/12) ; **pas de `server.sh` au repo** — le
+  service labo tourne en nohup ; rien à corriger côté code.
+- Gates : shared 1614 · server 1451 · web tsc 0 + 35/35 + build · i18n
+  FR==EN (3236 clés).
 
 ## ✅ Fait — 2026-12-29 : plan 67 clos au constat (banc rendu — stop rule) — 3b-item2 NON refactoré
 

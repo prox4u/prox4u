@@ -248,15 +248,21 @@ listée suit **SA politique** — elle est **exclue de l'intervalle global** (pa
 de double sauvegarde) ; les bases non listées conservent **l'intervalle
 global** :
 
-- **Planification** : `daily` (chaque jour à HH:MM) ou `weekly` (chaque
-  **jour de semaine** à HH:MM) — **heure locale du serveur** ; `cron` n'est
-  pas pris en charge (rejeté avec un message explicite) ;
+- **Planification** : `daily` (chaque jour à HH:MM), `weekly` (chaque
+  **jour de semaine** à HH:MM) ou **`cron`** (expression 5 champs
+  `minute heure jour mois jourSemaine`, heure locale du serveur ; règle Vixie :
+  jour **et** jour de semaine restreints = OU) — expression invalide →
+  rejet 400 explicite ;
 - **Rétention** : **nombre** (1–365) et/ou **jours** (1–3650) — vide = repli
   sur la conservation globale ; les deux se cumulant, **le plus strict purge** ;
   seules les sauvegardes **automatiques** sont purgées (manuelles, importées
   et anciennes ne le sont **jamais**) ;
 - **Tables** : sous-ensemble optionnel (cases cochées chargées depuis la base) —
   le manifeste ne liste que le réellement sauvegardé ;
+- **Plages par table** (optionnel) : pour chaque table sélectionnée, une
+  fenêtre **du / au** (locale) borne sa sauvegarde — `[du, au)` ; champs vides
+  = table complète. Le **manifeste compte les lignes réellement écrites**
+  (les lignes hors plage ne sont pas dans le CSV) ;
 - **Activée** : désactive temporairement une entrée sans la supprimer.
 
 La rétention s'exécute **après chaque sauvegarde réussie** (automatique
@@ -287,6 +293,12 @@ rename). **Tout échec est non bloquant** (cible absente, permissions, disque
 plein) : état « copie en échec — motif » sur la carte + journal en avertissement,
 **sauvegarde/rétention/vérification continuent normalement**. Vide = copie
 désactivée.
+
+**Réessai borné** : une copie en échec est retentée automatiquement au plus
+**3 fois**, avec au moins **15 minutes** entre deux tentatives (anti-tempête
+si la cible reste injoignable) ; le compteur de tentatives est affiché. Une
+fois le cap atteint, seul le bouton **« Recopier »** (carte, admin — sans
+limite) relance la copie manuellement.
 
 #### Suppression manuelle & garde-fous
 

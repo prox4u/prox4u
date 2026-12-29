@@ -236,15 +236,20 @@ An **"Other backups (manual and imported)"** section lists below the
 follows **its own policy** — it is **excluded from the global interval** (no
 double backup); unlisted databases keep the **global interval**:
 
-- **Schedule**: `daily` (every day at HH:MM) or `weekly` (every **weekday** at
-  HH:MM) — **server local time**; `cron` is not supported (rejected with an
-  explicit message);
+- **Schedule**: `daily` (every day at HH:MM), `weekly` (every **weekday** at
+  HH:MM) or **`cron`** (5-field expression `minute hour day month weekday`,
+  server local time; Vixie rule: restricted day **and** weekday = OR) —
+  invalid expression → explicit 400 rejection;
 - **Retention**: **count** (1–365) and/or **days** (1–3650) — empty = fall back
   to the global retention; when both combine, **the strictest prunes**; only
   **automatic** backups are purged (manual, imported and legacy ones are
   **never**);
 - **Tables**: optional subset (checkboxes loaded from the database) — the
   manifest lists only what was actually saved;
+- **Per-table ranges** (optional): for each selected table, a **from / to**
+  window (local) bounds its backup — `[from, to)`; empty fields = full table.
+  The **manifest counts the rows actually written** (out-of-range rows are not
+  in the CSV);
 - **Enabled**: temporarily disables an entry without removing it.
 
 Retention runs **after every successful backup** (automatic **or manual**),
@@ -274,6 +279,11 @@ enabled), the ZIP and its companion are copied **atomically** (`.tmp-` →
 rename). **Any failure is non-blocking** (target missing, permissions, full
 disk): "copy failed — reason" state on the card + warning log, **backup /
 retention / verification continue normally**. Empty = copy disabled.
+
+**Bounded retry**: a failed copy is retried automatically at most **3 times**,
+with at least **15 minutes** between attempts (no storm if the target stays
+unreachable); the attempt counter is displayed. Once the cap is reached, only
+the **"Re-copy"** button (card, admin — unlimited) triggers a manual copy.
 
 #### Manual deletion & safeguards
 
