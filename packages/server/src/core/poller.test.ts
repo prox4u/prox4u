@@ -863,10 +863,15 @@ describe('Poller config-drift DRF-E2 — marquage « planifié » (fenêtres de 
     ...over,
   });
 
-  function makeCtx(source: DataSource, getWindows?: () => MaintenanceWindow[]) {
+  function makeCtx(
+    source: DataSource,
+    getWindows?: () => MaintenanceWindow[],
+    auditAppend?: (actor: { id: string; username: string }, action: string, target: string, details?: Record<string, unknown>) => void,
+    storeOverride?: ConfigDriftStore,
+  ) {
     const dir = mkdtempSync(path.join(tmpdir(), 'drift-dre2-'));
-    const store = new ConfigDriftStore(dir, logger);
-    store.init();
+    const store = storeOverride ?? new ConfigDriftStore(dir, logger);
+    if (!storeOverride) store.init();
     const rt: EndpointRuntime = { id: 'e1', name: 'e1', url: '', source, sites: [] };
     const ctx = {
       endpoints: [rt],
@@ -874,6 +879,8 @@ describe('Poller config-drift DRF-E2 — marquage « planifié » (fenêtres de 
       configDrift: store,
       // Fenêtres de maintenance (mock — le poller ne fait que `list()`).
       ...(getWindows != null ? { maintenance: { list: getWindows } } : {}),
+      // Plan 71 — audit (acceptation auto `config-drift.auto-accept`).
+      ...(auditAppend != null ? { auth: { audit: { append: auditAppend } } } : {}),
       driftConfig: { getIntervalMs: () => 6 * 3_600_000, getExclusions: () => [] } as unknown as DriftConfigStore,
       logger,
     } as unknown as AppContext;
@@ -958,6 +965,136 @@ describe('Poller config-drift DRF-E2 — marquage « planifié » (fenêtres de 
       // tick par markPlannedDiffs (driftMergeDiffs ne la propage pas — pas
       // de marque périmée si la fenêtre expire).
       expect(diffs[0]!.planned).toBeFalsy();
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  // --- Plan 71 (DRF-V2/E2(b)) — acceptation STRICTE auto en fin de fenêtre ---
+
+  it('fenêtre planned TERMINÉE → écarts firstSeenAt ∈ fenêtre acceptés (baseline réécrite, journal vidé) + audit dédié + historique PRÉSERVÉ', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-27T09:30:00Z')); // processStartedAt = 09:30 (fenêtre active)
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const audits: Array<{ action: string; details?: Record<string, unknown> }> = [];
+    const c = makeCtx(dcSource(() => dc), () => [win()], (_actor, action, _target, details) => audits.push({ action, details }));
+    try {
+      await c.poller.takeDriftSnapshot('e1'); // baseline 09:30 (snapshot #1)
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1'); // écart firstSeenAt 11:00 ∈ [09:00, 11:30) (snapshot #2)
+      expect(c.store.load('e1').diffs[0]!.planned).toBe(true);
+      // Fenêtre terminée à 11:30 — driftTick à 11:31 (collecte gated par l'intervalle
+      // 6 h : le hook d'acceptation tourne AVANT le gate).
+      const internals = c.poller as unknown as { states: Map<string, unknown>; driftTick(st: unknown, now: number): Promise<void> };
+      await internals.driftTick(internals.states.get('e1'), new Date('2026-12-27T11:31:00Z').getTime());
+      const st = c.store.load('e1');
+      expect(st.diffs).toHaveLength(0); // accepté → retiré du journal
+      expect(st.baseline?.categories.dc).toMatchObject({ keyboard: 'en' }); // baseline réécrite
+      expect(st.snapshots).toHaveLength(2); // historique PRÉSERVÉ (régression E1)
+      const auto = audits.find((a) => a.action === 'config-drift.auto-accept');
+      expect(auto).toBeDefined();
+      expect(auto!.details).toMatchObject({ applied: 1 });
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('idempotence : deux driftTicks après la fenêtre → UNE seule acceptation (Set windowId)', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-27T09:30:00Z'));
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const audits: string[] = [];
+    const c = makeCtx(dcSource(() => dc), () => [win()], (_a, action) => audits.push(action));
+    try {
+      await c.poller.takeDriftSnapshot('e1');
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1');
+      const internals = c.poller as unknown as { states: Map<string, unknown>; driftTick(st: unknown, now: number): Promise<void> };
+      const st = internals.states.get('e1');
+      await internals.driftTick(st, new Date('2026-12-27T11:31:00Z').getTime());
+      await internals.driftTick(st, new Date('2026-12-27T11:32:00Z').getTime());
+      expect(audits.filter((a) => a === 'config-drift.auto-accept')).toHaveLength(1);
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('fenêtre SANS effet drift:planned → JAMAIS d’acceptation (strict — garde défensive : le serveur pose toujours le triple, l’engine filtre quand même)', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-27T09:30:00Z'));
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const audits: string[] = [];
+    const c = makeCtx(
+      dcSource(() => dc),
+      // Le modèle actuel pose TOUJOURS le triple (MaintenanceInput sans effects) —
+      // cast pour exercer la garde défensive `effects?.drift === 'planned'`.
+      () => [win({ effects: { alarms: 'muted' } as unknown as MaintenanceWindow['effects'] })],
+      (_a, action) => audits.push(action),
+    );
+    try {
+      await c.poller.takeDriftSnapshot('e1');
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1');
+      const internals = c.poller as unknown as { states: Map<string, unknown>; driftTick(st: unknown, now: number): Promise<void> };
+      await internals.driftTick(internals.states.get('e1'), new Date('2026-12-27T11:31:00Z').getTime());
+      expect(c.store.load('e1').diffs).toHaveLength(1); // l'écart RESTE (humain)
+      expect(audits).not.toContain('config-drift.auto-accept');
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('écart HORS fenêtre (firstSeenAt après la fin) → reste humain (pas d’acceptation)', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-27T09:30:00Z'));
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const audits: string[] = [];
+    const c = makeCtx(dcSource(() => dc), () => [win()], (_a, action) => audits.push(action));
+    try {
+      await c.poller.takeDriftSnapshot('e1'); // baseline 09:30
+      vi.setSystemTime(new Date('2026-12-27T11:45:00Z')); // fenêtre terminée (11:30)
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1'); // écart firstSeenAt 11:45 — HORS fenêtre, planned=false
+      const internals = c.poller as unknown as { states: Map<string, unknown>; driftTick(st: unknown, now: number): Promise<void> };
+      await internals.driftTick(internals.states.get('e1'), new Date('2026-12-27T11:46:00Z').getTime());
+      const st = c.store.load('e1');
+      expect(st.diffs).toHaveLength(1); // reste pour un humain
+      expect(st.diffs[0]!.planned).toBeFalsy();
+      expect(audits).not.toContain('config-drift.auto-accept');
+    } finally {
+      rmSync(c.dir, { recursive: true, force: true });
+      vi.useRealTimers();
+    }
+  });
+
+  it('fenêtre terminée AVANT le démarrage du process → PAS d’acceptation rétroactive (borne = instantation)', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-27T10:00:00Z'));
+    let dc: Record<string, unknown> = { keyboard: 'fr' };
+    const audits1: string[] = [];
+    const c = makeCtx(dcSource(() => dc), () => [win()], (_a, action) => audits1.push(action));
+    try {
+      await c.poller.takeDriftSnapshot('e1'); // baseline 10:00
+      vi.setSystemTime(new Date('2026-12-27T11:00:00Z'));
+      dc = { keyboard: 'en' };
+      await c.poller.takeDriftSnapshot('e1'); // écart planned 11:00
+      expect(c.store.load('e1').diffs[0]!.planned).toBe(true);
+      // NOUVEAU process à 12:00 (fenêtre terminée à 11:30), MÊME store.
+      vi.setSystemTime(new Date('2026-12-27T12:00:00Z'));
+      const audits2: string[] = [];
+      const c2 = makeCtx(dcSource(() => dc), () => [win()], (_a, action) => audits2.push(action), c.store);
+      const internals = c2.poller as unknown as { states: Map<string, unknown>; driftTick(st: unknown, now: number): Promise<void> };
+      await internals.driftTick(internals.states.get('e1'), new Date('2026-12-27T12:01:00Z').getTime());
+      expect(c2.store.load('e1').diffs).toHaveLength(1); // PAS accepté rétroactivement
+      expect(audits2).not.toContain('config-drift.auto-accept');
+      rmSync(c2.dir, { recursive: true, force: true });
     } finally {
       rmSync(c.dir, { recursive: true, force: true });
       vi.useRealTimers();

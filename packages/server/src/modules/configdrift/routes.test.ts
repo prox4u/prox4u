@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import Fastify from 'fastify';
@@ -541,6 +541,73 @@ describe('GET /api/config-drift/events (DRF-E1, plan 52)', () => {
     expect(empty.events).toHaveLength(0);
     const huge = await app.inject({ method: 'GET', url: '/api/config-drift/events?limit=99999' });
     expect(huge.statusCode).toBe(200); // bornée (pas de crash)
+    await app.close();
+  });
+});
+
+describe('plan 71 (DRF-V2/E1) — GET /snapshots + /history-diff', () => {
+  /** Sème l'historique borné d'un endpoint directement dans le store (fichier). */
+  function seedHistory(dir: string, endpointId: string, snaps: Array<{ takenAt: number; keyboard: string }>): void {
+    const mk = (t: number, keyboard: string) => ({ collectedAt: t, categories: { dc: { keyboard } } });
+    const list = snaps.map((s) => mk(s.takenAt, s.keyboard));
+    writeFileSync(
+      path.join(dir, `${endpointId}.json`),
+      JSON.stringify({
+        baselineAt: list[0]!.collectedAt,
+        baseline: list[0]!,
+        lastSnapshotAt: list[list.length - 1]!.collectedAt,
+        lastSnapshot: list[list.length - 1]!,
+        diffs: [],
+        snapshots: list,
+      }),
+      { mode: 0o600 },
+    );
+  }
+
+  it('GET /snapshots → métadonnées takenAt (jamais les catégories) ; endpoint absent → 400', async () => {
+    const { app, dir } = await buildApp('user');
+    seedHistory(dir, 'e-hist', [
+      { takenAt: 1000, keyboard: 'fr' },
+      { takenAt: 2000, keyboard: 'fr' },
+      { takenAt: 3000, keyboard: 'en' },
+    ]);
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift/snapshots?endpoint=e-hist' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { endpointId: string; snapshots: Array<{ takenAt: number }>; max: number };
+    expect(body.endpointId).toBe('e-hist');
+    expect(body.snapshots.map((s) => s.takenAt)).toEqual([1000, 2000, 3000]);
+    expect(body.max).toBe(30);
+    expect(JSON.stringify(body)).not.toContain('keyboard'); // catégories JAMAIS sorties
+    const noEp = await app.inject({ method: 'GET', url: '/api/config-drift/snapshots' });
+    expect(noEp.statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('GET /history-diff → diff serveur from→to ; takenAt inconnu → 400 ; <2 snapshots → 422', async () => {
+    const { app, dir } = await buildApp('user');
+    seedHistory(dir, 'e-hist', [
+      { takenAt: 1000, keyboard: 'fr' },
+      { takenAt: 2000, keyboard: 'fr' },
+      { takenAt: 3000, keyboard: 'en' },
+    ]);
+    const res = await app.inject({ method: 'GET', url: '/api/config-drift/history-diff?endpoint=e-hist&from=2000&to=3000' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { endpointId: string; from: number; to: number; diffs: Array<{ path: string; op: string; before: string; after: string }> };
+    expect(body.diffs).toEqual([
+      expect.objectContaining({ path: 'dc.keyboard', op: 'changed', before: 'fr', after: 'en' }),
+    ]);
+    // Identiques → pas de diff.
+    const same = await app.inject({ method: 'GET', url: '/api/config-drift/history-diff?endpoint=e-hist&from=1000&to=2000' });
+    expect((same.json() as { diffs: unknown[] }).diffs).toHaveLength(0);
+    // takenAt inconnu → 400.
+    const unknown = await app.inject({ method: 'GET', url: '/api/config-drift/history-diff?endpoint=e-hist&from=1000&to=9999' });
+    expect(unknown.statusCode).toBe(400);
+    // Paramètres absents → 400.
+    const missing = await app.inject({ method: 'GET', url: '/api/config-drift/history-diff?endpoint=e-hist&from=1000' });
+    expect(missing.statusCode).toBe(400);
+    // Endpoint sans historique (<2) → 422.
+    const none = await app.inject({ method: 'GET', url: '/api/config-drift/history-diff?endpoint=e2&from=1&to=2' });
+    expect(none.statusCode).toBe(422);
     await app.close();
   });
 });

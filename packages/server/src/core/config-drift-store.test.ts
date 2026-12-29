@@ -74,6 +74,25 @@ describe('ConfigDriftStore', () => {
     expect(store.load('ep2').diffTotal).toBeUndefined();
   });
 
+  it('plan 71 (DRF-V2/E1) : snapshots bornés N=30 (plus récent EN DERNIER) ; legacy → clé absente', () => {
+    const store = new ConfigDriftStore(dir, logger);
+    const snaps = Array.from({ length: 35 }, (_, i) => ({
+      collectedAt: NOW + i,
+      categories: { dc: { keyboard: 'fr' } },
+    }));
+    store.save('ep1', { ...stateWithDiffs(1), snapshots: snaps });
+    const loaded = store.load('ep1');
+    expect(loaded.snapshots).toHaveLength(30);
+    expect(loaded.snapshots![0]!.collectedAt).toBe(NOW + 5); // 5 plus anciens purgés
+    expect(loaded.snapshots![29]!.collectedAt).toBe(NOW + 34); // le plus récent en dernier
+    // Fichier legacy (sans snapshots) → clé absente (dégradation gracieuse).
+    writeFileSync(
+      path.join(dir, 'ep2.json'),
+      JSON.stringify({ baselineAt: null, baseline: null, lastSnapshotAt: NOW, lastSnapshot: null, diffs: [] }),
+    );
+    expect(store.load('ep2').snapshots).toBeUndefined();
+  });
+
   it('purgeAged (D6-lite) : diffs figés au-delà de maxAge retirés (âge réel lastSeenAt)', () => {
     const store = new ConfigDriftStore(dir, logger, 500, 3_600_000); // 1 h
     const st = stateWithDiffs(3);

@@ -4,8 +4,11 @@ import {
   DRIFT_COMPARE_CATEGORIES,
   DRIFT_COMPARE_DEFAULT_IGNORE,
   DRIFT_MAX_COMPARE_IGNORE,
+  DRIFT_MAX_SNAPSHOTS,
   driftCompareClusters,
   driftCountByCategory,
+  driftDiffSnapshots,
+  driftFilterExcluded,
   driftSeverity,
   type DriftSnapshot,
 } from '@prox4u/shared';
@@ -48,7 +51,11 @@ const DRIFT_ACCEPT_MAX_COMMENT = 500;
  * - GET  /api/config-drift/events           (session — DRF-E1, plan 52) —
  *   journal des événements de dérive (`appeared`/`resolved` émis par le tick
  *   poller, `accepted` par la route accept — double écriture avec
- *   DriftAcceptJournal), requête bornée (endpoint/type/période/chemin).
+ *   DriftAcceptJournal), requête bornée (endpoint/type/période/chemin) ;
+ * - GET  /api/config-drift/snapshots        (session — plan 71 DRF-V2/E1) —
+ *   métadonnées de l'historique borné N=30 (takenAt) ;
+ * - GET  /api/config-drift/history-diff     (session — plan 71) — diff serveur
+ *   entre deux snapshots (`from`/`to` = takenAt).
  *
  * Lecture seule côté PVE (décision 2026-12-10) : les seules écritures sont le
  * store local `data/config-drift/<endpointId>.json` + le journal d'acceptations.
@@ -112,6 +119,57 @@ export function registerConfigDrift(app: FastifyInstance, ctx: AppContext, polle
       exclusions,
       fetchedAt,
     });
+  });
+
+  // --- Plan 71 (DRF-V2/E1) — historique borné N=30 + comparaison deux dates ---
+
+  /**
+   * Métadonnées de l'historique (sélecteur UI) — les CATÉGORIES complètes ne
+   * sortent JAMAIS (même principe que les modèles DRF-D3). `takenAt` = epoch ms.
+   */
+  app.get('/api/config-drift/snapshots', async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const endpointId = typeof q.endpoint === 'string' ? q.endpoint.trim() : '';
+    const store = ctx.configDrift;
+    if (!store) return reply.code(503).send({ error: 'store config-drift non monté' });
+    if (endpointId === '') return reply.code(400).send({ error: 'endpoint requis' });
+    const st = store.load(endpointId);
+    reply.send({
+      endpointId,
+      snapshots: (st.snapshots ?? []).map((s) => ({ takenAt: s.collectedAt })),
+      max: DRIFT_MAX_SNAPSHOTS,
+    });
+  });
+
+  /**
+   * Diff CALCULÉ CÔTÉ SERVEUR entre DEUX snapshots de l'historique
+   * (`from`/`to` = `takenAt` epoch ms de la liste — `from` = référence,
+   * `to` = courant ; sens « ce qui a changé de from à to »). Exclusions
+   * `drift.json` appliquées (cohérent DRF-C/C2). La route `/compare`
+   * inter-clusters EXISTANTE est inchangée.
+   */
+  app.get('/api/config-drift/history-diff', async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const endpointId = typeof q.endpoint === 'string' ? q.endpoint.trim() : '';
+    const from = Number(q.from);
+    const to = Number(q.to);
+    const store = ctx.configDrift;
+    if (!store) return reply.code(503).send({ error: 'store config-drift non monté' });
+    if (endpointId === '') return reply.code(400).send({ error: 'endpoint requis' });
+    if (!Number.isFinite(from) || !Number.isFinite(to)) {
+      return reply.code(400).send({ error: 'from/to requis (epoch ms — takenAt de la liste /snapshots)' });
+    }
+    const st = store.load(endpointId);
+    const snaps = st.snapshots ?? [];
+    if (snaps.length < 2) {
+      return reply.code(422).send({ error: "pas d'historique suffisant pour cet endpoint (≥ 2 snapshots requis)" });
+    }
+    const a = snaps.find((s) => s.collectedAt === from);
+    const b = snaps.find((s) => s.collectedAt === to);
+    if (!a || !b) return reply.code(400).send({ error: 'snapshot inconnu — from/to doivent être des takenAt listés par /snapshots' });
+    const exclusions = ctx.driftConfig?.getExclusions() ?? [];
+    const diffs = driftFilterExcluded(driftDiffSnapshots(a, b), exclusions);
+    reply.send({ endpointId, from, to, diffs, counts: driftCountByCategory(diffs), fetchedAt: Date.now() });
   });
 
   app.post('/api/admin/config-drift/baseline', async (req, reply) => {

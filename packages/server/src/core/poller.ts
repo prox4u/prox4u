@@ -413,6 +413,13 @@ interface EndpointState {
    */
   agentActive: Map<number, boolean>;
   /**
+   * Plan 71 (OVW récence) — epoch ms de la PREMIÈRE vue par id d'alerte
+   * (cycle de vie EN MÉMOIRE : alerte absente un tick réussi → clé purgée,
+   * une récurrence est « fraîche » ; RESET au redémarrage du process —
+   * documenté). Consommé par `buildAlertGroups` (tri récence).
+   */
+  alertFirstSeen: Map<string, number>;
+  /**
    * Âge du snapshot le plus vieux par vmid (jours), mis à jour par le réchauffage
    * background (check `stuck_snapshots`). `ageDays=null` = pas de snapshot.
    * Absence d'entrée = inconnu (1ers ticks) → le check ne produit pas de constat.
@@ -466,6 +473,12 @@ export interface EndpointBackups {
  */
 export class Poller implements CollectedData {
   private states = new Map<string, EndpointState>();
+  /** Plan 71 (DRF-V2/E2(b)) — instantiation du process : borne BASSE des scans « fins de fenêtre » (pas de rétroactif). */
+  private processStartedAt = Date.now();
+  /** Plan 71 (DRF-V2/E2(b)) — horodatage du dernier scan « fins de fenêtre » PAR endpoint (ms). */
+  private driftAutoAcceptScanAt = new Map<string, number>();
+  /** Plan 71 — fenêtres déjà auto-acceptées (idempotence ; `acceptDriftPaths` est lui-même idempotent). */
+  private driftAutoAcceptProcessed = new Set<string>();
   private multi: MultiDashboardSnapshot | null = null;
   private timer: NodeJS.Timeout | null = null;
   private ticking = false;
@@ -637,6 +650,7 @@ export class Poller implements CollectedData {
         daily: [],
         lastDayKey: null,
         agentActive: new Map(),
+        alertFirstSeen: new Map(),
         snapshotAge: new Map(),
         psi: new Map(),
         lastNodes: [],
@@ -1317,6 +1331,9 @@ export class Poller implements CollectedData {
     const store = this.ctx.configDrift;
     if (!store) return;
     const rt = st.rt;
+    // Plan 71 (DRF-V2/E2(b)) — acceptation STRICTE auto des fins de fenêtre
+    // « planned » (indépendante de l'intervalle de collecte — toujours scan).
+    await this.autoAcceptEndedDriftWindows(st, now);
     try {
       const state = store.load(rt.id);
       const intervalMs = this.ctx.driftConfig?.getIntervalMs() ?? DRIFT_SNAPSHOT_INTERVAL_MS;
@@ -1341,6 +1358,10 @@ export class Poller implements CollectedData {
         lastSnapshotAt: snap.collectedAt,
         lastSnapshot: snap,
         diffs: state.diffs,
+        // Plan 71 (DRF-V2/E1) — historique borné (plus récent EN DERNIER ;
+        // plafond appliqué par le store). Add-only : état legacy sans clé → la
+        // clé apparaît ici (premier point d'historique).
+        snapshots: [...(state.snapshots ?? []), snap],
       };
       if (state.baseline == null || state.baselineAt == null) {
         next.baseline = snap;
@@ -1433,6 +1454,8 @@ export class Poller implements CollectedData {
       lastSnapshotAt: snap.collectedAt,
       lastSnapshot: snap,
       diffs: [],
+      // Plan 71 (DRF-V2/E1) — la baseline réinitialisée EST un point d'historique.
+      snapshots: [...(prevState.snapshots ?? []), snap],
     });
     this.ctx.logger.info(`config-drift ${endpointId} : baseline réinitialisée (${Object.keys(snap.categories).join(', ')})`);
     return { ok: true, message: `baseline posée (${Object.keys(snap.categories).join(', ')})` };
@@ -1472,6 +1495,8 @@ export class Poller implements CollectedData {
       lastSnapshotAt: snap.collectedAt,
       lastSnapshot: snap,
       diffs: prevState.diffs,
+      // Plan 71 (DRF-V2/E1) — « Vérifier maintenant » = point d'historique.
+      snapshots: [...(prevState.snapshots ?? []), snap],
     };
     let message: string;
     if (prevState.baseline == null || prevState.baselineAt == null) {
@@ -1499,6 +1524,80 @@ export class Poller implements CollectedData {
     }
     this.ctx.logger.info(`config-drift ${endpointId} : instantané à la demande (${Object.keys(snap.categories).join(', ')})`);
     return { ok: true, message, diffCount: next.diffs.length };
+  }
+
+  /**
+   * Plan 71 (DRF-V2/E2(b) — décision utilisateur 2026-12-29) — acceptation
+   * STRICTE automatique en fin de fenêtre de maintenance « planned ».
+   *
+   * Pour chaque fenêtre `scope:'cluster'` + `effects.drift === 'planned'` (même
+   * endpoint) TERMINÉE depuis le dernier scan (`end ∈ (scannedAt, now]`), jamais
+   * traitée : les diffs du journal dont `firstSeenAt ∈ [start, end)` ET encore
+   * marqués `planned` (double condition STRICTE) sont acceptés via
+   * `acceptDriftPaths` (réécriture baseline CES chemins uniquement) + audit
+   * dédié `config-drift.auto-accept` (acteur système).
+   *
+   * Garde-fous (le « (b) ») : fenêtre sans effet `planned` → RIEN ; écart dont
+   * `firstSeenAt` hors fenêtre → reste humain ; écart résolu → absent du journal,
+   * rien à accepter. Idempotence : Set<windowId> en mémoire + `acceptDriftPaths`
+   * idempotent lui-même (chemins déjà dans la baseline → skipped). Le scan
+   * démarre AU DÉMARRAGE DU PROCESS (une fenêtre terminée avant ne est PAS
+   * acceptée rétroactivement — honnête) ; endpoint down au scan → l'acceptation
+   * se fait au tick suivant réussi (la condition `firstSeenAt` protège toujours).
+   * Ne lève JAMAIS (fire-and-forget du tick, comme la collecte).
+   */
+  private async autoAcceptEndedDriftWindows(st: EndpointState, now: number): Promise<void> {
+    const store = this.ctx.configDrift;
+    if (!store) return;
+    const endpointId = st.rt.id;
+    // Premier scan de cet endpoint = instantation du process (pas de fenêtre
+    // antérieure acceptée rétroactivement).
+    const from = this.driftAutoAcceptScanAt.get(endpointId) ?? this.processStartedAt;
+    this.driftAutoAcceptScanAt.set(endpointId, now);
+    const windows = this.ctx.maintenance?.list() ?? [];
+    const ended = windows.filter(
+      (w) =>
+        w.scope === 'cluster' &&
+        w.effects?.drift === 'planned' &&
+        w.endpointId === endpointId &&
+        w.end <= now &&
+        w.end > from &&
+        !this.driftAutoAcceptProcessed.has(w.id),
+    );
+    for (const w of ended) {
+      this.driftAutoAcceptProcessed.add(w.id);
+      try {
+        const state = store.load(endpointId);
+        const targets = state.diffs.filter(
+          (d) => d.planned === true && d.firstSeenAt != null && d.firstSeenAt >= w.start && d.firstSeenAt < w.end,
+        );
+        if (targets.length === 0) {
+          this.ctx.logger.info(`config-drift ${endpointId} : fenêtre « ${w.motif} » terminée — aucun écart planned dans la fenêtre, rien à accepter`);
+          continue;
+        }
+        const res = await this.acceptDriftPaths(
+          endpointId,
+          targets.map((d) => d.path),
+          { id: 'system', username: 'system' },
+          `acceptation auto — fenêtre « ${w.motif} »${w.ticket ? ` (${w.ticket})` : ''}`,
+        );
+        if (!res.ok) {
+          this.ctx.logger.warn(`config-drift ${endpointId} : acceptation auto fenêtre « ${w.motif} » en échec — ${res.message}`);
+          continue;
+        }
+        this.ctx.auth.audit.append(
+          { id: 'system', username: 'system' },
+          'config-drift.auto-accept',
+          endpointId,
+          { windowId: w.id, paths: targets.length, applied: res.applied?.length ?? 0, skipped: res.skipped?.length ?? 0 },
+        );
+        this.ctx.logger.info(
+          `config-drift ${endpointId} : acceptation auto — fenêtre « ${w.motif} » terminée, ${res.applied?.length ?? 0} écart(s) planned accepté(s)`,
+        );
+      } catch (err) {
+        this.ctx.logger.warn(`config-drift ${endpointId} : acceptation auto fenêtre « ${w.motif} » impossible — ${(err as Error).message}`);
+      }
+    }
   }
 
   /**
@@ -1542,6 +1641,9 @@ export class Poller implements CollectedData {
       lastSnapshotAt: prevState.lastSnapshotAt,
       lastSnapshot: current,
       diffs,
+      // Plan 71 (DRF-V2/E1) — PRÉSERVER l'historique borné (sinon chaque
+      // acceptation effacerait les snapshots du fichier au save suivant).
+      ...(prevState.snapshots != null ? { snapshots: prevState.snapshots } : {}),
     });
     this.ctx.driftAccepts?.append({
       at: now,
@@ -2042,6 +2144,19 @@ export class Poller implements CollectedData {
         quorumDetail,
       };
       const alerts = [...buildAlerts(nodeHealth, kpis, pra, clusterInfo), ...influxAlerts(this.ctx.influx)];
+      // Plan 71 (OVW récence) — cycle de vie : première vue par id (mémoire,
+      // reset au restart documenté) ; absente un tick réussi → purgée.
+      const alertNow = Date.now();
+      const alertSeen = new Set<string>();
+      for (const a of alerts) {
+        alertSeen.add(a.id);
+        const first = st.alertFirstSeen.get(a.id);
+        if (first == null) st.alertFirstSeen.set(a.id, alertNow);
+        a.firstSeenAt = first ?? alertNow;
+      }
+      for (const id of [...st.alertFirstSeen.keys()]) {
+        if (!alertSeen.has(id)) st.alertFirstSeen.delete(id);
+      }
       // Plan 28 — pénalité « Backup » du Health Score (health.json `backup`,
       // DÉSACTIVÉE par défaut — onglet Administration « Health Score ») : VMs
       // DÉMARRÉES sans backup / dont le backup dépasse le seuil. Source :

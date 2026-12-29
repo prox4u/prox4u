@@ -1,6 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { DRIFT_MAX_AGE_MS, DRIFT_MAX_DIFFS, driftEmptyState, type DriftSnapshot, type DriftState } from '@prox4u/shared';
+import {
+  DRIFT_MAX_AGE_MS,
+  DRIFT_MAX_DIFFS,
+  DRIFT_MAX_SNAPSHOTS,
+  driftEmptyState,
+  type DriftSnapshot,
+  type DriftState,
+} from '@prox4u/shared';
 
 /**
  * Store de la dérive de configuration (piste D1, GitHub #50) — un fichier
@@ -55,6 +62,11 @@ export class ConfigDriftStore {
         diffs: Array.isArray(parsed.diffs) ? parsed.diffs : [],
         // D6-lite (plan 29) — add-only : fichier legacy sans diffTotal → absent.
         ...(typeof parsed.diffTotal === 'number' ? { diffTotal: parsed.diffTotal } : {}),
+        // Plan 71 (DRF-V2/E1) — add-only : historique borné (legacy absent →
+        // l'historique se remplit au premier snapshot ; dégradation gracieuse).
+        ...(Array.isArray(parsed.snapshots)
+          ? { snapshots: parsed.snapshots.filter(isPlainSnapshot).slice(-DRIFT_MAX_SNAPSHOTS) }
+          : {}),
       };
     } catch (err) {
       this.logger.warn(`config-drift : lecture ${endpointId} impossible — ${(err as Error).message}`);
@@ -82,6 +94,11 @@ export class ConfigDriftStore {
         lastSnapshot: state.lastSnapshot,
         diffs: bounded,
         diffTotal: state.diffs.length,
+        // Plan 71 (DRF-V2/E1) — historique borné N=30 (le plus récent en DERNIER).
+        // Absent de l'état entrant (legacy) → clé absente du fichier (add-only).
+        ...(state.snapshots != null
+          ? { snapshots: state.snapshots.filter(isPlainSnapshot).slice(-DRIFT_MAX_SNAPSHOTS) }
+          : {}),
       };
       const f = this.file(endpointId);
       mkdirSync(path.dirname(f), { recursive: true });
