@@ -861,6 +861,7 @@ export const fr: Record<string, string> = {
   'vm.views.preset.backupOld': 'Backup > 48 h',
   'vm.views.preset.oldSnapshots': 'Vieux snapshots (> 7 j)',
   'vm.views.preset.privilegedLxc': 'LXC privilégiés',
+  'vm.views.preset.stoppedLong': 'Arrêtées depuis longtemps',
   'vm.export.csv': 'CSV',
   'vm.export.json': 'JSON',
   'vm.export.scopeAll': 'Tous les clusters',

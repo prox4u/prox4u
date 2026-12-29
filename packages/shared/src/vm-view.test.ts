@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { VmSummary } from './types';
 import {
   applyVmPreset,
+  lastStopAtMs,
   buildVmTree,
   buildVmTreeByPool,
   buildVmTreeByTag,
@@ -662,8 +663,8 @@ describe('VMS-D2 — presets (vues prédéfinies)', () => {
     expect(ids(applyVmPreset(rows, 'privileged-lxc', backupAt, NOW))).toEqual([4]);
   });
 
-  it('5 presets, isVmPresetId strict, seuils figés (spec 06 §D2 / défaut audit)', () => {
-    expect(VM_PRESET_VIEWS).toHaveLength(5);
+  it('6 presets (5 + stopped-long 63), isVmPresetId strict, seuils figés', () => {
+    expect(VM_PRESET_VIEWS).toHaveLength(6);
     expect(isVmPresetId('agent-down')).toBe(true);
     expect(isVmPresetId('nope')).toBe(false);
     expect(isVmPresetId(null)).toBe(false);
@@ -695,5 +696,39 @@ describe('VMS-D3 — export CSV / JSON', () => {
     expect(parsed.filters).toEqual({ q: 'web', sort: 'cpuPct' });
     expect(parsed.columns).toEqual(['name', 'vmid']);
     expect(parsed.rows).toEqual([{ name: 'a', vmid: 1 }]);
+  });
+});
+
+describe('63 lot 1c — preset « arrêtées depuis longtemps »', () => {
+  const NOW_SEC = 1_800_000_000;
+  const NOW_MS = NOW_SEC * 1000;
+  const rows = [
+    { endpointId: 'ep', vm: { vmid: 1, status: 'stopped' } as never },
+    { endpointId: 'ep', vm: { vmid: 2, status: 'stopped' } as never },
+    { endpointId: 'ep', vm: { vmid: 3, status: 'running' } as never },
+  ];
+  const backupAt = () => undefined;
+
+  it('lastStopAtMs : dernier arrêt (qmstop/pctstop/qmshutdown) ; autres kinds/types ignorés', () => {
+    const events = [
+      { t: NOW_MS - 100_000, kind: 'task', taskType: 'qmstart' },
+      { t: NOW_MS - 500_000, kind: 'task', taskType: 'qmstop' },
+      { t: NOW_MS - 200_000, kind: 'task', taskType: 'pctstop' },
+      { t: NOW_MS - 100_000, kind: 'node' },
+      { t: NOW_MS - 50, kind: 'task', taskType: 'vzdump' },
+    ] as never[];
+    expect(lastStopAtMs(events)).toBe(NOW_MS - 200_000);
+    expect(lastStopAtMs([])).toBeNull();
+  });
+
+  it('stopped-long : arrêtées + arrêt connu > 30 j ; arrêt récent ou inconnu exclus ; running exclue', () => {
+    const stopAt = (r: { vm: { vmid: number } }) =>
+      r.vm.vmid === 1 ? NOW_MS - 40 * 86_400_000 : r.vm.vmid === 2 ? NOW_MS - 5 * 86_400_000 : null;
+    const out = applyVmPreset(rows, 'stopped-long', backupAt, NOW_SEC, stopAt as never);
+    expect(out.map((r) => r.vm.vmid)).toEqual([1]);
+  });
+
+  it('stopped-long sans callback stopAtMs → [] (jamais supposer « longtemps »)', () => {
+    expect(applyVmPreset(rows, 'stopped-long', backupAt, NOW_SEC)).toEqual([]);
   });
 });

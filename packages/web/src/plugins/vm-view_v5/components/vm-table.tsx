@@ -7,6 +7,7 @@ import {
   filterVmRowsWithEp,
   groupVmRowsWithEp,
   isVmPresetId,
+  lastStopAtMs,
   sortVmRowsByBackup,
   sortVmRowsWithEp,
   vmExportToCsv,
@@ -28,7 +29,7 @@ import { SortableHead } from '../../../components/ui/sortable-head';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../../components/ui/table';
 import { cn } from '../../../lib/utils';
 import { datedFilename, downloadText } from '../../../lib/download';
-import { fetchBackups } from '../../../core/api/apiClient';
+import { fetchBackups, fetchTimeline } from '../../../core/api/apiClient';
 import { useVisibilityInterval } from '../lib/use-visibility-interval';
 import { VM_RIGHT_ALIGNED_COLUMNS, renderVmCell, vmCellText, type VmCellCtx } from './vm-columns';
 
@@ -279,6 +280,54 @@ export function VmTable(props: Props) {
     [backupMap],
   );
 
+  // 63 lot 1c — preset « arrêtées depuis longtemps » : instant du DERNIER arrêt
+  // par ligne (tâches timeline qmstop/pctstop/qmshutdown, PUR lastStopAtMs) —
+  // fetch SEULEMENT quand le preset est actif (N appels = VMs arrêtées, plafonné
+  // 50), échec silencieux (inconnu = exclue du preset, jamais supposé).
+  const [stopMap, setStopMap] = useState<Map<string, number | null> | null>(null);
+  const stoppedKeysKey = useMemo(
+    () =>
+      rows
+        .filter((r) => r.vm.status === 'stopped')
+        .map((r) => `${r.endpointId}/${r.vm.vmid}`)
+        .sort()
+        .join(','),
+    [rows],
+  );
+  useEffect(() => {
+    if (preset !== 'stopped-long') {
+      setStopMap(null);
+      return;
+    }
+    let on = true;
+    const capped = stoppedKeysKey ? stoppedKeysKey.split(',').slice(0, 50) : [];
+    void Promise.allSettled(
+      capped.map((key) => {
+        const sep = key.indexOf('/');
+        return fetchTimeline({ endpoint: key.slice(0, sep), vmid: key.slice(sep + 1), limit: 50 })
+          .then((r) => lastStopAtMs(r.events))
+          .catch(() => null);
+      }),
+    ).then((res) => {
+      if (!on) return;
+      const m = new Map<string, number | null>();
+      capped.forEach((key, i) => {
+        const r = res[i];
+        m.set(key, r != null && r.status === 'fulfilled' ? r.value : null);
+      });
+      setStopMap(m);
+    });
+    return () => {
+      on = false;
+    };
+  }, [preset, stoppedKeysKey]);
+
+  /** Dernier arrêt connu d'une ligne (epoch MS) — undefined = inconnu. */
+  const stopAtMs = useMemo(
+    () => (r: { endpointId: string; vm: VmSummary }) => stopMap?.get(`${r.endpointId}/${r.vm.vmid}`),
+    [stopMap],
+  );
+
   // 19.1 (V2) : filtre + tri DIRECTEMENT sur les lignes `{ vm, endpointId }` —
   // plus de jointure par vmid (`byVmid`), qui écrasait les doublons inter-clusters.
   // VMS-B : pré-filtre nœud (identité COMPLÈTE endpoint/nœud — deux clusters
@@ -299,9 +348,11 @@ export function VmTable(props: Props) {
       }
     }
     const backupPreset = preset === 'no-backup' || preset === 'backup-old';
-    if (preset && (backupMap !== null || !backupPreset)) {
+    // 63 lot 1c — le preset « arrêtées depuis longtemps » n'agit qu'après la
+    // première réponse timeline (stopMap !== null) — sinon liste vide trompeuse.
+    if (preset && (backupMap !== null || !backupPreset) && (preset !== 'stopped-long' || stopMap !== null)) {
       const nowSec = Math.floor(Date.now() / 1000);
-      base = applyVmPreset(base, preset, backupAt, nowSec);
+      base = applyVmPreset(base, preset, backupAt, nowSec, stopAtMs);
     }
     const filtered = filterVmRowsWithEp(
       base,
@@ -318,7 +369,7 @@ export function VmTable(props: Props) {
     return sortKey === 'lastBackup'
       ? sortVmRowsByBackup(filtered, sortDir, backupAt)
       : sortVmRowsWithEp(filtered, sortKey, sortDir);
-  }, [rows, nodefSel, preset, backupMap, backupAt, query, clusterSel, statusSel, typeSel, sortKey, sortDir]);
+  }, [rows, nodefSel, preset, backupMap, backupAt, stopMap, stopAtMs, query, clusterSel, statusSel, typeSel, sortKey, sortDir]);
 
   const running = sorted.filter((r) => r.vm.status === 'running').length;
   const stopped = sorted.length - running;

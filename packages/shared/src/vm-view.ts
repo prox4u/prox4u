@@ -1,3 +1,4 @@
+import type { TimelineEvent } from './timeline.js';
 import type { VmPressure, VmSummary } from './types';
 import { csvCell } from './chargeback.js';
 
@@ -371,7 +372,7 @@ export const VM_SNAPSHOT_STALE_DAYS = 7;
 export const VM_BACKUP_STALE_HOURS = 48;
 
 /** VMS-D2 — id d'un preset (fixe — pas supprimable, pas renommable). */
-export type VmPresetId = 'agent-down' | 'no-backup' | 'backup-old' | 'old-snapshots' | 'privileged-lxc';
+export type VmPresetId = 'agent-down' | 'no-backup' | 'backup-old' | 'old-snapshots' | 'privileged-lxc' | 'stopped-long';
 
 /** VMS-D2 — les 5 vues prédéfinies (spec 06 §D2 ; « arrêtées depuis longtemps » REPORTÉE : aucun champ collecté). */
 export const VM_PRESET_VIEWS: readonly { id: VmPresetId; labelKey: string }[] = [
@@ -380,7 +381,30 @@ export const VM_PRESET_VIEWS: readonly { id: VmPresetId; labelKey: string }[] = 
   { id: 'backup-old', labelKey: 'vm.views.preset.backupOld' },
   { id: 'old-snapshots', labelKey: 'vm.views.preset.oldSnapshots' },
   { id: 'privileged-lxc', labelKey: 'vm.views.preset.privilegedLxc' },
+  // 63 lot 1c — « arrêtées depuis longtemps » (déférée VMS-D2 faute de champ ;
+  // collectée maintenant via les tâches d'arrêt du timeline, PUR lastStopAtMs).
+  { id: 'stopped-long', labelKey: 'vm.views.preset.stoppedLong' },
 ];
+
+/** 63 lot 1c — seuil « arrêtée depuis longtemps » (jours, figé comme les autres seuils de preset). */
+export const VM_STOPPED_LONG_DAYS = 30;
+
+/** Types de tâches PVE = arrêt d'une machine (VM QEMU ou LXC). */
+const STOP_TASK_TYPES = new Set(['qmstop', 'pctstop', 'qmshutdown']);
+
+/**
+ * 63 lot 1c — instant (epoch MS) du DERNIER arrêt connu d'une VM depuis les
+ * événements timeline (`kind=task`, type d'arrêt) — `null` si aucun arrêt vu
+ * (jamais supposé). `t` des événements = epoch MS.
+ */
+export function lastStopAtMs(events: TimelineEvent[]): number | null {
+  let max: number | null = null;
+  for (const e of events) {
+    if (e.kind !== 'task' || e.taskType == null || !STOP_TASK_TYPES.has(e.taskType)) continue;
+    if (max == null || e.t > max) max = e.t;
+  }
+  return max;
+}
 
 /** VMS-D2 — un id d'URL / de vue est-il un preset valide ? */
 export function isVmPresetId(v: string | null | undefined): v is VmPresetId {
@@ -402,6 +426,9 @@ export function applyVmPreset<T extends { vm: VmSummary; endpointId: string }>(
   preset: VmPresetId,
   backupAt: (row: T) => number | null | undefined,
   nowSec: number,
+  // 63 lot 1c — instant (epoch MS) du dernier arrêt connu d'une ligne — absent
+  // pour les presets qui n'en ont pas besoin (add-only).
+  stopAtMs?: (row: T) => number | null | undefined,
 ): T[] {
   switch (preset) {
     case 'agent-down':
@@ -417,6 +444,17 @@ export function applyVmPreset<T extends { vm: VmSummary; endpointId: string }>(
     }
     case 'old-snapshots':
       return rows.filter((r) => r.vm.oldestSnapshotAgeDays != null && r.vm.oldestSnapshotAgeDays > VM_SNAPSHOT_STALE_DAYS);
+    case 'stopped-long': {
+      // Arrêtées ET dernier arrêt connu > seuil — sans arrêt connu : exclue
+      // (jamais supposer « longtemps » sans preuve).
+      if (stopAtMs == null) return [];
+      const cutoffMs = nowSec * 1000 - VM_STOPPED_LONG_DAYS * 86_400_000;
+      return rows.filter((r) => {
+        if (r.vm.status !== 'stopped') return false;
+        const at = stopAtMs(r);
+        return at != null && at < cutoffMs;
+      });
+    }
     case 'privileged-lxc':
       return rows.filter((r) => r.vm.type === 'lxc' && r.vm.unprivileged === false);
   }
