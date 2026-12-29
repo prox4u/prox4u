@@ -487,7 +487,7 @@ export const fr: Record<string, string> = {
   'nav.nodeSensors': 'Capteurs nœuds',
   'nav.influxdb': 'InfluxDB',
   'nav.docs': 'Documentation',
-  'nav.wall': 'Mur d’écrans',
+  'nav.wall': 'Le mur',
 
   'docs.title': 'Documentation',
   'docs.subtitle': "Notices d'utilisation par module",

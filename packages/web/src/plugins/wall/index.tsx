@@ -21,7 +21,7 @@ export const wallPlugin: Plugin = {
         to: '/wall',
         labelKey: 'nav.wall',
         icon: MonitorPlay,
-        order: 25,
+        order: 11,
       },
     ],
   },
