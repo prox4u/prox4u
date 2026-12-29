@@ -5,7 +5,6 @@ import { storagePlugin } from '../../plugins/storage';
 import { vmViewPlugin } from '../../plugins/vm-view';
 import { vmViewPluginV5 } from '../../plugins/vm-view_v5';
 import { proxmoxInventoryPlugin } from '../../plugins/proxmox-inventory';
-import { centreonNscaPlugin } from '../../plugins/centreon-nsca';
 import { centreonNscaPluginV2 } from '../../plugins/centreon-nsca_v2';
 import { backupsPlugin } from '../../plugins/backups';
 import { timelinePlugin } from '../../plugins/timeline';
@@ -53,7 +52,7 @@ export const PLUGINS: Plugin[] = [
   // + v2 (ALM-D plan 32 : tableau v2 — colonnes riches masquables, filtres
   //   tout-en-URL, canal WS « alarms » K5, actions groupées, R8, exports —
   //   v1 intacte en rollback `?v=centreon-nsca`, mêmes flag + id de menu).
-  ...(FEATURES.USE_PLUGIN_CENTREON_NSCA ? [centreonNscaPlugin, centreonNscaPluginV2] : []),
+  ...(FEATURES.USE_PLUGIN_CENTREON_NSCA ? [centreonNscaPluginV2] : []),
   // Famille backups : backups PVE natifs vzdump (jobs, VMs sans backup, âge vs RPO).
   ...(FEATURES.USE_PLUGIN_BACKUPS ? [backupsPlugin] : []),
   // Famille timeline : flight recorder unifié (tâches PVE + alarmes + nœuds + audit admin).
