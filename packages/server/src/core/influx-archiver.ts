@@ -1863,13 +1863,23 @@ export class InfluxArchiver {
               continue;
             }
             const rawTime = timeIdx >= 0 ? row[timeIdx] ?? null : null;
-            const ts = influxTsToUnix(rawTime);
+            // 65 W1 (INF-D V2) — time ns ENTIER (chaîne du parseur CSV) :
+            // influxTsToUnix ne le reconnaît pas (Date.parse → NaN) → conversion
+            // epoch s ici ; ns réécrits tels quels en mode 'preserve'.
+            let nsTs: number | null = null;
+            let ts = influxTsToUnix(rawTime);
+            if (ns === 'preserve' && typeof rawTime === 'string' && /^\d{16,}$/.test(rawTime.trim())) {
+              const n = Number(rawTime.trim());
+              ts = Math.floor(n / 1e9);
+              nsTs = n;
+            }
             if (!ts) {
               ignored['no-timestamp'] += 1;
               skipped++;
               continue;
             }
-            if (hasSubSecondPrecision(rawTime)) subSecondRows++;
+            // Sous-seconde : ISO décimal OU ns entiers (granularité ns par nature).
+            if (nsTs !== null || hasSubSecondPrecision(rawTime)) subSecondRows++;
             // 65 W1 (INF-D V2) — plage PAR table (prime sur la globale D3).
             const tr = ranges?.[t.name];
             const effFrom = tr !== undefined ? tr.from : from;
@@ -1879,10 +1889,6 @@ export class InfluxArchiver {
               skipped++;
               continue;
             }
-            // 65 W1 (INF-D V2) — ns du CSV réécrits tels quels (mode preserve) ;
-            // 'seconds' = troncature seconde (comportement historique D6).
-            const nsTs = ns === 'preserve' && typeof rawTime === 'number' && Number.isInteger(rawTime) ? rawTime : null;
-            if (nsTs !== null) nsPreserved = true;
             // Tag NULL/absent (cellule CSV vide — IOx omet les clés NULL des
             // lignes JSON, et une colonne tout-NULL peut manquer du SELECT) →
             // tag OMITTED : un point sans ce tag est stocké NULL, à l'identique
