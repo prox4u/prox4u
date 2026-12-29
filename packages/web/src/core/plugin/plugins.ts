@@ -1,5 +1,4 @@
 import { hypervisionPlugin } from '../../plugins/hypervision';
-import { hypervisionPluginV2 } from '../../plugins/hypervision_v2';
 import { hypervisionPluginV5 } from '../../plugins/hypervision_v5';
 import { networkPlugin } from '../../plugins/network';
 import { storagePlugin } from '../../plugins/storage';
@@ -42,7 +41,7 @@ export const PLUGINS: Plugin[] = [
   // + v5 (socle S6 : OVW-A bugs corrigés + OVW-G réglages par carte persistés —
   //   v4 GELÉE en rollback, même clé user-config → continuité des dispositions).
   ...(FEATURES.USE_PLUGIN_HYPERVISION
-    ? [hypervisionPlugin, hypervisionPluginV2, hypervisionPluginV5]
+    ? [hypervisionPlugin, hypervisionPluginV5]
     : []),
   ...(FEATURES.USE_PLUGIN_NETWORK ? [networkPlugin] : []),
   ...(FEATURES.USE_PLUGIN_STORAGE ? [storagePlugin] : []),
