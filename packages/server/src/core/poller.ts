@@ -4,6 +4,7 @@ import {
   computeHealthScore,
   computePra,
   deriveQdeviceState,
+  matchReplicationJob,
   DRIFT_SNAPSHOT_INTERVAL_MS,
   driftApplyToBaseline,
   driftEmptyState,
@@ -65,6 +66,8 @@ import {
   type StorageVolume,
   type TopConsumer,
   type VmPressure,
+  type HaVmState,
+  type PveReplicationStatus,
 } from '@prox4u/shared';
 import { endpointMetaOf, reloadOvercommitConfig, reloadTunableConfigs, type AppConfig } from './config.js';
 import type { CollectedData } from './collected-data.js';
@@ -353,6 +356,8 @@ const INFLUX_PING_TTL_MS = 60_000;
 const AUDIT_NETWORK_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache réplication pour l'audit (check `replication_state`). */
 const AUDIT_REPLICATION_TTL_MS = 5 * 60 * 1000;
+/** TTL du cache HA + réplication par VM (63 lot 0) — quasi statique comme l'audit. */
+const HA_REPLICATION_TTL_MS = 5 * 60 * 1000;
 /** TTL du cache des tâches PVE (règles événementielles A3, GitHub #47) — 60 s. */
 const TASKS_TTL_MS = 60_000;
 /** TTL du cache backups par endpoint (piste B1, GitHub #48) — 15 min (fichiers quasi figés entre deux vzdump). */
@@ -506,6 +511,19 @@ export class Poller implements CollectedData {
    * cache 5 min par endpoint. `[]` (aucun job / échec) est aussi mis en cache.
    */
   private replicationCache = new Map<string, { at: number; replications: AuditReplication[] }>();
+
+  /** 63 lot 0 — cache HA par ressource + jobs de réplication (5 min, par endpoint). */
+  private haReplicationCache = new Map<string, { at: number; ha: Record<number, HaVmState>; jobs: PveReplicationStatus[] }>();
+
+  /** 63 lot 0 — HA par VM + jobs de réplication (cache 5 min ; jamais d'erreur). */
+  private async getHaReplications(rt: EndpointRuntime): Promise<{ ha: Record<number, HaVmState>; jobs: PveReplicationStatus[] }> {
+    const cached = this.haReplicationCache.get(rt.id);
+    if (cached && Date.now() - cached.at < HA_REPLICATION_TTL_MS) return cached;
+    const [ha, jobs] = await Promise.all([rt.source.getHaResources(), rt.source.getReplicationStatus()]);
+    const out = { at: Date.now(), ha, jobs };
+    this.haReplicationCache.set(rt.id, out);
+    return out;
+  }
   /**
    * Tâches PVE récentes par endpoint (règle événementielle `task_failed`,
    * piste A3, GitHub #47) — cache 60 s (pattern SensorDataCache : 1 appel API
@@ -2043,6 +2061,9 @@ export class Poller implements CollectedData {
         txBps: Math.round(running.reduce((sum, v) => sum + (v.netout ?? 0), 0)),
       };
 
+      // 63 lot 0 — HA par VM + jobs de réplication (cache 5 min ; parallèle du tick).
+      const haRep = await this.getHaReplications(rt);
+
       const vmSummaries = vms.map((v) => {
         // Occupation disque RÉELLE (V6) — fonction partagée avec writeInflux : LXC = PVE,
         // QEMU = cache agent invité, sinon inconnu (null, jamais le 0 trompeur du RRD PVE).
@@ -2086,6 +2107,9 @@ export class Poller implements CollectedData {
           // null = pas de snapshot ou inconnu (1ers ticks, avant le réchauffage) — le
           // check `stuck_snapshots` ne produit pas de constat sur null.
           oldestSnapshotAgeDays: st.snapshotAge.get(v.vmid)?.ageDays ?? null,
+          // 63 lot 0 — HA + réplication par VM (cache 5 min ; null = inconnu).
+          haState: haRep.ha[v.vmid] ?? null,
+          replication: matchReplicationJob(v.vmid, haRep.jobs),
         };
       });
 

@@ -3,11 +3,13 @@ import {
   deriveQuorumState,
   extractHaProbe,
   HA_PROBE_UNAVAILABLE,
+  parseHaResources,
   parseVmNets,
   subnetOf,
   type AgentFsUsage,
   type EndpointTopology,
   type HaProbeResult,
+  type HaVmState,
   type NodeBond,
   type NodeBridge,
   type NodeNic,
@@ -590,12 +592,28 @@ export class Prox4uClient implements DataSource {
     try {
       const list = await this.get<Record<string, unknown>[]>('/cluster/replication');
       return list.map((j) => ({
+        // 63 lot 0 : id du job (jointure vmid ↔ job pour le snapshot WS).
+        id: str(j.id) ?? '',
         vmid: num(j.vmid) ?? 0,
         lastResult: str(j.lastResult) ?? null,
         lastEndTime: num(j.lastEndTime),
       }));
     } catch {
       return [];
+    }
+  }
+
+  /**
+   * 63 lot 0 — état HA PAR ressource (GET /cluster/ha/resources — `{id: 'vm:<n>',
+   * state}`). Défensif : HA désarmé / endpoint indisponible / PVE ancien → {}
+   * (jamais d'erreur — le tick du poller ne doit pas dépendre du HA manager).
+   */
+  async getHaResources(): Promise<Record<number, HaVmState>> {
+    try {
+      const data = await this.get<unknown>('/cluster/ha/resources');
+      return parseHaResources(data);
+    } catch {
+      return {};
     }
   }
 

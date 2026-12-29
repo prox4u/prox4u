@@ -6145,6 +6145,22 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 63 lot 0 livré (collecte HA + réplication par VM)
+
+> Pré-requis lots 1/2 du backlog V2 — collecte transverse, une fois pour toutes.
+
+- shared PUR `vm-ha-replication.ts` : `parseHaResources` (champ PVE 9 **`sid`**
+  — bug trouvé en recette live : PVE nomme l'id de ressource `sid`, pas `id`),
+  `matchReplicationJob` (premier job du vmid), `replicationWithoutHa` (prédicat
+  W4 lot 2) + 6 tests ; `VmSummary` add-only `haState` / `replication`.
+- server : client `getHaResources()` (`/cluster/ha/resources`, défensif {}) +
+  `id` du job dans `getReplicationStatus()` ; poller cache 5 min par endpoint +
+  champs snapshot ; mock + interface `DataSource` alignés.
+- Recette live : `haState: 'started'` sur vm 104/105 (proxmox) et 100/2101
+  (clusterproxmox) = accord exact avec `/cluster/ha/resources` PVE ; `replication:
+  null` partout = 0 job de réplication au labo (vérifié directement contre PVE —
+  jamais inventé). Gates : shared 1578+6 · server tsc 0 + 1438/1438.
+
 ## ✅ Fait — 2026-12-29 : plan 62 Phase 7 P4 livré (OVW-E) — 5 widgets + dispositions DSI/Exploitation + clôture rollback v(N-1)
 
 > ① `90a59cc` top-consumers + `visibleWidgetSpecs` ; ② `e32b855`

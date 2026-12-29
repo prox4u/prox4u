@@ -955,6 +955,15 @@ export interface VmSummary {
   autostart?: boolean;
   /** Âge du snapshot le plus vieux (jours) — null si pas de snapshot · absent si inconnu (réchauffage de fond). */
   oldestSnapshotAgeDays?: number | null;
+  // --- 63 lot 0 : HA cluster + réplication PAR VM (collecte poller, cache 5 min) ---
+  /**
+   * État HA de la ressource (`/cluster/ha/resources`) — 'started'/'stopped' ;
+   * null/absent = HA désarmé, ressource non gérée, endpoint sans HA ou non
+   * collecté (jamais inventé).
+   */
+  haState?: 'started' | 'stopped' | 'unknown' | null;
+  /** Job de réplication joint au vmid — null si aucun job (jamais inventé). */
+  replication?: VmReplicationInfo | null;
 }
 
 /** Snapshot d'une VM (GET /nodes/{n}/{type}/{vmid}/snapshot). */
@@ -969,11 +978,23 @@ export interface PveVmSnapshot {
 
 /** Statut d'un job de réplication (GET /cluster/replication — statut inclus). */
 export interface PveReplicationStatus {
+  /** id du job PVE (« repjob100 »…) — 63 lot 0 : jointure vmid ↔ job. */
+  id: string;
   vmid: number;
   /** dernier résultat (« ok » / autre) — null si jamais exécuté. */
   lastResult: string | null;
   /** fin de la dernière exécution (unix secondes) — null si jamais exécuté. */
   lastEndTime: number | null;
+}
+
+/**
+ * 63 lot 0 — job de réplication joint à une VM (snapshot WS `VmSummary.replication`).
+ * `lastSync` = fin de la dernière exécution (unix s) — null si jamais exécuté.
+ */
+export interface VmReplicationInfo {
+  jobId: string;
+  lastSync: number | null;
+  lastResult: string | null;
 }
 
 /**

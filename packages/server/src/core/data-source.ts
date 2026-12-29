@@ -152,6 +152,12 @@ export interface DataSource {
   getReplicationStatus(): Promise<PveReplicationStatus[]>;
 
   /**
+   * 63 lot 0 — état HA PAR ressource (GET /cluster/ha/resources) — map vmid →
+   * état. `{}` si HA désarmé / endpoint indisponible (jamais d'erreur).
+   */
+  getHaResources(): Promise<Record<number, import('@prox4u/shared').HaVmState>>;
+
+  /**
    * Tâches PVE récentes (GET /cluster/tasks — piste A3, GitHub #47). Contrôlé
    * sur PVE 9.1 : AUCUN paramètre accepté (`start`/`type`/`limit` → 400) →
    * fetch complet, filtrage client (`filterFailedTasks` : échec = endtime +

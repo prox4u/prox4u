@@ -207,6 +207,8 @@ export { visibleWidgetSpecs, type WidgetSpecLike } from './widget-visibility.js'
 export { pveVersionSummary, type PveVersionSummary, type PveVersionNode } from './pve-versions.js';
 // 62 OVW-E (plan 62) — dispositions prêtes à l'emploi DSI / Exploitation (PUR).
 export { OVERVIEW_PRESETS, packPresetLayout, type OverviewPreset, type PackedWidget, type PresetWidgetDef } from './overview-presets.js';
+// 63 lot 0 — HA + réplication par VM : parsing/predicats PUR (pré-requis lots 1/2).
+export { parseHaResources, matchReplicationJob, replicationWithoutHa, type HaVmState, type ReplicationJobLike } from './vm-ha-replication.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';

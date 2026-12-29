@@ -336,6 +336,11 @@ export class MockSource implements DataSource {
     return [];
   }
 
+  /** Aucune ressource HA dans le mock. */
+  async getHaResources(): Promise<Record<number, import('@prox4u/shared').HaVmState>> {
+    return {};
+  }
+
   /** Aucune tâche récente dans le mock (règle `task_failed` sans échantillon). */
   async getTasks(): Promise<PveTaskInfo[]> {
     return [];
