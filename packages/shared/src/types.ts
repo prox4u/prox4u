@@ -964,6 +964,12 @@ export interface VmSummary {
   haState?: 'started' | 'stopped' | 'unknown' | null;
   /** Job de réplication joint au vmid — null si aucun job (jamais inventé). */
   replication?: VmReplicationInfo | null;
+  /**
+   * 63 lot 1a — formats disque DISTINCTS des volumes de la VM (collecte
+   * `content=images` autoritaire, Q4) — `null` = collecte indisponible (jamais
+   * supposé) ; `[]` = aucun volume vu.
+   */
+  diskFormats?: string[] | null;
 }
 
 /** Snapshot d'une VM (GET /nodes/{n}/{type}/{vmid}/snapshot). */

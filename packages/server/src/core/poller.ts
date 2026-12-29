@@ -5,6 +5,8 @@ import {
   computePra,
   deriveQdeviceState,
   matchReplicationJob,
+  mergeDiskFormats,
+  deriveDiskFormats,
   DRIFT_SNAPSHOT_INTERVAL_MS,
   driftApplyToBaseline,
   driftEmptyState,
@@ -514,6 +516,34 @@ export class Poller implements CollectedData {
 
   /** 63 lot 0 — cache HA par ressource + jobs de réplication (5 min, par endpoint). */
   private haReplicationCache = new Map<string, { at: number; ha: Record<number, HaVmState>; jobs: PveReplicationStatus[] }>();
+
+  /** 63 lot 1a — cache formats disque par VM + types de stockage (5 min, par endpoint). */
+  private diskFormatCache = new Map<string, { at: number; formats: Map<number, string[]>; types: Map<string, string> }>();
+
+  /**
+   * 63 lot 1a — formats disque par VM : collecte `content=images` (source
+   * autoritaire, Q4) + types de stockage (repli de dérivation par config VM).
+   * `content=images` vide/invalide sur certains PVE → la dérivation prend le
+   * relais (jamais de valeur inventée : null si rien de dérivable).
+   */
+  private async getDiskFormats(rt: EndpointRuntime): Promise<{ at: number; formats: Map<number, string[]>; types: Map<string, string> }> {
+    const cached = this.diskFormatCache.get(rt.id);
+    if (cached && Date.now() - cached.at < HA_REPLICATION_TTL_MS) return cached;
+    try {
+      const storages = await rt.source.getStorage();
+      const types = new Map(storages.map((st) => [st.storage, st.type]));
+      const images = await Promise.all(
+        storages
+          .filter((st) => (st.content ?? []).includes('images'))
+          .map((st) => rt.source.getStorageImages(st.storage)),
+      );
+      const out = { at: Date.now(), formats: mergeDiskFormats(images.flat()), types };
+      this.diskFormatCache.set(rt.id, out);
+      return out;
+    } catch {
+      return { at: Date.now(), formats: new Map(), types: new Map() };
+    }
+  }
 
   /** 63 lot 0 — HA par VM + jobs de réplication (cache 5 min ; jamais d'erreur). */
   private async getHaReplications(rt: EndpointRuntime): Promise<{ ha: Record<number, HaVmState>; jobs: PveReplicationStatus[] }> {
@@ -2063,6 +2093,8 @@ export class Poller implements CollectedData {
 
       // 63 lot 0 — HA par VM + jobs de réplication (cache 5 min ; parallèle du tick).
       const haRep = await this.getHaReplications(rt);
+      // 63 lot 1a — formats disque par VM (cache 5 min).
+      const diskFmt = await this.getDiskFormats(rt);
 
       const vmSummaries = vms.map((v) => {
         // Occupation disque RÉELLE (V6) — fonction partagée avec writeInflux : LXC = PVE,
@@ -2110,6 +2142,9 @@ export class Poller implements CollectedData {
           // 63 lot 0 — HA + réplication par VM (cache 5 min ; null = inconnu).
           haState: haRep.ha[v.vmid] ?? null,
           replication: matchReplicationJob(v.vmid, haRep.jobs),
+          // 63 lot 1a — formats disque distincts : collecte autoritaire d'abord,
+          // dérivation par type de stockage en repli (Q4), null sinon.
+          diskFormats: diskFmt.formats.get(v.vmid) ?? deriveDiskFormats(v.disks ?? [], diskFmt.types),
         };
       });
 

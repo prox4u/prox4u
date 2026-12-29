@@ -341,6 +341,11 @@ export class MockSource implements DataSource {
     return {};
   }
 
+  /** Aucun volume de datastore dans le mock. */
+  async getStorageImages(_storage: string): Promise<import('@prox4u/shared').PveVolumeFormat[]> {
+    return [];
+  }
+
   /** Aucune tâche récente dans le mock (règle `task_failed` sans échantillon). */
   async getTasks(): Promise<PveTaskInfo[]> {
     return [];

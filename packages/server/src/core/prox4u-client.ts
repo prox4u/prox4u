@@ -4,12 +4,14 @@ import {
   extractHaProbe,
   HA_PROBE_UNAVAILABLE,
   parseHaResources,
+  parseStorageImages,
   parseVmNets,
   subnetOf,
   type AgentFsUsage,
   type EndpointTopology,
   type HaProbeResult,
   type HaVmState,
+  type PveVolumeFormat,
   type NodeBond,
   type NodeBridge,
   type NodeNic,
@@ -598,6 +600,20 @@ export class Prox4uClient implements DataSource {
         lastResult: str(j.lastResult) ?? null,
         lastEndTime: num(j.lastEndTime),
       }));
+    } catch {
+      return [];
+    }
+  }
+
+  /**
+   * 63 lot 1a — volumes d'un datastore (GET /storage/{s}/content?content=images) :
+   * source autoritaire du format disque par VM (Q4 plan 63). `[]` si datastore
+   * indisponible (jamais d'erreur — le tick ne dépend pas d'un datastore).
+   */
+  async getStorageImages(storage: string): Promise<PveVolumeFormat[]> {
+    try {
+      const data = await this.get<unknown>(`/storage/${encodeURIComponent(storage)}/content?content=images`);
+      return parseStorageImages(data);
     } catch {
       return [];
     }

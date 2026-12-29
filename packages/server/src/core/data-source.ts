@@ -158,6 +158,12 @@ export interface DataSource {
   getHaResources(): Promise<Record<number, import('@prox4u/shared').HaVmState>>;
 
   /**
+   * 63 lot 1a — volumes d'un datastore (GET /storage/{s}/content?content=images)
+   * pour le format disque par VM. `[]` si datastore indisponible.
+   */
+  getStorageImages(storage: string): Promise<import('@prox4u/shared').PveVolumeFormat[]>;
+
+  /**
    * Tâches PVE récentes (GET /cluster/tasks — piste A3, GitHub #47). Contrôlé
    * sur PVE 9.1 : AUCUN paramètre accepté (`start`/`type`/`limit` → 400) →
    * fetch complet, filtrage client (`filterFailedTasks` : échec = endtime +

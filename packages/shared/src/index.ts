@@ -209,6 +209,8 @@ export { pveVersionSummary, type PveVersionSummary, type PveVersionNode } from '
 export { OVERVIEW_PRESETS, packPresetLayout, type OverviewPreset, type PackedWidget, type PresetWidgetDef } from './overview-presets.js';
 // 63 lot 0 — HA + réplication par VM : parsing/predicats PUR (pré-requis lots 1/2).
 export { parseHaResources, matchReplicationJob, replicationWithoutHa, type HaVmState, type ReplicationJobLike } from './vm-ha-replication.js';
+// 63 lot 1a — format disque par VM : parsing content=images + repli Q4 (PUR).
+export { parseStorageImages, deriveDiskFormatFromStorageType, deriveDiskFormats, mergeDiskFormats, type PveVolumeFormat } from './disk-format.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';
