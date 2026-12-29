@@ -1,5 +1,5 @@
 import type { FastifyInstance } from 'fastify';
-import type { InfluxShardConfig } from '../../core/influx-shards.js';
+import { shardClientsWithIds, type InfluxShardConfig } from '../../core/influx-shards.js';
 import type { AppContext } from '../../core/poller.js';
 
 /**
@@ -86,6 +86,31 @@ export function registerInfluxShardAdminRoutes(app: FastifyInstance, ctx: AppCon
   const apply = (shards: InfluxShardConfig[]): void => {
     ctx.influxShards?.reload(shards);
   };
+
+  /**
+   * 70 W2 (G4 D2 plan 70) — état PAR instance pour l'onglet « Instances » de
+   * influxdb_v3 : ping + bases par instance (globale + shards). Boucle bornée
+   * (instances = shards configurés — peu nombreuses), admin strict. ADD-ONLY :
+   * les routes existantes sont inchangées.
+   */
+  app.get('/api/admin/influx-shards/status', async () => {
+    const instances: Array<{
+      endpointId: string | null;
+      ok: boolean;
+      error?: string;
+      databases: Array<{ name: string; retention: string | null }>;
+    }> = [];
+    for (const { client, endpointId } of shardClientsWithIds(ctx)) {
+      try {
+        await client.ping();
+        const dbs = await client.listDatabases();
+        instances.push({ endpointId, ok: true, databases: dbs });
+      } catch (err) {
+        instances.push({ endpointId, ok: false, error: (err as Error).message, databases: [] });
+      }
+    }
+    return { instances };
+  });
 
   app.get('/api/admin/influx-shards', async (_req, reply) => {
     reply.send(listResponse(ctx));

@@ -12,6 +12,9 @@ const logger = { info: () => undefined, warn: () => undefined, error: () => unde
 interface RouterMock {
   reload: ReturnType<typeof vi.fn>;
   forEndpoint: ReturnType<typeof vi.fn>;
+  /** 70 W2 — allWithIds + shardEndpointIds (route statut par instance). */
+  allWithIds?: ReturnType<typeof vi.fn>;
+  shardEndpointIds?: ReturnType<typeof vi.fn>;
 }
 
 function makeCtx(over: {
@@ -25,9 +28,22 @@ function makeCtx(over: {
     { id: 'proxmox', name: 'Proxmox' },
     { id: 'cluster-b', name: 'Cluster B' },
   ];
+  const globalClient = {
+    url: 'https://global:8181',
+    ping: async () => over.ping ?? true,
+    listDatabases: async () => [{ name: 'raw', retention: '31d' }, { name: 'consolidated', retention: null }],
+  };
   const router: RouterMock = over.router ?? {
     reload: vi.fn(),
     forEndpoint: vi.fn((id?: string) => ({ url: id === 'proxmox' ? 'https://a:8181' : 'https://global:8181', ping: async () => over.ping ?? true })),
+    allWithIds: vi.fn(() => [
+      { client: globalClient, endpointId: null },
+      {
+        client: { url: 'https://a:8181', ping: async () => over.ping ?? true, listDatabases: async () => [{ name: 'raw', retention: '31d' }] },
+        endpointId: 'proxmox',
+      },
+    ]),
+    shardEndpointIds: vi.fn(() => ['proxmox']),
   };
   const ctx = {
     config: {} as AppContext['config'],
@@ -170,6 +186,36 @@ describe('admin /api/admin/influx-shards', () => {
     const res = await app.inject({ method: 'POST', url: '/api/admin/influx-shards/proxmox/test' });
     expect(res.statusCode).toBe(404);
     expect(res.json().code).toBe('no-shard');
+    await app.close();
+  });
+});
+
+describe('70 W2 — GET /api/admin/influx-shards/status (G4 D2)', () => {
+  it('état par instance : globale + shards (ping + bases) ; échec isolé → ok:false', async () => {
+    const failing = {
+      client: { url: 'https://bad:8181', ping: async () => { throw new Error('connexion refusée'); }, listDatabases: async () => [] },
+      endpointId: 'cluster-b',
+    };
+    const ctx = makeCtx({
+      router: {
+        reload: vi.fn(),
+        forEndpoint: vi.fn(),
+        allWithIds: vi.fn(() => [
+          { client: { url: 'https://global:8181', ping: async () => true, listDatabases: async () => [{ name: 'raw', retention: '31d' }] }, endpointId: null },
+          failing,
+        ]),
+        shardEndpointIds: vi.fn(() => ['cluster-b']),
+      },
+    });
+    const app = await boot(ctx);
+    const res = await app.inject({ method: 'GET', url: '/api/admin/influx-shards/status' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { instances: Array<{ endpointId: string | null; ok: boolean; error?: string; databases: Array<{ name: string }> }> };
+    expect(body.instances).toHaveLength(2);
+    expect(body.instances[0]).toMatchObject({ endpointId: null, ok: true });
+    expect(body.instances[0].databases.map((d) => d.name)).toEqual(['raw']);
+    expect(body.instances[1]).toMatchObject({ endpointId: 'cluster-b', ok: false });
+    expect(body.instances[1].error).toContain('connexion refusée');
     await app.close();
   });
 });

@@ -19,6 +19,22 @@ export interface InfluxShardsResponse {
   endpoints: Array<{ id: string; name: string }>;
 }
 
+/**
+ * 70 W2 (G4 D2 plan 70) — statut PAR instance pour l'onglet « Instances » :
+ * ping + bases (GET /api/admin/influx-shards/status — boucle serveur bornée,
+ * échec isolé par instance → ok:false). `endpointId: null` = instance globale.
+ */
+export interface InfluxShardInstanceStatus {
+  endpointId: string | null;
+  ok: boolean;
+  error?: string;
+  databases: Array<{ name: string; retention: string | null }>;
+}
+
+export interface InfluxShardStatusResponse {
+  instances: InfluxShardInstanceStatus[];
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     ...init,
@@ -72,5 +88,10 @@ export const influxShardsApi = {
       `/api/admin/influx-shards/${encodeURIComponent(endpointId)}/test`,
       { method: 'POST' },
     );
+  },
+
+  /** GET /status → ping + bases par instance (globale + shards) — 70 W2 (G4 D2). */
+  status(): Promise<InfluxShardStatusResponse> {
+    return request<InfluxShardStatusResponse>('/api/admin/influx-shards/status');
   },
 };

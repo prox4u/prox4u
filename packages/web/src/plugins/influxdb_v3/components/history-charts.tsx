@@ -178,16 +178,37 @@ function MiniChart({ title, unit, series, color, loading, empty, tf, onTf }: Min
  * débit d'écriture) + sélecteur de fenêtre (24 h / 7 j / 30 j). Données :
  * GET /api/influxdb/history. INF-B/B3 : les buckets sans data valent `null` →
  * trou dans la courbe (`connectNulls: false`) + zone grisée « pas de données ».
+ *
+ * 70 W2 (G4 plan 70) — props ADD-ONLY : `defaultRange` (échelle par défaut —
+ * câblée sur ?range= de la page v3) + `onRangeChange` (write-back URL). Le
+ * `rangeMap` interne PAR graphe est conservé (pas de régression) : `rangeOf`
+ * retombe sur `defaultRange ?? 'day'` ; chaque graphe garde son échelle propre.
  */
-export function InfluxHistoryCharts() {
+export function InfluxHistoryCharts({
+  defaultRange,
+  onRangeChange,
+}: {
+  /** Échelle par défaut de tous les graphiques (sinon « day » — défaut v2). */
+  defaultRange?: InfluxHistoryRange;
+  /** Write-back du dernier changement d'échelle (onglet Données — ?range=). */
+  onRangeChange?: (r: InfluxHistoryRange) => void;
+}) {
   const { t } = useTranslation();
   const theme = useTheme((s) => s.theme);
   const ct = chartTheme(theme);
   // Échelle PAR graphe (id → range) — indépendante d'un graphe à l'autre.
   const [rangeMap, setRangeMap] = useState<Record<string, InfluxHistoryRange>>({});
-  const rangeOf = (id: string): InfluxHistoryRange => rangeMap[id] ?? 'day';
-  const setRangeOf = (id: string, r: InfluxHistoryRange) => setRangeMap((m) => ({ ...m, [id]: r }));
-  const rangesKey = useMemo(() => [...new Set([...Object.values(rangeMap), 'day'])].join(','), [rangeMap]);
+  const rangeOf = (id: string): InfluxHistoryRange => rangeMap[id] ?? defaultRange ?? 'day';
+  const setRangeOf = (id: string, r: InfluxHistoryRange) => {
+    setRangeMap((m) => ({ ...m, [id]: r }));
+    onRangeChange?.(r);
+  };
+  // « day » reste toujours chargé (bandeau d'état `cat` + défaut v2) ;
+  // `defaultRange` ajouté pour que l'échelle d'origine soit disponible.
+  const rangesKey = useMemo(
+    () => [...new Set([...Object.values(rangeMap), defaultRange ?? 'day', 'day'])].join(','),
+    [rangeMap, defaultRange],
+  );
   const { byRange, loading } = useInfluxHistoryByRange(rangesKey);
 
   // Séries à L'ÉCHELE DU GRAPHE (chaque MiniChart lit sa propre entrée).
