@@ -16,7 +16,7 @@ export {
   RESTORE_TARGETS,
   RESTORE_IGNORED_REASONS,
   RESTORE_TARGET_DB_RE,
-  normalizeRestoreOptions,
+  normalizeRestoreOptions, type RestoreNsMode, type RestoreTableRange,
 } from './influx-restore.js';
 export type {
   RestoreTarget,

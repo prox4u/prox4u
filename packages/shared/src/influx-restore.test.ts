@@ -31,6 +31,8 @@ describe('normalizeRestoreOptions (INF-D, plan 53)', () => {
         to: null,
         dryRun: false,
         force: false,
+        ns: 'preserve', // 65 W1 — add-only (défaut preserve)
+        ranges: null, // 65 W1 — add-only (pas de plage dédiée)
       });
     }
   });
@@ -117,5 +119,46 @@ describe('normalizeRestoreOptions — instance (INF-F, plan 55)', () => {
     expect('error' in normalizeRestoreOptions({ instance: 42 })).toBe(true);
     expect('error' in normalizeRestoreOptions({ instance: '' })).toBe(true);
     expect('error' in normalizeRestoreOptions({ instance: {} })).toBe(true);
+  });
+});
+
+describe('normalizeRestoreOptions — ns + ranges (65 W1, INF-D V2)', () => {
+  it("ns : défaut 'preserve' ; 'seconds' accepté ; toute autre valeur → error", () => {
+    expect(ok({}).ns).toBe('preserve');
+    expect(ok({ ns: 'seconds' }).ns).toBe('seconds');
+    expect(ok({ ns: 'preserve' }).ns).toBe('preserve');
+    expect(err({ ns: 'nano' })).toMatch(/ns/);
+    expect(err({ ns: 42 })).toMatch(/ns/);
+    expect(err({ ns: null })).toMatch(/ns/);
+  });
+
+  it('ranges : absent/null → null ; objet vide → null ; formes invalides → error', () => {
+    expect(ok({}).ranges).toBeNull();
+    expect(ok({ ranges: null }).ranges).toBeNull();
+    expect(ok({ ranges: {} }).ranges).toBeNull();
+    expect(err({ ranges: [] })).toMatch(/ranges/);
+    expect(err({ ranges: 'x' })).toMatch(/ranges/);
+    expect(err({ ranges: 42 })).toMatch(/ranges/);
+  });
+
+  it('ranges : bornes par table validées (epoch ≥ 0, to > from, nom 1-128)', () => {
+    expect(ok({ ranges: { t1: { from: 100, to: 200 } } }).ranges).toEqual({ t1: { from: 100, to: 200 } });
+    // bornes partielles acceptées (null = non borné de ce côté)
+    expect(ok({ ranges: { t1: { from: 100 } } }).ranges).toEqual({ t1: { from: 100, to: null } });
+    expect(ok({ ranges: { t1: { to: 200 } } }).ranges).toEqual({ t1: { from: null, to: 200 } });
+    expect(ok({ ranges: { t1: {} } }).ranges).toEqual({ t1: { from: null, to: null } });
+    expect(err({ ranges: { t1: { from: -1 } } })).toMatch(/from/);
+    expect(err({ ranges: { t1: { to: -5 } } })).toMatch(/to/);
+    expect(err({ ranges: { t1: { from: 200, to: 100 } } })).toMatch(/to/); // to <= from
+    expect(err({ ranges: { t1: { from: 'abc' } } })).toMatch(/from/);
+    expect(err({ ranges: { '': { from: 0 } } })).toMatch(/table/);
+    expect(err({ ranges: { ['x'.repeat(129)]: { from: 0 } } })).toMatch(/table/);
+  });
+
+  it('ranges coexistent avec la plage globale (la table dédiée prime côté serveur)', () => {
+    const o = ok({ from: 0, to: 1000, ranges: { t1: { from: 10, to: 20 } } });
+    expect(o.from).toBe(0);
+    expect(o.to).toBe(1000);
+    expect(o.ranges).toEqual({ t1: { from: 10, to: 20 } });
   });
 });

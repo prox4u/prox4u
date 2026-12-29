@@ -66,6 +66,8 @@ export interface RestoreTableReport {
   schemaOk: boolean;
   /** Lignes à horodatage sous-seconde (D6 — seconde conservée, simple signal). */
   subSecondRows: number;
+  /** 65 W1 — ns du CSV réécrits tels quels (mode 'preserve') pour cette table. */
+  nsPreserved?: boolean;
 }
 
 /**
@@ -102,6 +104,27 @@ export interface RestoreOptionsInput {
   force?: unknown;
   /** INF-F (plan 55 — D2) — override d'instance : undefined = manifeste, null = global explicite, string = shard. */
   instance?: unknown;
+  /**
+   * 65 W1 (INF-D V2) — précision d'horodatage à la restauration :
+   * 'preserve' (défaut — ns du CSV réécrits tels quels) | 'seconds'
+   * (troncature seconde = comportement historique).
+   */
+  ns?: unknown;
+  /**
+   * 65 W1 (INF-D V2) — plage PAR table (epoch s, [from, to)) : prime sur la
+   * plage globale pour la table concernée ; clés = tables du manifeste
+   * (liste blanche validée côté serveur).
+   */
+  ranges?: unknown;
+}
+
+/** 65 W1 — mode de précision d'horodatage à la restauration. */
+export type RestoreNsMode = 'preserve' | 'seconds';
+
+/** 65 W1 — plage bornée par table. */
+export interface RestoreTableRange {
+  from: number | null;
+  to: number | null;
 }
 
 /** Options normalisées (après `normalizeRestoreOptions` — défauts appliqués). */
@@ -123,6 +146,10 @@ export interface NormalizedRestoreOptions {
    * shard nommé (validé contre le routeur côté serveur — cible inconnue → erreur).
    */
   instance?: string | null;
+  /** 65 W1 — précision d'horodatage (défaut 'preserve'). */
+  ns: RestoreNsMode;
+  /** 65 W1 — plages par table (null = aucune plage dédiée ; globale sinon). */
+  ranges: Record<string, RestoreTableRange> | null;
 }
 
 /**
@@ -212,5 +239,34 @@ export function normalizeRestoreOptions(raw: unknown): RestoreOptionsResult {
     }
   }
 
-  return { options: { target, targetDb, tables, from, to, dryRun, force, instance } };
+  // --- ns (65 W1 — add-only, défaut preserve) --------------------------------
+  const nsRaw = o.ns === undefined ? 'preserve' : o.ns;
+  if (nsRaw !== 'preserve' && nsRaw !== 'seconds') {
+    return { error: "`ns` doit être 'preserve' ou 'seconds'" };
+  }
+  const ns = nsRaw as RestoreNsMode;
+
+  // --- ranges par table (65 W1 — add-only ; clés validées manifeste côté route) --
+  let ranges: Record<string, RestoreTableRange> | null = null;
+  if (o.ranges !== undefined && o.ranges !== null) {
+    if (typeof o.ranges !== 'object' || Array.isArray(o.ranges)) {
+      return { error: '`ranges` doit être un objet { table: { from, to } }' };
+    }
+    ranges = {};
+    for (const [tbl, r] of Object.entries(o.ranges as Record<string, unknown>)) {
+      if (typeof tbl !== 'string' || tbl.length === 0 || tbl.length > 128) {
+        return { error: '`ranges` : nom de table invalide (1-128 car.)' };
+      }
+      const rr = (typeof r === 'object' && r !== null ? r : {}) as { from?: unknown; to?: unknown };
+      const rf = rr.from === undefined || rr.from === null ? null : Number(rr.from);
+      const rt = rr.to === undefined || rr.to === null ? null : Number(rr.to);
+      if (rf !== null && (!Number.isFinite(rf) || rf < 0)) return { error: '`ranges[table].from` doit être un epoch secondes ≥ 0' };
+      if (rt !== null && (!Number.isFinite(rt) || rt < 0)) return { error: '`ranges[table].to` doit être un epoch secondes ≥ 0' };
+      if (rf !== null && rt !== null && rt <= rf) return { error: '`ranges[table].to` doit être > `from`' };
+      ranges[tbl] = { from: rf, to: rt };
+    }
+    if (Object.keys(ranges).length === 0) ranges = null;
+  }
+
+  return { options: { target, targetDb, tables, from, to, dryRun, force, instance, ns, ranges } };
 }

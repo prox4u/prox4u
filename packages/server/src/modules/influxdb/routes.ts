@@ -1047,6 +1047,10 @@ export function registerInfluxDbRoutes(app: FastifyInstance, ctx: AppContext, co
     if (o.force) params.force = true;
     // INF-F (plan 55 — D2) : override d'instance add-only (undefined = manifeste).
     if (o.instance !== undefined) params.instance = o.instance;
+    // 65 W1 (INF-D V2) — add-only : ns + plages par table (striés à la
+    // sérialisation quand absents → contrat legacy inchangé).
+    if (o.ns !== 'preserve') params.ns = o.ns;
+    if (o.ranges !== null) params.ranges = o.ranges;
     const r = await submitAndWait(ctx, req, reply, 'influxdb.restore', params);
     if (r === WAIT_FAILED) return;
     // Rapport = SUPERSET (D8) : champs legacy (db, tables[].written/skipped)

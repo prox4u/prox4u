@@ -243,6 +243,8 @@ export function registerInfluxDbTasks(ctx: AppContext): void {
       dryRun: o.dryRun,
       force: o.force,
       instance: o.instance, // INF-F (plan 55 — D2) : undefined = instance du manifeste
+      ns: o.ns, // 65 W1 (INF-D V2) — add-only (défaut preserve)
+      ranges: o.ranges, // 65 W1 (INF-D V2) — plages par table (add-only)
       onTable: (done, total, table) => report({ current: done, total, label: table }),
     });
   });

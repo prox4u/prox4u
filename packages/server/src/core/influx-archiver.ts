@@ -1644,6 +1644,10 @@ export class InfluxArchiver {
       instance?: string | null;
       /** INF-F (plan 55 — D1) — client injecté (tests) ; sinon résolu par le routeur de shards. */
       client?: InfluxClient;
+      /** 65 W1 (INF-D V2) — précision d'horodatage : 'preserve' (défaut) | 'seconds'. */
+      ns?: 'preserve' | 'seconds';
+      /** 65 W1 (INF-D V2) — plage PAR table (prime sur la plage globale). */
+      ranges?: Record<string, { from: number | null; to: number | null }> | null;
     },
   ): Promise<RestoreReport> {
     // INF-F (plan 55 — D1/D2) : client d'écriture résolu APRÈS lecture du
@@ -1653,6 +1657,9 @@ export class InfluxArchiver {
     const signal = opts?.signal;
     const target: RestoreTarget = opts?.target ?? 'original';
     const dryRun = opts?.dryRun ?? false;
+    // 65 W1 (INF-D V2) — ns + plages par table (add-only ; défauts = historique).
+    const ns: 'preserve' | 'seconds' = opts?.ns === 'seconds' ? 'seconds' : 'preserve';
+    const ranges = opts?.ranges ?? null;
     // Validations défensives (la route normalise via normalizeRestoreOptions —
     // D1/D8 : l'archiver reste sûr même appelé directement par un handler).
     if (target === 'new-db' && (!opts?.targetDb || !RESTORE_TARGET_DB_RE.test(opts.targetDb))) {
@@ -1708,6 +1715,14 @@ export class InfluxArchiver {
         const t = byName.get(name);
         if (!t) throw new Error(`table hors manifeste: ${name}`);
         selected.push(t);
+      }
+    }
+    // 65 W1 (INF-D V2) — plages par table : liste blanche contre le manifeste
+    // (nom hors manifeste → erreur, même posture que `tables`).
+    if (ranges !== null) {
+      const known = new Set(m.tables.map((t) => t.name));
+      for (const name of Object.keys(ranges)) {
+        if (!known.has(name)) throw new Error(`ranges: table hors manifeste: ${name}`);
       }
     }
     const targetDb = target === 'new-db' ? (opts?.targetDb as string) : m.db;
@@ -1771,6 +1786,7 @@ export class InfluxArchiver {
       ignored: { 'no-timestamp': number; 'no-fields': number; 'out-of-range': number; rejected: number };
       emptyTagOmitted: number;
       subSecondRows: number;
+      nsPreserved: boolean;
       schemaOk: boolean;
     }
     const counters = new Map<string, TableCounters>();
@@ -1825,6 +1841,7 @@ export class InfluxArchiver {
         let skipped = 0;
         let emptyTagOmitted = 0;
         let subSecondRows = 0;
+        let nsPreserved = false;
         let schemaOk = true;
         const ignored: TableCounters['ignored'] = { 'no-timestamp': 0, 'no-fields': 0, 'out-of-range': 0, rejected: 0 };
         subscribe((chunk, final) => {
@@ -1853,12 +1870,19 @@ export class InfluxArchiver {
               continue;
             }
             if (hasSubSecondPrecision(rawTime)) subSecondRows++;
-            // D3 plage [from, to) — epoch secondes, globale à toutes les tables.
-            if ((from !== null && ts < from) || (to !== null && ts >= to)) {
+            // 65 W1 (INF-D V2) — plage PAR table (prime sur la globale D3).
+            const tr = ranges?.[t.name];
+            const effFrom = tr !== undefined ? tr.from : from;
+            const effTo = tr !== undefined ? tr.to : to;
+            if ((effFrom !== null && ts < effFrom) || (effTo !== null && ts >= effTo)) {
               ignored['out-of-range'] += 1;
               skipped++;
               continue;
             }
+            // 65 W1 (INF-D V2) — ns du CSV réécrits tels quels (mode preserve) ;
+            // 'seconds' = troncature seconde (comportement historique D6).
+            const nsTs = ns === 'preserve' && typeof rawTime === 'number' && Number.isInteger(rawTime) ? rawTime : null;
+            if (nsTs !== null) nsPreserved = true;
             // Tag NULL/absent (cellule CSV vide — IOx omet les clés NULL des
             // lignes JSON, et une colonne tout-NULL peut manquer du SELECT) →
             // tag OMITTED : un point sans ce tag est stocké NULL, à l'identique
@@ -1891,7 +1915,7 @@ export class InfluxArchiver {
               skipped++;
               continue;
             }
-            const lp = [t.name, tagPart].filter(Boolean).join(',') + ` ${fieldParts.join(',')} ${ts}`;
+            const lp = [t.name, tagPart].filter(Boolean).join(',') + ` ${fieldParts.join(',')} ${nsTs ?? ts}`;
             valid++; // D4 : essai à blanc = « écrirait » ; sinon = écrit
             if (!dryRun) {
               queue.push({ table: t.name, lp });
@@ -1899,7 +1923,7 @@ export class InfluxArchiver {
             }
           }
           if (final) {
-            counters.set(t.name, { written, valid, skipped, ignored, emptyTagOmitted, subSecondRows, schemaOk });
+            counters.set(t.name, { written, valid, skipped, ignored, emptyTagOmitted, subSecondRows, nsPreserved, schemaOk });
             doneTables++;
             opts?.onTable?.(doneTables, selected.length, t.name);
           }
@@ -1925,6 +1949,7 @@ export class InfluxArchiver {
           emptyTagOmitted: c?.emptyTagOmitted ?? 0,
           schemaOk: c?.schemaOk ?? false,
           subSecondRows: c?.subSecondRows ?? 0,
+          nsPreserved: ns === 'preserve' ? c?.nsPreserved ?? false : false,
         };
       }),
       warnings,
