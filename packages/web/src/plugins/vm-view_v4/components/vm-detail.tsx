@@ -6,7 +6,7 @@ import type { VmDetailResponse, VmSummary, WidgetItem } from '@prox4u/shared';
 import { addWidget, matchAgentNetsByMac, mergePageConfig, psiSeverity, pveConsoleUrl, removeWidget } from '@prox4u/shared';
 import { fetchCapacity, fetchVmDetail } from '../../../core/api/apiClient';
 import type { CapacityResponse } from '../../../core/api/types';
-import { CapacityChartBody } from '../../hypervision_v4/components/capacity-chart';
+import { CapacityChartBody } from '../../hypervision_v5/components/capacity-chart';
 import { VmMonitor } from './vm-monitor';
 import { Badge } from '../../../components/ui/badge';
 import { Skeleton } from '../../../components/ui/skeleton';

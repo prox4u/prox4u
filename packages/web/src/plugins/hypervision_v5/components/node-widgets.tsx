@@ -13,10 +13,10 @@ import type { CoreWidgetDef } from '../../../core/widgets/types';
  * Page nœud v4 — CORPS des widgets « KPI instantané » et « table VMs ».
  *
  * La page nœud est une grille unifiée : les 4 KPIs d'état courant + la table VMs
- * + TOUS les graphiques du Monitor nœud (réemployés depuis vm-view_v4) sont
+ * + TOUS les graphiques du Monitor nœud (migrés depuis vm-view_v4 au plan 62 lot ⑦) sont
  * déplaçables/retraitables. Les graphiques vivent dans `pages/node.tsx` (catalogue) ;
  * ce fichier porte uniquement les corps des widgets spécifiques à la page nœud
- * (KPIs + table) — les corps de graphiques sont importés depuis vm-view_v4.
+ * (KPIs + table) — les corps de graphiques sont importés depuis components/node-monitor.
  */
 
 /** CORPS d'une carte KPI instantané (valeur + sous-ligne + barre d'usage). */

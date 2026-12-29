@@ -14,7 +14,7 @@ import { WidgetGridLayout } from '../../../core/widgets/widget-grid';
 import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
 import { useUserConfig } from '../../../store/user-config';
-import { CapacityChartBody } from '../../hypervision_v4/components/capacity-chart';
+import { CapacityChartBody } from '../../hypervision_v5/components/capacity-chart';
 import { NodeCveBody } from './cve-card';
 import { NodeMonitor } from './node-monitor';
 import { VmTable, type VmRow } from './vm-table';

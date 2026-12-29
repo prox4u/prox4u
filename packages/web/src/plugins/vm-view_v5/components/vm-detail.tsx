@@ -8,7 +8,7 @@ import { VmDisksTab } from './vm-disks-tab';
 import { VmHistoryTab } from './vm-history-tab';
 import { fetchCapacity, fetchVmDetail, fetchVmMetrics } from '../../../core/api/apiClient';
 import type { CapacityResponse } from '../../../core/api/types';
-import { CapacityChartBody } from '../../hypervision_v4/components/capacity-chart';
+import { CapacityChartBody } from '../../hypervision_v5/components/capacity-chart';
 // VMS-C2 (plan 51) — rendu Markdown SÛR (marked + DOMPurify) pour la description
 // de la VM (widget vm-tags-notes) — même stack que la notice Documentation.
 import { renderMarkdown } from '../../docs/lib/markdown';

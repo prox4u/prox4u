@@ -21,7 +21,7 @@ import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
 import { ExportCsvButton } from '../../../core/widgets/export-csv-button';
 import { layoutsEqual, widgetIdFrom, type CoreWidgetDef } from '../../../core/widgets/types';
-// Réemploi cross-plugin (vm-view_v4) — composants du Monitor nœud (import statique,
+// Composants du Monitor nœud (migrés de vm-view_v4 au plan 62 lot ⑦ — import statique,
 // bundlé au build : fonctionne quel que soit l'état du plugin vm-view).
 import {
   ALL_COLS,
@@ -52,9 +52,9 @@ import {
   exportZfsArcCsv,
   exportHostHistoryCsv,
   exportSmartHealthCsv,
-} from '../../vm-view_v4/components/node-monitor';
-import { CpuCoresBody } from '../../vm-view_v4/components/cpu-cores-card';
-import { FwDecodeBlock } from '../../vm-view_v4/components/node-net-card';
+} from '../components/node-monitor';
+import { CpuCoresBody } from '../components/cpu-cores-card';
+import { FwDecodeBlock } from '../components/node-net-card';
 import { CapacityBody, HostDetailsBody, StatBody, VmTableBody, nodeDefaultLayout } from '../components/node-widgets';
 import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
