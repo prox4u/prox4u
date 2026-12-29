@@ -36,8 +36,9 @@ interface Props {
 /** Édition d'une entrée de politique (champs texte pour keep — vides = repli global). */
 interface PolicyDraft {
   db: string;
-  schedule: 'daily' | 'weekly';
-  time: string; // 'HH:MM' (heure locale serveur — D13)
+  schedule: 'daily' | 'weekly' | 'cron'; // 68 W1 — cron ajouté
+  time: string; // 'HH:MM' (heure locale serveur — D13 ; placeholder si cron)
+  cron: string; // 68 W1 — expression 5 champs (si schedule=cron)
   weekday: number; // 1-7 ISO (1 = lundi) — requis si weekly
   keepCount: string; // '' = repli keepPerDb global
   keepDays: string; // '' = pas de limite par âge
@@ -49,6 +50,7 @@ function entryToDraft(e: BackupPolicyEntry): PolicyDraft {
   return {
     db: e.db,
     schedule: e.schedule,
+    cron: e.cron ?? '',
     time: e.time,
     weekday: e.weekday ?? 1,
     keepCount: e.keep?.count != null ? String(e.keep.count) : '',
@@ -68,6 +70,7 @@ function draftToEntry(d: PolicyDraft): BackupPolicyEntry {
     db: d.db.trim(),
     schedule: d.schedule,
     time: d.time,
+    ...(d.schedule === 'cron' ? { cron: d.cron.trim() } : {}), // 68 W1
     ...(d.schedule === 'weekly' ? { weekday: d.weekday } : {}),
     ...(Object.keys(keep).length > 0 ? { keep } : {}),
     ...(d.tables.length > 0 ? { tables: [...d.tables] } : {}),
@@ -75,7 +78,7 @@ function draftToEntry(d: PolicyDraft): BackupPolicyEntry {
   };
 }
 
-const emptyDraft = (): PolicyDraft => ({ db: '', schedule: 'daily', time: '02:00', weekday: 1, keepCount: '', keepDays: '', tables: [], enabled: true });
+const emptyDraft = (): PolicyDraft => ({ db: '', schedule: 'daily', time: '02:00', cron: '', weekday: 1, keepCount: '', keepDays: '', tables: [], enabled: true });
 
 export function InfluxBackup({ onDone }: Props) {
   const { t } = useTranslation();
@@ -384,10 +387,15 @@ export function InfluxBackup({ onDone }: Props) {
                       <label className="text-[11px] font-medium">{t('influxBackup.policy.schedule')}</label>
                       <Select
                         value={d.schedule}
-                        onChange={(e) => setPolicyField(idx, { schedule: e.target.value === 'weekly' ? 'weekly' : 'daily' })}
+                        onChange={(e) =>
+                          setPolicyField(idx, {
+                            schedule: e.target.value === 'weekly' ? 'weekly' : e.target.value === 'cron' ? 'cron' : 'daily',
+                          })
+                        }
                       >
                         <option value="daily">{t('influxBackup.policy.daily')}</option>
                         <option value="weekly">{t('influxBackup.policy.weekly')}</option>
+                        <option value="cron">{t('influxBackup.policy.cron')}</option>
                       </Select>
                     </div>
                     {d.schedule === 'weekly' && (
@@ -402,10 +410,18 @@ export function InfluxBackup({ onDone }: Props) {
                         </Select>
                       </div>
                     )}
-                    <div className="space-y-1">
-                      <label className="text-[11px] font-medium">{t('influxBackup.policy.time')}</label>
-                      <Input type="time" value={d.time} onChange={(e) => setPolicyField(idx, { time: e.target.value || '02:00' })} />
-                    </div>
+                    {d.schedule === 'cron' ? (
+                      // 68 W1 — l'expression cron porte l'horaire (pas time/weekday).
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium">{t('influxBackup.policy.cronExpr')}</label>
+                        <Input type="text" value={d.cron} onChange={(e) => setPolicyField(idx, { cron: e.target.value })} placeholder="30 4 * * *" />
+                      </div>
+                    ) : (
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-medium">{t('influxBackup.policy.time')}</label>
+                        <Input type="time" value={d.time} onChange={(e) => setPolicyField(idx, { time: e.target.value || '02:00' })} />
+                      </div>
+                    )}
                     <div className="space-y-1">
                       <label className="text-[11px] font-medium">{t('influxBackup.policy.keepCount')}</label>
                       <Input

@@ -506,7 +506,8 @@ describe('GET/PUT /api/admin/influx-backup/policy (INF-E plan 54 — D2)', () =>
     });
     expect(cron.statusCode).toBe(400);
     expect(cron.json()).toMatchObject({ code: 'bad-influx-backup-policy' });
-    expect(cron.json().message).toContain('V2'); // rejet EXPLICITE cron → V2 (D1)
+    // 68 W1 — cron SANS expression → 400 message porteur (remplace le rejet D1 « V2 »).
+    expect(cron.json().message).toContain('cron');
     const dup = await app.inject({
       method: 'PUT', url: '/api/admin/influx-backup/policy',
       payload: { entries: [{ db: 'raw', schedule: 'daily', time: '02:00' }, { db: 'raw', schedule: 'weekly', time: '02:00', weekday: 1 }] },
@@ -523,6 +524,20 @@ describe('GET/PUT /api/admin/influx-backup/policy (INF-E plan 54 — D2)', () =>
     // Store inchangé + pas de reschedule sur erreur.
     expect(policy.get()).toEqual([]);
     expect(auto.reschedule).not.toHaveBeenCalled();
+    await app.close();
+  });
+
+  it('68 W1 — PUT cron VALIDE → 200 + entrée persistée avec cron', async () => {
+    const policy = new InfluxBackupPolicyStore(path.join(dir, 'influx-backup-policy.json'), logger);
+    policy.init();
+    const { ctx } = makeCtx({ policy });
+    const app = await boot(ctx);
+    const r = await app.inject({
+      method: 'PUT', url: '/api/admin/influx-backup/policy',
+      payload: { entries: [{ db: 'raw', schedule: 'cron', cron: '30 4 * * *', enabled: true }] },
+    });
+    expect(r.statusCode).toBe(200);
+    expect(policy.get()).toEqual([{ db: 'raw', schedule: 'cron', cron: '30 4 * * *', time: '00:00', enabled: true }]);
     await app.close();
   });
 });

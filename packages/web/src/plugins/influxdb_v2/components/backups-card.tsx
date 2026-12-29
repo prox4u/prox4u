@@ -164,6 +164,8 @@ export function InfluxBackupsCard({ isAdmin }: Props) {
     const p = g.policy;
     if (!p) return t('influxdb.backups.policy.global', { hours });
     if (p.schedule === 'daily') return t('influxdb.backups.policy.daily', { time: p.time });
+    // 68 W1 — cron : l'expression porte l'horaire (pas `time`).
+    if (p.schedule === 'cron') return t('influxdb.backups.policy.cron', { cron: p.cron ?? '' });
     return t('influxdb.backups.policy.weekly', { weekday: t(`influxdb.weekday.${p.weekday ?? 1}`), time: p.time });
   };
 

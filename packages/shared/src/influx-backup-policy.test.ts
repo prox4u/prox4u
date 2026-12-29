@@ -6,8 +6,11 @@ import {
   deriveBackupStatus,
   DAY_MS,
   HOUR_MS,
+  nextCronAfter,
   nextPolicyRun,
   normalizeBackupPolicy,
+  parseCron,
+  parseCronField,
   policyWindowMs,
   retentionPruneCount,
   resolveKeep,
@@ -66,10 +69,11 @@ describe('normalizeBackupPolicy (D2 — validation + défauts)', () => {
     expect((r as { error: string }).error).toContain('DOUBLE');
   });
 
-  it('schedule cron → message DÉDIÉ « V2 » (D1)', () => {
-    const r = normalizeBackupPolicy([e({ schedule: 'cron' })]);
-    expect((r as { error: string }).error).toContain("cron");
-    expect((r as { error: string }).error).toContain('V2');
+  it('schedule cron → ACCEPTÉ + expression validée (68 W1 — remplace le rejet D1 plan 54)', () => {
+    const r = normalizeBackupPolicy([e({ schedule: 'cron', cron: '30 4 * * *' })]);
+    expect('error' in r).toBe(false);
+    const bad = normalizeBackupPolicy([e({ schedule: 'cron', cron: '60 * * * *' })]);
+    expect((bad as { error: string }).error).toContain('cron');
   });
 
   it('schedule invalide → erreur', () => {
@@ -289,5 +293,71 @@ describe('resolveKeep (D2 — politique > global)', () => {
   it('les deux → conservés', () => {
     const entry = { db: 'x', schedule: 'daily' as const, time: '02:00', enabled: true, keep: { count: 3, days: 14 } };
     expect(resolveKeep(entry, 7)).toEqual({ count: 3, days: 14 });
+  });
+});
+
+
+describe('68 W1 — scheduler cron (INF-E V2)', () => {
+  const L = (y: number, mo: number, d: number, h: number, mi: number) => new Date(y, mo - 1, d, h, mi, 0, 0).getTime();
+
+  it('parseCronField : formes numériques + pas + listes ; erreurs bornes', () => {
+    expect([...(parseCronField('*', 0, 59).set as Set<number>)]).toHaveLength(60);
+    expect([...(parseCronField('5', 0, 59).set as Set<number>)]).toEqual([5]);
+    expect([...(parseCronField('1-3', 1, 31).set as Set<number>)]).toEqual([1, 2, 3]);
+    expect([...(parseCronField('*/15', 0, 59).set as Set<number>)]).toEqual([0, 15, 30, 45]);
+    expect([...(parseCronField('0-30/10', 0, 59).set as Set<number>)]).toEqual([0, 10, 20, 30]);
+    expect([...(parseCronField('5/20', 0, 59).set as Set<number>)]).toEqual([5, 25, 45]); // n/s → n..max
+    expect([...(parseCronField('1,2,3', 1, 7).set as Set<number>)]).toEqual([1, 2, 3]);
+    expect(parseCronField('60', 0, 59).error).toBeTruthy();
+    expect(parseCronField('a', 0, 59).error).toBeTruthy();
+    expect(parseCronField('5-1', 0, 59).error).toBeTruthy();
+    expect(parseCronField('*/0', 0, 59).error).toBeTruthy();
+    expect(parseCronField('', 0, 59).error).toBeTruthy();
+    expect(parseCronField('1,,2', 0, 59).error).toBeTruthy();
+  });
+
+  it('parseCron : 5 champs exigés ; dow 7 ≡ 0 ; erreurs par champ', () => {
+    expect(parseCron('30 4 * * *').error).toBeUndefined();
+    expect(parseCron('* * * *').error).toBeTruthy();
+    expect(parseCron('* * * * * *').error).toBeTruthy();
+    expect(parseCron('60 * * * *').error).toBeTruthy();
+    const p7 = parseCron('0 0 * * 7');
+    expect(p7.dow?.has(0)).toBe(true);
+    expect(p7.dow?.has(7)).toBe(false);
+  });
+
+  it('nextCronAfter : occurrence strictement postérieure, heure locale', () => {
+    const from = L(2026, 1, 1, 10, 0);
+    expect(nextCronAfter('* * * * *', from)).toBe(L(2026, 1, 1, 10, 1));
+    expect(nextCronAfter('30 4 * * *', from)).toBe(L(2026, 1, 2, 4, 30));
+    expect(nextCronAfter('0 0 1 1 *', from)).toBe(L(2027, 1, 1, 0, 0));
+    // bornes : depuis une occurrence exacte → la SUIVANTE (strict >).
+    expect(nextCronAfter('30 4 * * *', L(2026, 1, 2, 4, 30))).toBe(L(2026, 1, 3, 4, 30));
+    // Vixie OR : dom ET dow restreints → vendredi 00:00 d'abord (pas le 13).
+    expect(nextCronAfter('0 0 13 * 5', from)).toBe(L(2026, 1, 2, 0, 0));
+    // AND (un seul restreint) : 13 du mois → 13 JAN 00:00 (à venir depuis le 1er/01 10:00).
+    expect(nextCronAfter('0 0 13 * *', from)).toBe(L(2026, 1, 13, 0, 0));
+    expect(nextCronAfter('expr invalide', from)).toBeNull();
+  });
+
+  it('nextPolicyRun : schedule=cron transite par nextCronAfter (filet 24 h)', () => {
+    const from = L(2026, 1, 1, 10, 0);
+    expect(nextPolicyRun({ schedule: 'cron', time: '00:00', cron: '30 4 * * *' }, from)).toBe(L(2026, 1, 2, 4, 30));
+    expect(nextPolicyRun({ schedule: 'cron', time: '00:00', cron: undefined }, from)).toBe(from + DAY_MS);
+  });
+
+  it('normalizeBackupPolicy : cron accepté/validé ; retiré sinon ; weekday retiré', () => {
+    const ok = normalizeBackupPolicy([{ db: 'raw', schedule: 'cron', cron: '30 4 * * *', enabled: true }]);
+    expect('error' in ok).toBe(false);
+    if ('error' in ok) return;
+    expect(ok.entries[0]).toMatchObject({ db: 'raw', schedule: 'cron', cron: '30 4 * * *', time: '00:00' });
+    expect(ok.entries[0].weekday).toBeUndefined();
+    expect(normalizeBackupPolicy([{ db: 'raw', schedule: 'cron', cron: '60 * * * *' }])).toMatchObject({ error: expect.stringContaining('cron') });
+    expect(normalizeBackupPolicy([{ db: 'raw', schedule: 'cron' }])).toMatchObject({ error: expect.stringContaining('cron') });
+    const daily = normalizeBackupPolicy([{ db: 'raw', schedule: 'daily', time: '02:00', cron: '30 4 * * *' }]);
+    expect('error' in daily).toBe(false);
+    if ('error' in daily) return;
+    expect(daily.entries[0].cron).toBeUndefined();
+    expect(BACKUP_POLICY_SCHEDULES).toContain('cron');
   });
 });

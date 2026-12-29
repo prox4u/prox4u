@@ -32,11 +32,11 @@
 // Planifications & contraintes
 // ---------------------------------------------------------------------------
 
-/** Planification d'une entrée de politique (D1 — `cron` reporté V2, rejeté). */
-export type BackupPolicySchedule = 'daily' | 'weekly';
+/** Planification d'une entrée de politique — 68 W1 : `cron` ajouté (réservé plan 54 D1). */
+export type BackupPolicySchedule = 'daily' | 'weekly' | 'cron';
 
 /** Liste ordonnée des planifications (sélecteur UI + validation). */
-export const BACKUP_POLICY_SCHEDULES: readonly BackupPolicySchedule[] = ['daily', 'weekly'];
+export const BACKUP_POLICY_SCHEDULES: readonly BackupPolicySchedule[] = ['daily', 'weekly', 'cron'];
 
 /** Nom de base (aligné sur les contraintes de noms des tâches InfluxDB). */
 export const BACKUP_POLICY_DB_RE = /^[a-zA-Z0-9_-]{1,64}$/;
@@ -71,7 +71,9 @@ export interface BackupPolicyEntry {
   /** Nom de base (clé — appliquée à toutes les instances ; le manifeste `endpointId` distingue). */
   db: string;
   schedule: BackupPolicySchedule;
-  /** 'HH:MM' — heure locale serveur (D13). */
+  /** 68 W1 — expression cron 5 champs (présente SI schedule=cron, absente sinon). */
+  cron?: string;
+  /** 'HH:MM' — heure locale serveur (D13). Placeholder '00:00' si cron (inutilisé). */
   time: string;
   /** Jour ISO (1=lundi..7=dimanche) — REQUIS si `weekly`, RETIRÉ si `daily` (D2). */
   weekday?: number;
@@ -87,6 +89,8 @@ export interface BackupPolicyEntry {
 export interface BackupPolicyEntryInput {
   db?: unknown;
   schedule?: unknown;
+  /** 68 W1 — expression cron 5 champs (REQUISE si schedule=cron). */
+  cron?: unknown;
   time?: unknown;
   weekday?: unknown;
   keep?: unknown;
@@ -136,25 +140,37 @@ export function normalizeBackupPolicy(raw: unknown): BackupPolicyResult {
     if (seen.has(o.db)) return { error: `${at} : \`db\` « ${o.db} » en DOUBLE` };
     seen.add(o.db);
 
-    // --- schedule (cron → V2, message dédié — D1) ------------------------------
+    // --- schedule (68 W1 : cron ACCEPTÉ + expression validée) -------------------
     let schedule: BackupPolicySchedule;
-    if (o.schedule === 'cron') {
-      return { error: `${at} : \`schedule: 'cron'\` → V2 (daily/weekly disponibles)` };
-    }
     if (typeof o.schedule !== 'string' || !BACKUP_POLICY_SCHEDULES.includes(o.schedule as BackupPolicySchedule)) {
-      return { error: `${at} : \`schedule\` doit être un de : ${BACKUP_POLICY_SCHEDULES.join(', ')} (cron → V2)` };
+      return { error: `${at} : \`schedule\` doit être un de : ${BACKUP_POLICY_SCHEDULES.join(', ')}` };
     }
     schedule = o.schedule as BackupPolicySchedule;
 
-    // --- time (HH:MM, heure locale serveur — D13) ------------------------------
-    if (typeof o.time !== 'string' || !BACKUP_POLICY_TIME_RE.test(o.time)) {
-      return { error: `${at} : \`time\` requis au format HH:MM (00:00-23:59, heure locale serveur)` };
+    // --- cron (68 W1 — requis + valide si schedule=cron ; RETIRÉ sinon) ---------
+    let cron: string | undefined;
+    if (schedule === 'cron') {
+      if (typeof o.cron !== 'string' || o.cron.trim().length === 0) {
+        return { error: `${at} : \`cron\` requis (expression 5 champs) pour schedule=cron` };
+      }
+      const cp = parseCron(o.cron);
+      if (cp.error) return { error: `${at} : \`cron\` invalide : ${cp.error}` };
+      cron = o.cron.trim();
     }
-    const time = o.time;
+
+    // --- time (HH:MM, heure locale serveur — D13 ; placeholder si cron) ---------
+    let time: string;
+    if (typeof o.time !== 'string' || !BACKUP_POLICY_TIME_RE.test(o.time)) {
+      if (schedule === 'cron') time = '00:00'; // placeholder inutilisé (l'expr porte l'heure)
+      else return { error: `${at} : \`time\` requis au format HH:MM (00:00-23:59, heure locale serveur)` };
+    } else {
+      time = o.time;
+    }
 
     // --- weekday (requis si weekly, retiré si daily) ---------------------------
     let weekday: number | undefined;
-    if (schedule === 'weekly') {
+    if (schedule === 'cron') weekday = undefined; // 68 W1 — porte l'expr cron
+    else if (schedule === 'weekly') {
       if (typeof o.weekday !== 'number' || !Number.isInteger(o.weekday) || o.weekday < 1 || o.weekday > 7) {
         return { error: `${at} : \`weekday\` requis (entier 1-7, 1=lundi..7=dimanche) pour schedule=weekly` };
       }
@@ -207,6 +223,7 @@ export function normalizeBackupPolicy(raw: unknown): BackupPolicyResult {
     entries.push({
       db: o.db,
       schedule,
+      ...(cron !== undefined ? { cron } : {}), // 68 W1 — add-only
       time,
       ...(weekday !== undefined ? { weekday } : {}),
       ...(keep !== undefined ? { keep } : {}),
@@ -240,10 +257,110 @@ export function backupStatusMarginMs(windowMs: number): number {
  * `weekday` ISO (1=lundi..7=dimanche) à `time`. Heure inexistante un jour de
  * changement d'heure → normalisation JS (avance au-delà du trou).
  */
+/**
+ * 68 W1 — parse UN champ cron (numérique uniquement) : étoile seule, `n`, `a-b`,
+ * étole-pas (`star/s`), `a-b/s`, `n/s` (n..max), listes virgules. Erreur sinon.
+ */
+export function parseCronField(part: string, min: number, max: number): { error?: string; set?: Set<number> } {
+  const set = new Set<number>();
+  for (const piece of part.split(',')) {
+    const p = piece.trim();
+    if (p.length === 0) return { error: `segment vide dans « ${part} »` };
+    const m = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(p);
+    if (!m) return { error: `segment invalide : « ${p} »` };
+    const step = m[2] === undefined ? 1 : Number(m[2]);
+    if (step < 1) return { error: `pas invalide : « ${p} »` };
+    let lo = min;
+    let hi = max;
+    if (m[1] !== '*') {
+      const [a, b] = m[1].split('-').map(Number);
+      lo = a;
+      hi = b === undefined ? (m[2] !== undefined ? max : a) : b;
+      if (a < min || hi > max || hi < lo) return { error: `hors bornes [${min}-${max}] : « ${p} »` };
+    }
+    for (let v = lo; v <= hi; v += step) set.add(v);
+  }
+  return { set };
+}
+
+/** Champs cron parsés (sets 0-based ; dow 0=dimanche..6=samedi). */
+export interface CronFields {
+  minute: Set<number>;
+  hour: Set<number>;
+  dom: Set<number>;
+  mon: Set<number>;
+  dow: Set<number>;
+  /** true si le champ n'est pas `*` — règle Vixie dom/dow OR quand les DEUX restreints. */
+  domRestricted: boolean;
+  dowRestricted: boolean;
+}
+
+/** 68 W1 — parse une expression cron 5 champs (minute heure dom mon dow). */
+export function parseCron(expr: string): { error?: string } & Partial<CronFields> {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) return { error: 'cron : 5 champs attendus (minute heure jour mois jourSemaine)' };
+  const minute = parseCronField(parts[0], 0, 59);
+  if (minute.error) return { error: `cron minute : ${minute.error}` };
+  const hour = parseCronField(parts[1], 0, 23);
+  if (hour.error) return { error: `cron heure : ${hour.error}` };
+  const dom = parseCronField(parts[2], 1, 31);
+  if (dom.error) return { error: `cron jour : ${dom.error}` };
+  const mon = parseCronField(parts[3], 1, 12);
+  if (mon.error) return { error: `cron mois : ${mon.error}` };
+  const dow = parseCronField(parts[4], 0, 7);
+  if (dow.error) return { error: `cron jourSemaine : ${dow.error}` };
+  const dowSet = dow.set as Set<number>;
+  if (dowSet.has(7)) {
+    dowSet.delete(7); // 7 = dimanche ≡ 0 (Vixie)
+    dowSet.add(0);
+  }
+  return {
+    minute: minute.set,
+    hour: hour.set,
+    dom: dom.set,
+    mon: mon.set,
+    dow: dowSet,
+    domRestricted: parts[2] !== '*',
+    dowRestricted: parts[4] !== '*',
+  };
+}
+
+/**
+ * 68 W1 — prochaine occurrence STRICTEMENT > fromMs (heure LOCALE serveur, même
+ * convention que daily/weekly D13). Balayage minute par minute borné à 366 j ;
+ * null si inatteignable. Règle Vixie : dom ET dow restreints → OR, sinon AND.
+ */
+export function nextCronAfter(expr: string, fromMs: number): number | null {
+  const p = parseCron(expr);
+  if (p.error || p.minute == null || p.hour == null || p.dom == null || p.mon == null || p.dow == null) {
+    return null;
+  }
+  const d = new Date(fromMs);
+  d.setSeconds(0, 0);
+  d.setMinutes(d.getMinutes() + 1);
+  const limit = fromMs + 366 * DAY_MS;
+  while (d.getTime() <= limit) {
+    const jsDow = d.getDay(); // 0=dim..6=sam ≡ set dow
+    const domOk = p.dom.has(d.getDate());
+    const dowOk = p.dow.has(jsDow);
+    const dayOk = p.domRestricted && p.dowRestricted ? domOk || dowOk : domOk && dowOk;
+    if (dayOk && p.mon.has(d.getMonth() + 1) && p.hour.has(d.getHours()) && p.minute.has(d.getMinutes())) {
+      return d.getTime();
+    }
+    d.setMinutes(d.getMinutes() + 1);
+  }
+  return null;
+}
+
 export function nextPolicyRun(
-  entry: Pick<BackupPolicyEntry, 'schedule' | 'time' | 'weekday'>,
+  entry: Pick<BackupPolicyEntry, 'schedule' | 'time' | 'weekday' | 'cron'>,
   fromMs: number,
 ): number {
+  // 68 W1 — cron : prochaine occurrence de l'expression (null = filet 24 h).
+  if (entry.schedule === 'cron') {
+    const t = nextCronAfter(entry.cron ?? '', fromMs);
+    return t ?? fromMs + DAY_MS;
+  }
   const [hh, mm] = entry.time.split(':').map(Number);
   const base = new Date(fromMs);
   // 8 candidats (offset 0..7) : couvrent daily (aujourd'hui/demain) ET weekly

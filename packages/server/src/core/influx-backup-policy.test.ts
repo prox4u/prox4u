@@ -52,10 +52,13 @@ describe('InfluxBackupPolicyStore', () => {
     expect(() => store.init()).toThrow(/invalide|illisible/i);
   });
 
-  it('entrée invalide (cron → V2) → fail-fast avec le message de normalisation', () => {
-    writeFileSync(policyFile(), JSON.stringify([{ db: 'raw', schedule: 'cron', time: '02:00' }]));
+  it('entrée cron (68 W1) → acceptée si expression valide ; fail-fast sinon', () => {
+    writeFileSync(policyFile(), JSON.stringify([{ db: 'raw', schedule: 'cron', cron: '30 4 * * *', enabled: true }]));
     const store = new InfluxBackupPolicyStore(policyFile(), logger);
-    expect(() => store.init()).toThrow(/V2/);
+    expect(() => store.init()).not.toThrow();
+    writeFileSync(policyFile(), JSON.stringify([{ db: 'raw', schedule: 'cron', cron: '60 * * * *', enabled: true }]));
+    const bad = new InfluxBackupPolicyStore(policyFile(), logger);
+    expect(() => bad.init()).toThrow(/cron/);
   });
 
   it('set() → persisté (atomic tmp → rename, chmod 600) + rechargé tel quel', () => {
