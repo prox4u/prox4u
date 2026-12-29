@@ -148,6 +148,23 @@ export class AuthStore {
         }
       }
     }
+    // 63 lot 3c / plan 64 — héritage rétroactif : une VERSION d'une famille
+    // globale déjà portée par l'utilisateur (userModules) hérite de la
+    // sélection (ex. `wall_v1` créé par catalog-sync avant le correctif de
+    // syncModuleCatalog — sans cela le module resterait invisible).
+    const famGlobal = new Map(f.modules.map((m) => [m.id, m.globallyEnabled]));
+    for (const um of [...f.userModules]) {
+      const fam = parsePluginVersion(um.moduleId).family;
+      if (!famGlobal.get(fam)) continue;
+      for (const m of f.modules) {
+        if (m.id === um.moduleId || !m.globallyEnabled) continue;
+        if (parsePluginVersion(m.id).family !== fam) continue;
+        if (!f.userModules.some((x) => x.userId === um.userId && x.moduleId === m.id)) {
+          f.userModules.push({ userId: um.userId, moduleId: m.id });
+          changed = true;
+        }
+      }
+    }
     return changed;
   }
 
@@ -403,6 +420,18 @@ export class AuthStore {
         description: family.description,
         globallyEnabled: family.globallyEnabled,
       });
+      // 63 lot 3c / plan 64 — une version CRÉÉE d'une famille GLOBALE hérite
+      // de la sélection : les users qui portent la famille l'emportent aussi
+      // (sinon la version resterait invisible malgré globallyEnabled — le mur
+      // d'écrans `wall_v1` ne serait jamais au menu).
+      if (family.globallyEnabled) {
+        for (const um of this.data.userModules) {
+          if (um.moduleId !== parsePluginVersion(id).family) continue;
+          if (!this.data.userModules.some((x) => x.userId === um.userId && x.moduleId === id)) {
+            this.data.userModules.push({ userId: um.userId, moduleId: id });
+          }
+        }
+      }
       created += 1;
     }
     if (created > 0) this.persist();

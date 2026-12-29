@@ -16,6 +16,7 @@ import { nodeSensorsPlugin } from '../../plugins/node-sensors';
 import { auditPlugin } from '../../plugins/audit';
 import { influxdbPluginV2 } from '../../plugins/influxdb_v2';
 import { docsPlugin } from '../../plugins/docs';
+import { wallPlugin } from '../../plugins/wall';
 import { FEATURES } from '../config/features';
 import type { Plugin } from './types';
 
@@ -81,4 +82,6 @@ export const PLUGINS: Plugin[] = [
   // Famille docs : notices d'utilisation par module (Markdown → HTML, accès
   // par module = visibleModuleIds).
   ...(FEATURES.USE_PLUGIN_DOCS ? [docsPlugin] : []),
+  // 63 lot 3c — mur d'écrans : module dédié (kiosk de la grille vue d'ensemble).
+  ...(FEATURES.USE_PLUGIN_WALL ? [wallPlugin] : []),
 ];

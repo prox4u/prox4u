@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { AlertTriangle, ArrowRight, Info, Loader2, MonitorPlay, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Info, Loader2, X } from 'lucide-react';
 import { Button } from '../../../components/ui/button';
 import type {
   BackupsResponse,
@@ -1298,11 +1298,6 @@ export function OverviewPage({ kiosk = false }: { kiosk?: boolean } = {}) {
               </option>
             ))}
           </Select>
-          {/* 63 lot 3c — entrée opt-in du mur d'écrans (route /wall). */}
-          <Button variant="ghost" size="sm" className="gap-1.5" onClick={() => navigate('/wall')}>
-            <MonitorPlay className="h-3.5 w-3.5" />
-            {t('overview.wall.open')}
-          </Button>
           <WidgetToolbar
             libraryOpen={libraryOpen}
             onToggleLibrary={() => setLibraryOpen((o) => !o)}

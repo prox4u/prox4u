@@ -6145,6 +6145,20 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 64 W1 livré (module « Mur d'écrans » + menu)
+
+- module dédié `wall_v1` (`plugins/wall/` : manifest, page kiosk, menu
+  `nav.wall` order 25, flag `USE_PLUGIN_WALL`) ; route `/wall` + bouton
+  d'en-tête retirés d'hypervision_v5 ;
+- catalogue : famille `wall` (globallyEnabled) dans `DEFAULT_MODULES` +
+  réconcilation au boot ; **deux gaps corrigés** : `syncModuleCatalog`
+  inheritait pas la sélection aux versions d'une famille globale +
+  réconciliation rétroactive (versions déjà créées) — sans cela le module
+  restait invisible (`wall_v1` au catalogue mais non sélectionné) ;
+- recette live : entrée « Mur d'écrans » au menu → `/wall` kiosk ;
+  captures `inf-w-20` ; gates : shared 1599 · server tsc 0 + 1438 · web tsc 0
+  + 34/34 + build · i18n 3215=3215.
+
 ## 🔁 Reprise — 2026-12-29 : mur d'écrans = KIOSK de la grille utilisateur
 
 > Retour utilisateur : « le mur est null, je veux pouvoir ajouter des

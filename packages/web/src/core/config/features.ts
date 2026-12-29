@@ -42,6 +42,8 @@ export const FEATURES = {
   USE_PLUGIN_INFLUXDB: env.VITE_USE_PLUGIN_INFLUXDB !== 'false',
   // Documentation (notices d'utilisation par module, rendu Markdown) : défaut ON, disjoncteur opt-out.
   USE_PLUGIN_DOCS: env.VITE_USE_PLUGIN_DOCS !== 'false',
+  /** 63 lot 3c — module mur d'écrans (kiosk plein écran de la grille). */
+  USE_PLUGIN_WALL: env.VITE_USE_PLUGIN_WALL !== 'false',
 } as const;
 
 export type FeatureFlag = keyof typeof FEATURES;

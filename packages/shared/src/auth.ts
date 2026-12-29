@@ -313,4 +313,13 @@ export const DEFAULT_MODULES: ModuleDef[] = [
     description: "Notices d'utilisation par module (rendu Markdown dans l'app)",
     globallyEnabled: true,
   },
+  {
+    // 63 lot 3c / plan 64 — mur d'écrans : kiosk plein écran de la grille
+    // vue d'ensemble (multi-pages, drag/resize). Activé par défaut : affiche
+    // les widgets DU PROPRE utilisateur (aucune fuite inter-comptes).
+    id: 'wall',
+    name: 'Mur d’écrans',
+    description: 'Mur d’écrans plein écran (kiosk multi-pages de la grille vue d’ensemble)',
+    globallyEnabled: true,
+  },
 ];
