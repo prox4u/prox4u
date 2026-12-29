@@ -852,6 +852,12 @@ export function OverviewPage() {
   // core/widgets/catalog.ts (OVERVIEW_WIDGET_SPECS + overviewDynamicSpecs —
   // source unique testée ; les plans futurs OVW-B… ajoutent leur spec là-bas).
   // Les RENDUS / closures restent ici, indexés par id dans `parts`.
+  // 62 OVW-E (plan 62) — lots ③/④ : mémoïsation HORS du callback du catalogue
+  // (un hook dans un callback useMemo = ordre de hooks conditionnel → crash
+  // React). Les ids du périmètre sont stables entre deux recomputations.
+  const costsEps = useMemo(() => scopedEps.map((ep) => ({ id: ep.id, name: ep.name })), [scopedEps]);
+  const timelineEpIds = useMemo(() => scopedEps.map((ep) => ep.id), [scopedEps]);
+
   const catalog = useMemo<CoreWidgetDef[]>(() => {
     type WidgetParts = { extra?: CoreWidgetDef['extra']; render: CoreWidgetDef['render'] };
     const parts = new Map<string, WidgetParts>();
@@ -1085,12 +1091,10 @@ export function OverviewPage() {
 
   // 62 OVW-E (plan 62) — lot ③ : coûts du mois par cluster (/api/costs 30 j,
   // fetch interne échec silencieux ; gaté module 'costs' au catalogue).
-  const costsEps = useMemo(() => scopedEps.map((ep) => ({ id: ep.id, name: ep.name })), [scopedEps]);
   parts.set('costs-month', { render: () => <CostsSummaryBody eps={costsEps} /> });
 
   // 62 OVW-E (plan 62) — lot ④ : 10 derniers événements d'exploitation
   // (/api/timeline 24 h — fetch interne ; gaté module 'timeline' au catalogue).
-  const timelineEpIds = useMemo(() => scopedEps.map((ep) => ep.id), [scopedEps]);
   parts.set('timeline-recent', { render: () => <TimelineRecentBody endpointIds={timelineEpIds} /> });
 
   // 62 OVW-E (plan 62) — lot ⑤ : homogénéité des versions PVE par cluster
@@ -1125,7 +1129,7 @@ export function OverviewPage() {
       });
     }
     return defs;
-  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, invData, scopedIdSet, t, config, multi, multi?.endpointMeta, backupsLoading, backupFleet, kpiStale, backupClusters, clustersStale, pbsRows, backupNodeMap, backupCoverageByEp, epNames, visibleModuleIds]);
+  }, [scopedEps, kpis, cpuEp, ramEp, storageEp, cpuTf, ramTf, storageTf, sysRowsScoped, sysLoading, sensorsScoped, sensorsLoading, tasksScoped, tasksLoading, invData, scopedIdSet, t, config, multi, multi?.endpointMeta, backupsLoading, backupFleet, kpiStale, backupClusters, clustersStale, pbsRows, backupNodeMap, backupCoverageByEp, epNames, visibleModuleIds, costsEps, timelineEpIds]);
 
   const catalogKey = useMemo(() => catalog.map((c) => c.id).join(','), [catalog]);
   const defaultLayout = useMemo(() => overviewDefaultLayout(scopedIdsKey ? scopedEps : []), [scopedIdsKey]); // eslint-disable-line react-hooks/exhaustive-deps
