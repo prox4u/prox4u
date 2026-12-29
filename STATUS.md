@@ -6145,6 +6145,30 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 65 livré (INF-D V2 ns + plages par table + fix W1bis + garde-fou cron) — PLAN 65 CLOS
+
+- **W1** `c241b2f`+`ffdf5bb`+`450faec` : shared `ns`/`ranges` add-only (défaut
+  preserve, normalisation bornée) ; archiver : ns réécrits en chaîne EXACTE
+  (pas d'arrondi double) + plages par table primes sur la globale + whitelist
+  manifeste ; `writeLp` precision add-only (défaut s) ; 4 tests W1.
+- **W1bis** `ae7439b` : FIX PRÉ-EXISTANT MAJEUR — le restore lisait via Unzip
+  incrémental fflate qui TRONQUE les data descriptors bit3 du writer en flux
+  (EOF cpu.csv sur TOUS les backups réels — restauration morte en prod depuis
+  l'origine, masquée par les tests `zipSync` sans bit3) → lecture par
+  RÉPERTOIRE CENTRAL (offsets exacts) + compteurs pré-enregistrés (race
+  `rejected` pendant le flux) + test de régression bit3.
+- **W2** `0ee3dbb` : dialogue web — bascule « Tronquer à la seconde » (défaut
+  preserve) + section repliable « Plages par table » + rapport « ns préservés »
+  + i18n FR/EN ; recette labo : dry-run, plage par table (out-of-range 2/3),
+  new-db réel + relecture, backup ns factice → fractions
+  `123456789/987654321/555555555` RÉÉCRITES TELLES QUELLES ; captures
+  `inf-65w2-restore-dialog/form`.
+- **W3** : garde-fou cron `command -v git/tar` + ligne de démarrage horodatée
+  (script gitignoré par design — vit sur disque + dans le tar) ; diagnostic
+  cron 06/12→28/12 EN ATTENTE sudo utilisateur.
+- **W4** : docs FR/EN (section restauration + limites mises à jour).
+- Gates : shared 1603 · server tsc 0 + 1443 · web tsc 0 + 34/34 + build · i18n.
+
 ## ✅ Fait — 2026-12-29 : plan 64 W3+W4 livrés (rotation skip + docs) — PLAN 64 CLOS
 
 - **W3** : rotation 15 s prouvée live sur les pages À GRAPHIQUES uniquement
