@@ -184,6 +184,15 @@ export { toSpreadsheetML, xmlEsc } from './spreadsheet.js';
 export { toPdfDocument, pdfAscii } from './pdf-text.js';
 // 61 WIF-F1 (plan 61) — hypothèses what-if (mutation PURE de WhatIfInput).
 export { applyWhatIfPatch, whatIfOutcomeCounts, type WhatIfHypothesis, type WhatIfHypothesisPatch } from './whatif-hypothesis.js';
+// 61 WIF-F2 (plan 61) — suivi quotidien de résilience (pur, keep 90 j).
+export {
+  whatIfHistoryDayKey,
+  whatIfHistoryDue,
+  pruneWhatIfHistory,
+  whatIfProtectionLoss,
+  WHATIF_HISTORY_KEEP_DAYS,
+  type WhatIfHistoryPoint,
+} from './whatif-history.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';

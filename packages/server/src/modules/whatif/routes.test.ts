@@ -9,6 +9,7 @@ import type { BackupGuestState, PbsServerData } from '@prox4u/shared';
 import { WhatIfCriticalityStore } from '../../core/whatif-criticality.js';
 import { activeThresholds, buildWhatIfTopology, parseHaGroups, parseHaResources, parseHaSids, resetWhatIfTopologyCache } from './collect.js';
 import { WhatIfHypothesisStore } from './hypotheses.js';
+import { WhatIfHistoryStore } from './history.js';
 import { registerWhatIf } from './routes.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -172,7 +173,9 @@ async function buildApp(
   // 61 WIF-F1 (plan 61) — store hypothèses (même dossier de test).
   const hypotheses = new WhatIfHypothesisStore(path.join(dir, 'whatif-hypotheses.json'));
   hypotheses.init();
-  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource(), opts.sites ?? []), mockPoller(opts.replicated ?? [], opts.backups ?? null, opts.nodes ?? [], opts.pbs ?? []), store, hypotheses);
+  // 61 WIF-F2 (plan 61) — store historique (lecture seule dans ces tests).
+  const history = new WhatIfHistoryStore(path.join(dir, 'whatif-history'));
+  registerWhatIf(app, makeCtx(auditAppend, opts.source ?? mockSource(), opts.sites ?? []), mockPoller(opts.replicated ?? [], opts.backups ?? null, opts.nodes ?? [], opts.pbs ?? []), store, hypotheses, history);
   await app.ready();
   return { app, auditAppend, store, dir };
 }

@@ -34,7 +34,7 @@ export const TIMELINE_MAX_LIMIT = 1000;
 /** Types d'événements de la timeline. DRF-E1 (plan 52) : `drift` add-only
  *  (écarts de configuration CRITIQUES seulement — D8 ; medium/low restent
  *  dans l'onglet Historique de la page /drift). */
-export type TimelineKind = 'task' | 'alarm' | 'node' | 'admin' | 'drift';
+export type TimelineKind = 'task' | 'alarm' | 'node' | 'admin' | 'drift' | 'whatif';
 
 /**
  * Événement unifié de la timeline (forme PLATE — les champs inapplicables au
@@ -73,6 +73,9 @@ export interface TimelineEvent {
   driftPath?: string;
   /** transition : écart APPARU (`crit`) ou RÉSOLU (`ok`). */
   driftEvent?: 'appeared' | 'resolved';
+  // --- kind=whatif (61 WIF-F2, plan 61 — choix B validé) ---
+  /** une VM CRITIQUE vient de perdre sa protection (diff du point quotidien). */
+  whatifEvent?: 'protection-lost';
   // --- kind=admin ---
   actor?: string;
   action?: string;
@@ -93,7 +96,7 @@ export interface TimelineEvent {
  */
 export interface TimelineStoredEvent {
   t: number;
-  kind: 'alarm' | 'node' | 'drift';
+  kind: 'alarm' | 'node' | 'drift' | 'whatif';
   // alarm :
   ruleId?: string;
   ruleName?: string;
@@ -114,6 +117,8 @@ export interface TimelineStoredEvent {
   driftPath?: string;
   /** transition : écart APPARU ou RÉSOLU. */
   driftEvent?: 'appeared' | 'resolved';
+  // whatif (61 WIF-F2, plan 61) : perte de protection d'une VM critique.
+  whatifEvent?: 'protection-lost';
 }
 
 /** Filtres de la timeline (route GET /api/timeline). */

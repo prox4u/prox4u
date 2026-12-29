@@ -8,7 +8,7 @@ import { Card, CardContent } from '../../../components/ui/card';
 import { Input } from '../../../components/ui/input';
 import { Skeleton } from '../../../components/ui/skeleton';
 import { VersionBadge } from '../../../components/ui/version-badge';
-import { ClipboardList, FileDiff, Link2, RefreshCw, Server, ShieldCheck, Siren } from 'lucide-react';
+import { ClipboardList, FileDiff, Link2, RefreshCw, Server, ShieldCheck, ShieldAlert, Siren } from 'lucide-react';
 
 type RangeKey = '24h' | '7d' | '30d';
 const RANGE_MS: Record<RangeKey, number> = { '24h': 24 * 3_600_000, '7d': 7 * 24 * 3_600_000, '30d': 30 * 24 * 3_600_000 };
@@ -21,6 +21,8 @@ const KIND_ICON: Record<TimelineKind, typeof ClipboardList> = {
   node: Server,
   admin: ShieldCheck,
   drift: FileDiff,
+  // 61 WIF-F2 (plan 61) — perte de protection d'une VM critique.
+  whatif: ShieldAlert,
 };
 
 function kindTone(e: TimelineEvent): 'ok' | 'warn' | 'crit' | 'default' {
@@ -28,6 +30,8 @@ function kindTone(e: TimelineEvent): 'ok' | 'warn' | 'crit' | 'default' {
   if (e.kind === 'node') return e.online ? 'ok' : 'crit';
   // DRF-E1 (D8) — dérive : écart apparu = critique, résolu = récupéré.
   if (e.kind === 'drift') return e.driftEvent === 'resolved' ? 'ok' : 'crit';
+  // 61 WIF-F2 — VM critique sans protection = critique.
+  if (e.kind === 'whatif') return 'crit';
   if (e.kind === 'task') {
     if (e.taskRunning) return 'default';
     return e.taskStatus === 'OK' ? 'ok' : 'crit';
@@ -72,6 +76,10 @@ function summarize(e: TimelineEvent, t: (k: string, o?: Record<string, unknown>)
       path: e.driftPath ?? '?',
       state: e.driftEvent === 'resolved' ? t('timeline.ev.driftResolved') : t('timeline.ev.driftAppeared'),
     });
+  }
+  // 61 WIF-F2 (plan 61) — VM critique vient de perdre sa protection.
+  if (e.kind === 'whatif') {
+    return t('timeline.ev.whatif', { vmid: e.vmid ?? '?', endpoint: e.endpointId });
   }
   return t('timeline.ev.admin', { actor: e.actor ?? '?', action: e.action ?? '?' }) + (e.target ? t('timeline.ev.adminTarget', { target: e.target }) : '');
 }
@@ -143,7 +151,7 @@ export function TimelinePage() {
   const allKinds: TimelineKind[] = useMemo(
     // DRF-E1 (plan 52) : `drift` toujours visible (événements stockés — pas
     // réservés admin comme `admin`).
-    () => (data?.adminVisible ? ['task', 'alarm', 'node', 'admin', 'drift'] : ['task', 'alarm', 'node', 'drift']),
+    () => (data?.adminVisible ? ['task', 'alarm', 'node', 'admin', 'drift', 'whatif'] : ['task', 'alarm', 'node', 'drift', 'whatif']),
     [data?.adminVisible],
   );
 

@@ -25,6 +25,8 @@ import { formatBytes } from '../../../lib/utils';
 import { ResilienceSection } from './resilience-section';
 // 61 WIF-F1 (plan 61) — hypothèses nommées (avant/après sans toucher PVE).
 import { HypothesesSection } from './hypotheses-section';
+// 61 WIF-F2 (plan 61) — évolution quotidienne de résilience (keep 90 j).
+import { HistorySection } from './history-section';
 
 // W2 (plan 29) : le scénario PBS est RETIRÉ de la page (le moteur le simulait
 // comme un datastore de disques — « aucun impact » permanent) ; il sera réécrit
@@ -776,6 +778,12 @@ export function WhatIfPage() {
         scenario={scenario}
         element={isAll || elementParam === '' ? null : elementParam}
         vlan={vlan}
+        labels={{ expand: t('whatif.resilience.collapse.expand'), collapse: t('whatif.resilience.collapse.collapse') }}
+      />
+
+      {/* 61 WIF-F2 (plan 61) — évolution quotidienne (worker K2, keep 90 j). */}
+      <HistorySection
+        endpoint={isAll ? null : target}
         labels={{ expand: t('whatif.resilience.collapse.expand'), collapse: t('whatif.resilience.collapse.collapse') }}
       />
 

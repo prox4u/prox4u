@@ -35,6 +35,7 @@ import type {
   WhatIfCriticalityConfig,
   WhatIfHypothesis,
   WhatIfHypothesisPatch,
+  WhatIfHistoryPoint,
   NodeAbsorptionResult,
   BackupFailureSummary,
   ResilienceResponse,
@@ -398,6 +399,13 @@ export function runWhatIfHypothesis(
     if (!res.ok) throw new Error(out.message ?? out.error ?? `HTTP ${res.status}`);
     return out;
   });
+}
+
+/** 61 WIF-F2 (plan 61) — historique quotidien de résilience (keep 90 j). */
+export function fetchWhatIfHistory(endpoint: string): Promise<{ endpointId: string; points: WhatIfHistoryPoint[]; fetchedAt: number }> {
+  return getJson<{ endpointId: string; points: WhatIfHistoryPoint[]; fetchedAt: number }>(
+    `/api/whatif/history?endpoint=${encodeURIComponent(endpoint)}`,
+  );
 }
 
 export function fetchWhatIfCriticalityAdmin(): Promise<WhatIfCriticalityAdminResponse> {

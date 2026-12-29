@@ -18,7 +18,7 @@ import {
 import type { AppContext } from '../../core/poller.js';
 import type { CollectedData } from '../../core/collected-data.js';
 
-const VALID_KINDS: TimelineKind[] = ['task', 'alarm', 'node', 'admin', 'drift'];
+const VALID_KINDS: TimelineKind[] = ['task', 'alarm', 'node', 'admin', 'drift', 'whatif'];
 
 function parseKinds(raw: unknown): TimelineKind[] | undefined {
   if (typeof raw !== 'string' || raw.trim() === '') return undefined;
@@ -78,8 +78,8 @@ export function registerTimeline(app: FastifyInstance, ctx: AppContext, collecte
     }
 
     // 2. Événements stockés (transitions d'alarmes + flips nœuds + écarts de
-    //    dérive CRITIQUES — DRF-E1 D8) — store borné.
-    if (!kinds || kinds.includes('alarm') || kinds.includes('node') || kinds.includes('drift')) {
+    //    dérive CRITIQUES — DRF-E1 D8 + pertes de protection what-if — 61 F2).
+    if (!kinds || kinds.includes('alarm') || kinds.includes('node') || kinds.includes('drift') || kinds.includes('whatif')) {
       for (const e of ctx.timeline?.list(fromMs) ?? []) {
         events.push({
           t: e.t,
@@ -91,7 +91,9 @@ export function registerTimeline(app: FastifyInstance, ctx: AppContext, collecte
             ? { ruleId: e.ruleId, ruleName: e.ruleName, metric: e.metric, from: e.from, to: e.to, value: e.value ?? null, threshold: e.threshold }
             : e.kind === 'drift'
               ? { driftPath: e.driftPath, driftEvent: e.driftEvent }
-              : { online: e.online }),
+              : e.kind === 'whatif'
+                ? { whatifEvent: e.whatifEvent }
+                : { online: e.online }),
         });
       }
     }

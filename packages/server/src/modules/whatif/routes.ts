@@ -29,6 +29,7 @@ import { computeTopology } from '../supervision/routes.js';
 import { buildWhatIfTopology, type WhatIfTopology } from './collect.js';
 import type { WhatIfHypothesisStore } from './hypotheses.js';
 import { parseHypothesisPatch } from './hypotheses.js';
+import type { WhatIfHistoryStore } from './history.js';
 
 function parseScenario(raw: unknown): WhatIfScenario {
   return raw === 'network_failure' || raw === 'pbs_failure' || raw === 'node_failure' || raw === 'physical_network' || raw === 'backup_failure'
@@ -68,6 +69,7 @@ export function registerWhatIf(
   collected: CollectedData,
   config: WhatIfCriticalityStore,
   hypotheses: WhatIfHypothesisStore,
+  history: WhatIfHistoryStore,
 ): void {
   /** Topologie d'un endpoint (snapshot courant + collecteur caché). null si endpoint inconnu. */
   async function topologyFor(endpointId: string, force = false): Promise<{ ep: (typeof ctx.endpoints)[number]; topo: WhatIfTopology } | null> {
@@ -563,6 +565,22 @@ export function registerWhatIf(
       countsAfter,
       gain,
     });
+  });
+
+  /**
+   * 61 WIF-F2 (plan 61) — historique quotidien de résilience (keep 90 j) :
+   * `?endpoint=` (défaut) ou `?endpoint=all` (fusion par endpoint, tri at ASC
+   * pour les graphiques d'évolution).
+   */
+  app.get('/api/whatif/history', async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const endpointId = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : undefined;
+    if (!endpointId) return reply.code(400).send({ error: 'endpoint requis' });
+    const ids = endpointId === 'all' ? ctx.endpoints.map((e) => e.id) : [endpointId];
+    const points = ids
+      .flatMap((id) => history.read(id))
+      .sort((a, b) => a.at - b.at);
+    reply.send({ endpointId, points, fetchedAt: Date.now() });
   });
 
   app.get('/api/whatif/resilience', async (req, reply) => {
