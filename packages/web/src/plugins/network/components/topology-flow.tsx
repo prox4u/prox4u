@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { toPng, toSvg } from 'html-to-image';
 import {
   applyNodeChanges,
   Background,
@@ -1041,6 +1042,27 @@ const edgeTypes = { iface: IfaceEdge };
 // --- Composant principal -----------------------------------------------------------
 
 export function TopologyFlow({ topology, failedNodes, filter, impact, selection, onSelect }: Props) {
+  // 61 TOP-F4 (plan 61) — export image du schéma (PNG/SVG via html-to-image,
+  // fitView avant capture — fidélité styles, dépendance assumée et documentée).
+  const exportRef = useRef<HTMLDivElement | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const exportImage = async (fmt: 'png' | 'svg') => {
+    const el = exportRef.current?.querySelector('.react-flow__viewport') as HTMLElement | null;
+    if (el == null || exporting) return;
+    setExporting(true);
+    try {
+      rfRef.current?.fitView({ padding: 0.15, maxZoom: 1 });
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null))));
+      const fn = fmt === 'png' ? toPng : toSvg;
+      const dataUrl = await fn(el, { backgroundColor: '#0a0a0a', cacheBust: true });
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `topologie-reseau-${new Date().toISOString().slice(0, 10)}.${fmt}`;
+      a.click();
+    } finally {
+      setExporting(false);
+    }
+  };
   const base = useMemo(() => layout(topology), [topology]);
   // Mode contrôlé canonique : l'état détient positions + dimensions mesurées ; le drag
   // passe par onNodesChange (sans lui, React Flow n'applique aucun déplacement).
@@ -1169,7 +1191,26 @@ export function TopologyFlow({ topology, failedNodes, filter, impact, selection,
   }, [base.edges, filterActive, visibleVms, impactSets, praDimmed, selection]);
 
   return (
-    <div className="h-[560px] w-full overflow-hidden rounded-xl border bg-background/50">
+    <div ref={exportRef} className="relative h-[560px] w-full overflow-hidden rounded-xl border bg-background/50">
+      {/* 61 TOP-F4 (plan 61) — boutons export image (PNG/SVG). */}
+      <div className="absolute right-2 top-2 z-10 flex gap-1.5">
+        <button
+          type="button"
+          disabled={exporting}
+          onClick={() => void exportImage('png')}
+          className="rounded-md border bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+        >
+          PNG
+        </button>
+        <button
+          type="button"
+          disabled={exporting}
+          onClick={() => void exportImage('svg')}
+          className="rounded-md border bg-card px-2 py-1 text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground disabled:opacity-50"
+        >
+          SVG
+        </button>
+      </div>
       <ReactFlow
         nodes={renderNodes}
         onNodesChange={onNodesChange}

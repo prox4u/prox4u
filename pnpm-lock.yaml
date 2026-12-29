@@ -269,6 +269,9 @@ importers:
       echarts:
         specifier: ^6.0.0
         version: 6.1.0
+      html-to-image:
+        specifier: ^2.3.56
+        version: 2.3.56
       i18next:
         specifier: ^25.3.0
         version: 25.10.10(typescript@5.9.3)
@@ -2031,6 +2034,9 @@ packages:
 
   html-parse-stringify@3.1.0:
     resolution: {integrity: sha512-E0oAXcELOtsXe+BmpJ2EZyedbldPpriV5vICzEuo6xjC/D1lDukOI7KrpfQGF2Qc4wWEy0nk3bFORS2K5ZAhFQ==}
+
+  html-to-image@2.3.56:
+    resolution: {integrity: sha512-1tH62OUOcf74juMxy6oQog3U6D+/mtawUVdMH52DczwtOGvLJ5vFarwTkqh8c1jcneY3uDm51VtlfP3rmPJweA==}
 
   http-errors@2.0.1:
     resolution: {integrity: sha512-4FbRdAX+bSdmo4AUFuS0WNiPz8NgFt+r8ThgNWmlrjQjt1Q7ZR9+zTlce2859x4KSXrwIsaeTqDoKQmtP8pLmQ==}
@@ -4361,6 +4367,8 @@ snapshots:
   html-parse-stringify@3.1.0:
     dependencies:
       void-elements: 3.1.0
+
+  html-to-image@2.3.56: {}
 
   http-errors@2.0.1:
     dependencies:
