@@ -6145,6 +6145,18 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 64 W3+W4 livrés (rotation skip + docs) — PLAN 64 CLOS
+
+- **W3** : rotation 15 s prouvée live sur les pages À GRAPHIQUES uniquement
+  (16,5 s sans bouger quand la page 2 est vidée ; ←/→ manuel toutes pages) ;
+  barre haute (retour app + onglets + ajout + Bibliothèque) ; capture
+  `inf-w-23` ; menu « Le mur » order 11 (sous Vue d'ensemble — retour
+  utilisateur, `253a448`).
+- **W4** : notices `wall` FR + EN (structure 6 sections) + catalogue docs
+  (`DOC_MODULES` id `wall`) ; gates web tsc 0 + 34/34 + build.
+- Plan 64 clos : W1 module/menu · W2 multi-pages+drag+librairie · W3 rotation
+  skip · W4 docs. Rollback : flag `USE_PLUGIN_WALL=false`.
+
 ## ✅ Fait — 2026-12-29 : plan 64 W2 livré (mur multi-pages + bibliothèque)
 
 > Retour utilisateur : « déplacer/dimensionner les graphiques », « plusieurs

@@ -18,8 +18,7 @@ import {
   ShieldCheck,
   Siren,
   Thermometer,
-  type LucideIcon,
-} from 'lucide-react';
+  type LucideIcon, Library } from 'lucide-react';
 import { useAuth } from '../../../store/auth';
 import { renderMarkdown } from '../lib/markdown';
 import '../docs.css';
@@ -58,6 +57,8 @@ import whatifFr from '../content/whatif.md?raw';
 import whatifEn from '../content/en/whatif.md?raw';
 import taskCenterFr from '../content/task-center.md?raw';
 import taskCenterEn from '../content/en/task-center.md?raw';
+import wallFr from '../content/wall.md?raw';
+import wallEn from '../content/en/wall.md?raw';
 
 /** Contenu d'une notice : FR (référence) + EN (optionnelle, repli FR si null). */
 type DocContent = { fr: string; en: string | null };
@@ -90,6 +91,7 @@ const DOC_MODULES: Array<{
   { id: 'costs', labelKey: 'nav.costs', icon: Coins, content: { fr: costsFr, en: costsEn } },
   { id: 'whatif', labelKey: 'nav.whatif', icon: ShieldAlert, content: { fr: whatifFr, en: whatifEn } },
   { id: 'task-center', labelKey: 'nav.taskCenter', icon: ListChecks, content: { fr: taskCenterFr, en: taskCenterEn } },
+  { id: 'wall', labelKey: 'nav.wall', icon: Library, content: { fr: wallFr, en: wallEn } },
 ];
 
 /**
