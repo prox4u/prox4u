@@ -319,38 +319,25 @@ export function ServersAdmin() {
               <TableHead>{t('admin.servers.name')}</TableHead>
               <TableHead>URL</TableHead>
               <TableHead>{t('admin.servers.user')}</TableHead>
-              <TableHead>tokenId</TableHead>
               <TableHead>{t('admin.servers.env')}</TableHead>
               <TableHead>{t('admin.servers.token')}</TableHead>
               <TableHead>caFile</TableHead>
-              <TableHead>{t('admin.servers.topologyCol')}</TableHead>
               <TableHead />
             </TableRow>
           </TableHeader>
           <TableBody>
             {(data?.endpoints ?? []).map((ep) => (
+              <>
               <TableRow key={ep.id}>
                 <TableCell className="font-mono text-xs">{ep.id}</TableCell>
                 <TableCell className="text-xs">{ep.name}</TableCell>
-                <TableCell className="font-mono text-xs">{ep.url}</TableCell>
+                <TableCell className="max-w-56 break-all font-mono text-xs">{ep.url}</TableCell>
                 <TableCell className="font-mono text-xs">{ep.user}</TableCell>
-                <TableCell className="font-mono text-xs">{ep.tokenId}</TableCell>
                 <TableCell className="text-xs">{ep.env || '—'}</TableCell>
                 <TableCell>
                   <Badge tone={ep.hasToken ? 'ok' : 'warn'}>{ep.hasToken ? t('admin.servers.tokenSet') : t('admin.servers.tokenMissing')}</Badge>
                 </TableCell>
                 <TableCell className="font-mono text-xs">{ep.caFile || '—'}</TableCell>
-                <TableCell className="text-xs">
-                  {ep.topology ? (
-                    <span
-                      title={ep.topology.nodes.map((n) => `${n.name} — ${n.site} / ${n.batiment} / ${n.salle}`).join('\n')}
-                    >
-                      {ep.topology.nodes.length} {t('admin.servers.nodes')}
-                    </span>
-                  ) : (
-                    '—'
-                  )}
-                </TableCell>
                 <TableCell>
                   <div className="flex items-center gap-1">
                     <Button variant="ghost" size="sm" onClick={() => startEditEp(ep)}>
@@ -368,6 +355,24 @@ export function ServersAdmin() {
                   </div>
                 </TableCell>
               </TableRow>
+              {/* Plan 73 (retour utilisateur) — topologie DÉTAILLÉE en sous-ligne
+                  sous le cluster (même contenu que le formulaire d'édition) :
+                  un nœud par puce « name — site / bâtiment / salle (+ url) ». */}
+              {ep.topology && ep.topology.nodes.length > 0 && (
+                <TableRow key={`${ep.id}-topo`} className="border-t-0 bg-secondary/20 hover:bg-secondary/20">
+                  <TableCell colSpan={8} className="py-1">
+                    <div className="flex flex-wrap gap-x-4 gap-y-0.5 pl-2">
+                      {ep.topology.nodes.map((n) => (
+                        <span key={n.name} className="font-mono text-[11px] text-muted-foreground">
+                          {n.name} — {n.site} / {n.batiment} / {n.salle}
+                          {n.url ? ` · ${n.url}` : ''}
+                        </span>
+                      ))}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )}
+              </>
             ))}
           </TableBody>
         </Table>
@@ -517,7 +522,7 @@ export function ServersAdmin() {
               <TableRow key={p.id}>
                 <TableCell className="font-mono text-xs">{p.id}</TableCell>
                 <TableCell className="text-xs">{p.name}</TableCell>
-                <TableCell className="font-mono text-xs">{p.url}</TableCell>
+                <TableCell className="max-w-56 break-all font-mono text-xs">{p.url}</TableCell>
                 <TableCell className="font-mono text-xs">{p.apiId}</TableCell>
                 <TableCell className="text-xs">{(p.serves ?? []).join(', ') || '—'}</TableCell>
                 <TableCell className="text-xs">
