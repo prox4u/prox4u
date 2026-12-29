@@ -193,6 +193,8 @@ export {
   WHATIF_HISTORY_KEEP_DAYS,
   type WhatIfHistoryPoint,
 } from './whatif-history.js';
+// 61 WIF-F3 (plan 61) — vue Synthèse tous clusters (pur).
+export { whatIfSynthesisRow, sortWhatIfSynthesis, type WhatIfSynthesisRow } from './whatif-synthesis.js';
 export type { ParsedVmSearch, VmTreeNode, VmGroup, VmGroupMode, VmViewFilter, VmSortKey, VmSortDir, VmRowEntry, VmTableSortKey, VmTableColumnDef, VmPresetId, VmExportLocale, VmExportMeta } from './vm-view.js';
 export { pveConsoleUrl } from './pve-console.js';
 export type { PveConsoleVmType } from './pve-console.js';

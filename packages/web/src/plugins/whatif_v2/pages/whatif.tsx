@@ -27,6 +27,8 @@ import { ResilienceSection } from './resilience-section';
 import { HypothesesSection } from './hypotheses-section';
 // 61 WIF-F2 (plan 61) — évolution quotidienne de résilience (keep 90 j).
 import { HistorySection } from './history-section';
+// 61 WIF-F3 (plan 61) — vue Synthèse tous clusters.
+import { SynthesisSection } from './synthesis-section';
 
 // W2 (plan 29) : le scénario PBS est RETIRÉ de la page (le moteur le simulait
 // comme un datastore de disques — « aucun impact » permanent) ; il sera réécrit
@@ -780,6 +782,15 @@ export function WhatIfPage() {
         vlan={vlan}
         labels={{ expand: t('whatif.resilience.collapse.expand'), collapse: t('whatif.resilience.collapse.collapse') }}
       />
+
+      {/* 61 WIF-F3 (plan 61) — vue Synthèse tous clusters (une ligne par
+          endpoint ; visible en vue all — le drill-down passe par le cluster). */}
+      {isAll && (
+        <SynthesisSection
+          onOpenCluster={(epId) => patch({ ep: epId })}
+          labels={{ expand: t('whatif.resilience.collapse.expand'), collapse: t('whatif.resilience.collapse.collapse') }}
+        />
+      )}
 
       {/* 61 WIF-F2 (plan 61) — évolution quotidienne (worker K2, keep 90 j). */}
       <HistorySection

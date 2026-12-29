@@ -9,7 +9,9 @@ import {
   rankWhatIfSpof,
   resilienceSiteSummary,
   simulateWhatIf,
+  sortWhatIfSynthesis,
   whatIfElementId,
+  whatIfSynthesisRow,
   type ResilienceResponse,
   type WhatIfElement,
   type WhatIfInput,
@@ -581,6 +583,77 @@ export function registerWhatIf(
       .flatMap((id) => history.read(id))
       .sort((a, b) => a.at - b.at);
     reply.send({ endpointId, points, fetchedAt: Date.now() });
+  });
+
+  /**
+   * 61 WIF-F3 (plan 61) — vue « Synthèse » : UNE ligne par endpoint (top SPOF,
+   * VMs critiques exposées, pire verdict PRA, RTO/RPO max). Zéro nouvel appel
+   * PVE : caches topologie + backups/réplications du poller. `?endpoint=all`
+   * (défaut) ou un id ; échec de résilience d'un endpoint → lignes partielles
+   * (rows vides → verdict « na », RTO « unknown »).
+   */
+  app.get('/api/whatif/synthesis', async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const requested = typeof q.endpoint === 'string' && q.endpoint !== '' ? q.endpoint : 'all';
+    const ids = requested === 'all' ? ctx.endpoints.map((e) => e.id) : [requested];
+    const rows = await Promise.all(
+      ids.map(async (epId) => {
+        const built = await topologyFor(epId, false);
+        if (!built) return null;
+        const spofResults = rankWhatIfSpof(
+          {
+            scenario: 'node_failure',
+            endpointId: epId,
+            vms: built.topo.vms,
+            storages: built.topo.storages,
+            haSids: built.topo.haSids,
+            haRules: built.topo.haRules,
+            replicatedVmids: built.topo.replicatedVmids,
+            physical: built.topo.physical,
+            criticality: config.getConfig(),
+          },
+          built.topo.nodes.map((n) => ({ kind: 'node' as const, id: n.node })),
+        );
+        const exposed = new Set<number>();
+        for (const r of spofResults) {
+          for (const o of r.outcomes) {
+            if ((o.kind === 'down' || o.kind === 'protection-lost') && o.criticality >= 3) exposed.add(o.vmid);
+          }
+        }
+        const absorptions = built.topo.nodes.map((n) =>
+          nodeFailureAbsorption({
+            nodes: built.topo.nodes,
+            failedNode: n.node,
+            allocs: built.topo.vmAllocs,
+            thresholds: ctx.config.health?.thresholds,
+          }),
+        );
+        // Résilience (RTO/RPO) — best-effort : backups indisponibles → rows vides.
+        const [backups, replications] = await Promise.all([
+          collected.getEndpointBackups(epId, false).catch(() => null),
+          collected.getEndpointReplications(epId).catch(() => []),
+        ]);
+        const resilienceRows =
+          backups == null
+            ? []
+            : buildResilienceRows({
+                states: backups.states,
+                whatIfVms: built.topo.vms,
+                haRules: built.topo.haRules,
+                replications,
+                sites: built.ep.sites,
+                nowSec: Math.floor(Date.now() / 1000),
+              });
+        return whatIfSynthesisRow({
+          endpointId: epId,
+          spof: spofResults.map((r) => ({ element: whatIfElementId(r.element), spofScore: r.spofScore, affectedCount: r.affectedCount })),
+          criticalExposed: exposed.size,
+          absorptions,
+          resilienceRows,
+        });
+      }),
+    );
+    reply.send({ endpointId: requested, rows: sortWhatIfSynthesis(rows.filter((r): r is NonNullable<typeof r> => r != null)), fetchedAt: Date.now() });
   });
 
   app.get('/api/whatif/resilience', async (req, reply) => {

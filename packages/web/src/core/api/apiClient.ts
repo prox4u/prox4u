@@ -36,6 +36,7 @@ import type {
   WhatIfHypothesis,
   WhatIfHypothesisPatch,
   WhatIfHistoryPoint,
+  WhatIfSynthesisRow,
   NodeAbsorptionResult,
   BackupFailureSummary,
   ResilienceResponse,
@@ -405,6 +406,13 @@ export function runWhatIfHypothesis(
 export function fetchWhatIfHistory(endpoint: string): Promise<{ endpointId: string; points: WhatIfHistoryPoint[]; fetchedAt: number }> {
   return getJson<{ endpointId: string; points: WhatIfHistoryPoint[]; fetchedAt: number }>(
     `/api/whatif/history?endpoint=${encodeURIComponent(endpoint)}`,
+  );
+}
+
+/** 61 WIF-F3 (plan 61) — vue Synthèse tous clusters (une ligne par endpoint). */
+export function fetchWhatIfSynthesis(endpoint = 'all'): Promise<{ endpointId: string; rows: WhatIfSynthesisRow[]; fetchedAt: number }> {
+  return getJson<{ endpointId: string; rows: WhatIfSynthesisRow[]; fetchedAt: number }>(
+    `/api/whatif/synthesis?endpoint=${encodeURIComponent(endpoint)}`,
   );
 }
 

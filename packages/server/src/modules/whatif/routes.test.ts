@@ -881,3 +881,28 @@ describe('/api/whatif/hypotheses (61 WIF-F1)', () => {
     await app.close();
   });
 });
+
+describe('GET /api/whatif/synthesis (61 WIF-F3)', () => {
+  it('vue all : une ligne par endpoint (top SPOF + verdict PRA + RTO)', async () => {
+    const { app, dir } = await buildApp('user', { nodes: [{ node: 'pve1', cpus: 8, memTotalBytes: 16e9 }, { node: 'pve2', cpus: 8, memTotalBytes: 16e9 }] });
+    const res = await app.inject({ method: 'GET', url: '/api/whatif/synthesis?endpoint=all' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { rows: Array<{ endpointId: string; topSpof: unknown[]; verdict: string; rtoMax: string }> };
+    expect(body.rows.length).toBe(1);
+    expect(body.rows[0]!.endpointId).toBe('e1');
+    expect(Array.isArray(body.rows[0]!.topSpof)).toBe(true);
+    // backups indisponibles dans ce harnais → rtoMax sentinelle 'unknown'.
+    expect(body.rows[0]!.rtoMax).toBe('unknown');
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+
+  it('endpoint inconnu → lignes vides (pas de 500 muet)', async () => {
+    const { app, dir } = await buildApp('user');
+    const res = await app.inject({ method: 'GET', url: '/api/whatif/synthesis?endpoint=inconnu' });
+    expect(res.statusCode).toBe(200);
+    expect((res.json() as { rows: unknown[] }).rows).toHaveLength(0);
+    rmSync(dir, { recursive: true, force: true });
+    await app.close();
+  });
+});
