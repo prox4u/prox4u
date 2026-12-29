@@ -64,6 +64,21 @@ export interface MarginalCostBreakdown {
   totalCost: number;
 }
 
+/** Métriques comparées entre deux scénarios (60 SIM V2 V2). */
+export type ScenarioMetricKey = 'steadyFootprint' | 'retainedNow' | 'steadyRetained' | 'etaSaturationSec' | 'cadencePerDay';
+
+/**
+ * Comparaison multi-scénarios (plan 12 §6 V2) : mêmes métriques pour A et B,
+ * `differs` = valeurs inégales (UI surligne les lignes divergentes).
+ */
+export function diffScenarioMetrics(
+  a: { steadyFootprint: number; retainedNow: number; steadyRetained: number; etaSaturationSec: number | null; cadencePerDay: number },
+  b: { steadyFootprint: number; retainedNow: number; steadyRetained: number; etaSaturationSec: number | null; cadencePerDay: number },
+): Array<{ key: ScenarioMetricKey; differs: boolean }> {
+  const keys: ScenarioMetricKey[] = ['steadyFootprint', 'retainedNow', 'steadyRetained', 'etaSaturationSec', 'cadencePerDay'];
+  return keys.map((key) => ({ key, differs: a[key] !== b[key] }));
+}
+
 /**
  * Coût marginal affiné (plan 12 §6 V2) : on distingue le coût du PREMIER
  * snapshot (plein) des deltas ultérieurs, au prix déclaré (€/Go/mois) ; prix 0

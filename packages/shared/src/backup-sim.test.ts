@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PbsTask } from './pbs';
-import { backupWindowBusySec, backupWindowDays, marginalCostBreakdown } from './backup-sim';
+import { backupWindowBusySec, backupWindowDays, marginalCostBreakdown, diffScenarioMetrics } from './backup-sim';
 
 const GB = 1024 ** 3;
 const t = (over: Partial<PbsTask> = {}): PbsTask => ({
@@ -60,5 +60,15 @@ describe('marginalCostBreakdown (60 SIM V2 V4)', () => {
       totalCost: 0,
     });
     expect(marginalCostBreakdown({ fullBytes: 0, deltaBytes: 0, pricePerGbMonth: 2 }).totalCost).toBe(0);
+  });
+});
+describe('diffScenarioMetrics (60 SIM V2 V2)', () => {
+  const base = { steadyFootprint: 100, retainedNow: 5, steadyRetained: 9, etaSaturationSec: null, cadencePerDay: 1 };
+  it('identiques → aucune divergence', () => {
+    expect(diffScenarioMetrics(base, base).every((d) => !d.differs)).toBe(true);
+  });
+  it('steady/eta différents → seules ces clés divergent', () => {
+    const d = diffScenarioMetrics(base, { ...base, steadyFootprint: 200, etaSaturationSec: 86_400 });
+    expect(d.filter((x) => x.differs).map((x) => x.key)).toEqual(['steadyFootprint', 'etaSaturationSec']);
   });
 });

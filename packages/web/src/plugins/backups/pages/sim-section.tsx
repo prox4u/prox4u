@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { EChartsOption } from 'echarts';
 import type { PbsServerData } from '@prox4u/shared';
-import { EMPTY_PRUNE_POLICY, simulateRetentionFootprint, backupWindowDays, marginalCostBreakdown, type PrunePolicy } from '@prox4u/shared';
+import { EMPTY_PRUNE_POLICY, simulateRetentionFootprint, backupWindowDays, marginalCostBreakdown, diffScenarioMetrics, toSpreadsheetML, toPdfDocument, vmExportToCsv, type PrunePolicy } from '@prox4u/shared';
 import { CollapsibleSection } from '../../../components/ui/collapsible-section';
 import { Badge } from '../../../components/ui/badge';
 import { useEChart } from '../../../hooks/use-echart';
 import { formatBytes } from '../../../lib/utils';
+import { datedFilename, downloadText } from '../../../lib/download';
 
 /**
  * SIM MVP (plan 43, Phase 5) — simulateur de rétention backup PBS, LECTURE SEULE.
@@ -106,6 +107,63 @@ export function SimSection({ servers, labels }: { servers: PbsServerData[]; labe
       pricePerGbMonth: priceGb,
     });
   }, [cur, priceGb]);
+
+  // 60 SIM V2 V2+V3 — scénario B (2ᵉ jeu de leviers) + baseline « tout garder »
+  // + tableau comparatif (lignes divergentes surlignées) + exports 3 formats.
+  const [policyB, setPolicyB] = useState<PrunePolicy>({ last: 30, hourly: 0, daily: 30, weekly: 8, monthly: 12, yearly: 5 });
+  const simArgs = useMemo(() => {
+    if (!cur) return null;
+    const snaps = cur.ds.snapshots;
+    const sizes = snaps.map((s) => s.sizeBytes).filter((x): x is number => x != null);
+    const marginal =
+      cur.ds.usedBytes != null && snaps.length > 0
+        ? cur.ds.usedBytes / snaps.length
+        : sizes.length > 0
+          ? sizes.reduce((a, b) => a + b, 0) / sizes.length
+          : 0;
+    return {
+      snapshotTimesSec: snaps.map((s) => s.backupTimeSec),
+      marginalBytesPerSnapshot: marginal,
+      nowSec: Math.floor(Date.now() / 1000),
+      capacityBytes: cur.ds.totalBytes,
+      usedBytes: cur.ds.usedBytes,
+    };
+  }, [cur]);
+  const simB = useMemo(() => (simArgs ? simulateRetentionFootprint({ ...simArgs, policy: policyB }) : null), [simArgs, policyB]);
+  const simBase = useMemo(
+    () =>
+      simArgs
+        ? simulateRetentionFootprint({ ...simArgs, policy: { last: 100000, hourly: 100000, daily: 100000, weekly: 100000, monthly: 100000, yearly: 100000 } })
+        : null,
+    [simArgs],
+  );
+  const cmpRows = useMemo(() => {
+    if (!sim || !simB || !simBase) return [];
+    const fmtEta = (s: number | null) => (s != null ? new Date(s * 1000).toLocaleDateString() : '—');
+    const rows: Array<{ key: string; label: string; a: string; b: string; base: string; differs: boolean }> = [
+      { key: 'steadyFootprint', label: t('backups.sim.out.steady'), a: formatBytes(sim.steadyFootprint), b: formatBytes(simB.steadyFootprint), base: formatBytes(simBase.steadyFootprint), differs: false },
+      { key: 'retainedNow', label: t('backups.sim.out.retained'), a: `${sim.retainedNow} → ${sim.steadyRetained}`, b: `${simB.retainedNow} → ${simB.steadyRetained}`, base: `${simBase.retainedNow} → ${simBase.steadyRetained}`, differs: false },
+      { key: 'etaSaturationSec', label: t('backups.sim.eta'), a: fmtEta(sim.etaSaturationSec), b: fmtEta(simB.etaSaturationSec), base: fmtEta(simBase.etaSaturationSec), differs: false },
+      { key: 'cadencePerDay', label: t('backups.sim.kpi.cadence'), a: sim.cadencePerDay.toFixed(2), b: simB.cadencePerDay.toFixed(2), base: simBase.cadencePerDay.toFixed(2), differs: false },
+    ];
+    const diffs = diffScenarioMetrics(sim, simB);
+    for (const r of rows) r.differs = diffs.find((d) => d.key === r.key)?.differs ?? false;
+    return rows;
+  }, [sim, simB, simBase, t]);
+  const doExport = (fmt: 'csv' | 'xls' | 'pdf') => {
+    if (!cur || cmpRows.length === 0) return;
+    const header = ['', t('backups.sim.colA'), t('backups.sim.colB'), t('backups.sim.colBase')];
+    const body = cmpRows.map((r) => [r.label, r.a, r.b, r.base]);
+    const title = `Simulateur de rétention — ${cur.server.name} · ${cur.ds.name}`;
+    if (fmt === 'csv') {
+      downloadText(vmExportToCsv(header, body, 'fr'), datedFilename('backup-sim', 'csv'), 'text/csv;charset=utf-8');
+    } else if (fmt === 'xls') {
+      downloadText(toSpreadsheetML(header, body, 'Simulation'), datedFilename('backup-sim', 'xls'), 'application/vnd.ms-excel;charset=utf-8');
+    } else {
+      const lines = [`${header.join('\t')}`, ...body.map((r) => r.join('\t'))];
+      downloadText(toPdfDocument(title, lines), datedFilename('backup-sim', 'pdf'), 'application/pdf');
+    }
+  };
 
   if (!cur) return null;
   const usedPct = cur.ds.totalBytes != null && cur.ds.usedBytes != null ? Math.round((cur.ds.usedBytes / cur.ds.totalBytes) * 100) : null;
@@ -230,6 +288,57 @@ export function SimSection({ servers, labels }: { servers: PbsServerData[]; labe
             {t('backups.sim.cost.delta')}: <span className="font-medium text-foreground">{cost.deltaCost.toFixed(2)} €</span> ·{' '}
             {t('backups.sim.cost.total')}: <span className="font-medium text-foreground">{cost.totalCost.toFixed(2)} €</span>
           </div>
+        )}
+      </div>
+
+      {/* 60 SIM V2 V2+V3 (plan 60) — comparaison A vs B vs baseline + exports. */}
+      <div className="mt-3 rounded-lg border p-2">
+        <div className="flex flex-wrap items-center gap-3 text-xs">
+          <span className="font-medium">{t('backups.sim.cmp')}</span>
+          {BUCKETS.map((b) => (
+            <label key={b} className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              B keep-{b}
+              <input
+                type="number"
+                min={0}
+                value={policyB[b]}
+                onChange={(e) => setPolicyB({ ...policyB, [b]: Math.max(0, Math.floor(Number(e.target.value) || 0)) })}
+                className="w-12 rounded-md border bg-card px-1 py-0.5 text-[11px] text-foreground"
+              />
+            </label>
+          ))}
+          <span className="flex-1" />
+          <button type="button" onClick={() => doExport('csv')} className="rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-accent">
+            CSV
+          </button>
+          <button type="button" onClick={() => doExport('xls')} className="rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-accent">
+            XLS
+          </button>
+          <button type="button" onClick={() => doExport('pdf')} className="rounded-md border px-2 py-1 text-[11px] font-medium hover:bg-accent">
+            PDF
+          </button>
+        </div>
+        {simB && sim && (
+          <table className="mt-2 w-full text-[11px]">
+            <thead>
+              <tr className="text-muted-foreground">
+                <th className="py-0.5 text-left font-medium" />
+                <th className="py-0.5 text-left font-medium">{t('backups.sim.colA')}</th>
+                <th className="py-0.5 text-left font-medium">{t('backups.sim.colB')}</th>
+                <th className="py-0.5 text-left font-medium">{t('backups.sim.colBase')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {cmpRows.map((r) => (
+                <tr key={r.key} className={r.differs ? 'bg-warn/10' : ''}>
+                  <td className="py-0.5 pr-2 text-muted-foreground">{r.label}</td>
+                  <td className="py-0.5 pr-2 tabular-nums">{r.a}</td>
+                  <td className="py-0.5 pr-2 tabular-nums">{r.b}</td>
+                  <td className="py-0.5 tabular-nums text-muted-foreground">{r.base}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         )}
       </div>
 

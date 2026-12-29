@@ -1,5 +1,6 @@
 import { csvCell } from './chargeback.js';
 import { osEolInfo } from './os-eol.js';
+import { toSpreadsheetML } from './spreadsheet.js';
 
 /**
  * Inventaire Proxmox consolidé (plugin proxmox-inventory) — types + builders purs.
@@ -955,15 +956,6 @@ function invExportGrid(vms: InvVm[], opts: InvExportOpts = {}): { header: string
   return { header, rows };
 }
 
-/** Échappement XML des cellules SpreadsheetML (58b INV-F2). */
-function xmlEsc(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 /**
  * 58b INV-F2 (plan 58) — SpreadsheetML 2003 XML servi en `.xls` (Q1 tranchée :
  * zéro dépendance, ouvre Excel/LibreOffice/Sheets). Les cellules sont
@@ -974,16 +966,9 @@ function xmlEsc(s: string): string {
 export function invToSpreadsheetML(vms: InvVm[], opts: InvExportOpts = {}): string {
   const locale: InvLocale = opts.locale ?? 'fr';
   const { header, rows } = invExportGrid(vms, opts);
-  const row = (cells: string[]) => `<Row>${cells.map((s) => `<Cell ss:Type="String">${xmlEsc(s)}</Cell>`).join('')}</Row>`;
-  const body = [row(header), ...rows.map(row)].join('');
-  return (
-    '<?xml version="1.0" encoding="UTF-8"?>\n' +
-    '<?mso-application progid="Excel.Sheet"?>\n' +
-    '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet" ' +
-    'xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">' +
-    `<Worksheet ss:Name="${xmlEsc(locale === 'en' ? 'Inventory' : 'Inventaire')}"><Table>${body}</Table></Worksheet>` +
-    '</Workbook>'
-  );
+  // 60 SIM V2 (plan 60) — délégué au builder SpreadsheetML GÉNÉRIQUE shared
+  // (sortie identique ; ses tests 58b restent le filet).
+  return toSpreadsheetML(header, rows, locale === 'en' ? 'Inventory' : 'Inventaire');
 }
 
 /**
