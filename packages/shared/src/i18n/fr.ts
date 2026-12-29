@@ -1196,6 +1196,8 @@ export const fr: Record<string, string> = {
   'admin.servers.probeNeedsToken': '« Tester » nécessite la saisie du token (écriture-seule : la valeur existante n’est jamais relue).',
   'admin.servers.topoProbed': 'Topologie sondée — {{n}} nœud(s) (valeurs existantes ≠ A_CHANGER conservées).',
   'admin.servers.serves': 'Clusters couverts + part de restauration (%)',
+  'admin.servers.servesCol': 'Serves',
+  'admin.servers.sharesCol': 'Parts (%)',
   'admin.servers.auditNote': 'Chaque écriture est tracée dans le journal d’audit admin (chaîne HMAC) — clusters.json : backup .bak + chmod 600.',
   'admin.tab.groups': 'Groupes',
   'admin.tab.users': 'Utilisateurs',

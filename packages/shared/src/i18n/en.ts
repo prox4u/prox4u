@@ -1195,6 +1195,8 @@ export const en: Record<string, string> = {
   'admin.servers.probeNeedsToken': '« Test » requires typing the token (write-only: the existing value is never read back).',
   'admin.servers.topoProbed': 'Topology probed — {{n}} node(s) (existing non-A_CHANGER values kept).',
   'admin.servers.serves': 'Covered clusters + restore share (%)',
+  'admin.servers.servesCol': 'Serves',
+  'admin.servers.sharesCol': 'Shares (%)',
   'admin.servers.auditNote': 'Every write is traced in the admin audit journal (HMAC chain) — clusters.json: .bak backup + chmod 600.',
   'admin.tab.groups': 'Groups',
   'admin.tab.users': 'Users',

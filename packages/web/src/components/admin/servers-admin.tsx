@@ -318,8 +318,11 @@ export function ServersAdmin() {
               <TableHead>{t('admin.servers.id')}</TableHead>
               <TableHead>{t('admin.servers.name')}</TableHead>
               <TableHead>URL</TableHead>
+              <TableHead>{t('admin.servers.user')}</TableHead>
+              <TableHead>tokenId</TableHead>
               <TableHead>{t('admin.servers.env')}</TableHead>
               <TableHead>{t('admin.servers.token')}</TableHead>
+              <TableHead>caFile</TableHead>
               <TableHead>{t('admin.servers.topologyCol')}</TableHead>
               <TableHead />
             </TableRow>
@@ -330,12 +333,23 @@ export function ServersAdmin() {
                 <TableCell className="font-mono text-xs">{ep.id}</TableCell>
                 <TableCell className="text-xs">{ep.name}</TableCell>
                 <TableCell className="font-mono text-xs">{ep.url}</TableCell>
+                <TableCell className="font-mono text-xs">{ep.user}</TableCell>
+                <TableCell className="font-mono text-xs">{ep.tokenId}</TableCell>
                 <TableCell className="text-xs">{ep.env || '—'}</TableCell>
                 <TableCell>
                   <Badge tone={ep.hasToken ? 'ok' : 'warn'}>{ep.hasToken ? t('admin.servers.tokenSet') : t('admin.servers.tokenMissing')}</Badge>
                 </TableCell>
+                <TableCell className="font-mono text-xs">{ep.caFile || '—'}</TableCell>
                 <TableCell className="text-xs">
-                  {ep.topology ? `${ep.topology.nodes.length} ${t('admin.servers.nodes')}` : '—'}
+                  {ep.topology ? (
+                    <span
+                      title={ep.topology.nodes.map((n) => `${n.name} — ${n.site} / ${n.batiment} / ${n.salle}`).join('\n')}
+                    >
+                      {ep.topology.nodes.length} {t('admin.servers.nodes')}
+                    </span>
+                  ) : (
+                    '—'
+                  )}
                 </TableCell>
                 <TableCell>
                   <div className="flex items-center gap-1">
@@ -492,6 +506,8 @@ export function ServersAdmin() {
               <TableHead>{t('admin.servers.name')}</TableHead>
               <TableHead>URL</TableHead>
               <TableHead>apiId</TableHead>
+              <TableHead>{t('admin.servers.servesCol')}</TableHead>
+              <TableHead>{t('admin.servers.sharesCol')}</TableHead>
               <TableHead>{t('admin.servers.token')}</TableHead>
               <TableHead />
             </TableRow>
@@ -503,6 +519,12 @@ export function ServersAdmin() {
                 <TableCell className="text-xs">{p.name}</TableCell>
                 <TableCell className="font-mono text-xs">{p.url}</TableCell>
                 <TableCell className="font-mono text-xs">{p.apiId}</TableCell>
+                <TableCell className="text-xs">{(p.serves ?? []).join(', ') || '—'}</TableCell>
+                <TableCell className="text-xs">
+                  {Object.keys(p.shares ?? {}).length > 0
+                    ? Object.entries(p.shares ?? {}).map(([k, v]) => `${k}: ${v}%`).join(', ')
+                    : '—'}
+                </TableCell>
                 <TableCell>
                   <Badge tone={p.hasToken ? 'ok' : 'warn'}>{p.hasToken ? t('admin.servers.tokenSet') : t('admin.servers.tokenMissing')}</Badge>
                 </TableCell>
