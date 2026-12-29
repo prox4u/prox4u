@@ -6145,6 +6145,40 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Fait — 2026-12-29 : plan 70 livré (G4 — page InfluxDB par onglets, influxdb_v3) — PLAN 70 CLOS
+
+- **Périmètre** : dernier chantier restant de la famille influxdb (plan 07 §G4) —
+  refonte de la page `/influxdb` en **onglets** portée en **`influxdb_v3`**
+  (convention de versionnement — v2 gelée en rollback, copie autonome D4).
+- **W1** `c03a56c` : copie autonome v2 → `plugins/influxdb_v3/` (manifest
+  `influxdb_v3` v3.0.0) + enregistrement `plugins.ts` sous le même flag
+  `USE_PLUGIN_INFLUXDB` (`[V2, V3]` — précédent hypervision/vm-view).
+- **W2** `8919e77` : page par onglets (D1 figé : Santé · Données · Sauvegardes ·
+  Tâches · Instances **admin** · Dimensionnement — KPI toujours visible) + état
+  URL `?tab=` (défaut `sante`, valeur inconnue → défaut) / `?range=` (échelle
+  HistoryCharts — valeurs canoniques InfluxHistoryRange, inconnue ignorée) /
+  `?instance=` (sélection Instances) ; **route add-only**
+  `GET /api/admin/influx-shards/status` (ping + bases par instance globale +
+  shards, échec isolé → ok:false) + carte **Instances** (labo 0 shard → 1 ligne
+  « globale », pas de message vide trompeur) + props add-only HistoryCharts
+  (`defaultRange`/`onRangeChange` — rangeMap PAR graphe conservé) + i18n
+  FR/EN (17 clés, apostrophes typographiques).
+- **W3** `e64c910` : refresh 30 s **suspendu onglet caché**
+  (`useVisibilityInterval` branché — hook existant non câblé en v2) +
+  rechargement léger après fin de tâche (`onTasksSettled` add-only TasksCard →
+  page `load`) + accessibilité dialogue de confirmation (`aria-describedby`
+  bloc impact + focus initial « Continuer » — pas de focus trap dans Dialog,
+  non réécrit).
+- **W4** : docs FR/EN (notice influxdb — section « Page par onglets (v3) ») +
+  STATUS + MASTER.
+- Gates : web tsc 0 + 35/35 + build ✓ (W1-W3) · server tsc 0 + shard-routes
+  10/10 · i18n FR==EN **3259** clés (17 ajoutées, aucun manquant).
+- **Recette live** (29/12, build serveur + relance propre) : health 200 ;
+  login test-admin 200 ; `GET /api/admin/influx-shards/status` → 200,
+  **1 instance globale ok** + 4 bases (`_internal`, `consolidated`, `proxmox`,
+  `raw`). Validation UI onglets/URL : à faire par l'utilisateur (version
+  `influxdb_v3` à activer — onglet Administration → Versions).
+
 ## ✅ Fait — 2026-12-29 : plan 69 livré (INF-F — sélecteur d'instance par politique + actions ciblées shard) — PLAN 69 CLOS
 
 - **Constat fondation** : la cible d'instance côté **restauration** était déjà

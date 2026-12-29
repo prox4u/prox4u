@@ -1,9 +1,24 @@
 # InfluxDB 3 Core
 
-Surveille la **santé** de la base de métriques **InfluxDB 3 Core** qui alimente tous les graphiques de Prox4u, permet d'**agir** dessus (flush, archivage, export, **sauvegarde / restauration** de bases, recréation / suppression de bases et tables) et — depuis la **v2** — de **diagnostiquer, redémarrer et réparer** le conteneur (WAL corrompus).
+Surveille la **santé** de la base de métriques **InfluxDB 3 Core** qui alimente tous les graphiques de Prox4u, permet d'**agir** dessus (flush, archivage, export, **sauvegarde / restauration** de bases, recréation / suppression de bases et tables) et — depuis la **v2** — de **diagnostiquer, redémarrer et réparer** le conteneur (WAL corrompus). Depuis la **v3**, la page est organisée en **onglets** (voir ci-dessous).
 
 - **Qui s'en sert** : la **DSI / admin** qui surveille la base et intervient dessus, et le **NOC** qui suit la santé en continu.
 - **Ce que ça fait** : Prox4u lit l'état de la base InfluxDB (état, version, file d'écriture, lignes abandonnées, latence, headroom fichiers), affiche son historique de santé (24 h / 7 j / 30 j), **suit le flux de données** (état du consolidateur + fraîcheur par nœud et par source), liste les bases et leur rétention, suit l'archivage CSV, propose des actions d'administration restreintes aux groupes autorisés, et (carte **Réparation & redémarrage**, admin strict) diagnostique le conteneur Docker, le redémarre et met en **quarantaine réversible** les WAL corrompus.
+
+---
+
+## Page par onglets (v3)
+
+Depuis la **v3** du module (à activer par l'admin — onglet Administration → Versions), la page `/influxdb` est organisée en **onglets** sous la rangée de KPIs (toujours visible) :
+
+- **Santé** : pertes & compteurs d'écriture, ressources serveur, réparation & redémarrage ;
+- **Données** : historique de santé, fraîcheur, explorateur de bases, bases + archivage, consolidation, panneau Actions ;
+- **Sauvegardes** : état des sauvegardes automatiques par base ;
+- **Tâches** : tâches système InfluxDB ;
+- **Instances** (admin uniquement) : ping + bases de chaque instance (instance globale + shards configurés) ;
+- **Dimensionnement** : recommandations de taille.
+
+L'état de la page voyage dans l'URL (vue partageable) : `?tab=` (onglet actif — défaut **Santé**), `?range=` (échelle des graphiques d'historique) et `?instance=` (sélection dans l'onglet Instances). Le rafraîchissement 30 s est **suspendu quand l'onglet du navigateur est caché** (reprise immédiate au retour) ; la page se recharge aussi après la fin d'une tâche. La **v2** reste disponible en rollback (pile verticale unique).
 
 ---
 

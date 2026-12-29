@@ -1,9 +1,24 @@
 # InfluxDB 3 Core
 
-Monitors the **health** of the **InfluxDB 3 Core** metrics database that powers all of Prox4u's charts, lets you **act** on it (flush, archiving, export, **backup / restore** of databases, recreating / dropping databases and tables) and — since **v2** — **diagnose, restart and repair** the container (corrupt WAL files).
+Monitors the **health** of the **InfluxDB 3 Core** metrics database that powers all of Prox4u's charts, lets you **act** on it (flush, archiving, export, **backup / restore** of databases, recreating / dropping databases and tables) and — since **v2** — **diagnose, restart and repair** the container (corrupt WAL files). Since **v3**, the page is organised into **tabs** (see below).
 
 - **Who uses it**: the **IT department / admin** who monitors the database and intervenes on it, and the **NOC** who tracks health continuously.
 - **What it does**: Prox4u reads the state of the InfluxDB database (status, version, write queue, dropped lines, latency, file headroom), displays its health history (24 h / 7 d / 30 d), **tracks the data flow** (consolidator state + freshness per node and per source), lists the databases and their retention, tracks CSV archiving, offers administrative actions restricted to the authorized groups, and (the **Repair & restart** card, admin strict) diagnoses the Docker container, restarts it and puts corrupt WAL files in a **reversible quarantine**.
+
+---
+
+## Tabbed page (v3)
+
+Since module **v3** (to be enabled by the admin — Administration tab → Versions), the `/influxdb` page is organised into **tabs** below the KPI row (always visible):
+
+- **Health**: losses & write counters, server resources, repair & restart;
+- **Data**: health history, freshness, database explorer, databases + archive, consolidation, Actions panel;
+- **Backups**: automatic backup state per database;
+- **Tasks**: InfluxDB system tasks;
+- **Instances** (admin only): ping + databases of each instance (global instance + configured shards);
+- **Sizing**: sizing recommendations.
+
+Page state travels in the URL (shareable view): `?tab=` (active tab — default **Health**), `?range=` (history charts scale) and `?instance=` (selection in the Instances tab). The 30 s refresh is **suspended when the browser tab is hidden** (resumes immediately on return); the page also reloads after a task finishes. **v2** remains available as rollback (single vertical stack).
 
 ---
 
