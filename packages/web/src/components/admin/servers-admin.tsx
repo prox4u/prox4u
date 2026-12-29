@@ -360,8 +360,11 @@ export function ServersAdmin() {
                   formulaire d'édition) : name — site / bâtiment / salle (+ url). */}
               {(ep.topology?.nodes ?? []).map((n) => (
                 <TableRow key={`${ep.id}-topo-${n.name}`} className="border-t-0 bg-secondary/20 hover:bg-secondary/20">
-                  <TableCell colSpan={8} className="py-0.5">
-                    <span className="pl-6 font-mono text-[11px] text-muted-foreground">
+                  {/* Cellule vide = colonne Id : le nœud s'aligne SOUS la colonne Nom
+                      (retour utilisateur — « en dessous du nom du cluster »). */}
+                  <TableCell className="py-0.5" />
+                  <TableCell colSpan={7} className="py-0.5">
+                    <span className="font-mono text-[11px] text-muted-foreground">
                       {n.name} — {n.site} / {n.batiment} / {n.salle}
                       {n.url ? ` · ${n.url}` : ''}
                     </span>
