@@ -121,19 +121,19 @@ export function registerEndpointsAdmin(app: FastifyInstance, ctx: AppContext, po
         tokenHeader: `${user}!${tokenId}=${tokenValue}`,
       };
       const client = new Prox4uClient(ep, ctx.config.tlsRejectUnauthorized);
+      // /version + /nodes (PAS /cluster/version ni /cluster/nodes : build PVE
+      // 9.2.2 du labo → 501 sur ces deux chemins, vérifié le 29/12).
+      // getPveJson résout le PAYLOAD DÉJÀ DÉBALLÉ (doGet renvoie json.data).
       const [version, nodes] = (await Promise.all([
-        client.getPveJson('/cluster/version') as Promise<{ data?: { version?: string; release?: string } }>,
-        client.getPveJson('/cluster/nodes') as Promise<{ data?: Array<{ node?: string }> }>,
-      ])) as [
-        { data?: { version?: string; release?: string } },
-        { data?: Array<{ node?: string }> },
-      ];
+        client.getPveJson('/version') as Promise<{ version?: string; release?: string } | null>,
+        client.getPveJson('/nodes') as Promise<Array<{ node?: string }> | null>,
+      ])) as [{ version?: string; release?: string } | null, Array<{ node?: string }> | null];
       // getPveJson : null en échec réseau (failover épuisé), PveError si le serveur répond KO.
       if (version == null || nodes == null) {
         reply.send({ ok: false, error: 'API injoignable (timeout/réseau — toutes les URLs de failover ont échoué)' });
         return;
       }
-      reply.send({ ok: true, version: version?.data?.version ?? version?.data?.release ?? '?', nodeCount: (nodes?.data ?? []).length });
+      reply.send({ ok: true, version: version.version ?? version.release ?? '?', nodeCount: nodes.length });
     } catch (err) {
       reply.send({ ok: false, error: (err as Error).message });
     }
@@ -148,19 +148,18 @@ export function registerEndpointsAdmin(app: FastifyInstance, ctx: AppContext, po
     if (!rt) return reply.code(404).send({ error: `endpoint « ${parsed.data.endpointId} » inconnu` });
     try {
       // IPs des nœuds (failover cold-start : url https://ip:8006) + comments (≤ 4 à la fois).
+      // /nodes (PAS /cluster/nodes : 501 sur le build PVE 9.2.2 du labo).
+      // getPveJson → payload DÉJÀ DÉBALLÉ (doGet renvoie json.data).
       const [nodesRes, resources] = (await Promise.all([
-        rt.source.getPveJson('/cluster/nodes') as Promise<{ data?: Array<{ node?: string }> }>,
-        rt.source.getPveJson('/cluster/resources') as Promise<{ data?: Array<{ type?: string; node?: string; ip?: string }> }>,
-      ])) as [
-        { data?: Array<{ node?: string }> },
-        { data?: Array<{ type?: string; node?: string; ip?: string }> },
-      ];
+        rt.source.getPveJson('/nodes') as Promise<Array<{ node?: string }> | null>,
+        rt.source.getPveJson('/cluster/resources') as Promise<Array<{ type?: string; node?: string; ip?: string }> | null>,
+      ])) as [Array<{ node?: string }> | null, Array<{ type?: string; node?: string; ip?: string }> | null];
       if (nodesRes == null) {
         reply.code(422).send({ error: 'API injoignable (timeout/réseau)' });
         return;
       }
-      const names = (nodesRes?.data ?? []).map((n) => n.node ?? '').filter((n) => n !== '');
-      const ipByNode = new Map((resources?.data ?? []).filter((r) => r.type === 'node').map((r) => [r.node ?? '', r.ip ?? '']));
+      const names = nodesRes.map((n) => n.node ?? '').filter((n) => n !== '');
+      const ipByNode = new Map((resources ?? []).filter((r) => r.type === 'node').map((r) => [r.node ?? '', r.ip ?? '']));
       const out: Array<{ name: string; url?: string; comment: string; site: string; batiment: string; salle: string }> = [];
       const queue = [...names];
       const workers = Array.from({ length: Math.min(4, queue.length) }, async () => {
@@ -169,8 +168,8 @@ export function registerEndpointsAdmin(app: FastifyInstance, ctx: AppContext, po
           if (name == null) break;
           let comment = '';
           try {
-            const n = (await rt.source.getPveJson(`/nodes/${encodeURIComponent(name)}`)) as { data?: { comment?: string } };
-            comment = n?.data?.comment ?? '';
+            const n = (await rt.source.getPveJson(`/nodes/${encodeURIComponent(name)}`)) as { comment?: string } | null;
+            comment = n?.comment ?? '';
           } catch {
             /* comment illisible → mots-clés A_CHANGER via splitComment */
           }

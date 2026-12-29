@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Activity, Archive, Boxes, Coins, Database, Globe, HeartPulse, Megaphone, Scale, ScrollText, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
+import { Activity, Archive, Boxes, Coins, Database, Globe, HeartPulse, Megaphone, Scale, ScrollText, Server, ShieldAlert, Siren, Thermometer, Users, UserCog, Webhook } from 'lucide-react';
 import { parsePluginVersion } from '@prox4u/shared';
 import { adminApi, type AdminState } from '../../lib/auth-api';
 import { registry } from '../../core/plugin/registry';
@@ -22,8 +22,9 @@ import { PrometheusAdmin } from '../../components/admin/prometheus';
 import { InfluxShards } from '../../components/admin/influx-shards';
 import { InfluxBackup } from '../../components/admin/influx-backup';
 import { UserManager } from '../../components/admin/user-manager';
+import { ServersAdmin } from '../../components/admin/servers-admin';
 
-type Tab = 'catalog' | 'groups' | 'users' | 'nsca' | 'thresholds' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxdb' | 'audit' | 'backup' | 'health';
+type Tab = 'catalog' | 'servers' | 'groups' | 'users' | 'nsca' | 'thresholds' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxdb' | 'audit' | 'backup' | 'health';
 
 /**
  * Page d'administration (rôle admin uniquement — protégée par ProtectedRoute).
@@ -56,6 +57,7 @@ export function AdminPage() {
   // sous-lignes au lieu de déborder.
   const tabs = [
     { id: 'catalog', label: t('admin.tab.catalog'), icon: Boxes },
+    { id: 'servers', label: t('admin.tab.servers'), icon: Server },
     { id: 'groups', label: t('admin.tab.groups'), icon: Users },
     { id: 'users', label: t('admin.tab.users'), icon: UserCog },
     { id: 'nsca', label: t('admin.tab.nsca'), icon: Siren },
@@ -112,6 +114,10 @@ export function AdminPage() {
           plugins={registry.list()}
           onDone={() => void load()}
         />
+      ) : tab === 'servers' ? (
+        // Plan 73 — CRUD clusters.json (endpoints PVE + PBS + topologie),
+        // tokens write-only, application à chaud sans redémarrage.
+        <ServersAdmin />
       ) : tab === 'nsca' ? (
         <NscaConfig onDone={() => void load()} />
       ) : tab === 'thresholds' ? (

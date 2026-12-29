@@ -82,6 +82,37 @@ export interface AdminState {
 export const adminApi = {
   state: () => request<AdminState>('/api/admin/state'),
 
+  /**
+   * Plan 73 — « Serveurs surveillés » : CRUD clusters.json (endpoints PVE +
+   * PBS + topologie). Tokens EN ÉCRITURE-SEULE : la liste ne contient jamais
+   * tokenValue/apiToken (hasToken seulement) ; à l'édition, laisser le champ
+   * secret VIDE conserve la valeur existante. Toute modification impose un
+   * `reloadEndpoints` (application à chaud, sans redémarrage).
+   */
+  servers: () => request<ServersState>('/api/admin/endpoints'),
+  saveEndpoint: (input: EndpointFormInput) =>
+    request<{ ok: boolean; created: boolean; requiresReload: boolean }>('/api/admin/endpoints', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  savePbs: (input: PbsFormInput) =>
+    request<{ ok: boolean; created: boolean; requiresReload: boolean }>('/api/admin/pbs', {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+  deleteEndpoint: (id: string, pbs = false) =>
+    request<{ ok: boolean; requiresReload: boolean }>(`/api/admin/endpoints/${encodeURIComponent(id)}${pbs ? '?pbs=1' : ''}`, {
+      method: 'DELETE',
+    }),
+  probeEndpoint: (input: { url: string; user: string; tokenId: string; tokenValue: string }) =>
+    request<ProbeResult>('/api/admin/endpoints/probe', { method: 'POST', body: JSON.stringify(input) }),
+  probeTopology: (endpointId: string) =>
+    request<ProbeTopologyResult>('/api/admin/endpoints/probe-topology', { method: 'POST', body: JSON.stringify({ endpointId }) }),
+  probePbs: (input: { url: string; apiId: string; apiToken: string }) =>
+    request<ProbeResult>('/api/admin/endpoints/probe-pbs', { method: 'POST', body: JSON.stringify(input) }),
+  reloadEndpoints: () =>
+    request<ReloadResult>('/api/admin/endpoints/reload', { method: 'POST' }),
+
   /** `moduleIds` optionnel : pré-sélection des modules du nouvel user (défaut serveur = tous les modules activés globalement). */
   createUser: (input: { username: string; displayName: string; password: string; role: Role; groupIds: string[]; moduleIds?: string[] }) =>
     request<{ user: PublicUser }>('/api/admin/users', { method: 'POST', body: JSON.stringify(input) }),
@@ -144,3 +175,88 @@ export const adminApi = {
       { method: 'POST', body: JSON.stringify(bundle) },
     ),
 };
+
+// --- Plan 73 — « Serveurs surveillés » (CRUD clusters.json, tokens write-only) ---
+
+export interface TopoNodeForm {
+  name: string;
+  url?: string;
+  site: string;
+  batiment: string;
+  salle: string;
+}
+
+export interface EndpointRow {
+  id: string;
+  name: string;
+  url: string;
+  user: string;
+  tokenId: string;
+  hasToken: boolean;
+  env?: string;
+  caFile?: string;
+  topology?: { nodes: TopoNodeForm[] };
+}
+
+export interface PbsRow {
+  id: string;
+  name: string;
+  url: string;
+  apiId: string;
+  hasToken: boolean;
+  caFile?: string;
+  serves?: string[];
+  shares?: Record<string, number>;
+}
+
+export interface ServersState {
+  endpoints: EndpointRow[];
+  pbs: PbsRow[];
+  fetchedAt: number;
+}
+
+export interface EndpointFormInput {
+  id: string;
+  name: string;
+  url: string;
+  user: string;
+  tokenId: string;
+  tokenValue?: string;
+  topology?: { nodes: TopoNodeForm[] };
+  caFile?: string;
+  env?: string;
+}
+
+export interface PbsFormInput {
+  id: string;
+  name: string;
+  url: string;
+  apiId: string;
+  apiToken?: string;
+  caFile?: string;
+  serves?: string[];
+  shares?: Record<string, number>;
+}
+
+export interface ProbeResult {
+  ok: boolean;
+  version?: string;
+  nodeCount?: number;
+  datastores?: number;
+  error?: string;
+}
+
+export interface ProbeTopologyResult {
+  ok: boolean;
+  endpointId: string;
+  nodes: Array<{ name: string; url?: string; comment: string; site: string; batiment: string; salle: string }>;
+  error?: string;
+}
+
+export interface ReloadResult {
+  ok: boolean;
+  added: string[];
+  removed: string[];
+  kept: string[];
+  error?: string;
+}
