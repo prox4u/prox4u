@@ -12,9 +12,10 @@ import type { Alert, EndpointSnapshot, Severity } from './types.js';
  * (ce qu'il affiche) et AVANT le filtre sévérité (ce que le segment compte).
  * Un groupe vidé par les filtres est omis.
  *
- * Note « récence » (D1 plan 25) : `Alert` ne porte aucun horodatage (ids stables) —
- * le tri secondaire est donc l'id (déterminisme entre ticks WS) ; une récence
- * véritable exigerait un état serveur « première vue » (chantier distinct).
+ * Note « récence » (D1 plan 25 → **traité plan 71** : `Alert.firstSeenAt`
+ * add-only posé par le poller — tri secondaire = fraîcheur DESC (plus récent
+ * d'abord), absent en dernier puis id (déterminisme conservé). Limite
+ * documentée : état en mémoire, RESET au redémarrage du serveur.
  */
 
 export type AlertSeverityFilter = 'all' | 'crit' | 'warn';
@@ -76,10 +77,16 @@ export function buildAlertGroups(eps: EndpointSnapshot[], opts: AlertGroupsOpts 
     let rows = alerts.filter((a) => !opts.severity || opts.severity === 'all' || a.severity === opts.severity);
     if (rows.length === 0) continue;
 
-    // Tri : crit > warn puis id (déterministe — pas d'horodatage sur Alert, D1).
+    // Tri : crit > warn puis RÉCENCE (firstSeenAt DESC — plan 71) puis id
+    // (déterminisme — absent = horodatage inconnu → en dernier).
     rows = [...rows].sort((x, y) => {
       const r = SEV_RANK[x.severity] - SEV_RANK[y.severity];
       if (r !== 0) return r;
+      const fx = x.firstSeenAt;
+      const fy = y.firstSeenAt;
+      if (fx != null && fy != null && fx !== fy) return fy - fx;
+      if (fx != null && fy == null) return -1;
+      if (fx == null && fy != null) return 1;
       return x.id.localeCompare(y.id);
     });
 

@@ -1305,6 +1305,12 @@ export interface Alert {
   severity: Severity;
   messageKey: string;
   params?: Record<string, string | number>;
+  /**
+   * Plan 71 (OVW récence) — epoch ms de la PREMIÈRE vue de l'alerte (cycle de
+   * vie poller, en mémoire — reset au redémarrage documenté). Add-only :
+   * absent = horodatage inconnu (tri : en dernier, départage id).
+   */
+  firstSeenAt?: number;
 }
 
 // --- Stockage / réseau (snapshot) ---------------------------------------------------------

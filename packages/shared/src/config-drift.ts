@@ -144,7 +144,25 @@ export interface DriftState {
    * aucun plafonnement subi → l'affichage retombe sur `diffs.length`. Add-only.
    */
   diffTotal?: number;
+  /**
+   * Plan 71 (DRF-V2/E1) — historique borné des snapshots normalisés (le plus
+   * récent EN DERNIER), pour « comparer deux dates quelconques »
+   * (`driftDiffSnapshots(a, b)` s'applique directement). Plafond
+   * {@link DRIFT_MAX_SNAPSHOTS}. Absent = fichier legacy (dégradation
+   * gracieuse — l'historique se remplit au premier snapshot). Add-only.
+   */
+  snapshots?: DriftSnapshot[];
 }
+
+/**
+ * Plan 71 (DRF-V2/E1) — plafond de l'historique de snapshots par endpoint.
+ * Les snapshots ne portent que les CATÉGORIES normalisées (collecte vérifiée
+ * 3–57 Ko/endpoint au labo) → N=30 ≈ 1,7 Mo max : PAS de compression (déviation
+ * documentée de la spec plan 52 « compressés » —complexité inutile à cette
+ * échelle). À 6 h de pas = 7,5 jours d'historique (intervalle réglable via
+ * `drift.json` — un pas plus court étend l'historique, jamais l'inverse).
+ */
+export const DRIFT_MAX_SNAPSHOTS = 30;
 
 /** Plafond du journal des diffs (les plus récents survivent). */
 export const DRIFT_MAX_DIFFS = 500;

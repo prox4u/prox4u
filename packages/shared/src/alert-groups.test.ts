@@ -76,6 +76,29 @@ describe('buildAlertGroups', () => {
     expect(m.groups[0].alerts.map((a) => a.id)).toEqual(['c-a', 'c-z', 'w-a', 'w-b']);
   });
 
+  it('récence (plan 71) : à sévérité égale firstSeenAt DESC ; absents en dernier puis id', () => {
+    const a = (id: string, firstSeenAt?: number): Alert => ({
+      id,
+      severity: 'warn',
+      messageKey: 'alerts.cpuHigh',
+      ...(firstSeenAt != null ? { firstSeenAt } : {}),
+    });
+    const m = buildAlertGroups([
+      ep('ep', 'C', [a('w-old', 1_000), a('w-new', 5_000), a('w-mid', 3_000), a('w-none'), a('w-none2')]),
+    ]);
+    expect(m.groups[0].alerts.map((x) => x.id)).toEqual(['w-new', 'w-mid', 'w-old', 'w-none', 'w-none2']);
+  });
+
+  it('récence ne prime JAMAIS sur la sévérité (crit d’abord, même vieux)', () => {
+    const m = buildAlertGroups([
+      ep('ep', 'C', [
+        { id: 'w-fresh', severity: 'warn', messageKey: 'k', firstSeenAt: 9_000 },
+        { id: 'c-old', severity: 'crit', messageKey: 'k', firstSeenAt: 1_000 },
+      ]),
+    ]);
+    expect(m.groups[0].alerts.map((x) => x.id)).toEqual(['c-old', 'w-fresh']);
+  });
+
   it('sans opts : toutes les alertes groupées (rendu complet)', () => {
     const m: AlertGroupsModel = buildAlertGroups([
       ep('ep1', 'Un', [alert('w1'), alert('c1', 'crit')]),
