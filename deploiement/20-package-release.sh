@@ -51,8 +51,12 @@ tar --exclude='./node_modules' \
     --exclude='./.opencode' \
     -czf "$TARBALL" -C "$ROOT" .
 
-# Garde-fou : aucun secret dans le paquet
-if tar -tzf "$TARBALL" | grep -Eq '(^|/)(\.env|clusters\.json|data/|logs/)$'; then
+# Garde-fou : aucun secret dans le paquet — la liste est CAPTURÉE avant grep :
+# `tar -tzf | grep -q` sur un gros tarball souffre d'une race SIGPIPE (grep -q
+# part tôt, tar meurt en 141, pipefail → pipeline non-zéro → faux NÉGATIF :
+# un tarball AVEC secrets passerait le contrôle).
+TAR_CONTENTS=$(tar -tzf "$TARBALL" 2>/dev/null)
+if grep -Eq '(^|/)(\.env|clusters\.json|data/|logs/)$' <<<"$TAR_CONTENTS"; then
   echo "✗ Fichier sensible détecté dans le tarball — paquet abandonné" >&2
   rm -f "$TARBALL"
   exit 1

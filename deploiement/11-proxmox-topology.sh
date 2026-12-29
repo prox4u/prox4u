@@ -127,7 +127,7 @@ else
   echo
   i=1
   for line in "${EP_LINES[@]}"; do
-    IFS='|' read -r id name url user tid tval state <<<"$line"
+    IFS='|' read -r id name url _ _ _ state <<<"$line"
     printf '  %d. %s — %s — %s\n' "$i" "$id" "$name" "$url"
     printf '     topologie : %s\n' "$state"
     i=$((i + 1))
@@ -159,6 +159,7 @@ AUTH="Authorization: PVEAPIToken=${EP_USER}!${EP_TOKENID}=${EP_TOKENVALUE}"
 NOPROXY_ARGS=()
 HOST="${EP_URL#*://}"; HOST="${HOST%%[:/]*}"
 if [[ "$HOST" == "localhost" || "$HOST" == "127.0.0.1" ]]; then
+# shellcheck disable=SC2054  # un seul argument : la syntaxe --noproxy accepte une liste séparée par des virgules
   NOPROXY_ARGS=(--noproxy localhost,127.0.0.1)
 fi
 

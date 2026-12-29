@@ -130,7 +130,8 @@ patch_clusters() { # patch_clusters <id> <chemin-ca-relatif>
     echo "  [dry-run] clusters.json : endpoints[$id].caFile = \"$ca\" (après sauvegarde)"
     return 0
   fi
-  local bak="$CLUSTERS.bak-$(date +%Y%m%d-%H%M%S)"
+  local bak
+  bak="$CLUSTERS.bak-$(date +%Y%m%d-%H%M%S)"
   cp "$CLUSTERS" "$bak"
   node -e '
 const fs = require("fs");

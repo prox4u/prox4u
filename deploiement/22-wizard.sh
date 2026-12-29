@@ -193,7 +193,7 @@ flow_nodes() {
   echo; echo "== Flux 3 — AJOUTER / ACTUALISER DES NŒUDS =="
   [[ ! -f "$INSTALL_DIR/clusters.json" ]] && die "clusters.json absent — flux « cluster » d'abord"
   local eps
-  eps=$(node -e 'const c=require("'$INSTALL_DIR'/clusters.json"); console.log((c.endpoints??[]).map(e=>e.id).join(" "))' 2>/dev/null)
+  eps=$(node -e 'const c=require(process.argv[1]); console.log((c.endpoints??[]).map(e=>e.id).join(" "))' "$INSTALL_DIR/clusters.json" 2>/dev/null)
   [[ -z "$eps" ]] && die "aucun endpoint dans clusters.json"
   info "endpoints : $eps"
   ask EP_ID "Endpoint concerné" "$(echo "$eps" | awk '{print $1}')"
@@ -262,8 +262,8 @@ GUIDE
   local cfg="$INSTALL_DIR/data/centreon-nsca.json"
   if [[ "$DRY_RUN" -eq 0 && -f "$cfg" ]]; then
     local url token
-    url=$(node -e 'const c=require("'$cfg'"); console.log(c.config?.restUrl??"")' 2>/dev/null)
-    token=$(node -e 'const c=require("'$cfg'"); console.log(c.config?.restToken??"")' 2>/dev/null)
+    url=$(node -e 'const c=require(process.argv[1]); console.log(c.config?.restUrl??"")' "$cfg" 2>/dev/null)
+    token=$(node -e 'const c=require(process.argv[1]); console.log(c.config?.restToken??"")' "$cfg" 2>/dev/null)
     if [[ -n "$url" && -n "$token" ]]; then
       local code
       code=$(curl -sk --max-time 10 -o /dev/null -w '%{http_code}' -H "X-AUTH-TOKEN: $token" "${url%/}/api/latest/summary/config" 2>/dev/null || echo 000)
