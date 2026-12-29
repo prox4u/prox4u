@@ -6145,6 +6145,15 @@ déploiement depuis /storage, chevron seul — tous ✓.
   acceptation auto fin de fenêtre, catégories D-3 vm/network/ha, champ `ticket` dédié).
   **Plan 52 LIVRÉ.**
 
+## ✅ Constat — 2026-12-29 : plan 63 lot 2d déjà couvert (DRF-E2, plan 52)
+
+> Q3 plan 63 (fenêtres planifiées dérive MINIMALES) = exactement le périmètre
+> livré par DRF-E2 : config JSON `data/maintenance-windows.json` (effet STRICT
+> `drift: 'planned'`, pas d'éditeur UI dédié), consommation moteur
+> (`markPlannedDiffs` pur shared, posé par le poller à chaque tick — les deux
+> chemins), badge + panneau « Fenêtres planifiées » page Dérive (vérifié live
+> 29/12). Aucun code nouveau — lot 2 clos (2a W4 + 2b ALM-G V2 + 2d DRF-E2).
+
 ## ✅ Fait — 2026-12-29 : plan 63 lot 2b livré (ALM-G V2 — échantillons + noData 24 h)
 
 > Backlog V2 — « ce qu'on te dit d'agir est vérifié » : preuve visible +
