@@ -398,7 +398,7 @@ if [[ $DRY_RUN -eq 0 ]]; then
 # Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
 # protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
 # de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
-# VERSION: 2026-12-30.c (pas de champ string vide — parser Telegraf + osd df)
+# VERSION: 2026-12-30.d (champs séparés par virgules — parser Telegraf 1.40)
 set -euo pipefail
 command -v ceph >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -481,12 +481,12 @@ if isinstance(st, dict):
         hf.append('status="%s"' % esc_str(status))
     if flags:
         hf.append('flags="%s"' % esc_str(','.join(flags)))
-    hf.append('osd_total=%di osd_in=%di osd_out=%di pg_total=%di usage_pct=%s' % (
-        int(osd.get('total') or osd.get('up') or 0), int(osd.get('up') or 0),
-        int(osd.get('up') or 0) - int(osd.get('in') or 0) if osd.get('in') is not None else 0,
-        int(pg_total or 0),
-        ('%s' % usage_pct) if usage_pct is not None else 'nan'))
-    out.append('ceph_health %s' % ' '.join(hf))
+    hf.append('osd_total=%di' % int(osd.get('total') or osd.get('up') or 0))
+    hf.append('osd_in=%di' % int(osd.get('up') or 0))
+    hf.append('osd_out=%di' % (int(osd.get('up') or 0) - int(osd.get('in') or 0) if osd.get('in') is not None else 0))
+    hf.append('pg_total=%di' % int(pg_total or 0))
+    hf.append('usage_pct=%s' % (('%s' % usage_pct) if usage_pct is not None else 'nan'))
+    out.append('ceph_health %s' % ','.join(hf))
     for c in checks:
         if not isinstance(c, dict):
             continue
@@ -496,13 +496,13 @@ if isinstance(st, dict):
         summ = c.get('summary') or ''
         if summ:  # jamais de champ string vide (parser Telegraf)
             cf.append('summary="%s"' % esc_str(summ))
-        out.append('ceph_check %s' % ' '.join(cf))
+        out.append('ceph_check %s' % ','.join(cf))
 
 # --- monitors ------------------------------------------------------------------
 mon = jrun('mon', 'stat', '--format json')
 if isinstance(mon, dict):
     for i, name in enumerate(mon.get('quorum_names') if isinstance(mon.get('quorum_names'), list) else []):
-        out.append('ceph_mon mon="%s" rank=%di in_quorum=true' % (esc_tag(name), i + 1))
+        out.append('ceph_mon mon="%s",rank=%di,in_quorum=true' % (esc_tag(name), i + 1))
 
 # --- OSDs (osd df : usage/poids · dump : up/in · tree : hôte · perf : latences) --
 # NB : « ceph osd df » (pas « ceph df ») — seul osd df renvoie « nodes ».
@@ -549,10 +549,7 @@ for n in nodes:
     up, ino = upin.get(oid, (None, None))
     st_state = 'in' if ino else 'out'
     pf = perf_by.get(oid) or {}
-    parts = ['osd=%di' % oid]
-    if host_of.get(oid):
-        parts.insert(0, 'host="%s"' % esc_tag(host_of[oid]))
-    fields = []
+    fields = ['osd=%di' % oid]
     if usage is not None:
         fields.append('usage_pct=%s' % usage)
     if n.get('weight') is not None:
@@ -564,7 +561,12 @@ for n in nodes:
         fields.append('commit_ms=%s' % pf.get('commit_latency_ms'))
     if pf.get('apply_latency_ms') is not None:
         fields.append('apply_ms=%s' % pf.get('apply_latency_ms'))
-    out.append('ceph_osd %s %s' % (','.join(parts), ' '.join(fields)))
+    # hôte en TAG réel (virgule collée au measurement), champs après l'espace
+    # séparés par des virgules (rèle du parser Telegraf 1.40 — cf. quorum_detail).
+    if host_of.get(oid):
+        out.append('ceph_osd,host=%s %s' % (esc_tag(host_of[oid]), ','.join(fields)))
+    else:
+        out.append('ceph_osd %s' % ','.join(fields))
 
 # --- PGs par état ----------------------------------------------------------------
 pgs = jrun('pg', 'stat', '--format json')
@@ -574,7 +576,7 @@ if isinstance(pgs, dict):
     for row in (d.get('pgs_by_state') if isinstance(d.get('pgs_by_state'), list) else []):
         if not isinstance(row, dict):
             continue
-        out.append('ceph_pg state="%s" count=%di' % (esc_tag(row.get('state_name') or ''), int(row.get('count') or 0)))
+        out.append('ceph_pg state="%s",count=%di' % (esc_tag(row.get('state_name') or ''), int(row.get('count') or 0)))
 
 # --- pools (capacité/usage) --------------------------------------------------------
 dfd = jrun('df', 'detail', '--format json')
@@ -591,7 +593,7 @@ if isinstance(dfd, dict):
         if tot is None and used is not None:
             tot = used + (s.get('max_avail') or 0)
         pct = round(100.0 * used / tot, 1) if (used is not None and tot) else None
-        out.append('ceph_pool pool="%s" used_pct=%s used_bytes=%d total_bytes=%d' % (
+        out.append('ceph_pool pool="%s",used_pct=%s,used_bytes=%d,total_bytes=%d' % (
             esc_tag(pname), ('%s' % pct) if pct is not None else 'nan',
             int(used or 0), int(tot or 0)))
 
@@ -610,7 +612,7 @@ if isinstance(ios, list):
         ops = cio.get('op_per_sec')
         if ops is None:
             ops = (cio.get('read_op_per_sec') or 0) + (cio.get('write_op_per_sec') or 0)
-        out.append('ceph_io pool="%s" read_bps=%s write_bps=%s ops=%s' % (
+        out.append('ceph_io pool="%s",read_bps=%s,write_bps=%s,ops=%s' % (
             esc_tag(name),
             ('%s' % rd) if rd is not None else 'nan',
             ('%s' % wr) if wr is not None else 'nan',
@@ -620,14 +622,14 @@ if isinstance(ios, list):
 for scope, key in (('public', 'public_network'), ('cluster', 'cluster_network')):
     v = run('config', 'get', 'mon', key)
     if v and v.strip():
-        out.append('ceph_net scope="%s" network="%s"' % (scope, esc_str(v.strip())))
+        out.append('ceph_net scope="%s",network="%s"' % (scope, esc_str(v.strip())))
 
 # --- versions ------------------------------------------------------------------------
 vers = jrun('versions', '--format json')
 if isinstance(vers, dict):
     for comp, m in vers.items():
         if isinstance(m, dict) and m:
-            out.append('ceph_ver component="%s" version="%s"' % (esc_tag(comp), esc_str(next(iter(m)))))
+            out.append('ceph_ver component="%s",version="%s"' % (esc_tag(comp), esc_str(next(iter(m)))))
 
 # --- CephFS (si présent) / RGW (si détecté) --------------------------------------------
 fsl = jrun('fs', 'ls', '--format json')
@@ -637,7 +639,7 @@ if isinstance(fsl, list):
             continue
         fsname = f.get('name') or ''
         if fsname:
-            out.append('ceph_fs fs="%s" mds_count=0i' % esc_tag(fsname))
+            out.append('ceph_fs fs="%s",mds_count=0i' % esc_tag(fsname))
 apps = jrun('osd', 'pool', 'application', 'ls', '--format json')
 if isinstance(apps, list):
     if any(isinstance(a, dict) and 'rgw' in (a.get('enabled') or []) for a in apps):
