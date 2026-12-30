@@ -1,9 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import type { CephPayload } from '@prox4u/shared';
 import {
   cephHealthTone,
-  cephOsdTone,
   cephPgTone,
   cephUsageTone,
   emptyCephPayload,
@@ -20,26 +19,49 @@ function toneClass(tone: 'ok' | 'warn' | 'crit' | 'unknown'): string {
   return 'text-muted-foreground';
 }
 
-function UsageBar({ pct }: { pct: number | null }) {
+function toneBg(tone: 'ok' | 'warn' | 'crit' | 'unknown'): string {
+  if (tone === 'ok') return 'bg-ok';
+  if (tone === 'warn') return 'bg-warn';
+  if (tone === 'crit') return 'bg-crit';
+  return 'bg-muted-foreground';
+}
+
+/** Barre d'usage horizontale (pct → tonne ok/warn/crit). */
+function UsageBar({ pct, wide }: { pct: number | null; wide?: boolean }) {
   if (pct == null) return <span className="text-[11px] text-muted-foreground">—</span>;
   const tone = cephUsageTone(pct);
-  const color = tone === 'crit' ? 'bg-crit' : tone === 'warn' ? 'bg-warn' : 'bg-ok';
   return (
     <span className="flex items-center gap-1.5">
-      <span className="h-1.5 w-16 overflow-hidden rounded bg-muted">
-        <span className={`block h-full ${color}`} style={{ width: `${Math.min(100, pct)}%` }} />
+      <span className={`h-2 overflow-hidden rounded bg-muted ${wide ? 'w-full' : 'w-16'}`}>
+        <span className={`block h-full ${toneBg(tone)}`} style={{ width: `${Math.min(100, pct)}%` }} />
       </span>
-      <span className={`text-[11px] tabular-nums ${toneClass(tone)}`}>{pct.toFixed(0)} %</span>
+      {!wide && <span className={`text-[11px] tabular-nums ${toneClass(tone)}`}>{pct.toFixed(0)} %</span>}
     </span>
   );
 }
 
+/** Tuile KPI : libellé discret + valeur grande colorée selon le ton. */
+function Kpi({ label, children, sub }: { label: string; children: ReactNode; sub?: string }) {
+  return (
+    <div className="rounded-md border border-border px-2.5 py-2">
+      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="mt-0.5 text-base font-semibold leading-tight">{children}</div>
+      {sub && <div className="mt-0.5 text-[10px] text-muted-foreground">{sub}</div>}
+    </div>
+  );
+}
+
+function GiB(bytes: number | null): string {
+  if (bytes == null) return '—';
+  const g = bytes / 2 ** 30;
+  return g >= 100 ? `${g.toFixed(0)}` : g.toFixed(1);
+}
+
 /**
- * Panneau Ceph (issue GitHub #8) — santé du cluster de stockage : HEALTH +
- * checks + flags, monitors, grille OSDs (usage/état/latences), PGs par état,
- * pools (capacité/usage), I/O clients échantillonnés, réseaux configurés,
- * versions, CephFS/RGW si présents. `node` = filtre « OSDs portés par cet
- * hôte » (page nœud) ; les sections cluster restent visibles en compact.
+ * Panneau Ceph (issue GitHub #8) — santé du cluster de stockage.
+ * Mise en page KPI (issue lisibilité 2026-12-30) : bandeau santé + tuiles
+ * (usage, OSDs, PGs) + monitors, puis OSDs/pools/I-O en barres.
+ * `node` = filtre « OSDs portés par cet hôte » (page nœud).
  * Source : GET /api/ceph (tables Telegraf `ceph_*`, script prox4u-telegraf-ceph.sh).
  */
 export function CephPanelBody({ endpointId, node }: { endpointId: string; node?: string }) {
@@ -72,19 +94,23 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
   const osds = node ? data.osds.filter((o) => o.host === node) : data.osds;
   const health = data.health;
   const hTone = cephHealthTone(health?.status);
+  const osdTone = health ? (health.osdOut > 0 || health.osdIn < health.osdTotal ? 'crit' : 'ok') : 'unknown';
 
   return (
-    <div className="space-y-2.5 p-1 text-xs">
-      {/* Santé globale + flags + usage */}
+    <div className="space-y-3 p-1 text-xs">
+      {/* ── Bandeau santé : verdict + usage + compteurs ─────────────────── */}
       {health && (
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex items-center gap-3 rounded-md border border-border px-3 py-2">
           <Badge tone={hTone === 'unknown' ? 'warn' : hTone}>{health.status || '—'}</Badge>
-          <span className="text-[11px] text-muted-foreground">
-            {t('ceph.usage')} <UsageBar pct={health.usagePct} />
-          </span>
-          <span className="text-[11px] text-muted-foreground">
-            OSD {health.osdIn}/{health.osdTotal} · PG {health.pgTotal}
-          </span>
+          <div className="min-w-0 flex-1">
+            <div className="mb-1 flex items-baseline justify-between text-[11px]">
+              <span className="text-muted-foreground">{t('ceph.usage')}</span>
+              <span className={`font-semibold tabular-nums ${toneClass(cephUsageTone(health.usagePct ?? 0))}`}>
+                {health.usagePct != null ? `${health.usagePct.toFixed(1)} %` : '—'}
+              </span>
+            </div>
+            <UsageBar pct={health.usagePct} wide />
+          </div>
           {health.flags.map((f) => (
             <Badge key={f} tone="warn">
               {f}
@@ -93,9 +119,53 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
         </div>
       )}
 
-      {/* Checks de santé */}
+      {/* ── Tuiles KPI ───────────────────────────────────────────────────── */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Kpi label={t('ceph.osds')}>
+          <span className={toneClass(osdTone)}>
+            {health ? `${health.osdIn}/${health.osdTotal}` : '—'}
+          </span>
+          <span className="ml-1.5 inline-flex gap-0.5 align-middle">
+            {osds.map((o) => (
+              <span key={o.osd} className={`h-2 w-2 rounded-full ${o.up === false || o.state === 'out' ? 'bg-crit' : 'bg-ok'}`} />
+            ))}
+          </span>
+        </Kpi>
+        <Kpi label={t('ceph.pgs')}>
+          <span className="tabular-nums">{health?.pgTotal ?? '—'}</span>
+          {data.pgs.length > 0 && (
+            <span className="ml-1.5 align-middle">
+              {data.pgs.slice(0, 1).map((p) => {
+                const pt = cephPgTone(p.state);
+                return (
+                  <Badge key={p.state} tone={pt === 'unknown' ? 'warn' : pt}>
+                    {p.state} ×{p.count}
+                  </Badge>
+                );
+              })}
+            </span>
+          )}
+        </Kpi>
+        <Kpi label={t('ceph.monitors')} sub={data.mons.map((m) => m.mon).join(', ')}>
+          <span className="inline-flex gap-0.5">
+            {data.mons.map((m) => (
+              <span key={m.mon} className={`h-2.5 w-2.5 rounded-full ${m.inQuorum ? 'bg-ok' : 'bg-crit'}`} />
+            ))}
+            {data.mons.length === 0 && <span className="text-muted-foreground">—</span>}
+          </span>
+        </Kpi>
+        <Kpi label={t('ceph.versions')} sub={data.versions.map((v) => v.component).join(', ')}>
+          <span className="tabular-nums">
+            {data.versions.find((v) => v.component === 'mon')?.version.split(' ')[2] ??
+              data.versions[0]?.version.split(' ')[0] ??
+              '—'}
+          </span>
+        </Kpi>
+      </div>
+
+      {/* ── Checks de santé (si WARN/ERR) ────────────────────────────────── */}
       {health && health.checks.length > 0 && (
-        <div className="space-y-0.5">
+        <div className="space-y-0.5 rounded-md border border-warn/40 bg-warn/5 px-2.5 py-1.5">
           {health.checks.slice(0, 6).map((c) => (
             <div key={c.code} className="flex items-start gap-1.5">
               <span className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${c.severity === 'err' ? 'bg-crit' : 'bg-warn'}`} />
@@ -107,38 +177,34 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
         </div>
       )}
 
-      {/* Monitors */}
-      {data.mons.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-muted-foreground">{t('ceph.monitors')} :</span>
-          {data.mons.map((m) => (
-            <Badge key={m.mon} tone={m.inQuorum ? 'ok' : 'warn'}>
-              {m.mon}
-            </Badge>
-          ))}
-        </div>
-      )}
-
-      {/* OSDs */}
+      {/* ── OSDs (barres d'usage) ────────────────────────────────────────── */}
       {osds.length > 0 && (
         <div>
           <div className="mb-1 text-[11px] font-medium text-muted-foreground">{t('ceph.osds')}</div>
-          <div className="space-y-0.5">
+          <div className="space-y-1">
             {osds.map((o) => {
-              const tone = cephOsdTone(o);
               return (
-                <div key={o.osd} className="flex items-center gap-2">
-                  <span className="w-10 shrink-0 font-mono text-[11px]">osd.{o.osd}</span>
-                  {o.host && <span className="w-20 shrink-0 truncate text-[11px] text-muted-foreground">{o.host}</span>}
-                  <UsageBar pct={o.usagePct} />
-                  <Badge tone={o.state === 'in' ? 'ok' : 'crit'}>{o.state === 'in' ? t('ceph.in') : t('ceph.out')}</Badge>
-                  {o.up === false && <Badge tone="crit">down</Badge>}
-                  {o.commitMs != null && (
-                    <span className="text-[10px] text-muted-foreground">
-                      {t('ceph.commit')} {o.commitMs} ms · {t('ceph.apply')} {o.applyMs ?? '—'} ms
+                <div key={`${o.host ?? ''}/${o.osd}`} className="flex items-center gap-2">
+                  <span className="w-12 shrink-0 font-mono text-[11px]">osd.{o.osd}</span>
+                  {o.host && (
+                    <span className="w-20 shrink-0 truncate text-[11px] text-muted-foreground" title={o.host}>
+                      {o.host}
                     </span>
                   )}
-                  {tone === 'crit' && <span className="sr-only">crit</span>}
+                  <span className="min-w-0 flex-1">
+                    <UsageBar pct={o.usagePct} wide />
+                  </span>
+                  <Badge tone={o.state === 'in' && o.up !== false ? 'ok' : 'crit'}>
+                    {o.state === 'in' ? t('ceph.in') : t('ceph.out')}
+                  </Badge>
+                  {o.commitMs != null && (
+                    <span
+                      className="w-24 shrink-0 text-right text-[10px] text-muted-foreground"
+                      title={`${t('ceph.commit')} ${o.commitMs} ms · ${t('ceph.apply')} ${o.applyMs ?? '—'} ms`}
+                    >
+                      {o.commitMs}/{o.applyMs ?? '—'} ms
+                    </span>
+                  )}
                 </div>
               );
             })}
@@ -146,49 +212,38 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
         </div>
       )}
 
-      {/* PGs par état */}
-      {data.pgs.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[11px] text-muted-foreground">{t('ceph.pgs')} :</span>
-          {data.pgs.map((p) => {
-            const tone = cephPgTone(p.state);
-            return (
-              <Badge key={p.state} tone={tone === 'unknown' ? 'warn' : tone}>
-                {p.state} ×{p.count}
-              </Badge>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Pools (capacité/usage) */}
+      {/* ── Pools (capacité/usage) ───────────────────────────────────────── */}
       {data.pools.length > 0 && (
         <div>
           <div className="mb-1 text-[11px] font-medium text-muted-foreground">{t('ceph.pools')}</div>
-          <div className="space-y-0.5">
+          <div className="space-y-1">
             {data.pools.map((p) => (
               <div key={p.pool} className="flex items-center gap-2">
-                <span className="w-24 shrink-0 truncate font-mono text-[11px]">{p.pool}</span>
-                <UsageBar pct={p.usedPct} />
-                {p.usedBytes != null && p.totalBytes != null && (
-                  <span className="text-[10px] text-muted-foreground">
-                    {(p.usedBytes / 2 ** 30).toFixed(0)} / {(p.totalBytes / 2 ** 30).toFixed(0)} GiB
-                  </span>
-                )}
+                <span className="w-24 shrink-0 truncate font-mono text-[11px]" title={p.pool}>
+                  {p.pool}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <UsageBar pct={p.usedPct} wide />
+                </span>
+                <span className="w-24 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+                  {GiB(p.usedBytes)} / {GiB(p.totalBytes)} GiB
+                </span>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* I/O clients (échantillonné) */}
+      {/* ── I/O clients (échantillonné) ──────────────────────────────────── */}
       {data.io.length > 0 && (
         <div>
           <div className="mb-1 text-[11px] font-medium text-muted-foreground">{t('ceph.io')}</div>
           <div className="space-y-0.5">
             {data.io.map((i) => (
               <div key={i.pool} className="flex items-center gap-2">
-                <span className="w-24 shrink-0 truncate font-mono text-[11px]">{i.pool}</span>
+                <span className="w-24 shrink-0 truncate font-mono text-[11px]" title={i.pool}>
+                  {i.pool}
+                </span>
                 <span className="text-[11px] tabular-nums text-ok">
                   {t('ceph.read')} {i.readBps != null ? `${(i.readBps / 2 ** 20).toFixed(1)} MiB/s` : '—'}
                 </span>
@@ -204,18 +259,13 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
         </div>
       )}
 
-      {/* Réseaux configurés + versions + CephFS/RGW */}
-      {(data.nets.length > 0 || data.versions.length > 0 || data.fs.length > 0 || data.rgw.length > 0) && (
+      {/* ── Pied : réseaux + CephFS/RGW ──────────────────────────────────── */}
+      {(data.nets.length > 0 || data.fs.length > 0 || data.rgw.length > 0) && (
         <div className="flex flex-wrap items-center gap-1.5 border-t pt-1.5">
           {data.nets.map((n) => (
             <span key={`${n.node}/${n.scope}`} className="text-[10px] text-muted-foreground" title={t('ceph.nets')}>
               {n.scope} : <span className="font-mono">{n.network}</span>
             </span>
-          ))}
-          {data.versions.map((v) => (
-            <Badge key={v.component} tone="ok" className="shrink-0">
-              {v.component} {v.version}
-            </Badge>
           ))}
           {data.fs.map((f) => (
             <Badge key={f.fs} tone="ok">
