@@ -74,12 +74,14 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 
 ## 🔜 Pistes Ceph — points possibles + plans (état 2026-12-30)
 
-### Contrainte « pas prometheus » — ce qui en dépend vraiment
-| Point | prometheus nécessaire ? | Réalité |
+### Contrainte « pas prometheus » — DÉCISION actée 2026-12-30 : on fait sans, définitivement
+| Point | prometheus nécessaire ? | Réalité / alternative sans |
 |---|---|---|
-| Débit par réseau (public/cluster) | **Oui** — perf counters internes Ceph, aucune CLI équivalente ; seul `mgr/prometheus` (+ scraper) les expose | Seul vrai blocage — écarté par décision utilisateur |
+| Débit par réseau (public/cluster) | **Oui** — perf counters internes Ceph, aucune CLI équivalente ; seul `mgr/prometheus` (+ scraper) les expose | Hors portée assumée (métrique de tunability, consultable via dashboard Ceph natif si besoin). Approximation possible sans nouveau composant : trafic **interface** Telegraf `net` (déjà collecté) taggé du sous-réseau Ceph (`ceph_net`) — étiqueter « trafic interface (approx.) » ; ou `ceph tell osd.* perf dump` (CLI admin socket, débit cluster agrégé, plus lourd) |
 | RGW par user/bucket | **Non** — `radosgw-admin user stats` / `bucket stats` sont en CLI | Reporté uniquement car **pas de RGW déployé au labo** ; redeviendra accessible si RGW déployé |
-| Tout le reste (A–F ci-dessous) | Non | CLI `ceph` + Telegraf suffisent |
+| Latences OSD | Non — `ceph osd perf` | **Déjà collecté** (commit_ms/apply_ms) |
+| I/O clients par pool | Non — `ceph osd pool stats` | **Déjà collecté** |
+| Tout le reste (A–F ci-dessous) | Non | CLI `ceph` + Telegraf suffisent — **aucune dépendance prometheus au plan A–F** |
 
 ### Points candidats (valeur décroissante)
 | # | Point | Apport | Effort |
