@@ -398,6 +398,7 @@ if [[ $DRY_RUN -eq 0 ]]; then
 # Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
 # protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
 # de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
+# VERSION: 2026-12-30.b (argv split + guards isinstance complets)
 set -euo pipefail
 command -v ceph >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -628,7 +629,23 @@ print('\n'.join(out))
 PY
 EOS
   chmod 755 "$CEPH_SCRIPT"
-  ok "script santé Ceph installé → $CEPH_SCRIPT"
+  ok "script santé Ceph installé → $CEPH_SCRIPT ($(grep -m1 '^# VERSION:' "$CEPH_SCRIPT" | cut -d: -f2- | xargs))"
+  # Auto-test immédiat : on exécute le script installé (throttle purgé) et on
+  # affiche le résultat réel — évite qu'un script cassé/obsolète passe en
+  # silencieux (les tables ceph_* n'arrivent jamais sans signal ici).
+  CEPH_SELFTEST=$(mktemp)
+  rm -f /var/tmp/prox4u-ceph.stamp
+  if timeout 90 bash "$CEPH_SCRIPT" > "$CEPH_SELFTEST" 2>&1; then
+    CEPH_NLINES=$(grep -c '^ceph_' "$CEPH_SELFTEST" || true)
+    if [[ "${CEPH_NLINES:-0}" -gt 0 ]]; then
+      ok "self-test ceph : ${CEPH_NLINES} lignes générées (ex: $(head -1 "$CEPH_SELFTEST" | cut -c1-72))"
+    else
+      warn 'self-test ceph : aucune ligne (pas de Ceph sur ce nœud, ou mon injoignable) — normal si non-Ceph'
+    fi
+  else
+    warn "self-test ceph : ÉCHEC → $(tail -2 "$CEPH_SELFTEST" | tr '\n' ' ' | cut -c1-160)"
+  fi
+  rm -f "$CEPH_SELFTEST"
 else
   echo "[dry-run] installerait le script $CEPH_SCRIPT (santé cluster Ceph — issue #8)"
 fi
