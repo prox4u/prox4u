@@ -72,6 +72,69 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 - Issue GitHub #8 : à commenter + clôturer après validation UI finale (décision utilisateur : « après validation »)
 - Reliquats NFS assumés : entrée clusters.json obsolète, règle PBS orpheline `pbs-labo`, artefact KPI « Stockage 94-99 % »
 
+## 🔜 Pistes Ceph — points possibles + plans (état 2026-12-30)
+
+### Contrainte « pas prometheus » — ce qui en dépend vraiment
+| Point | prometheus nécessaire ? | Réalité |
+|---|---|---|
+| Débit par réseau (public/cluster) | **Oui** — perf counters internes Ceph, aucune CLI équivalente ; seul `mgr/prometheus` (+ scraper) les expose | Seul vrai blocage — écarté par décision utilisateur |
+| RGW par user/bucket | **Non** — `radosgw-admin user stats` / `bucket stats` sont en CLI | Reporté uniquement car **pas de RGW déployé au labo** ; redeviendra accessible si RGW déployé |
+| Tout le reste (A–F ci-dessous) | Non | CLI `ceph` + Telegraf suffisent |
+
+### Points candidats (valeur décroissante)
+| # | Point | Apport | Effort |
+|---|---|---|---|
+| A | Pénalité Health Score si Ceph WARN/ERR (façon quorum) | Le score global reflète le stockage | Faible |
+| B | Règles d'alarme Centreon Ceph (santé, OSD down, PG degraded, pool > seuil) | Surveillance active (hystérésis/ack/maintenance) | Faible-moyenne |
+| C | Graphiques historique + capacity planning Ceph | Tendance + projection « jours avant 90 % » | Moyenne |
+| D | Objets + quota par pool | Croissance par pool, pas seulement octets | Faible |
+| E | UX page nœud : tuile OSDs locales (1/1) | Lève l'ambiguïté cluster/nœud | Très faible |
+| F | Check d'audit `storage.ceph_health` | 2ᵉ regard (page Audit) | Faible |
+
+### Plans détaillés
+
+**A — Pénalité Health Score Ceph** (pattern `backup` du plan 28 / quorum)
+1. `shared/health.ts` : `computeHealthScore` accepte un argument optionnel `ceph`
+   (`{status, osdOut}`) — HEALTH_WARN −10, HEALTH_ERR −25, OSD out −5 chacun (plafonné) ;
+   section `health.json` `ceph` (défaut activé, seuils/pénalités surchargeables, hot-reload)
+2. `poller.ts` : appel `fetchCephData` par endpoint (déjà en cache serveur 1 min) → transmis au score
+3. Détail des pénalités + badge : rendus automatiquement (mécanisme existant)
+4. Tests shared (fixtures ceph warn/err/osd-out) ; gates tsc/tests/build
+
+**B — Alarmes Centreon Ceph** (pattern règles capteurs GitHub-4)
+1. `modules/centreonnsca` : source d'évaluation « table InfluxDB » étendue aux tables `ceph_*`
+   (fetch déjà générique) — cibles : `ceph_health.status` (≠OK → CRIT), `ceph_osd` (up=false /
+   state=out → CRIT), `ceph_pg` (state ≠ active+clean → WARN), `ceph_pool.used_pct` (> seuil → WARN)
+2. Cible `kind=cluster` + identifiant endpoint (Ceph est cluster-wide) ; moteur v2 inchangé
+   (hystérésis, ack, maintenance, heartbeat)
+3. UI `/alarms` : préréglages « Ceph santé / OSD / PG / pool » dans le sélecteur de métrique
+4. Provisioning Centreon automatique (mécanisme existant) ; tests moteur + UI
+
+**C — Historique + capacity planning Ceph**
+1. Route serveur `GET /api/ceph-history?endpoint=&timeframe=` : `ceph_health.usage_pct` +
+   `ceph_pool.used_pct` par pool depuis `raw` (collecte 60 s, rétention 31 j) — requêtes `date_bin`
+   comme `/api/metrics`
+2. Web : réemploi `CapacityChartBody` (hypervision_v4) → widget `ceph-capacity` (add-only, page
+   cluster) : aire usage + projection régression (jours avant 90 %) via `shared/capacity.ts`
+3. Note UI « collecte depuis le JJ/MM » (historique court au départ)
+
+**D — Objets + quota par pool**
+1. Script Telegraf (VERSION `.l`) : `ceph df detail` → `objects`, `quota_max_objects`,
+   `quota_max_bytes` dans la ligne `ceph_pool` (champs virgulés, omis si absents — jamais nan)
+2. `modules/ceph/data.ts` : colonnes + types ; `shared/ceph.ts` : champs `CephPool`
+3. Panneau : colonne « objets » + badge quota si défini ; self-test + smoke test forme quota
+
+**E — Tuile OSDs locales (page nœud)**
+1. `ceph-panel.tsx` : quand `node` est fourni, tuile OSDs = `x/y` **locaux** (liste filtrée par
+   host) + sous-titre « cluster : 2/2 » ; sections cluster inchangées
+2. Zéro backend ; validation visuelle page nœud
+
+**F — Check d'audit `storage.ceph_health`**
+1. `shared/audit.ts` : check `ceph_health` (INFO conforme si HEALTH_OK, WARN si WARN, CRIT si ERR
+   + checks nommés en preuve) ; `CHECKS_META` (pourquoi/seuil) ; section `audit.json` (activation)
+2. `poller.ts` : `fetchCephData` par endpoint (réutilise le cache A) → résultat dans le snapshot audit
+3. Page `/audit` + colonne Audit : pris en charge automatiquement ; tests shared
+
 ## Incident clos 2026-12-30 — VM NFS (témoin de quorum)
 
 Redémarrage brutal du labo → VM NFS sans réseau (ifupdown hors service + stanzas `allow-hotplug`) ; QDevice en échec TLS ; NFS membre « demi-nœud » (sans pvedaemon/pveproxy/pvestatd) → alerte Prox4u « Nœud NFS hors ligne ». Corrigé **sans changer l'application** : ifupdown réinstallé + `auto` ens18/ens19 ; `pvecm delnode NFS` + `pvecm qdevice setup 192.168.1.190` (qnetd externe, quorum 3 votes / seuil 2) ; corosync/qdevice-client désactivés sur NFS ; dépôt enterprise bookworm fantôme désactivé. Reliquat assumé : alerte « Stockage à 94-99 % » = artefact KPI poller (LUN iSCSI compté engagé à 100 % — `getStorage()` branche iscsi `used = Σ tailles VG`), correctif à réouvrir en issue.
