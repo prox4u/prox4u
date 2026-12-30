@@ -88,15 +88,14 @@ push. C'est ce qui a permis de borner P2/P3 en quelques allers au lieu de dizain
 | **Doc officielle + forums** (line protocol, duplicate points, InfluxDB 3 clustered LP) | Les règles virgules/espace/timestamp et la fusion de points sont documentées — ne plus deviner |
 | **ProxMenux comme référence** (skill monitoring-proxmenux) | Validation de l'approche CLI local (pas d'exporter), shape `checks` dict, synthèse verdict+checks |
 
-## 3. État final (au moment du rapport)
+## 3. État final (validé en base le 30/12/2026, 22:27 UTC)
 
-- Script template **VERSION `.k`** (`19d21cf`, md5 `400691feb8d8b702b085271e8d5283ee`) —
-  format validé pire cas contre la vraie base.
-- Côté serveur : correctif flags (`72c556d`) + widget KPI (`7831339`) — build faits,
-  `sudo systemctl restart prox4u` restait à faire.
-- Côté nœuds : redéploiement `.k` sur 201/202/80 restait à faire (transfert scp + deploy).
-- Données lab attendues : HEALTH_OK, 2/2 OSDs, 33 PG, pools lab-rbd + .mgr, mon ProxSite1,
-  I/O clients — le widget doit afficher OSD 2/2 avec deux pools.
+- Script template **VERSION `.k`** (`19d21cf`, md5 `400691feb8d8b702b085271e8d5283ee`) — déployé
+  sur ProxSite1/ProxSite2/proxmox.
+- **Données vérifiées en base** : osd.0 **et** osd.1 au même timestamp (tag `k`), lab-rbd **et**
+  .mgr, HEALTH_OK 2/2 OSDs 33 PG — le widget KPI affiche OSD 2/2 avec les deux pools.
+- Côté serveur : correctif flags (`72c556d`) + widget KPI (`7831339`) buildés, prox4u redémarré.
+- Reste : validation UI par l'utilisateur, puis commentaire + clôture issue #8.
 
 ## 4. Leçons transverses
 

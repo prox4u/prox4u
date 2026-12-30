@@ -1,6 +1,6 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2026-12-29**
+> **Dernière mise à jour : 2026-12-30 (session Ceph — reprise facile ci-dessous)**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
 
@@ -18,15 +18,57 @@
 
 ---
 
-## ✅ Fait — Module Ceph (issue GitHub #8, Phase 1B — 2026-12-30)
+## ✅ Fait — Module Ceph (issue GitHub #8) — TERMINÉ et validé en labo (2026-12-30)
 
-Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur) — CLI `ceph` sur le nœud mon :
-- **Collecte** : script Telegraf exec `prox4u-telegraf-ceph.sh` (template `deploiement/60-telegraf-nodes.sh`, throttle interne 60 s, silencieux sans Ceph/python3) → tables `ceph_health/check/mon/osd/pg/pool/io/net/ver/fs/rgw` ; I/O clients **échantillonnés** via `ceph osd pool stats` (pas de débit natif Ceph)
-- **Serveur** : `GET /api/ceph?endpoint=` (module `modules/ceph`, cache 1 min, filtre nœuds de l'endpoint, dégradation douce par table)
-- **Web** : helpers purs `shared/ceph.ts` (tons santé/usage/PG/OSD — crit avant ok pour « active+clean+degraded ») ; widgets add-only **`ceph`** (page cluster) + **`ceph-node`** (page nœud, OSDs de l'hôte) → `ceph-panel.tsx` (HEALTH+checks+flags, monitors, OSDs, PGs, pools, I/O, réseaux, versions, CephFS/RGW) ; i18n `ceph.*` FR/EN ; docs storage FR/EN + skill `storage` §8
-- **Gates** : shared 11 tests ceph + build · server tsc 0 + 1520/1520 · web tsc 0 + build
-- **Reportés** : débit/latence par réseau + stats RGW par user/bucket (exigeraient exporter prometheus mgr / radosgw-admin)
-- **Déploiement labo** : script + bloc exec à poser sur ProxSite1 (console — pas de SSH depuis ce poste) ; redémarrage app = `systemctl restart prox4u`
+Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur) — CLI `ceph` sur le nœud mon.
+
+### État final (validé en base, 22:27 UTC le 30/12)
+- `ceph_health` : HEALTH_OK, osd_total=2, in=2, out=0, pg_total=33, usage 1.8 % (ProxSite1+2)
+- `ceph_osd` : **osd.0 ET osd.1** (usage/weight/state/up) — les 2 au même timestamp (fix anti-fusion)
+- `ceph_pool` : **lab-rbd (2.8 %) ET .mgr** ; `ceph_io` : idem ; `ceph_mon` : ProxSite1 rank 1 ;
+  `ceph_pg` : active+clean ×33 ; `ceph_ver` : 19.2.7 squid ; `ceph_net` : public 192.168.1.0/24
+- Widget KPI (bandeau santé + tuiles + barres) déployé ; serveur prox4u redémarré 23:26 CET
+- Nœud `proxmox` : son propre Ceph dégénéré (mon seul, HEALTH_WARN) — exclut de la vue cluster
+  par le filtre tag `node` ; visible dans l'endpoint `proxmox` uniquement (comportement voulu)
+
+### Composants
+- **Collecte** : script Telegraf exec `prox4u-telegraf-ceph.sh` — template `deploiement/60-telegraf-nodes.sh`
+  **VERSION 2026-12-30.k**, md5 `400691feb8d8b702b085271e8d5283ee` (commit `19d21cf`) ; throttle 60 s ;
+  silencieux sans Ceph/python3 ; **self-test intégré** (exécute le script installé à l'installation,
+  affiche N lignes ou l'échec + marqueur VERSION)
+- **Format line protocol (spécifique Telegraf 1.40 / InfluxDB 3 Core — ne pas réintroduire)** :
+  champs séparés par des **virgules** (jamais d'espace entre champs) ; jamais de `nan`, jamais de
+  champ string vide ; **tag `k` = index de ligne** sur chaque mesure multi-lignes (anti-fusion :
+  mêmes tags + même timestamp = point fusionné, et Telegraf écrit en précision seconde) ;
+  dims métier en champs (schéma figé : pas de DROP/DELETE, conflit champ↔tag = HTTP 400)
+- **Serveur** : `GET /api/ceph?endpoint=` (module `modules/ceph`, cache 1 min, filtre node de l'endpoint,
+  dégradation douce par table, **flags lus en requête séparée** — la colonne peut ne pas exister)
+- **Web** : `shared/ceph.ts` (tons) ; widgets add-only `ceph` (cluster) + `ceph-node` (nœud) ;
+  `ceph-panel.tsx` = KPI visuels (commit `7831339`) ; i18n `ceph.*` FR/EN ; docs storage FR/EN + skill `storage` §8
+- **Docs** : post-mortem complet `docs/postmortem-module-ceph-2026-12-30.md` (7 problèmes, approches
+  échouées, méthodes de diagnostic) ; idées ProxMenux `IDEES-proxmenux.md`
+
+### Reprise / opérations (commandes clés)
+```bash
+# Vérifier les données (depuis VMIA) :
+TOK=$(grep '^INFLUX_TOKEN=' .env | cut -d= -f2)
+curl -sk https://localhost:8181/api/v3/query_sql -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
+  -d '{"db":"raw","q":"SELECT node, osd, usage_pct FROM ceph_osd WHERE time > now() - INTERVAL '"'"'5m'"'"'"}'
+
+# Redéployer le script sur un nœud (console — pas de SSH depuis VMIA) :
+scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 400691fe…
+# sur le nœud : export TELEGRAF_INFLUX_TOKEN="…"; bash /tmp/60-telegraf-nodes.sh 2>&1 | tee /tmp/deploy-$(hostname).log
+# preuve : grep -m1 'VERSION:' /usr/local/lib/prox4u-telegraf-ceph.sh  → 2026-12-30.k
+
+# Après modif du serveur/web : cd packages/server && npm run build ; cd ../web && npm run build ; sudo systemctl restart prox4u
+```
+
+### Reportés (hors périmètre actuel)
+- Débit/latence par réseau + stats RGW par user/bucket (exigeraient exporter prometheus mgr / radosgw-admin)
+- Lignes de test en base (TESTNODE/KTESTPOOL/PREC/TEMB/RIDHOST/osd 90-91) : invisibles dans l'UI
+  (pas de tag `node` → filtrées), DROP/DELETE non supportés par InfluxDB 3 Core → résiduelles assumées
+- Issue GitHub #8 : à commenter + clôturer après validation UI finale (décision utilisateur : « après validation »)
+- Reliquats NFS assumés : entrée clusters.json obsolète, règle PBS orpheline `pbs-labo`, artefact KPI « Stockage 94-99 % »
 
 ## Incident clos 2026-12-30 — VM NFS (témoin de quorum)
 
