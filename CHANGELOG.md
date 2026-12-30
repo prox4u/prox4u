@@ -4,6 +4,53 @@ Toutes les versions notables de Prox4u sont documentées dans ce fichier.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/) ; le
 projet suit le [versionnement sémantique](https://semver.org/).
 
+## [1.2.0] — 2026-12-30
+
+Plans 59 → 74 : phase 7 (P2→P4), InfluxDB (cron/réparation, multi-instances,
+refonte v3), dérive de configuration V2, « Le mur », outillage de déploiement
+et zone d'administration serveur (clusters.json + .env). Détail par chantier :
+`STATUS.md` et plans `59`→`74`.
+
+### Phase 7 & vue d'ensemble
+
+- SIM V2 (fenêtre, comparaison, export CSV/XLS/PDF, coût marginal) + réserve
+  stockage (plan 60) ; piste Résilience WIF-F/DRF-F/DRF-G/TOP-F4-F6 (plan 61) ;
+  OVW-E (5 widgets + dispositions) + clôture rollback v(N-1) (plan 62) ;
+  DRF-V2 (comparer deux dates, acceptation stricte auto des fins de fenêtre) +
+  récence des alertes OVW (plan 71).
+
+### InfluxDB
+
+- INF-D V2 (ns préservés + plage par table) + réparation cron sauvegarde
+  (plan 65) ; INF-E V2 (reports plan 54 : cron, copies, plages/sauvegarde,
+  plan 68) ; INF-F sélecteur d'instance par politique de sauvegarde (plan 69) ;
+  G4 refonte page InfluxDB par onglets `influxdb_v3` (plan 70).
+
+### Interface
+
+- Module « Mur d'écrans » (multi-pages manipulables, plan 64) + chantier
+  DASHBOARD redirigé vers « Le mur » (plan 66) ; closures catalogue paresseuses
+  + banc de rendu (plan 67) ; backlog V2 — 4 lots (plan 63).
+
+### Déploiement & administration
+
+- Outillage configuration & déploiement : `00-doctor.sh` (préflight),
+  `22-wizard.sh` (5 flux guidés), `03-docker-install.sh` (plan 72).
+- Onglet admin « Serveurs Proxmox » : CRUD `clusters.json` (endpoints PVE + PBS
+  + topologie), tokens write-only, sondes, reload à chaud sans redémarrage
+  (plan 73).
+- **Sync auto de la topologie** (module `topologysync`) : les nœuds nouveaux
+  des clusters PVE sont ajoutés automatiquement à `topology.nodes[]`
+  (rechargement à chaud) ; les nœuds obsolètes sont signalés, jamais supprimés.
+- **Éditeur `.env` write-only total** (module `envadmin`, plan 74 — lot ③ du
+  plan 73) : catalogue des 45 clés (allowlist), valeurs jamais relues, merge
+  ligne à ligne, audit par noms de clés, redémarrage requis — fusionné dans
+  l'onglet « Serveurs Proxmox ».
+
+### Hygiène
+
+- 4 erreurs de typecheck préexistantes corrigées dans les tests `shared`.
+
 ## [1.1.0] — 2026-12-28
 
 Clôture des plans 14 → 58 (phases 1 → 7) : socle transverse, fiabilité des
