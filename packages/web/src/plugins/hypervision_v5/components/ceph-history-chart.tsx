@@ -102,7 +102,10 @@ export function CephHistoryChartBody({ endpointId }: { endpointId: string }) {
       yAxis: {
         type: 'value' as const,
         min: 0,
-        max: 100,
+        // Pas de `max: 100` figée : à faible usage (2-3 %) la courbe serait
+        // plaquée au bas et l'évolution invisible. ECharts adapte le max aux
+        // données (marge incluse) — la TENDANCE reste lisible ; la valeur
+        // absolue est déjà portée par les KPI.
         axisLabel: { color: ct.axisLabel, fontSize: 10, formatter: '{value} %' },
         splitLine: { lineStyle: { color: ct.splitLine } },
       },
