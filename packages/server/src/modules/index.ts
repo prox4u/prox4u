@@ -18,6 +18,7 @@ import { registerProxInventory } from './proxinventory/routes.js';
 import { registerSupervision } from './supervision/routes.js';
 import { registerVmInventory } from './vmview/routes.js';
 import { registerNodeSensorsModule } from './nodesensors/index.js';
+import { registerCephModule } from './ceph/index.js';
 import { registerAuditModule } from './audit/index.js';
 import { registerUserConfig } from './userconfig/index.js';
 import { registerInfluxDbModule } from './influxdb/index.js';
@@ -69,6 +70,9 @@ import { registerEnvAdminModule } from './envadmin/index.js';
  *   node_metrics, G4 GitHub #63)
  * - audit : GET /api/audit (audit best-practices — 2ᵉ score de configuration,
  *   checks purs shared/audit.ts, cache 5 min)
+ * - ceph : GET /api/ceph (santé du cluster Ceph — HEALTH/checks, monitors,
+ *   OSDs, PGs, pools, I/O clients, réseaux, versions, CephFS/RGW ; tables
+ *   Telegraf `ceph_*` écrites par prox4u-telegraf-ceph.sh, issue GitHub #8)
  * - userconfig : GET/PUT/DELETE /api/user-config (personnalisation d'interface
  *   par utilisateur — data/user-configs/<userId>.json, session obligatoire)
  * - influxdb : GET /api/influxdb (auto-monitoring InfluxDB 3 Core — état,
@@ -123,6 +127,7 @@ export const modules: Module[] = [
   { name: 'nodecves', register: registerNodeCveModule },
   { name: 'nodetrends', register: registerNodeTrendsModule },
   { name: 'nodesensors', register: registerNodeSensorsModule },
+  { name: 'ceph', register: registerCephModule },
   { name: 'audit', register: registerAuditModule },
   { name: 'userconfig', register: registerUserConfig },
   { name: 'influxdb', register: registerInfluxDbModule },

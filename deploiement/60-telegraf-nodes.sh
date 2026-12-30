@@ -383,6 +383,213 @@ else
   echo "[dry-run] installerait le script $QUORUM_SCRIPT (détail quorum corosync : Qdevice + votes)"
 fi
 
+# ── 5e-bis. Santé du cluster Ceph (tables ceph_* — issue GitHub #8) ──────────
+# CLI `ceph` (nœud mon) : santé + checks + flags, monitors, OSDs (usage/état/
+# latences via df+dump+tree+perf), PGs, pools (df detail), I/O clients (pool
+# stats), réseaux configurés, versions, CephFS/RGW si présents. AUCUN exporter
+# mgr (décision issue #8) : échantillonnage direct CLI, throttle interne 60 s
+# (pattern cve). Nœud sans CLI ceph (ou mon injoignable) → script silencieux.
+# Parsing JSON : python3 (présent sur tout nœud PVE) ; toute commande KO =
+# section sautée (dégradation douce, jamais de ligne invalide).
+CEPH_SCRIPT=/usr/local/lib/prox4u-telegraf-ceph.sh
+if [[ $DRY_RUN -eq 0 ]]; then
+  cat > "$CEPH_SCRIPT" <<'EOS'
+#!/usr/bin/env bash
+# Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
+# protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
+# de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
+set -euo pipefail
+command -v ceph >/dev/null 2>&1 || exit 0
+command -v python3 >/dev/null 2>&1 || exit 0
+STAMP=/var/tmp/prox4u-ceph.stamp
+NOW=$(date +%s)
+LAST=$(cat "$STAMP" 2>/dev/null || echo 0)
+[[ "$NOW" -ge $((LAST + 60)) ]] || exit 0
+ceph -s >/dev/null 2>&1 || exit 0
+echo "$NOW" > "$STAMP"
+
+python3 - <<'PY'
+import json, subprocess, sys
+
+def jrun(*args):
+    """Appel ceph --format json ; (None, None) si KO (section sautée)."""
+    try:
+        p = subprocess.run(['ceph', *args], capture_output=True, text=True, timeout=20)
+        if p.returncode != 0:
+            return None
+        return json.loads(p.stdout)
+    except Exception:
+        return None
+
+def run(*args):
+    try:
+        p = subprocess.run(['ceph', *args], capture_output=True, text=True, timeout=20)
+        return p.stdout if p.returncode == 0 else None
+    except Exception:
+        return None
+
+def esc_tag(v):
+    return str(v).replace('\\', '\\\\').replace(',', '\\,').replace('=', '\\=').replace(' ', '\\ ')
+
+def esc_str(v):
+    return str(v).replace('\\', '\\\\').replace('"', '\\"')
+
+out = []
+
+# --- santé globale + checks + flags ------------------------------------------
+st = jrun('-s', '--format json')
+detail = jrun('health', 'detail', '--format json')
+if st is not None:
+    health = st.get('health') or {}
+    status = health.get('status') or ''
+    checks = health.get('checks') or []
+    if detail is not None:
+        d_checks = (detail.get('health') or {}).get('checks') or []
+        if d_checks:
+            checks = d_checks
+    osd = st.get('osd') or {}
+    usage_pct = None
+    df = jrun('df', '--format json')
+    if df is not None:
+        s = df.get('stats') or {}
+        tot = s.get('total_bytes') or 0
+        used = tot - (s.get('total_avail_bytes') or 0) if tot else 0
+        if tot:
+            usage_pct = round(100.0 * used / tot, 1)
+    pg_total = (st.get('pg') or {}).get('num_pgs') or (st.get('pgmap') or {}).get('num_pgs')
+    dump = jrun('osd', 'dump', '--format json')
+    flags = (dump or {}).get('flags') or []
+    out.append('ceph_health status="%s" flags="%s" osd_total=%di osd_in=%di osd_out=%di pg_total=%di usage_pct=%s' % (
+        esc_str(status), esc_str(','.join(flags)),
+        int(osd.get('total') or osd.get('up') or 0), int(osd.get('up') or 0),
+        int(osd.get('up') or 0) - int(osd.get('in') or 0) if osd.get('in') is not None else 0,
+        int(pg_total or 0),
+        ('%s' % usage_pct) if usage_pct is not None else 'nan'))
+    for c in checks:
+        code = c.get('code') or ''
+        sev = 'err' if str(c.get('severity', '')).upper() in ('ERR', 'HEALTH_ERR') else 'warn'
+        out.append('ceph_check code="%s" severity="%s" summary="%s"' % (esc_tag(code), sev, esc_str(c.get('summary') or '')))
+
+# --- monitors ------------------------------------------------------------------
+mon = jrun('mon', 'stat', '--format json')
+if mon is not None:
+    for i, name in enumerate(mon.get('quorum_names') or []):
+        out.append('ceph_mon mon="%s" rank=%di in_quorum=true' % (esc_tag(name), i + 1))
+
+# --- OSDs (df : usage/poids · dump : up/in · tree : hôte · perf : latences) ----
+dfn = jrun('df', '--format json') or {}
+dumo = jrun('osd', 'dump', '--format json') or {}
+tree = jrun('osd', 'tree', '--format json') or {}
+perf = jrun('osd', 'perf', '--format json') or []
+host_of = {}
+def walk(n):
+    for ch in n.get('children') or []:
+        if ch.get('type') == 'host':
+            for oc in ch.get('children') or []:
+                host_of[oc.get('id')] = ch.get('name')
+        walk(ch)
+walk(tree)
+upin = {o.get('osd'): (o.get('up'), o.get('in')) for o in (dumo.get('osds') or [])}
+perf_by = {p.get('osd'): p for p in perf}
+for n in (dfn.get('nodes') or []):
+    oid = n.get('id')
+    if oid is None:
+        continue
+    used = n.get('used') or 0
+    tot = n.get('total') or n.get('av') or 0
+    usage = round(100.0 * used / tot, 1) if tot else None
+    up, ino = upin.get(oid, (None, None))
+    st_state = 'in' if ino else 'out'
+    pf = perf_by.get(oid) or {}
+    parts = ['osd=%di' % oid]
+    if host_of.get(oid):
+        parts.insert(0, 'host="%s"' % esc_tag(host_of[oid]))
+    fields = []
+    if usage is not None:
+        fields.append('usage_pct=%s' % usage)
+    if n.get('weight') is not None:
+        fields.append('weight=%s' % n.get('weight'))
+    fields.append('state="%s"' % st_state)
+    if up is not None:
+        fields.append('up=%s' % ('true' if up else 'false'))
+    if pf.get('commit_latency_ms') is not None:
+        fields.append('commit_ms=%s' % pf.get('commit_latency_ms'))
+    if pf.get('apply_latency_ms') is not None:
+        fields.append('apply_ms=%s' % pf.get('apply_latency_ms'))
+    out.append('ceph_osd %s %s' % (','.join(parts), ' '.join(fields)))
+
+# --- PGs par état ----------------------------------------------------------------
+pgs = jrun('pg', 'stat', '--format json')
+if pgs is not None:
+    d = pgs.get('stat', pgs)
+    for row in (d.get('pgs_by_state') or []):
+        out.append('ceph_pg state="%s" count=%di' % (esc_tag(row.get('state_name') or ''), int(row.get('count') or 0)))
+
+# --- pools (capacité/usage) --------------------------------------------------------
+dfd = jrun('df', 'detail', '--format json')
+if dfd is not None:
+    for p in (dfd.get('pools') or []):
+        s = p.get('stats') or {}
+        used = s.get('bytes_used')
+        tot = s.get('total_bytes')
+        if tot is None and used is not None:
+            tot = used + (s.get('max_avail') or 0)
+        pct = round(100.0 * used / tot, 1) if (used is not None and tot) else None
+        out.append('ceph_pool pool="%s" used_pct=%s used_bytes=%d total_bytes=%d' % (
+            esc_tag(p.get('name') or ''), ('%s' % pct) if pct is not None else 'nan',
+            int(used or 0), int(tot or 0)))
+
+# --- I/O clients par pool (échantillonné — pas de débit natif Ceph) ----------------
+ios = jrun('osd', 'pool', 'stats', '--format json')
+if ios is not None:
+    for p in ios:
+        cio = p.get('client_io') or {}
+        name = p.get('pool_name') or p.get('name') or ''
+        if not name:
+            continue
+        rd = cio.get('read_bytes_sec')
+        wr = cio.get('write_bytes_sec')
+        ops = cio.get('op_per_sec')
+        if ops is None:
+            ops = (cio.get('read_op_per_sec') or 0) + (cio.get('write_op_per_sec') or 0)
+        out.append('ceph_io pool="%s" read_bps=%s write_bps=%s ops=%s' % (
+            esc_tag(name),
+            ('%s' % rd) if rd is not None else 'nan',
+            ('%s' % wr) if wr is not None else 'nan',
+            ('%s' % ops) if ops is not None else 'nan'))
+
+# --- réseaux configurés (public/cluster) ---------------------------------------------
+for scope, key in (('public', 'public_network'), ('cluster', 'cluster_network')):
+    v = run('config', 'get', 'mon', key)
+    if v and v.strip():
+        out.append('ceph_net scope="%s" network="%s"' % (scope, esc_str(v.strip())))
+
+# --- versions ------------------------------------------------------------------------
+vers = jrun('versions', '--format json')
+if vers is not None:
+    for comp, m in vers.items():
+        if isinstance(m, dict) and m:
+            out.append('ceph_ver component="%s" version="%s"' % (esc_tag(comp), esc_str(next(iter(m)))))
+
+# --- CephFS (si présent) / RGW (si détecté) --------------------------------------------
+fsl = jrun('fs', 'ls', '--format json')
+if fsl is not None:
+    for f in fsl:
+        out.append('ceph_fs fs="%s" mds_count=0i status="%s"' % (esc_tag(f.get('name') or ''), ''))
+apps = jrun('osd', 'pool', 'application', 'ls', '--format json')
+if apps is not None:
+    if any('rgw' in (a.get('enabled') or []) for a in apps):
+        out.append('ceph_rgw present=1i')
+
+print('\n'.join(out))
+PY
+EOS
+  chmod 755 "$CEPH_SCRIPT"
+  ok "script santé Ceph installé → $CEPH_SCRIPT"
+else
+  echo "[dry-run] installerait le script $CEPH_SCRIPT (santé cluster Ceph — issue #8)"
+fi
+
 # ── 5f. Redémarrage en attente (consommé par le plugin exec) ──
 # dpkg crée /var/run/reboot-required quand un redémarrage est requis (noyau /
 # paquets mis à jour non appliqués). Le plugin exec exécute ce script à chaque
@@ -730,6 +937,15 @@ cat > "$CONF" <<EOF
   commands = ["/usr/local/lib/prox4u-telegraf-quorum.sh"]
   data_format = "influx"
   timeout = "10s"
+
+# ── Santé du cluster Ceph (tables ceph_* — issue GitHub #8) ──
+# CLI `ceph` sur le nœud mon (throttle interne 60 s dans le script) : santé +
+# checks, monitors, OSDs, PGs, pools, I/O clients, réseaux, versions, CephFS/RGW.
+# Nœud sans Ceph → script silencieux (aucune table écrite). Timeout 30 s.
+[[inputs.exec]]
+  commands = ["/usr/local/lib/prox4u-telegraf-ceph.sh"]
+  data_format = "influx"
+  timeout = "30s"
 
 # ── Redémarrage en attente (table reboot_pending) — check d'audit ──
 # /var/run/reboot-required (dpkg) : 1 si un reboot est requis, 0 sinon.

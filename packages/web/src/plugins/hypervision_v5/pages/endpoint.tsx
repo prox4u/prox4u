@@ -23,6 +23,7 @@ import { AuditGaugeBody } from '../components/audit-gauge';
 import { PraPanelBody } from '../components/pra-panel';
 import { CapacityChartBody } from '../components/capacity-chart';
 import { StorageCardBody } from '../components/storage-card';
+import { CephPanelBody } from '../components/ceph-panel';
 import { NetworkCardBody } from '../components/network-card';
 import { AlertsListBody } from '../components/alerts-list';
 import { TopConsumersBody } from '../components/top-consumers';
@@ -265,6 +266,16 @@ export function EndpointPage() {
         minW: 6,
         minH: 3,
         render: () => <ClusterSchemaBody ep={ep} meta={topoMeta} />,
+      },
+      {
+        // Santé du cluster Ceph (issue GitHub #8) — widget add-only : les users
+        // existants le récupèrent par le merge, les nouveaux via la bibliothèque.
+        id: 'ceph',
+        title: t('ceph.title'),
+        default: { w: 6, h: 4 },
+        minW: 4,
+        minH: 3,
+        render: () => <CephPanelBody endpointId={ep.id} />,
       },
     );
     return defs;

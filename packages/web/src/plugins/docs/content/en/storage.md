@@ -78,7 +78,7 @@ Click **Export CSV** : a flat file, **one row per VM on a datastore** (server, d
 
 ## Known limitations
 
-- **Ceph panel + I/O charts** : phase 2, **not implemented**.
+- **Ceph panel** (GitHub issue #8): **implemented** — « Ceph » widget on the cluster page (HEALTH + checks + flags, monitors, OSD grid usage/state/latency, PGs by state, pools capacity/usage, client I/O **sampled every 60 s**, configured networks, versions, CephFS/RGW when present) + « Ceph on this node » widget (OSDs hosted by the node). Source: `ceph` CLI on the mon node via Telegraf exec script `prox4u-telegraf-ceph.sh` (no mgr exporter) → InfluxDB `ceph_*` tables → route `GET /api/ceph?endpoint=` (1 min cache, graceful degradation). Deferred: per-network throughput/latency (would need the prometheus mgr exporter), per-user/bucket RGW stats.
 - **Thin storage** (LVM-thin / ZFS / Ceph RBD) : the virtual size can exceed the real space — see the overcommit policy.
 - **Unknown capacity** : some datastores expose no capacity → empty bar + "—" (do not read as 0 %).
 - **LUN sizes** : without `storage-volumes.json`, iSCSI capacities are shown as **lower bounds** (sum of the VGs).

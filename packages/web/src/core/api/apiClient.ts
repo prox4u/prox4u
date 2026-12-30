@@ -27,6 +27,7 @@ import type {
 } from '@prox4u/shared';
 import type { InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossesResponse, InfluxResourcesResponse, InvHistorySnapshot } from '@prox4u/shared';
 import type { TopologyChange } from '@prox4u/shared';
+import type { CephPayload } from '@prox4u/shared';
 import type {
   WhatIfScenario,
   WhatIfElement,
@@ -846,6 +847,11 @@ export function fetchTimeline(params: { endpoint?: string; node?: string; vmid?:
 /** Métriques locales Telegraf (SMART, capteurs, ZFS, unités systemd) — plugin node-sensors. */
 export function fetchNodeSensors(): Promise<NodeSensorsResponse> {
   return getJson<NodeSensorsResponse>('/api/node-sensors');
+}
+
+/** Santé du cluster Ceph (HEALTH/checks, monitors, OSDs, PGs, pools, I/O, réseaux, versions) — issue GitHub #8. */
+export function fetchCeph(endpoint: string): Promise<CephPayload> {
+  return getJson<CephPayload>(`/api/ceph?endpoint=${encodeURIComponent(endpoint)}`);
 }
 
 /** Métriques système hôte (load / iowait / swap / usage par cœur) — dernier point par nœud, Vue d'ensemble. */

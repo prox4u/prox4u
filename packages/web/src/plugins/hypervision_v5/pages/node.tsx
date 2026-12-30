@@ -56,6 +56,7 @@ import {
 import { CpuCoresBody } from '../components/cpu-cores-card';
 import { FwDecodeBlock } from '../components/node-net-card';
 import { CapacityBody, HostDetailsBody, StatBody, VmTableBody, nodeDefaultLayout } from '../components/node-widgets';
+import { CephPanelBody } from '../components/ceph-panel';
 import { RangeSelectorInline } from '../../../core/widgets/range-selector';
 
 /** Tick de rafraîchissement des graphiques (identique au Monitor nœud (ex vm-view_v4)). */
@@ -611,6 +612,15 @@ export function NodePage() {
         ),
       });
     }
+    // Santé Ceph restreinte à cet hôte (OSDs portés + rappel santé) — issue GitHub #8.
+    defs.push({
+      id: 'ceph-node',
+      title: t('ceph.titleNode'),
+      default: { w: 5, h: 4 },
+      minW: 3,
+      minH: 3,
+      render: () => <CephPanelBody endpointId={endpointId ?? ''} node={nodeId ?? ''} />,
+    });
     return defs;
   }, [
     node,

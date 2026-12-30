@@ -18,6 +18,22 @@
 
 ---
 
+## ✅ Fait — Module Ceph (issue GitHub #8, Phase 1B — 2026-12-30)
+
+Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur) — CLI `ceph` sur le nœud mon :
+- **Collecte** : script Telegraf exec `prox4u-telegraf-ceph.sh` (template `deploiement/60-telegraf-nodes.sh`, throttle interne 60 s, silencieux sans Ceph/python3) → tables `ceph_health/check/mon/osd/pg/pool/io/net/ver/fs/rgw` ; I/O clients **échantillonnés** via `ceph osd pool stats` (pas de débit natif Ceph)
+- **Serveur** : `GET /api/ceph?endpoint=` (module `modules/ceph`, cache 1 min, filtre nœuds de l'endpoint, dégradation douce par table)
+- **Web** : helpers purs `shared/ceph.ts` (tons santé/usage/PG/OSD — crit avant ok pour « active+clean+degraded ») ; widgets add-only **`ceph`** (page cluster) + **`ceph-node`** (page nœud, OSDs de l'hôte) → `ceph-panel.tsx` (HEALTH+checks+flags, monitors, OSDs, PGs, pools, I/O, réseaux, versions, CephFS/RGW) ; i18n `ceph.*` FR/EN ; docs storage FR/EN + skill `storage` §8
+- **Gates** : shared 11 tests ceph + build · server tsc 0 + 1520/1520 · web tsc 0 + build
+- **Reportés** : débit/latence par réseau + stats RGW par user/bucket (exigeraient exporter prometheus mgr / radosgw-admin)
+- **Déploiement labo** : script + bloc exec à poser sur ProxSite1 (console — pas de SSH depuis ce poste) ; redémarrage app = `systemctl restart prox4u`
+
+## Incident clos 2026-12-30 — VM NFS (témoin de quorum)
+
+Redémarrage brutal du labo → VM NFS sans réseau (ifupdown hors service + stanzas `allow-hotplug`) ; QDevice en échec TLS ; NFS membre « demi-nœud » (sans pvedaemon/pveproxy/pvestatd) → alerte Prox4u « Nœud NFS hors ligne ». Corrigé **sans changer l'application** : ifupdown réinstallé + `auto` ens18/ens19 ; `pvecm delnode NFS` + `pvecm qdevice setup 192.168.1.190` (qnetd externe, quorum 3 votes / seuil 2) ; corosync/qdevice-client désactivés sur NFS ; dépôt enterprise bookworm fantôme désactivé. Reliquat assumé : alerte « Stockage à 94-99 % » = artefact KPI poller (LUN iSCSI compté engagé à 100 % — `getStorage()` branche iscsi `used = Σ tailles VG`), correctif à réouvrir en issue.
+
+---
+
 ## ✅ Fait — Phase 1 « Écran d'accueil Manager » (livrée, vérifiée sur le cluster réel)
 
 ### Monorepo & stack

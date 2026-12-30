@@ -648,6 +648,8 @@ export {
 export type { UserConfigPage, WidgetItem, PageConfig, UserConfig, WallConfig, WallPageConfig, WidgetDef, FavoriteRef, FavoriteEntry, WidgetSettingValue, VmTableView, VmTableConfig } from './user-config.js';
 export type { SmartDevice, SensorReading, ZfsStatus, FailedUnit, NodeSensorsResponse, SensorAlarmData, SensorThresholds, SensorThresholdEntry, SensorThresholdsResponse, SensorHistoryPoint, SensorHistoryResponse, SmartHistoryResponse } from './node-sensors.js';
 export { sensorKey, effectiveSensorThreshold, tempTone, smartHealthTone, smartTempDisplay } from './node-sensors.js';
+export type { CephSource, CephTone, CephHealthCheck, CephHealth, CephMonRow, CephOsdRow, CephPgRow, CephPoolRow, CephIoRow, CephNetRow, CephVerRow, CephFsRow, CephRgwRow, CephPayload } from './ceph.js';
+export { emptyCephPayload, cephHealthTone, cephUsageTone, cephPgTone, cephOsdTone } from './ceph.js';
 export type { NodeCpuCore, NodeSystemRow, NodeSystemResponse, NodeHardwareRow, NodeHardwareResponse, NodeDiskioRow, NodeDiskioResponse, NodeScopeInfo, VmDiskioPoint, VmDiskioSeries, VmDiskioResponse, PveMapperParse, NodeNetRow, NodeNetResponse, NodeNetIface, NodeNetFwInfo, VmNetPoint, VmNetSeries, VmNetResponse, NodeTempPoint, NodeTempSeries, NodeTempsResponse, SmartTempPoint, SmartTempSeries, SmartTempsResponse, ZfsArcPoint, ZfsArcResponse, NodeHostHistoryPoint, NodeHostHistoryResponse } from './system-metrics.js';
 export { parsePveMapperName, mapperLabel, isPhysicalDevice, zfsHitRatePct, swapPct } from './system-metrics.js';
 export type { NodeTrendMetric, NodeTrendPoint, NodeTrendRow, NodeTrendsResponse, NodeTrendRawRow } from './node-trends.js';
