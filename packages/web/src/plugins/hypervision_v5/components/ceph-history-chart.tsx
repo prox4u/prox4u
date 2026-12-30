@@ -55,6 +55,14 @@ export function CephHistoryChartBody({ endpointId }: { endpointId: string }) {
   const option = useMemo<EChartsOption>(() => {
     const health = data?.health ?? [];
     const pools = data?.pools ?? [];
+    // Axe Y : auto-adapter AVEC plancher — min 0, max = données × 1,25 arrondi
+    // à 5 près, plancher 10 % (évite de surplomber le moindre flottement à
+    // faible usage), plafond 100 %. À 2-3 % → 0-10 % ; à 40 % → 0-50 %.
+    const allVals: number[] = [];
+    for (const p of health) if (p.usagePct != null) allVals.push(p.usagePct);
+    for (const s of pools) for (const p of s.points) if (p.usedPct != null) allVals.push(p.usedPct);
+    const dataMax = allVals.length > 0 ? Math.max(...allVals) : 0;
+    const yMax = Math.min(100, Math.max(10, Math.ceil((dataMax * 1.25) / 5) * 5));
     const series: EChartsOption['series'] = [
       {
         name: t('ceph.history.cluster'),
@@ -102,10 +110,7 @@ export function CephHistoryChartBody({ endpointId }: { endpointId: string }) {
       yAxis: {
         type: 'value' as const,
         min: 0,
-        // Pas de `max: 100` figée : à faible usage (2-3 %) la courbe serait
-        // plaquée au bas et l'évolution invisible. ECharts adapte le max aux
-        // données (marge incluse) — la TENDANCE reste lisible ; la valeur
-        // absolue est déjà portée par les KPI.
+        max: yMax,
         axisLabel: { color: ct.axisLabel, fontSize: 10, formatter: '{value} %' },
         splitLine: { lineStyle: { color: ct.splitLine } },
       },
