@@ -398,7 +398,7 @@ if [[ $DRY_RUN -eq 0 ]]; then
 # Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
 # protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
 # de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
-# VERSION: 2026-12-30.d (champs séparés par virgules — parser Telegraf 1.40)
+# VERSION: 2026-12-30.e (champs virgules + jamais de nan — parser Telegraf 1.40)
 set -euo pipefail
 command -v ceph >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -485,7 +485,8 @@ if isinstance(st, dict):
     hf.append('osd_in=%di' % int(osd.get('up') or 0))
     hf.append('osd_out=%di' % (int(osd.get('up') or 0) - int(osd.get('in') or 0) if osd.get('in') is not None else 0))
     hf.append('pg_total=%di' % int(pg_total or 0))
-    hf.append('usage_pct=%s' % (('%s' % usage_pct) if usage_pct is not None else 'nan'))
+    if usage_pct is not None:  # jamais de 'nan' : le parser 1.40 le rejette
+        hf.append('usage_pct=%s' % usage_pct)
     out.append('ceph_health %s' % ','.join(hf))
     for c in checks:
         if not isinstance(c, dict):
@@ -593,9 +594,12 @@ if isinstance(dfd, dict):
         if tot is None and used is not None:
             tot = used + (s.get('max_avail') or 0)
         pct = round(100.0 * used / tot, 1) if (used is not None and tot) else None
-        out.append('ceph_pool pool="%s",used_pct=%s,used_bytes=%d,total_bytes=%d' % (
-            esc_tag(pname), ('%s' % pct) if pct is not None else 'nan',
-            int(used or 0), int(tot or 0)))
+        pf = ['pool="%s"' % esc_tag(pname)]
+        if pct is not None:
+            pf.append('used_pct=%s' % pct)
+        pf.append('used_bytes=%d' % int(used or 0))
+        pf.append('total_bytes=%d' % int(tot or 0))
+        out.append('ceph_pool %s' % ','.join(pf))
 
 # --- I/O clients par pool (échantillonné — pas de débit natif Ceph) ----------------
 ios = jrun('osd', 'pool', 'stats', '--format json')
@@ -612,11 +616,15 @@ if isinstance(ios, list):
         ops = cio.get('op_per_sec')
         if ops is None:
             ops = (cio.get('read_op_per_sec') or 0) + (cio.get('write_op_per_sec') or 0)
-        out.append('ceph_io pool="%s",read_bps=%s,write_bps=%s,ops=%s' % (
-            esc_tag(name),
-            ('%s' % rd) if rd is not None else 'nan',
-            ('%s' % wr) if wr is not None else 'nan',
-            ('%s' % ops) if ops is not None else 'nan'))
+        iof = ['pool="%s"' % esc_tag(name)]
+        if rd is not None:
+            iof.append('read_bps=%s' % rd)
+        if wr is not None:
+            iof.append('write_bps=%s' % wr)
+        if ops is not None:
+            iof.append('ops=%s' % ops)
+        if len(iof) > 1:  # au moins un champ numérique sinon la ligne est invalide
+            out.append('ceph_io %s' % ','.join(iof))
 
 # --- réseaux configurés (public/cluster) ---------------------------------------------
 for scope, key in (('public', 'public_network'), ('cluster', 'cluster_network')):
