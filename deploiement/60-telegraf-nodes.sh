@@ -398,7 +398,7 @@ if [[ $DRY_RUN -eq 0 ]]; then
 # Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
 # protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
 # de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
-# VERSION: 2026-12-30.e (champs virgules + jamais de nan — parser Telegraf 1.40)
+# VERSION: 2026-12-30.f (shapes squid : pg_summary/mon quorum/osd dump)
 set -euo pipefail
 command -v ceph >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -459,7 +459,6 @@ if isinstance(st, dict):
         d_checks = (detail.get('health') or {}).get('checks') if isinstance(detail.get('health'), dict) else None
         if isinstance(d_checks, list) and d_checks:
             checks = d_checks
-    osd = st.get('osd') if isinstance(st.get('osd'), dict) else {}
     usage_pct = None
     df = jrun('df', '--format json')
     if isinstance(df, dict):
@@ -471,7 +470,13 @@ if isinstance(st, dict):
     pg_total = (st.get('pg') or {}).get('num_pgs') if isinstance(st.get('pg'), dict) else None
     if not pg_total and isinstance(st.get('pgmap'), dict):
         pg_total = st.get('pgmap').get('num_pgs')
+    # comptage OSDs depuis osd dump (ceph -s n'a PAS de clé 'osd' sur ce build —
+    # vérifié 2026-12-30 : clés = fsid/health/.../osdmap/pgmap/...)
     dump = jrun('osd', 'dump', '--format json')
+    dump_osds = dump.get('osds') if isinstance(dump, dict) and isinstance(dump.get('osds'), list) else []
+    dump_osds = [o for o in dump_osds if isinstance(o, dict)]
+    n_osd_total = len(dump_osds)
+    n_osd_in = len([o for o in dump_osds if o.get('in')])
     flags = dump.get('flags') if isinstance(dump, dict) and isinstance(dump.get('flags'), list) else []
     # NB : JAMAIS de champ string vide en line protocol — le parser Telegraf
     # rejette flags="" (« metric parse error: expected timestamp »). On
@@ -481,9 +486,9 @@ if isinstance(st, dict):
         hf.append('status="%s"' % esc_str(status))
     if flags:
         hf.append('flags="%s"' % esc_str(','.join(flags)))
-    hf.append('osd_total=%di' % int(osd.get('total') or osd.get('up') or 0))
-    hf.append('osd_in=%di' % int(osd.get('up') or 0))
-    hf.append('osd_out=%di' % (int(osd.get('up') or 0) - int(osd.get('in') or 0) if osd.get('in') is not None else 0))
+    hf.append('osd_total=%di' % n_osd_total)
+    hf.append('osd_in=%di' % n_osd_in)
+    hf.append('osd_out=%di' % max(0, n_osd_total - n_osd_in))
     hf.append('pg_total=%di' % int(pg_total or 0))
     if usage_pct is not None:  # jamais de 'nan' : le parser 1.40 le rejette
         hf.append('usage_pct=%s' % usage_pct)
@@ -502,8 +507,16 @@ if isinstance(st, dict):
 # --- monitors ------------------------------------------------------------------
 mon = jrun('mon', 'stat', '--format json')
 if isinstance(mon, dict):
-    for i, name in enumerate(mon.get('quorum_names') if isinstance(mon.get('quorum_names'), list) else []):
-        out.append('ceph_mon mon="%s",rank=%di,in_quorum=true' % (esc_tag(name), i + 1))
+    # shape vérifiée 2026-12-30 : {"quorum":[{"rank":0,"name":"..."}],...}
+    q = mon.get('quorum') if isinstance(mon.get('quorum'), list) else None
+    if q is not None:
+        for e in q:
+            if isinstance(e, dict) and e.get('name'):
+                out.append('ceph_mon mon="%s",rank=%di,in_quorum=true' % (
+                    esc_tag(e['name']), int(e.get('rank') or 0) + 1))
+    else:
+        for i, name in enumerate(mon.get('quorum_names') if isinstance(mon.get('quorum_names'), list) else []):
+            out.append('ceph_mon mon="%s",rank=%di,in_quorum=true' % (esc_tag(name), i + 1))
 
 # --- OSDs (osd df : usage/poids · dump : up/in · tree : hôte · perf : latences) --
 # NB : « ceph osd df » (pas « ceph df ») — seul osd df renvoie « nodes ».
@@ -572,12 +585,22 @@ for n in nodes:
 # --- PGs par état ----------------------------------------------------------------
 pgs = jrun('pg', 'stat', '--format json')
 if isinstance(pgs, dict):
-    d = pgs.get('stat')
+    # shapes : squid = {"pg_summary":{"num_pg_by_state":[{"name":..,"num":..}]}} ;
+    # ancien = {"stat":{"pgs_by_state":[{"state_name":..,"count":..}]}}
+    d = pgs.get('pg_summary') if isinstance(pgs.get('pg_summary'), dict) else None
+    if d is None:
+        d = pgs.get('stat')
     d = d if isinstance(d, dict) else pgs
-    for row in (d.get('pgs_by_state') if isinstance(d.get('pgs_by_state'), list) else []):
+    rows = d.get('num_pg_by_state') if isinstance(d.get('num_pg_by_state'), list) else None
+    if rows is None:
+        rows = d.get('pgs_by_state') if isinstance(d.get('pgs_by_state'), list) else []
+    for row in rows:
         if not isinstance(row, dict):
             continue
-        out.append('ceph_pg state="%s",count=%di' % (esc_tag(row.get('state_name') or ''), int(row.get('count') or 0)))
+        state = row.get('name') or row.get('state_name') or ''
+        cnt = row.get('num') if row.get('num') is not None else row.get('count')
+        if state and cnt is not None:
+            out.append('ceph_pg state="%s",count=%di' % (esc_tag(state), int(cnt)))
 
 # --- pools (capacité/usage) --------------------------------------------------------
 dfd = jrun('df', 'detail', '--format json')
