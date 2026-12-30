@@ -491,7 +491,17 @@ if mon is not None:
 dfn = jrun('df', '--format json') or {}
 dumo = jrun('osd', 'dump', '--format json') or {}
 tree = jrun('osd', 'tree', '--format json') or {}
-perf = jrun('osd', 'perf', '--format json') or []
+perf = jrun('osd', 'perf', '--format json')
+perf_by = {}
+if isinstance(perf, list):
+    perf_by = {p.get('osd'): p for p in perf if isinstance(p, dict)}
+elif isinstance(perf, dict):
+    # certains builds renvoient un dict clé=valeur (ou {"osds": […]}) — on
+    # accepte les deux formes sans supposer la shape.
+    inner = perf.get('osds') if isinstance(perf.get('osds'), list) else None
+    for k, v in (inner if inner is not None else perf.items()):
+        if isinstance(v, dict):
+            perf_by.setdefault(v.get('osd', k), v)
 host_of = {}
 def walk(n):
     for ch in n.get('children') or []:
@@ -500,7 +510,8 @@ def walk(n):
                 host_of[oc.get('id')] = ch.get('name')
         walk(ch)
 walk(tree)
-upin = {o.get('osd'): (o.get('up'), o.get('in')) for o in (dumo.get('osds') or [])}
+osds_list = dumo.get('osds') if isinstance(dumo.get('osds'), list) else []
+upin = {o.get('osd'): (o.get('up'), o.get('in')) for o in osds_list if isinstance(o, dict)}
 perf_by = {p.get('osd'): p for p in perf}
 for n in (dfn.get('nodes') or []):
     oid = n.get('id')
@@ -533,13 +544,17 @@ for n in (dfn.get('nodes') or []):
 pgs = jrun('pg', 'stat', '--format json')
 if pgs is not None:
     d = pgs.get('stat', pgs)
-    for row in (d.get('pgs_by_state') or []):
+    for row in (d.get('pgs_by_state') if isinstance(d.get('pgs_by_state'), list) else []):
+        if not isinstance(row, dict):
+            continue
         out.append('ceph_pg state="%s" count=%di' % (esc_tag(row.get('state_name') or ''), int(row.get('count') or 0)))
 
 # --- pools (capacité/usage) --------------------------------------------------------
 dfd = jrun('df', 'detail', '--format json')
 if dfd is not None:
-    for p in (dfd.get('pools') or []):
+    for p in (dfd.get('pools') if isinstance(dfd.get('pools'), list) else []):
+        if not isinstance(p, dict):
+            continue
         s = p.get('stats') or {}
         used = s.get('bytes_used')
         tot = s.get('total_bytes')
@@ -552,8 +567,10 @@ if dfd is not None:
 
 # --- I/O clients par pool (échantillonné — pas de débit natif Ceph) ----------------
 ios = jrun('osd', 'pool', 'stats', '--format json')
-if ios is not None:
+if isinstance(ios, list):
     for p in ios:
+        if not isinstance(p, dict):
+            continue
         cio = p.get('client_io') or {}
         name = p.get('pool_name') or p.get('name') or ''
         if not name:
@@ -584,12 +601,14 @@ if vers is not None:
 
 # --- CephFS (si présent) / RGW (si détecté) --------------------------------------------
 fsl = jrun('fs', 'ls', '--format json')
-if fsl is not None:
+if isinstance(fsl, list):
     for f in fsl:
+        if not isinstance(f, dict):
+            continue
         out.append('ceph_fs fs="%s" mds_count=0i status="%s"' % (esc_tag(f.get('name') or ''), ''))
 apps = jrun('osd', 'pool', 'application', 'ls', '--format json')
-if apps is not None:
-    if any('rgw' in (a.get('enabled') or []) for a in apps):
+if isinstance(apps, list):
+    if any(isinstance(a, dict) and 'rgw' in (a.get('enabled') or []) for a in apps):
         out.append('ceph_rgw present=1i')
 
 print('\n'.join(out))
