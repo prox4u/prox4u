@@ -398,7 +398,7 @@ if [[ $DRY_RUN -eq 0 ]]; then
 # Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
 # protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
 # de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
-# VERSION: 2026-12-30.i (dimensions en TAGS — anti-fusion de points)
+# VERSION: 2026-12-30.j (champs + timestamp ns unique — anti-fusion sans conflit de schéma)
 set -euo pipefail
 command -v ceph >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -508,12 +508,11 @@ if isinstance(st, dict):
             continue
         code = c.get('code') or 'unknown'
         sev = 'err' if str(c.get('severity', '')).upper() in ('ERR', 'HEALTH_ERR') else 'warn'
-        # code = TAG (dimension — sinon les checks fusionnent au même timestamp)
-        cf = ['severity="%s"' % sev]
+        cf = ['code="%s"' % esc_tag(code), 'severity="%s"' % sev]
         summ = c.get('summary') or ''
         if summ:
             cf.append('summary="%s"' % esc_str(summ))
-        out.append('ceph_check,code=%s %s' % (esc_tag(code), ','.join(cf)))
+        out.append('ceph_check %s' % ','.join(cf))
 
 # --- monitors ------------------------------------------------------------------
 mon = jrun('mon', 'stat', '--format json')
@@ -523,11 +522,11 @@ if isinstance(mon, dict):
     if q is not None:
         for e in q:
             if isinstance(e, dict) and e.get('name'):
-                out.append('ceph_mon,mon=%s rank=%di,in_quorum=true' % (
+                out.append('ceph_mon mon="%s",rank=%di,in_quorum=true' % (
                     esc_tag(e['name']), int(e.get('rank') or 0) + 1))
     else:
         for i, name in enumerate(mon.get('quorum_names') if isinstance(mon.get('quorum_names'), list) else []):
-            out.append('ceph_mon,mon=%s rank=%di,in_quorum=true' % (esc_tag(name), i + 1))
+            out.append('ceph_mon mon="%s",rank=%di,in_quorum=true' % (esc_tag(name), i + 1))
 
 # --- OSDs (osd df : usage/poids · dump : up/in · tree : hôte · perf : latences) --
 # NB : « ceph osd df » (pas « ceph df ») — seul osd df renvoie « nodes ».
@@ -594,10 +593,11 @@ for n in nodes:
         fields.append('commit_ms=%s' % pf.get('commit_latency_ms'))
     if pf.get('apply_latency_ms') is not None:
         fields.append('apply_ms=%s' % pf.get('apply_latency_ms'))
-    # host ET osd = TAGS (dimensions — sinon osd.0/osd.1 fusionnent au même
-    # timestamp et un seul survit) ; le reste = champs virgulés (parser 1.40).
-    tags = 'host=%s,osd=%d' % (esc_tag(host_of[oid]), oid) if host_of.get(oid) else 'osd=%d' % oid
-    out.append('ceph_osd,%s %s' % (tags, ','.join(f for f in fields if not f.startswith('osd='))))
+    # NB : osd reste un CHAMP entier (colonne existante en base — un tag
+    # « osd » entrerait en conflit de type). L'anti-fusion osd.0/osd.1 est
+    # assurée par le timestamp ns unique ajouté à chaque ligne (bas de script).
+    head = 'ceph_osd,host=%s' % esc_tag(host_of[oid]) if host_of.get(oid) else 'ceph_osd'
+    out.append('%s %s' % (head, ','.join(fields)))
 
 # --- PGs par état ----------------------------------------------------------------
 pgs = jrun('pg', 'stat', '--format json')
@@ -617,7 +617,7 @@ if isinstance(pgs, dict):
         state = row.get('name') or row.get('state_name') or ''
         cnt = row.get('num') if row.get('num') is not None else row.get('count')
         if state and cnt is not None:
-            out.append('ceph_pg,state=%s count=%di' % (esc_tag(state), int(cnt)))
+            out.append('ceph_pg state="%s",count=%di' % (esc_tag(state), int(cnt)))
 
 # --- pools (capacité/usage) --------------------------------------------------------
 dfd = jrun('df', 'detail', '--format json')
@@ -634,12 +634,12 @@ if isinstance(dfd, dict):
         if tot is None and used is not None:
             tot = used + (s.get('max_avail') or 0)
         pct = round(100.0 * used / tot, 1) if (used is not None and tot) else None
-        pf = []
+        pf = ['pool="%s"' % esc_tag(pname)]
         if pct is not None:
             pf.append('used_pct=%s' % pct)
         pf.append('used_bytes=%d' % int(used or 0))
         pf.append('total_bytes=%d' % int(tot or 0))
-        out.append('ceph_pool,pool=%s %s' % (esc_tag(pname), ','.join(pf)))
+        out.append('ceph_pool %s' % ','.join(pf))
 
 # --- I/O clients par pool (échantillonné — pas de débit natif Ceph) ----------------
 ios = jrun('osd', 'pool', 'stats', '--format json')
@@ -656,28 +656,28 @@ if isinstance(ios, list):
         ops = cio.get('op_per_sec')
         if ops is None:
             ops = (cio.get('read_op_per_sec') or 0) + (cio.get('write_op_per_sec') or 0)
-        iof = []
+        iof = ['pool="%s"' % esc_tag(name)]
         if rd is not None:
             iof.append('read_bps=%s' % rd)
         if wr is not None:
             iof.append('write_bps=%s' % wr)
         if ops is not None:
             iof.append('ops=%s' % ops)
-        if iof:  # au moins un champ sinon la ligne est invalide
-            out.append('ceph_io,pool=%s %s' % (esc_tag(name), ','.join(iof)))
+        if len(iof) > 1:
+            out.append('ceph_io %s' % ','.join(iof))
 
 # --- réseaux configurés (public/cluster) ---------------------------------------------
 for scope, key in (('public', 'public_network'), ('cluster', 'cluster_network')):
     v = run('config', 'get', 'mon', key)
     if v and v.strip():
-        out.append('ceph_net,scope=%s network="%s"' % (esc_tag(scope), esc_str(v.strip())))
+        out.append('ceph_net scope="%s",network="%s"' % (scope, esc_str(v.strip())))
 
 # --- versions ------------------------------------------------------------------------
 vers = jrun('versions', '--format json')
 if isinstance(vers, dict):
     for comp, m in vers.items():
         if isinstance(m, dict) and m:
-            out.append('ceph_ver,component=%s version="%s"' % (esc_tag(comp), esc_str(next(iter(m)))))
+            out.append('ceph_ver component="%s",version="%s"' % (esc_tag(comp), esc_str(next(iter(m)))))
 
 # --- CephFS (si présent) / RGW (si détecté) --------------------------------------------
 fsl = jrun('fs', 'ls', '--format json')
@@ -687,13 +687,19 @@ if isinstance(fsl, list):
             continue
         fsname = f.get('name') or ''
         if fsname:
-            out.append('ceph_fs,fs=%s mds_count=0i' % esc_tag(fsname))
+            out.append('ceph_fs fs="%s",mds_count=0i' % esc_tag(fsname))
 apps = jrun('osd', 'pool', 'application', 'ls', '--format json')
 if isinstance(apps, list):
     if any(isinstance(a, dict) and 'rgw' in (a.get('enabled') or []) for a in apps):
         out.append('ceph_rgw present=1i')
 
-print('\n'.join(out))
+# Timestamp ns UNIQUE par ligne : deux points mêmes tags + même timestamp
+# sont FUSIONNÉS par la base (osd.0/osd.1, lab-rbd/.mgr s'écrasaient). Un
+# décalage ns garantit la coexistence ; la clé métier (osd/pool/…) reste le
+# champ qui identifie la ligne côté requêtes.
+import time as _time
+_BASE_NS = _time.time_ns()
+print('\n'.join('%s %d' % (l, _BASE_NS + i) for i, l in enumerate(out)))
 PY
 EOS
   chmod 755 "$CEPH_SCRIPT"
