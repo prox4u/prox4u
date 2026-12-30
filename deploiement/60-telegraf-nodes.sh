@@ -398,7 +398,7 @@ if [[ $DRY_RUN -eq 0 ]]; then
 # Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
 # protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
 # de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
-# VERSION: 2026-12-30.g (osd df : utilization/kb/reweight — formes tolérées)
+# VERSION: 2026-12-30.h (osd df squid + checks liste OU dict — synthèse ProxMenux)
 set -euo pipefail
 command -v ceph >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -455,6 +455,16 @@ if isinstance(st, dict):
     health = st.get('health') if isinstance(st.get('health'), dict) else {}
     status = health.get('status') or ''
     checks = health.get('checks') if isinstance(health.get('checks'), list) else []
+    # shape dict (cf. ProxMenux audit_checks_pve storage.ceph_health) :
+    # {code: {severity, summary: {message}}} — acceptée en plus de la liste squid.
+    if not checks and isinstance(health.get('checks'), dict):
+        for code, body in health['checks'].items():
+            if isinstance(body, dict):
+                summ = body.get('summary')
+                if isinstance(summ, dict):
+                    summ = summ.get('message')
+                checks.append({'code': code, 'severity': body.get('severity'),
+                               'summary': summ if isinstance(summ, str) else ''})
     if isinstance(detail, dict):
         d_checks = (detail.get('health') or {}).get('checks') if isinstance(detail.get('health'), dict) else None
         if isinstance(d_checks, list) and d_checks:
