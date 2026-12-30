@@ -27,9 +27,14 @@ Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur
 - [x] Données validées en base : HEALTH_OK, osd.0 **+** osd.1, lab-rbd **+** .mgr, 33 PG, mon ProxSite1
 - [x] Serveur : `/api/ceph` (flags en requête séparée) + widget KPI + boutons ⓘ accessibles — prox4u redémarré
 - [x] Docs : post-mortem (`docs/postmortem-module-ceph-2026-12-30.md`), idées ProxMenux (`IDEES-proxmenux.md`), plans A–F ci-dessous
-- [ ] **Validation visuelle UI par l'utilisateur** (widget KPI + infobulles ⓘ) → puis **commentaire + clôture issue #8**
 - [x] Point **D** (objets+quotas par pool) — script `.l` fait, gates verts ; **redéploiement nœuds requis**
-- [ ] Points A/B/C/E/F ci-dessous (reco : B + C puis A puis E/F)
+- [x] Point **A** (pénalité Health Score Ceph) — commit `873f94c` ; section `health.json` `ceph` activée par défaut
+- [x] Point **E** (tuile OSDs locales page nœud) — commit `873f94c`
+- [x] Point **F** (check d'audit `storage.ceph_health`) — commit `873f94c` ; audit.json + config.ts + i18n
+- [x] Point **C** (historique + capacité) — commit `d816b58` : `GET /api/ceph-history` (date_bin adaptatif)
+      + widget add-only `ceph-capacity` (page endpoint v5) — 5 tests route
+- [ ] Point **B** (alarmes Centreon Ceph) — seul restant du tableau ; plan ci-dessous
+- [ ] **Validation visuelle UI par l'utilisateur** (widget KPI + infobulles ⓘ + graphe historique) → puis **commentaire + clôture issue #8**
 
 ### État final (validé en base, 22:27 UTC le 30/12)
 - `ceph_health` : HEALTH_OK, osd_total=2, in=2, out=0, pg_total=33, usage 1.8 % (ProxSite1+2)
@@ -109,7 +114,7 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 
 ### Plans détaillés
 
-**A — Pénalité Health Score Ceph** (pattern `backup` du plan 28 / quorum)
+**A — Pénalité Health Score Ceph** (pattern `backup` du plan 28 / quorum) — ✅ FAIT (commit `873f94c`)
 1. `shared/health.ts` : `computeHealthScore` accepte un argument optionnel `ceph`
    (`{status, osdOut}`) — HEALTH_WARN −10, HEALTH_ERR −25, OSD out −5 chacun (plafonné) ;
    section `health.json` `ceph` (défaut activé, seuils/pénalités surchargeables, hot-reload)
@@ -126,26 +131,28 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 3. UI `/alarms` : préréglages « Ceph santé / OSD / PG / pool » dans le sélecteur de métrique
 4. Provisioning Centreon automatique (mécanisme existant) ; tests moteur + UI
 
-**C — Historique + capacity planning Ceph**
-1. Route serveur `GET /api/ceph-history?endpoint=&timeframe=` : `ceph_health.usage_pct` +
-   `ceph_pool.used_pct` par pool depuis `raw` (collecte 60 s, rétention 31 j) — requêtes `date_bin`
-   comme `/api/metrics`
-2. Web : réemploi `CapacityChartBody` (hypervision_v4) → widget `ceph-capacity` (add-only, page
-   cluster) : aire usage + projection régression (jours avant 90 %) via `shared/capacity.ts`
-3. Note UI « collecte depuis le JJ/MM » (historique court au départ)
+**C — Historique + capacity planning Ceph** — ✅ FAIT (commit `d816b58`)
+1. Route serveur `GET /api/ceph-history?endpoint=&days=1..30` : `ceph_health.usage_pct` +
+   `ceph_pool.used_pct` par pool depuis `raw` — bins date_bin adaptatifs (1 h/3 h/1 j),
+   filtre node de l'endpoint, cache 5 min, tables absentes → séries vides (jamais de 500)
+2. Web : widget add-only `ceph-capacity` (page endpoint v5) — graphe % (ligne cluster +
+   pointillées par pool), KPI usage + pool le plus plein, sélecteur 1j/7j/30j, refresh 5 min.
+   Projection régression « jours avant 90 % » = non fait (reportée — capacity.ts par pool
+   demanderait un modèle par pool ; à replanifier si besoin)
+3. Note UI « collecte depuis le JJ/MM » : non faite (historique court visible nativement)
 
-**D — Objets + quota par pool**
+**D — Objets + quota par pool** — ✅ FAIT (commit `6df8b72`)
 1. Script Telegraf (VERSION `.l`) : `ceph df detail` → `objects`, `quota_max_objects`,
    `quota_max_bytes` dans la ligne `ceph_pool` (champs virgulés, omis si absents — jamais nan)
 2. `modules/ceph/data.ts` : colonnes + types ; `shared/ceph.ts` : champs `CephPool`
 3. Panneau : colonne « objets » + badge quota si défini ; self-test + smoke test forme quota
 
-**E — Tuile OSDs locales (page nœud)**
+**E — Tuile OSDs locales (page nœud)** — ✅ FAIT (commit `873f94c`)
 1. `ceph-panel.tsx` : quand `node` est fourni, tuile OSDs = `x/y` **locaux** (liste filtrée par
    host) + sous-titre « cluster : 2/2 » ; sections cluster inchangées
 2. Zéro backend ; validation visuelle page nœud
 
-**F — Check d'audit `storage.ceph_health`**
+**F — Check d'audit `storage.ceph_health`** — ✅ FAIT (commit `873f94c`)
 1. `shared/audit.ts` : check `ceph_health` (INFO conforme si HEALTH_OK, WARN si WARN, CRIT si ERR
    + checks nommés en preuve) ; `CHECKS_META` (pourquoi/seuil) ; section `audit.json` (activation)
 2. `poller.ts` : `fetchCephData` par endpoint (réutilise le cache A) → résultat dans le snapshot audit
