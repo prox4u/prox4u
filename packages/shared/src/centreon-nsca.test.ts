@@ -3,6 +3,9 @@ import {
   ALARM_RUNTIME_KEYS,
   buildNscaFrame,
   buildNscaHostFrame,
+  CEPH_METRICS,
+  cephMetricValue,
+  cephTargetFields,
   clapiDeleteCommand,
   clapiDeleteCommands,
   clapiDeleteHostCommand,
@@ -16,6 +19,7 @@ import {
   escapeNscaField,
   evaluateAlarm,
   evaluateAlarmHysteresis,
+  isCephMetric,
   isSensorMetric,
   EVENT_METRICS,
   METRIC_IDS,
@@ -36,6 +40,7 @@ import {
 } from './centreon-nsca.js';
 import { clampNoDataSeconds, noDataReasonLabel } from './centreon-nsca.js';
 import type { FailedUnit, SensorAlarmData, SensorReading, SmartDevice, ZfsStatus } from './node-sensors.js';
+import { emptyCephPayload, type CephPayload } from './ceph.js';
 
 describe('nscaReturnCode', () => {
   it('mappe sévérité → return code NSCA', () => {
@@ -794,5 +799,81 @@ describe('buildNscaFrame + perfdata (ALM-E, plan 47, D3)', () => {
   it('perfdata vide/absente → pas de suffixe `|`', () => {
     expect(buildNscaFrame('h', 's', 0, 'ok', '')).toBe('h\ts\t0\tok\n');
     expect(buildNscaFrame('h', 's', 0, 'ok', null)).toBe('h\ts\t0\tok\n');
+  });
+});
+
+// --- Point B (issue GitHub #8) — métriques Ceph --------------------------------
+
+function cephData(over: Partial<CephPayload> = {}): CephPayload {
+  return {
+    ...emptyCephPayload(),
+    health: {
+      status: 'HEALTH_OK',
+      checks: [],
+      flags: [],
+      osdTotal: 2,
+      osdIn: 2,
+      osdOut: 0,
+      pgTotal: 33,
+      usagePct: 1.8,
+      time: 0,
+    },
+    osds: [
+      { osd: 0, host: 'pve1', usagePct: 2, weight: 1, state: 'in', up: true, commitMs: 5, applyMs: 6 },
+      { osd: 1, host: 'pve2', usagePct: 2, weight: 1, state: 'in', up: true, commitMs: 5, applyMs: 6 },
+    ],
+    pgs: [{ state: 'active+clean', count: 33 }],
+    pools: [{ pool: 'lab-rbd', usedPct: 2.8, usedBytes: 1, totalBytes: 10, objects: 401, quotaMaxObjects: null, quotaMaxBytes: null }],
+    ...over,
+  };
+}
+
+const clusterTarget = (over: Partial<AlarmTarget> = {}): AlarmTarget => ({
+  kind: 'cluster',
+  endpointId: 'e1',
+  label: 'e1',
+  ...over,
+});
+
+describe('isCephMetric / cephTargetFields (point B — issue #8)', () => {
+  it('identifie les 4 métriques Ceph', () => {
+    for (const m of CEPH_METRICS) expect(isCephMetric(m)).toBe(true);
+    expect(isCephMetric('cpu_pct')).toBe(false);
+    expect(isCephMetric('cluster_quorum')).toBe(false);
+    expect(isCephMetric('zfs_pool_state')).toBe(false);
+  });
+  it('champs de cible requis : pool seulement pour ceph_pool_usage', () => {
+    expect(cephTargetFields('ceph_pool_usage')).toEqual(['pool']);
+    expect(cephTargetFields('ceph_health')).toEqual([]);
+    expect(cephTargetFields('ceph_osd_out')).toEqual([]);
+    expect(cephTargetFields('ceph_pg_degraded')).toEqual([]);
+  });
+});
+
+describe('cephMetricValue (point B — issue #8)', () => {
+  it('ceph_health : 1 = HEALTH_OK, 0 = WARN/ERR, null = pas de donnée', () => {
+    expect(cephMetricValue('ceph_health', clusterTarget(), cephData())).toBe(1);
+    expect(cephMetricValue('ceph_health', clusterTarget(), cephData({ health: { ...cephData().health!, status: 'HEALTH_WARN' } }))).toBe(0);
+    expect(cephMetricValue('ceph_health', clusterTarget(), cephData({ health: { ...cephData().health!, status: 'HEALTH_ERR' } }))).toBe(0);
+    expect(cephMetricValue('ceph_health', clusterTarget(), cephData({ health: null }))).toBeNull();
+  });
+  it('ceph_osd_out : 1 = tous in/up, 0 = au moins un out/down, null = aucun OSD', () => {
+    expect(cephMetricValue('ceph_osd_out', clusterTarget(), cephData())).toBe(1);
+    const out = cephData();
+    out.osds[1] = { ...out.osds[1]!, state: 'out', up: false };
+    expect(cephMetricValue('ceph_osd_out', clusterTarget(), out)).toBe(0);
+    expect(cephMetricValue('ceph_osd_out', clusterTarget(), cephData({ osds: [] }))).toBeNull();
+  });
+  it('ceph_pg_degraded : 1 = tous active+clean, 0 = au moins un dégradé, null = aucun PG', () => {
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData())).toBe(1);
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [{ state: 'active+remapped', count: 2 }] }))).toBe(0);
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [] }))).toBeNull();
+  });
+  it('ceph_pool_usage : % du pool ciblé, null si pool inconnu', () => {
+    expect(cephMetricValue('ceph_pool_usage', clusterTarget({ pool: 'lab-rbd' }), cephData())).toBe(2.8);
+    expect(cephMetricValue('ceph_pool_usage', clusterTarget({ pool: 'inconnu' }), cephData())).toBeNull();
+  });
+  it('métrique non Ceph → null', () => {
+    expect(cephMetricValue('cpu_pct', clusterTarget(), cephData())).toBeNull();
   });
 });

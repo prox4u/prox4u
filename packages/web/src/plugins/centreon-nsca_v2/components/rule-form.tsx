@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
+  cephTargetFields,
   defaultServiceName,
   sensorTargetFields,
   suggestCenteronHost,
@@ -239,7 +240,12 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
     if (prevMetric.current === values.metric) return;
     prevMetric.current = values.metric;
     setValues((v) => {
-      const fields = v.kind === 'node' && v.metric ? sensorTargetFields(v.metric as MetricId) : [];
+      const fields =
+        v.kind === 'node' && v.metric
+          ? sensorTargetFields(v.metric as MetricId)
+          : v.kind === 'cluster' && v.metric
+            ? cephTargetFields(v.metric as MetricId) // Point B (issue #8) — pool Ceph
+            : [];
       return {
         ...v,
         device: fields.includes('device') ? v.device : '',
@@ -453,6 +459,15 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
               )}
             </div>
           </div>
+        )}
+        {/* Point B (issue GitHub #8) — pool Ceph (métrique ceph_pool_usage,
+            cible cluster) : nom saisi librement (ex. lab-rbd). */}
+        {values.kind === 'cluster' && values.metric === 'ceph_pool_usage' && (
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            {t('alarm.form.cephPool')}
+            <Input value={values.pool} onChange={(e) => set('pool', e.target.value)} placeholder="lab-rbd" />
+            <span className="font-normal text-muted-foreground">{t('alarm.form.cephPool.hint')}</span>
+          </label>
         )}
         <div className="grid grid-cols-2 gap-3">
           <label className="flex flex-col gap-1 text-xs font-medium">

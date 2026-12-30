@@ -151,6 +151,54 @@ describe('registerAlarmRoutes', () => {
     expect(res.json().fields).toContain('name');
   });
 
+  // --- Point B (issue GitHub #8) — règles Ceph (cible cluster) ---
+  it('POST /api/alarms/rules → ceph_pool_usage sans pool → 400 (target.pool manquant)', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({
+        name: 'r-ceph-pool',
+        target: { kind: 'cluster', endpointId: 'e1', label: 'e1' },
+        metric: 'ceph_pool_usage',
+        operator: '>',
+        threshold: 80,
+      }),
+    });
+    expect(res.statusCode).toBe(400);
+    expect(res.json().fields).toContain('target.pool');
+  });
+
+  it('POST /api/alarms/rules → métrique Ceph avec kind=node → 400 (kind doit être cluster)', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({
+        name: 'r-ceph-badkind',
+        target: { kind: 'node', endpointId: 'e1', node: 'proxmox1', label: 'proxmox1' },
+        metric: 'ceph_health',
+        operator: '=',
+        threshold: 0,
+      }),
+    });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('POST /api/alarms/rules → ceph_health (cible cluster, sans pool) → accepté', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({
+        name: 'r-ceph-health',
+        target: { kind: 'cluster', endpointId: 'e1', label: 'e1' },
+        metric: 'ceph_health',
+        operator: '=',
+        threshold: 0,
+        severity: 'crit',
+      }),
+    });
+    expect(res.statusCode).toBe(201);
+  });
+
   // --- INF-G (plan 56, MASTER 6.4) — cible kind=influx + whitelist INFLUX ---
   it('POST /api/alarms/rules → kind influx : endpointId non requis + métrique INFLUX acceptée', async () => {
     const res = await app.inject({

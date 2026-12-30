@@ -19,6 +19,7 @@ import {
   type SensorThresholds,
 } from './node-sensors.js';
 import type { AuditFinding, AuditReplication } from './audit.js';
+import type { CephPayload } from './ceph.js';
 import type { PveTaskInfo } from './types.js';
 
 /** Sévérités d'une règle — mappées vers le return code NSCA. */
@@ -179,7 +180,14 @@ export type MetricId =
   // la source d'écriture (min sans point dans raw). Cible `kind=influx`
   // (métriques serveur-GLOBALES).
   | 'influx_consolidation_lag_min'
-  | 'influx_source_silent';
+  | 'influx_source_silent'
+  // Point B (issue GitHub #8) — métriques Ceph (source InfluxDB raw via tables
+  // ceph_* — script Telegraf prox4u-telegraf-ceph.sh). Cible kind=cluster
+  // (Ceph est cluster-wide) ; `ceph_pool_usage` cible aussi un pool (target.pool).
+  | 'ceph_health'
+  | 'ceph_osd_out'
+  | 'ceph_pg_degraded'
+  | 'ceph_pool_usage';
 
 export const METRIC_IDS: MetricId[] = [
   'cpu_pct',
@@ -223,6 +231,10 @@ export const METRIC_IDS: MetricId[] = [
   'influx_backup_age_hours',
   'influx_consolidation_lag_min',
   'influx_source_silent',
+  'ceph_health',
+  'ceph_osd_out',
+  'ceph_pg_degraded',
+  'ceph_pool_usage',
 ];
 
 /**
@@ -278,6 +290,10 @@ const METRIC_UNITS: Record<MetricId, string> = {
   influx_backup_age_hours: 'h',
   influx_consolidation_lag_min: 'min',
   influx_source_silent: 'min',
+  ceph_health: '',
+  ceph_osd_out: '',
+  ceph_pg_degraded: '',
+  ceph_pool_usage: '%',
 };
 
 /** Unité d'affichage d'une métrique ('' = statut/comptage, pas d'unité). */
@@ -865,6 +881,10 @@ const METRIC_SHORT: Record<MetricId, string> = {
   influx_backup_age_hours: 'INFLUX-BKP-AGE',
   influx_consolidation_lag_min: 'INFLUX-CONS-LAG',
   influx_source_silent: 'INFLUX-SRC-SILENT',
+  ceph_health: 'CEPH-HEALTH',
+  ceph_osd_out: 'CEPH-OSD-OUT',
+  ceph_pg_degraded: 'CEPH-PG-DEG',
+  ceph_pool_usage: 'CEPH-POOL-USE',
 };
 
 // ---------------------------------------------------------------------------
@@ -983,6 +1003,78 @@ export function resolveSensorThresholds(
     if (rule.operator === '<' && recoveryThreshold <= threshold) recoveryThreshold = threshold;
   }
   return { threshold, recoveryThreshold };
+}
+
+// ---------------------------------------------------------------------------
+// Métriques Ceph (point B — issue GitHub #8 — source InfluxDB raw, tables ceph_*)
+// ---------------------------------------------------------------------------
+
+/**
+ * Métriques Ceph : leur source est InfluxDB raw (script Telegraf
+ * `prox4u-telegraf-ceph.sh` — CLI `ceph` sur le nœud mon), PAS le snapshot
+ * poller. Cibles `kind=cluster` (Ceph est cluster-wide) ; `ceph_pool_usage`
+ * exige en plus `target.pool`. Convention statut : 1 = bon état, 0 = mauvais,
+ * null = inconnu (aucune donnée Ceph collectée → pas d'échantillon, jamais de
+ * faux OK).
+ */
+export const CEPH_METRICS: MetricId[] = ['ceph_health', 'ceph_osd_out', 'ceph_pg_degraded', 'ceph_pool_usage'];
+
+export function isCephMetric(metric: MetricId): boolean {
+  return (CEPH_METRICS as MetricId[]).includes(metric);
+}
+
+/**
+ * Champs de cible REQUIS par une métrique Ceph (validation serveur +
+ * formulaire). `ceph_pool_usage` exige `pool` (nom du pool Ceph, ex. `lab-rbd`) ;
+ * les autres n'ont pas de champ supplémentaire (cible cluster seule).
+ */
+export function cephTargetFields(metric: MetricId): string[] {
+  switch (metric) {
+    case 'ceph_pool_usage':
+      return ['pool'];
+    default:
+      return [];
+  }
+}
+
+/**
+ * Valeur NUMÉRIQUE d'une métrique Ceph depuis le payload Ceph (InfluxDB raw —
+ * dernier point par clé, fenêtre 10 min — `fetchCephData`). Convention statut :
+ * 1 = bon état, 0 = mauvais, null = inconnu (pas d'échantillon).
+ *
+ * - ceph_health       : 1 = HEALTH_OK, 0 = HEALTH_WARN/HEALTH_ERR ; null si pas
+ *                       de donnée santé (table ceph_health vide).
+ * - ceph_osd_out      : 1 = tous les OSDs in+up, 0 = au moins un OSD out ou down ;
+ *                       null si aucun OSD connu (table ceph_osd vide).
+ * - ceph_pg_degraded  : 1 = tous les PGs active+clean, 0 = au moins un PG dans un
+ *                       autre état ; null si aucun PG connu (table ceph_pg vide).
+ * - ceph_pool_usage   : % utilisé du pool ciblé (target.pool) ; null si le pool
+ *                       est inconnu ou sans lecture used_pct.
+ */
+export function cephMetricValue(metric: MetricId, target: AlarmTarget, data: CephPayload): number | null {
+  switch (metric) {
+    case 'ceph_health': {
+      if (!data.health) return null;
+      const st = (data.health.status || '').toUpperCase();
+      if (st === 'HEALTH_OK') return 1;
+      if (st === 'HEALTH_WARN' || st === 'HEALTH_ERR') return 0;
+      return null; // statut inconnu (vide / autre) → pas d'échantillon
+    }
+    case 'ceph_osd_out': {
+      if (data.osds.length === 0) return null;
+      return data.osds.some((o) => o.state === 'out' || o.up === false) ? 0 : 1;
+    }
+    case 'ceph_pg_degraded': {
+      if (data.pgs.length === 0) return null;
+      return data.pgs.some((p) => p.state !== 'active+clean') ? 0 : 1;
+    }
+    case 'ceph_pool_usage': {
+      const p = data.pools.find((x) => x.pool === target.pool);
+      return p?.usedPct ?? null;
+    }
+    default:
+      return null;
+  }
 }
 
 // ---------------------------------------------------------------------------

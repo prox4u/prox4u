@@ -12,8 +12,10 @@ import {
   filterFailedTasks,
   failedTaskCount,
   isAlarmMuted,
+  isCephMetric,
   isEventMetric,
   isSensorMetric,
+  cephMetricValue,
   nscaPerfdata,
   nscaReturnCode,
   pbsSummary,
@@ -39,6 +41,7 @@ import {
   type NoDataReason,
   type SensorAlarmData,
   type SensorThresholds,
+  type CephPayload,
 } from '@prox4u/shared';
 import { BUS_CHANNEL_ALARMS, type EventBus } from '../../core/bus.js';
 import type { Poller } from '../../core/poller.js';
@@ -325,6 +328,13 @@ export class AlarmEngine {
      * Optional (mocks) : absent → aucune publication.
      */
     private bus?: EventBus,
+    /**
+     * Point B (issue GitHub #8) — données Ceph par endpoint (tables Telegraf
+     * ceph_* via fetchCephData, cache 60 s côté câblage). Appelé UNE fois par
+     * endpoint ayant des règles Ceph actives par tick. Optionnel (mocks) :
+     * absent → règles Ceph sans échantillon (état Inconnu).
+     */
+    private cephData?: (endpointId: string) => Promise<CephPayload | null>,
   ) {}
 
   start(): void {
@@ -377,6 +387,23 @@ export class AlarmEngine {
           this.logger.warn(`alarm-engine : données capteurs indisponibles (${(err as Error).message})`);
         }
       }
+      // Point B (issue GitHub #8) — métriques Ceph : si au moins une règle
+      // Ceph active, UNE lecture par endpoint concerné (cache 60 s côté
+      // câblage index.ts). Indépendante du snapshot poller (endpoint PVE peut
+      // être down — le script Telegraf continue de reporter).
+      const cephByEndpoint = new Map<string, CephPayload | null>();
+      if (this.cephData) {
+        const cephEps = [...new Set(rules.filter((r) => r.active && isCephMetric(r.metric)).map((r) => r.target.endpointId))];
+        await Promise.all(
+          cephEps.map(async (id) => {
+            try {
+              cephByEndpoint.set(id, await this.cephData!(id));
+            } catch (err) {
+              this.logger.warn(`alarm-engine : données Ceph indisponibles pour « ${id} » (${(err as Error).message})`);
+            }
+          }),
+        );
+      }
       // ── PHASE (a) — ÉVALUATION (R2, ALM-A.2) ─────────────────────────────
       // Chaque règle active produit ses trames dans l'outbox (AUCUN envoi
       // NSCA ici : au plus des lectures de données). Les heartbeats et les
@@ -392,7 +419,7 @@ export class AlarmEngine {
           this.noDataSince.delete(rule.id);
           continue;
         }
-        await this.collectFrames(rule, cfg, multi, now, sensorData, outbox, mutedByRule);
+        await this.collectFrames(rule, cfg, multi, now, sensorData, cephByEndpoint, outbox, mutedByRule);
       }
       // Check hôte (PROCESS_HOST_CHECK_RESULT) — indépendant des règles.
       if (multi) this.collectHostCheckFrames(cfg, multi, now, outbox);
@@ -538,7 +565,7 @@ export class AlarmEngine {
    * par destination). Les résultats d'envoi (statut, renvoi différé R1,
    * timeline, fan-out) sont portés par les callbacks `onResult` des trames.
    */
-  private async collectFrames(rule: AlarmRule, cfg: CentreonConfig, multi: MultiDashboardSnapshot | null, now: number, sensorData: SensorAlarmData | null, outbox: OutboxFrame[], mutedByRule: Map<string, boolean>): Promise<void> {
+  private async collectFrames(rule: AlarmRule, cfg: CentreonConfig, multi: MultiDashboardSnapshot | null, now: number, sensorData: SensorAlarmData | null, cephByEndpoint: Map<string, CephPayload | null>, outbox: OutboxFrame[], mutedByRule: Map<string, boolean>): Promise<void> {
     // Garde S10.1 (D2) : sorte `planned` (pbs/influx/group) ou inconnue →
     // AUCUNE évaluation (jamais la branche cluster/quorum par défaut) — le
     // contrat target.kind ne sera implémenté qu'à la Phase 6. Log unique.
@@ -640,6 +667,12 @@ export class AlarmEngine {
       const t = resolveSensorThresholds(rule.metric, rule.target, sensorData, this.sensorThresholds?.() ?? {}, rule);
       threshold = t.threshold;
       recoveryThreshold = t.recoveryThreshold;
+    } else if (isCephMetric(rule.metric)) {
+      // Point B (issue GitHub #8) — métrique Ceph : source InfluxDB raw (tables
+      // ceph_*), PAS le snapshot poller. Pas de seuil effectif externe (contrairement
+      // à sensor_temp_c) — le seuil de la règle prime.
+      const cd = cephByEndpoint.get(rule.target.endpointId);
+      if (cd) value = cephMetricValue(rule.metric, rule.target, cd);
     } else if (!snap) {
       // Endpoint indisponible → pas d'échantillon ce tick — R4 (ALM-B.1) : la
       // raison sera « endpoint-down » (plus de return nu : l'absence de donnée

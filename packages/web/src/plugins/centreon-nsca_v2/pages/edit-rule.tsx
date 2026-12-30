@@ -73,7 +73,9 @@ export function EditRulePage() {
               : // 6.1 ALM-F (plan 57 F2) — cible groupe : groupId seul.
                 values.kind === 'group'
                 ? { kind: 'group', endpointId: '', groupId: values.groupId, label: values.name.trim() || values.groupId }
-                : { kind: 'cluster', endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
+                : { kind: 'cluster', endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId,
+                    // Point B (issue GitHub #8) — pool Ceph (métrique ceph_pool_usage).
+                    ...(values.metric === 'ceph_pool_usage' && values.pool ? { pool: values.pool } : {}) },
       metric: values.metric as MetricId,
       operator: values.operator,
       threshold: Number(values.threshold),

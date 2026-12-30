@@ -5,8 +5,10 @@ import {
   buildNscaFrame,
   clampNoDataSeconds,
   isAlarmMuted,
+  isCephMetric,
   isSensorMetric,
   NSCA_OK,
+  cephTargetFields,
   sensorTargetFields,
   type AlarmOperator,
   type AlarmRule,
@@ -102,6 +104,21 @@ function sensorTargetErrors(metric: MetricId, target: AlarmTarget): string[] {
   if (target.kind !== 'node') missing.push('target.kind (doit être « node »)');
   if (!target.node) missing.push('target.node');
   for (const f of sensorTargetFields(metric)) {
+    if (!target[f as keyof AlarmTarget]) missing.push(`target.${f}`);
+  }
+  return missing;
+}
+
+/**
+ * Cohérence des règles Ceph (point B — issue GitHub #8) : une métrique Ceph
+ * exige kind=cluster + (pour ceph_pool_usage) le champ `pool` (nom du pool
+ * Ceph). Retourne la liste des champs manquants (vide = valide).
+ */
+function cephTargetErrors(metric: MetricId, target: AlarmTarget): string[] {
+  const missing: string[] = [];
+  if (!isCephMetric(metric)) return missing;
+  if (target.kind !== 'cluster') missing.push('target.kind (doit être « cluster »)');
+  for (const f of cephTargetFields(metric)) {
     if (!target[f as keyof AlarmTarget]) missing.push(`target.${f}`);
   }
   return missing;
@@ -233,6 +250,8 @@ function validateRuleBody(body: Partial<AlarmRule>): {
   }
   // Métriques capteurs (GitHub #4) : kind=node + identifiant du capteur requis.
   if (body.metric && body.target) missing.push(...sensorTargetErrors(body.metric, body.target).filter((f) => !missing.includes(f)));
+  // Métriques Ceph (point B — issue #8) : kind=cluster + pool (ceph_pool_usage).
+  if (body.metric && body.target) missing.push(...cephTargetErrors(body.metric, body.target).filter((f) => !missing.includes(f)));
   if (typeof body.threshold !== 'number') missing.push('threshold');
   if (typeof body.confirmSeconds !== 'number' || body.confirmSeconds < 0) missing.push('confirmSeconds');
   if (!body.pollerId) missing.push('pollerId');

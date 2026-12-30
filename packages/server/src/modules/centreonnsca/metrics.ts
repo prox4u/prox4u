@@ -187,4 +187,10 @@ export const CLUSTER_METRICS: MetricId[] = ['cluster_quorum', 'cluster_qdevice',
   // métrique serveur-GLOBALE, cible cluster uniquement (engine `eventMetricValue`),
   // échantillonnée même endpoint down. Oubliée à ④ : la route de création
   // (whitelist metric) la rejetait — vue en recette §5 étape 7.
-  'influx_backup_age_hours'];
+  'influx_backup_age_hours',
+  // Point B (issue GitHub #8) — métriques Ceph (tables Telegraf ceph_*, cible
+  // kind=cluster ; `ceph_pool_usage` exige target.pool — validation routes).
+  'ceph_health',
+  'ceph_osd_out',
+  'ceph_pg_degraded',
+  'ceph_pool_usage'];

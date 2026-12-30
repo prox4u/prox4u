@@ -1657,6 +1657,11 @@ export const fr: Record<string, string> = {
   'alarm.metric.sensor_temp_c': 'Température capteur (°C)',
   'alarm.metric.systemd_unit_failed': 'Unité systemd (1 = saine, 0 = échouée)',
   'alarm.metric.zfs_pool_state': 'Pool ZFS (1 = ONLINE, 0 = DEGRADED/OFFLINE)',
+  // Point B (issue GitHub #8) — métriques Ceph (cible cluster, tables Telegraf ceph_*)
+  'alarm.metric.ceph_health': 'Santé Ceph (1 = HEALTH_OK, 0 = WARN/ERR)',
+  'alarm.metric.ceph_osd_out': 'OSDs Ceph (1 = tous in/up, 0 = au moins un out/down)',
+  'alarm.metric.ceph_pg_degraded': 'PGs Ceph (1 = tous active+clean, 0 = dégradés)',
+  'alarm.metric.ceph_pool_usage': 'Pool Ceph — % utilisé (seuil % du pool)',
   'alarm.metric.task_failed': 'Tâches PVE échouées (nb sur 1 h)',
   'alarm.metric.task_failed_window': 'Tâches PVE échouées — fenêtre 24 h (nb)',
   'alarm.metric.replication_stale': 'Réplication — âge max (h)',
@@ -1719,6 +1724,9 @@ export const fr: Record<string, string> = {
   'alarm.form.unit.hint': 'Unité surveillée (ex. pve-firewall.service). Suggestions : unités connues du nœud.',
   'alarm.form.pool': 'Pool ZFS',
   'alarm.form.pool.hint': 'Pool surveillé (agent Telegraf — zpool).',
+  // Point B (issue GitHub #8) — pool Ceph (métrique ceph_pool_usage).
+  'alarm.form.cephPool': 'Pool Ceph',
+  'alarm.form.cephPool.hint': 'Pool surveillé (script Telegraf prox4u-telegraf-ceph — ex. lab-rbd).',
   'alarm.form.effectiveThreshold.hint': 'Le seuil effectif (perso ≤ firmware, onglet « Seuils capteurs ») prime sur la valeur saisie — celle-ci sert de repli.',
   'alarm.form.sensorTargets.empty': 'Aucune donnée capteur (InfluxDB indisponible ou agent Telegraf non déployé sur le nœud).',
   // --- Récapitulatif de provisioning ---

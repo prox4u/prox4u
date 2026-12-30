@@ -1656,6 +1656,11 @@ export const en: Record<string, string> = {
   'alarm.metric.sensor_temp_c': 'Sensor temperature (°C)',
   'alarm.metric.systemd_unit_failed': 'systemd unit (1 = healthy, 0 = failed)',
   'alarm.metric.zfs_pool_state': 'ZFS pool (1 = ONLINE, 0 = DEGRADED/OFFLINE)',
+  // Point B (issue GitHub #8) — Ceph metrics (cluster target, Telegraf ceph_* tables)
+  'alarm.metric.ceph_health': 'Ceph health (1 = HEALTH_OK, 0 = WARN/ERR)',
+  'alarm.metric.ceph_osd_out': 'Ceph OSDs (1 = all in/up, 0 = at least one out/down)',
+  'alarm.metric.ceph_pg_degraded': 'Ceph PGs (1 = all active+clean, 0 = degraded)',
+  'alarm.metric.ceph_pool_usage': 'Ceph pool — % used (threshold % of the pool)',
   'alarm.metric.task_failed': 'Failed PVE tasks (count over 1 h)',
   'alarm.metric.task_failed_window': 'Failed PVE tasks — 24 h window (count)',
   'alarm.metric.replication_stale': 'Replication — max age (h)',
@@ -1718,6 +1723,9 @@ export const en: Record<string, string> = {
   'alarm.form.unit.hint': 'Monitored unit (e.g. pve-firewall.service). Suggestions: units known on the node.',
   'alarm.form.pool': 'ZFS pool',
   'alarm.form.pool.hint': 'Monitored pool (Telegraf agent — zpool).',
+  // Point B (issue GitHub #8) — Ceph pool (ceph_pool_usage metric).
+  'alarm.form.cephPool': 'Ceph pool',
+  'alarm.form.cephPool.hint': 'Monitored pool (prox4u-telegraf-ceph script — e.g. lab-rbd).',
   'alarm.form.effectiveThreshold.hint': 'The effective threshold (custom ≤ firmware, « Sensor thresholds » tab) takes precedence over the entered value — it is the fallback.',
   'alarm.form.sensorTargets.empty': 'No sensor data (InfluxDB unavailable or Telegraf agent not deployed on the node).',
   // --- Provisioning summary ---

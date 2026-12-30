@@ -82,7 +82,9 @@ export function CreateRulePage() {
               : // 6.1 ALM-F (plan 57 F2) — cible groupe : identité groupId seul.
                 values.kind === 'group'
                 ? { kind: 'group' as const, endpointId: '', groupId: values.groupId, label: values.name.trim() || values.groupId }
-                : { kind: 'cluster' as const, endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId },
+                : { kind: 'cluster' as const, endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId,
+                    // Point B (issue GitHub #8) — pool Ceph (métrique ceph_pool_usage).
+                    ...(values.metric === 'ceph_pool_usage' && values.pool ? { pool: values.pool } : {}) },
       metric: values.metric as MetricId,
       operator: values.operator,
       threshold,

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AlarmsLivePayload, AlarmTarget, MaintenanceWindow, MetricId, MultiDashboardSnapshot, VmSummary } from '@prox4u/shared';
+import { emptyCephPayload } from '@prox4u/shared';
 import type { Poller } from '../../core/poller.js';
 import type { MaintenanceWindowStore } from '../maintenance/store.js';
 import { AlarmEngine } from './engine.js';
@@ -2934,5 +2935,177 @@ describe('AlarmEngine deux niveaux (ALM-E, plan 47)', () => {
     expect(framesSent()).toHaveLength(2);
     expect(framesSent()[1]).toContain('\t2\t');
     expect(framesSent()[1]).toContain(`|'cpu_pct'=95;70;90;;`);
+  });
+});
+
+// --- Point B (issue GitHub #8) — règles Ceph (cible cluster, tables ceph_*) ----
+
+describe('AlarmEngine — règles Ceph (point B — issue #8)', () => {
+  let dir: string;
+  let store: NscaStore;
+  let engine: AlarmEngine;
+  let cephPayload: import('@prox4u/shared').CephPayload | null;
+  let cephFetchCount = 0;
+
+  beforeEach(() => {
+    cephFetchCount = 0;
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-27T12:00:00Z'));
+    dir = mkdtempSync(path.join(tmpdir(), 'nsca-engine-ceph-'));
+    store = new NscaStore(path.join(dir, 'centreon-nsca.json'), logger);
+    store.init();
+    store.setConfig({ enabled: true, okHeartbeatSeconds: 0, hostCheckSeconds: 0 });
+    cephPayload = {
+      ...emptyCephPayload(),
+      health: { status: 'HEALTH_OK', checks: [], flags: [], osdTotal: 2, osdIn: 2, osdOut: 0, pgTotal: 33, usagePct: 1.8, time: 0 },
+      osds: [
+        { osd: 0, host: 'pve1', usagePct: 2, weight: 1, state: 'in', up: true, commitMs: 5, applyMs: 6 },
+        { osd: 1, host: 'pve2', usagePct: 2, weight: 1, state: 'in', up: true, commitMs: 5, applyMs: 6 },
+      ],
+      pgs: [{ state: 'active+clean', count: 33 }],
+      pools: [{ pool: 'lab-rbd', usedPct: 2.8, usedBytes: 1, totalBytes: 10, objects: 401, quotaMaxObjects: null, quotaMaxBytes: null }],
+    };
+    const multi = {
+      endpoints: [{ id: 'e1', snapshot: { vms: [], nodes: [], cluster: { quorumState: null, qdevice: 'unknown' } } }],
+    } as unknown as MultiDashboardSnapshot;
+    const poller = { getMulti: () => multi } as unknown as Poller;
+    engine = new AlarmEngine(
+      store,
+      poller,
+      dir,
+      logger,
+      3_600_000,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => {
+        cephFetchCount += 1;
+        return cephPayload;
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    rmSync(dir, { recursive: true, force: true });
+    vi.clearAllMocks();
+  });
+
+  function createCephRule(over: Record<string, unknown> = {}) {
+    return store.createRule({
+      name: 'Ceph health',
+      target: { kind: 'cluster', endpointId: 'e1', label: 'e1' },
+      metric: 'ceph_health',
+      operator: '=',
+      threshold: 0,
+      confirmSeconds: 0,
+      severity: 'crit',
+      pollerId: 'linux',
+      centreonHost: 'e1',
+      centreonService: 'Prox4u-Alarm-CEPH-HEALTH',
+      messageTemplate: 'Ceph {{value}} (seuil {{threshold}})',
+      active: true,
+      recoveryThreshold: null,
+      suppressSeconds: 0,
+      noDataSeconds: 0,
+      acknowledgedAt: null,
+      acknowledgedBy: null,
+      provisionStatus: 'ok',
+      provisionMessage: '',
+      lastSendState: null,
+      lastSendMessage: '',
+      lastAlarmAt: null,
+      lastOkSendAt: null,
+      lastOutput: '',
+      currentState: 'ok',
+      ...over,
+    });
+  }
+
+  it('ceph_health : WARN (0) op « = » seuil 0 → ALARME, HEALTH_OK (1) → RÉCUP', async () => {
+    const rule = createCephRule();
+    cephPayload!.health!.status = 'HEALTH_WARN';
+    await engine.tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t2\t'); // CRITICAL
+    expect(store.ruleById(rule.id)!.currentState).toBe('crit');
+    cephPayload!.health!.status = 'HEALTH_OK';
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t'); // OK
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('ceph_osd_out : OSD out/down → ALARME, de retour in/up → RÉCUP', async () => {
+    const rule = createCephRule({
+      name: 'Ceph OSD',
+      metric: 'ceph_osd_out',
+      centreonService: 'Prox4u-Alarm-CEPH-OSD-OUT',
+    });
+    cephPayload!.osds[1].state = 'out';
+    cephPayload!.osds[1].up = false;
+    await engine.tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t2\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('crit');
+    cephPayload!.osds[1].state = 'in';
+    cephPayload!.osds[1].up = true;
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t');
+  });
+
+  it('ceph_pool_usage : 95 % > 80 → ALARME, 50 % → RÉCUP (pool ciblé)', async () => {
+    const rule = createCephRule({
+      name: 'Ceph pool',
+      target: { kind: 'cluster', endpointId: 'e1', pool: 'lab-rbd', label: 'e1 / lab-rbd' },
+      metric: 'ceph_pool_usage',
+      operator: '>',
+      threshold: 80,
+      centreonService: 'Prox4u-Alarm-CEPH-POOL-USE',
+    });
+    cephPayload!.pools[0].usedPct = 95;
+    await engine.tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t2\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('crit');
+    cephPayload!.pools[0].usedPct = 50;
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
+  });
+
+  it('pool inconnu (target.pool absent des données) → pas d\'échantillon → aucune trame', async () => {
+    createCephRule({
+      name: 'Ceph pool fantôme',
+      target: { kind: 'cluster', endpointId: 'e1', pool: 'fantome', label: 'e1 / fantome' },
+      metric: 'ceph_pool_usage',
+      operator: '>',
+      threshold: 80,
+    });
+    await engine.tick();
+    expect(framesSent()).toHaveLength(0);
+  });
+
+  it('aucune donnée Ceph (cephData → null) → pas d\'échantillon, aucune trame', async () => {
+    createCephRule();
+    cephPayload = null;
+    await engine.tick();
+    expect(framesSent()).toHaveLength(0);
+    expect(cephFetchCount).toBe(1); // UNE lecture par tick (pas par règle)
+  });
+
+  it('deux règles Ceph sur le même endpoint → UNE seule lecture de données par tick', async () => {
+    createCephRule();
+    createCephRule({ name: 'Ceph OSD 2', metric: 'ceph_osd_out', centreonService: 'Prox4u-Alarm-CEPH-OSD-OUT-2' });
+    await engine.tick();
+    expect(cephFetchCount).toBe(1);
   });
 });

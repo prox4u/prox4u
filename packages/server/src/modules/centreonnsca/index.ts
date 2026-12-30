@@ -1,7 +1,9 @@
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext, Poller } from '../../core/poller.js';
+import type { CephPayload } from '@prox4u/shared';
 import { fetchSensorAlarmData } from '../nodesensors/data.js';
+import { fetchCephData } from '../ceph/data.js';
 import { AlarmEngine } from './engine.js';
 import { registerAlarmRoutes } from './routes.js';
 import { SensorDataCache } from './sensor-data.js';
@@ -33,6 +35,23 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
   // Données capteurs (GitHub #4) : UNE lecture InfluxDB par minute, partagée
   // entre l'engine (tick 15 s) et les routes (cibles du formulaire).
   const sensorCache = new SensorDataCache(() => fetchSensorAlarmData(ctx));
+  // Point B (issue GitHub #8) — données Ceph par endpoint : cache 60 s (même
+  // rationale que sensorCache — le script Telegraf échantillonne ~60 s).
+  const cephCache = new Map<string, { at: number; value: CephPayload | null }>();
+  const cephDataFn = async (endpointId: string): Promise<CephPayload | null> => {
+    const cached = cephCache.get(endpointId);
+    if (cached && Date.now() - cached.at < 60_000) return cached.value;
+    const ep = ctx.endpoints.find((e) => e.id === endpointId);
+    const nodes = ep?.sites.flatMap((s) => s.nodes ?? []) ?? [];
+    try {
+      const value = await fetchCephData(ctx, { nodes });
+      cephCache.set(endpointId, { at: Date.now(), value });
+      return value;
+    } catch {
+      cephCache.set(endpointId, { at: Date.now(), value: null });
+      return null;
+    }
+  };
   const engine = new AlarmEngine(
     store,
     poller,
@@ -45,6 +64,7 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
     ctx.timeline,
     ctx.maintenance, // R7b (ALM-C) : sourdine des règles couvertes par une fenêtre S7 active
     ctx.bus, // ALM-D (plan 32 vague 2, K5) : overlay vivant publié sur le canal « alarms »
+    cephDataFn, // Point B (issue #8) : données Ceph par endpoint (cache 60 s)
   );
   // Garde-fou K2 (S1.3) : le moteur d'alarmes est un service de fond — un edge
   // (Lot 1 k8s) ne lève JAMAIS l'engine (pas de double envoi NSCA). Rôle absent
