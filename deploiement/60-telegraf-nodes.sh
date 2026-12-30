@@ -407,10 +407,13 @@ LAST=$(cat "$STAMP" 2>/dev/null || echo 0)
 [[ "$NOW" -ge $((LAST + 60)) ]] || exit 0
 # Sonde avec timeout dur : un `ceph` qui attend un mon injoignable peut bloquer
 # sans limite (vu au déploiement 2026-12-30) — 15 s max, puis silence.
-timeout 15 ceph -s >/dev/null 2>&1 || exit 0
+# `-k 5` : SIGKILL de secours — certains builds du CLI ceph ignorent SIGTERM.
+timeout -k 5 15 ceph -s >/dev/null 2>&1 || exit 0
 echo "$NOW" > "$STAMP"
 
-python3 - <<'PY'
+# Cap global 240 s : les appels python sont déjà bornés à 20 s chacun, le cap
+# protège contre une pile d'appels lents (mon dégradé) — SIGKILL de secours.
+timeout -k 5 240 python3 - <<'PY'
 import json, subprocess, sys
 
 def jrun(*args):
