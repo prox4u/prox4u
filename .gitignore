@@ -35,5 +35,12 @@ skills/general/SKILL.md
 
 # plan 73 — backups clusters.json (SECRETS) + swap vim
 clusters.json.bak*
+clusters.json.tmp-*
 *.swp
 .clusters.json.swp
+
+# plan 74 — backups .env (SECRETS : tokens, clé HMAC, mots de passe) — le
+# cron quotidien fait `git add -A` : sans cette ligne, .env.bak serait commité
+# et pushé sur le mirror GitHub PUBLIC.
+.env.bak*
+.env.tmp-*
