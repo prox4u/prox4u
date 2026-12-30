@@ -79,15 +79,30 @@ export async function fetchCephData(ctx: AppContext, opts: CephFetchOptions): Pr
       : '';
 
   // --- Santé globale ----------------------------------------------------------
+  // NB : « flags » retiré de la requête principale — la colonne n'existe pas
+  // si le cluster n'a JAMAIS eu de flags (HEALTH_OK constant) → la requête
+  // complète échouait (« No field named flags ») et rétrogradait vers
+  // baseCols (osd_total/pg_total perdus → « OSD 0/0 » à l'écran). Flags lus
+  // à part, avec leur propre repli.
   const healthRows = latestByKey<SqlRow>(
     await safe(
       ctx,
-      ['node', 'status', 'flags', 'osd_total', 'osd_in', 'osd_out', 'pg_total', 'usage_pct', 'time'],
+      ['node', 'status', 'osd_total', 'osd_in', 'osd_out', 'pg_total', 'usage_pct', 'time'],
       ['node', 'status', 'time'],
       (cols) => `SELECT ${cols.join(', ')} FROM ceph_health WHERE ${WINDOW} ${nodeFilter} ORDER BY time DESC`,
     ),
     (r) => str(r.node),
   );
+  const flagsRows = await safe(
+    ctx,
+    ['node', 'flags', 'time'],
+    ['node', 'time'],
+    (cols) => `SELECT ${cols.join(', ')} FROM ceph_health WHERE ${WINDOW} ${nodeFilter} ORDER BY time DESC`,
+  );
+  const flagsByNode = new Map<string, string>();
+  for (const r of flagsRows) {
+    if (r.node != null && !flagsByNode.has(str(r.node))) flagsByNode.set(str(r.node), str(r.flags));
+  }
   const checkRows = await safe(
     ctx,
     ['node', 'code', 'severity', 'summary', 'time'],
@@ -104,7 +119,7 @@ export async function fetchCephData(ctx: AppContext, opts: CephFetchOptions): Pr
     out.health = {
       status: str(h.status),
       checks,
-      flags: str(h.flags)
+      flags: (flagsByNode.get(str(h.node)) ?? '')
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean),
