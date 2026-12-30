@@ -87,6 +87,7 @@ describe('registerHealthModule', () => {
       thresholds: { warn: 60, crit: 85, praWarn: 60, praCrit: 90, healthNominal: 80, healthDegraded: 50 },
       penalties: { ...DEFAULT_HEALTH_CONFIG.penalties, nodeDown: 30 },
       backup: DEFAULT_HEALTH_CONFIG.backup,
+      ceph: DEFAULT_HEALTH_CONFIG.ceph,
     };
     writeFileSync(path.join(dir, 'health.json'), `${JSON.stringify(custom, null, 2)}\n`, 'utf8');
     const res = await app.inject({

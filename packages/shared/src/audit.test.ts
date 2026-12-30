@@ -21,6 +21,7 @@ import {
   checkSecurityUpdates,
   checkCertificateExpiry,
   checkTimeSynchronisation,
+  checkCephHealth,
   runAudit,
   auditAckKey,
   DEFAULT_AUDIT_CONFIG,
@@ -898,5 +899,37 @@ describe('auditLabelKey', () => {
     expect(auditLabelKey(50)).toBe('audit.label.toImprove');
     expect(auditLabelKey(49)).toBe('audit.label.toReview');
     expect(auditLabelKey(0)).toBe('audit.label.toReview');
+  });
+});
+
+describe('checkCephHealth (point F — santé Ceph, phase 5)', () => {
+  it('HEALTH_OK → aucun constat (check passé)', () => {
+    expect(checkCephHealth(input({ ceph: { status: 'HEALTH_OK', osdOut: 0 } }))).toHaveLength(0);
+  });
+
+  it('HEALTH_WARN → 1 constat warn (cible cluster, osdOut en params)', () => {
+    const f = checkCephHealth(input({ ceph: { status: 'HEALTH_WARN', osdOut: 1 } }));
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe('warn');
+    expect(f[0].check).toBe('storage.ceph_health');
+    expect(f[0].params).toMatchObject({ osdOut: 1 });
+    expect(f[0].target.kind).toBe('cluster');
+  });
+
+  it('HEALTH_ERR → 1 constat crit', () => {
+    const f = checkCephHealth(input({ ceph: { status: 'HEALTH_ERR', osdOut: 0 } }));
+    expect(f).toHaveLength(1);
+    expect(f[0].severity).toBe('crit');
+    expect(f[0].messageKey).toBe('audit.finding.ceph_err');
+  });
+
+  it('ceph null/absent (endpoint sans Ceph) → aucun constat', () => {
+    expect(checkCephHealth(input({ ceph: null }))).toHaveLength(0);
+    expect(checkCephHealth(input())).toHaveLength(0);
+  });
+
+  it('désactivé (audit.json enabled false) → aucun constat même en ERR', () => {
+    const cfg = { ...DEFAULT_AUDIT_CONFIG, checks: { ...DEFAULT_AUDIT_CONFIG.checks, 'storage.ceph_health': { enabled: false } } };
+    expect(checkCephHealth(input({ ceph: { status: 'HEALTH_ERR', osdOut: 0 }, config: cfg }))).toHaveLength(0);
   });
 });

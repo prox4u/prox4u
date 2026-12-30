@@ -371,6 +371,9 @@ export const fr: Record<string, string> = {
   'health.penalty.praWarn': 'Bascule N-1 possible mais sans marge si un site tombe',
   'health.penalty.quorumLost': 'Quorum cluster perdu ({{online}}/{{total}} nœuds en ligne)',
   'health.penalty.qdeviceDown': 'Qdevice hors ligne — quorum non protégé si un nœud tombe',
+  'health.penalty.cephErr': 'Cluster Ceph en erreur (HEALTH_ERR)',
+  'health.penalty.cephWarn': 'Cluster Ceph en alerte (HEALTH_WARN)',
+  'health.penalty.cephOsdOut': '{{count}} OSD(s) Ceph out du cluster',
   'health.penalty.backupRunningNoBackup': '{{count}} VM(s) en marche sans aucun backup',
   'health.penalty.backupStale': '{{count}} VM(s) en marche dont le backup dépasse {{hours}} h',
 
@@ -505,6 +508,7 @@ export const fr: Record<string, string> = {
   'ceph.hint.pools': 'Pool : espace de stockage logique (équivalent volume). « Used » = part de la capacité du pool consommée par les données.',
   'ceph.hint.io': 'I/O clients par pool : lectures/écritures des VMs utilisant le pool, échantillonnées toutes les 60 s (ceph osd pool stats).',
   'ceph.pools.objects': 'objets',
+  'ceph.osdsCluster': 'cluster',
   'ceph.pools.quota': 'Quota d\u2019octets du pool (ceph df detail)',
 
   'nav.topology': 'Topologie réseau',
@@ -2275,6 +2279,11 @@ export const fr: Record<string, string> = {
   'audit.check.time_synchronisation.why': 'Un drift horloge d’un nœud dégrade la corrélation des logs, la réplication et l’authentification (Kerberos, TLS) — et fausse les horodatages des métriques.',
   'audit.check.time_synchronisation.how': 'Source : header Date des réponses API du nœud (précision 1 s, correction +500 ms « milieu de seconde », sonde 5 min). Correction : chrony/ntp sur le nœud (vérifier les sources et le service).',
   'audit.check.time_synchronisation.threshold': 'warnMs (défaut 1000) / critMs (défaut 5000)',
+  'audit.check.ceph_health.title': 'Santé du cluster Ceph',
+  'audit.check.ceph_health.why': 'Le verdict que le cluster Ceph donne de lui-même (HEALTH_OK/WARN/ERR) : un Ceph dégradé menace la disponibilité des disques RBD/CephFS des VMs.',
+  'audit.check.ceph_health.how': 'Source : script Telegraf prox4u-telegraf-ceph.sh (CLI ceph sur le nœud mon, tables ceph_*). HEALTH_ERR → critique, HEALTH_WARN → avertissement. Sans donnée Ceph (endpoint sans Ceph) : check passé.',
+  'audit.finding.ceph_err': 'Cluster Ceph en erreur (HEALTH_ERR) — stockage dégradé',
+  'audit.finding.ceph_warn': 'Cluster Ceph en alerte (HEALTH_WARN){{#if osdOut}} — {{osdOut}} OSD(s) hors du cluster{{/if}}',
 
   // --- Module InfluxDB 3 Core (vision + action) ---
   'influxdb.title': 'InfluxDB 3 Core',

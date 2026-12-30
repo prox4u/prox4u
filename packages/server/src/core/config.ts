@@ -587,10 +587,19 @@ const healthBackupSchema = z.object({
   stale: z.number().min(0).default(DEFAULT_HEALTH_CONFIG.backup.stale),
 });
 
+/** Point A (2026-12-31) — pénalité « Ceph » du Health Score (health.json `ceph`). */
+const healthCephSchema = z.object({
+  enabled: z.boolean().default(DEFAULT_HEALTH_CONFIG.ceph.enabled),
+  err: z.number().min(0).default(DEFAULT_HEALTH_CONFIG.ceph.err),
+  warn: z.number().min(0).default(DEFAULT_HEALTH_CONFIG.ceph.warn),
+  osdOut: z.number().min(0).default(DEFAULT_HEALTH_CONFIG.ceph.osdOut),
+});
+
 export const healthSchema = z.object({
   thresholds: healthThresholdsSchema.default(DEFAULT_HEALTH_CONFIG.thresholds),
   penalties: healthPenaltiesSchema.default(DEFAULT_HEALTH_CONFIG.penalties),
   backup: healthBackupSchema.default(DEFAULT_HEALTH_CONFIG.backup),
+  ceph: healthCephSchema.default(DEFAULT_HEALTH_CONFIG.ceph),
 });
 
 /** Chemin d'écriture de health.json (racine — priorité de chargement). */
@@ -657,6 +666,10 @@ const auditChecksSchema = z.object({
     .object({ enabled: z.boolean(), warnMs: z.number().positive(), critMs: z.number().positive() })
     .refine((c) => c.critMs > c.warnMs, { message: 'critMs doit être > warnMs' })
     .default(DEFAULT_AUDIT_CONFIG.checks['system.time_synchronisation']),
+  // Phase 5 (point F — santé Ceph, tables Telegraf ceph_*).
+  'storage.ceph_health': z
+    .object({ enabled: z.boolean() })
+    .default(DEFAULT_AUDIT_CONFIG.checks['storage.ceph_health']),
 });
 
 const auditSchema = z.object({

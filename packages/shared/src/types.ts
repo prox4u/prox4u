@@ -1482,6 +1482,25 @@ export interface HealthConfig {
    * « Health Score » ou health.json). Réglable à chaud (hot-reload).
    */
   backup: HealthBackupConfig;
+  /**
+   * Pénalité « Ceph » (point A — 2026-12-31) : HEALTH_WARN/ERR du cluster Ceph
+   * et OSDs out. **Activée par défaut** mais sans effet si aucune donnée Ceph
+   * n'est collectée (`cephInfo` null → aucune pénalité — jamais de chiffre
+   * inventé, même pattern que quorum/backup). Réglable à chaud (health.json).
+   */
+  ceph: HealthCephConfig;
+}
+
+/** Configuration de la pénalité « Ceph » du Health Score (health.json `ceph`). */
+export interface HealthCephConfig {
+  /** true par défaut — sans données Ceph collectées, aucune pénalité. */
+  enabled: boolean;
+  /** HEALTH_ERR → pénalité. */
+  err: number;
+  /** HEALTH_WARN → pénalité. */
+  warn: number;
+  /** par OSD « out » (down/exclu du cluster) → pénalité × nombre. */
+  osdOut: number;
 }
 
 /** Configuration de la pénalité « Backup » du Health Score (health.json `backup`). */
@@ -1524,5 +1543,11 @@ export const DEFAULT_HEALTH_CONFIG: HealthConfig = {
     staleHours: 48,
     runningNoBackup: 20,
     stale: 10,
+  },
+  ceph: {
+    enabled: true,
+    err: 25,
+    warn: 10,
+    osdOut: 5,
   },
 };

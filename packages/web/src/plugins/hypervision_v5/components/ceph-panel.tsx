@@ -181,9 +181,19 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
 
       {/* ── Tuiles KPI ───────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Kpi label={t('ceph.osds')} hint={t('ceph.hint.osds')}>
+        <Kpi
+          label={t('ceph.osds')}
+          hint={t('ceph.hint.osds')}
+          sub={node && health ? `${t('ceph.osdsCluster')} : ${health.osdIn}/${health.osdTotal}` : undefined}
+        >
           <span className={toneClass(osdTone)}>
-            {health ? `${health.osdIn}/${health.osdTotal}` : '—'}
+            {node
+              ? osds.length > 0
+                ? `${osds.filter((o) => o.state === 'in' && o.up !== false).length}/${osds.length}`
+                : '—'
+              : health
+                ? `${health.osdIn}/${health.osdTotal}`
+                : '—'}
           </span>
           <span className="ml-1.5 inline-flex gap-0.5 align-middle">
             {osds.map((o) => (

@@ -266,6 +266,12 @@ export interface AuditInput {
   certificates: AuditCert[];
   /** drifts horloge par nœud — vide si inconnus (mock, pas d'IP, endpoint down). */
   ntpDrift: AuditNtpDrift[];
+  /**
+   * Santé du cluster Ceph (point F — tables Telegraf `ceph_*`) — null si
+   * aucune donnée Ceph collectée (endpoint sans Ceph) → check passé sans
+   * constat (jamais de chiffre inventé).
+   */
+  ceph?: { status: string; osdOut: number } | null;
   /** politique de surallocation (overcommit.json). */
   overcommit: OvercommitConfig;
   /** configuration de l'audit (audit.json, hot-reload) — défauts si absent. */
@@ -337,6 +343,8 @@ export interface AuditConfig {
     // Phase 5 (P5 — sondes client : certificat TLS + drift horloge, GitHub #7)
     'security.certificate_expiry': { enabled: boolean; warnDays: number; critDays: number };
     'system.time_synchronisation': { enabled: boolean; warnMs: number; critMs: number };
+    // Phase 6 (point F — santé Ceph, tables Telegraf ceph_*)
+    'storage.ceph_health': { enabled: boolean };
   };
 }
 
@@ -365,6 +373,7 @@ export const DEFAULT_AUDIT_CONFIG: AuditConfig = {
     'system.security_updates': { enabled: true, warnCount: 5 },
     'security.certificate_expiry': { enabled: true, warnDays: 30, critDays: 7 },
     'system.time_synchronisation': { enabled: true, warnMs: 1000, critMs: 5000 },
+    'storage.ceph_health': { enabled: true },
   },
 };
 
@@ -898,6 +907,41 @@ export function checkTimeSynchronisation(input: AuditInput): AuditFinding[] {
   return out;
 }
 
+/**
+ * `storage.ceph_health` (phase 6, point F) — le verdict que le cluster Ceph
+ * donne de lui-même (table Telegraf `ceph_health`, script prox4u-telegraf-ceph) :
+ * HEALTH_ERR → CRIT, HEALTH_WARN → WARN. Aucune donnée Ceph (`ceph` null —
+ * endpoint sans Ceph) → check passé, aucun constat (jamais de chiffre inventé).
+ */
+export function checkCephHealth(input: AuditInput): AuditFinding[] {
+  if (!input.config.checks['storage.ceph_health'].enabled) return [];
+  const c = input.ceph;
+  if (!c) return [];
+  const st = (c.status || '').toUpperCase();
+  if (st === 'HEALTH_ERR') {
+    return [
+      {
+        check: 'storage.ceph_health',
+        severity: 'crit',
+        messageKey: 'audit.finding.ceph_err',
+        target: clusterTarget(input),
+      },
+    ];
+  }
+  if (st === 'HEALTH_WARN') {
+    return [
+      {
+        check: 'storage.ceph_health',
+        severity: 'warn',
+        messageKey: 'audit.finding.ceph_warn',
+        params: { osdOut: c.osdOut },
+        target: clusterTarget(input),
+      },
+    ];
+  }
+  return [];
+}
+
 /** Catalogue des checks (ordre d'évaluation). */
 const CHECKS: Array<(input: AuditInput) => AuditFinding[]> = [
   checkQemuWithoutAgent,
@@ -919,6 +963,7 @@ const CHECKS: Array<(input: AuditInput) => AuditFinding[]> = [
   checkSecurityUpdates,
   checkCertificateExpiry,
   checkTimeSynchronisation,
+  checkCephHealth,
 ];
 
 /**
@@ -931,7 +976,7 @@ export interface AuditCheckMeta {
   /** identifiant du check (ex. `guests.qemu_without_agent`). */
   id: string;
   /** phase de livraison (1 = API basique, 2 = API avancée, 3 = agent/Telegraf, 4 = sondes client P5). */
-  phase: 1 | 2 | 3 | 4;
+  phase: 1 | 2 | 3 | 4 | 5;
   /** sévérité maximale que le check peut émettre. */
   severity: AuditSeverity;
   /** clé i18n du titre court. */
@@ -965,6 +1010,7 @@ export const CHECKS_META: AuditCheckMeta[] = [
   { id: 'system.security_updates', phase: 3, severity: 'info', titleKey: 'audit.check.security_updates.title', whyKey: 'audit.check.security_updates.why', howKey: 'audit.check.security_updates.how', thresholdKey: 'audit.check.security_updates.threshold' },
   { id: 'security.certificate_expiry', phase: 4, severity: 'crit', titleKey: 'audit.check.certificate_expiry.title', whyKey: 'audit.check.certificate_expiry.why', howKey: 'audit.check.certificate_expiry.how', thresholdKey: 'audit.check.certificate_expiry.threshold' },
   { id: 'system.time_synchronisation', phase: 4, severity: 'crit', titleKey: 'audit.check.time_synchronisation.title', whyKey: 'audit.check.time_synchronisation.why', howKey: 'audit.check.time_synchronisation.how', thresholdKey: 'audit.check.time_synchronisation.threshold' },
+  { id: 'storage.ceph_health', phase: 5, severity: 'crit', titleKey: 'audit.check.ceph_health.title', whyKey: 'audit.check.ceph_health.why', howKey: 'audit.check.ceph_health.how', thresholdKey: null },
 ];
 
 /**

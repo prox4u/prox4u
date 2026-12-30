@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { computeHealthScore } from './health.js';
 import { DEFAULT_HEALTH_CONFIG } from './types.js';
 import type { BackupHealthCounts } from './backup-overview.js';
-import type { HealthBackupConfig, HealthConfig, KpiSummary, NodeHealth, PraReport } from './types.js';
+import type { HealthBackupConfig, HealthCephConfig, HealthConfig, KpiSummary, NodeHealth, PraReport } from './types.js';
 
 const okNode = (node: string): NodeHealth => ({
   node,
@@ -189,5 +189,49 @@ describe('computeHealthScore — pénalité « Backup » (plan 28)', () => {
     const h = computeHealthScore([], okKpis(), okPra(), undefined, cfgOn({ runningNoBackup: 150 }), counts(1, 0));
     expect(h.score).toBe(0);
     expect(h.label).toBe('critical');
+  });
+});
+
+describe('computeHealthScore — pénalité Ceph (point A)', () => {
+  const cfg = (over: Partial<HealthCephConfig> = {}): HealthConfig => ({
+    ...DEFAULT_HEALTH_CONFIG,
+    ceph: { enabled: true, err: 25, warn: 10, osdOut: 5, ...over },
+  });
+
+  it('défauts documentés : activée, err 25 / warn 10 / osdOut 5', () => {
+    expect(DEFAULT_HEALTH_CONFIG.ceph).toEqual({ enabled: true, err: 25, warn: 10, osdOut: 5 });
+  });
+
+  it('HEALTH_OK + 0 OSD out → aucune pénalité', () => {
+    const h = computeHealthScore([], okKpis(), okPra(), undefined, cfg(), undefined, { status: 'HEALTH_OK', osdOut: 0 });
+    expect(h.score).toBe(100);
+    expect(h.penalties).toHaveLength(0);
+  });
+
+  it('HEALTH_WARN → −10 ; HEALTH_ERR → −25', () => {
+    expect(computeHealthScore([], okKpis(), okPra(), undefined, cfg(), undefined, { status: 'HEALTH_WARN', osdOut: 0 }).score).toBe(90);
+    expect(computeHealthScore([], okKpis(), okPra(), undefined, cfg(), undefined, { status: 'HEALTH_ERR', osdOut: 0 }).score).toBe(75);
+  });
+
+  it('OSD out → −5 par OSD (params exacts)', () => {
+    const h = computeHealthScore([], okKpis(), okPra(), undefined, cfg(), undefined, { status: 'HEALTH_WARN', osdOut: 2 });
+    expect(h.score).toBe(80); // 100 − 10 (warn) − 10 (2×5 osdOut)
+    expect(h.penalties).toEqual([
+      { reasonKey: 'health.penalty.cephWarn', points: 10 },
+      { reasonKey: 'health.penalty.cephOsdOut', params: { count: 2 }, points: 10 },
+    ]);
+  });
+
+  it('cephInfo null/undefined (aucune donnée collectée) → AUCUNE pénalité même activée', () => {
+    for (const c of [null, undefined]) {
+      const h = computeHealthScore([], okKpis(), okPra(), undefined, cfg(), c);
+      expect(h.score).toBe(100);
+      expect(h.penalties).toHaveLength(0);
+    }
+  });
+
+  it('désactivée (enabled false) → aucune pénalité même avec HEALTH_ERR', () => {
+    const h = computeHealthScore([], okKpis(), okPra(), undefined, cfg({ enabled: false }), undefined, { status: 'HEALTH_ERR', osdOut: 1 });
+    expect(h.score).toBe(100);
   });
 });

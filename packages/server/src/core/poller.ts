@@ -108,6 +108,7 @@ import type { AuthContext } from '../modules/auth/runtime.js';
 import type { UserConfigStore } from '../modules/userconfig/store.js';
 import type { SensorThresholdStore } from '../modules/nodesensors/thresholds.js';
 import type { AuditAckStore } from '../modules/audit/acks.js';
+import { fetchCephData } from '../modules/ceph/data.js';
 import type { AuditWeightsStore } from '../modules/audit/weights.js';
 import type { AnnouncementStore } from '../modules/announcements/store.js';
 import type { MaintenanceWindowStore } from '../modules/maintenance/store.js';
@@ -2224,7 +2225,20 @@ export class Poller implements CollectedData {
           );
         }
       }
-      const health = computeHealthScore(nodeHealth, kpis, pra, clusterInfo, this.ctx.config.health, backupCounts);
+      // Point A (2026-12-31) — pénalité « Ceph » du Health Score (health.json
+      // `ceph`, activée par défaut) : HEALTH_WARN/ERR + OSDs out. Source :
+      // fetchCephData (même cache 1 min que GET /api/ceph) ; aucune donnée Ceph
+      // collectée → null → AUCUNE pénalité (jamais de chiffre inventé).
+      let cephInfo: { status: string; osdOut: number } | null = null;
+      if (this.ctx.config.health.ceph.enabled) {
+        try {
+          const cp = await fetchCephData(this.ctx, { nodes: nodes.map((n) => n.node) });
+          if (cp.health) cephInfo = { status: cp.health.status, osdOut: cp.health.osdOut };
+        } catch {
+          /* dégradation douce — pas de pénalité */
+        }
+      }
+      const health = computeHealthScore(nodeHealth, kpis, pra, clusterInfo, this.ctx.config.health, backupCounts, cephInfo);
 
       const storageInfos = storWithCap.map((s) => ({
         storage: s.storage,
@@ -2343,6 +2357,7 @@ export class Poller implements CollectedData {
         securityUpdates,
         certificates,
         ntpDrift,
+        ceph: cephInfo,
         overcommit: this.ctx.config.overcommit,
         // Poids par check : audit.json (réglage ops fichier) + store admin
         // (data/audit-weights.json — onglet Administration « Poids d'audit »,

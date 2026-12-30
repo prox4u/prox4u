@@ -43,6 +43,7 @@ export function computeHealthScore(
   cluster?: { quorum: number | null; quorumState: QuorumState | null; qdevice?: QdeviceState },
   config: HealthConfig = DEFAULT_HEALTH_CONFIG,
   backupCounts?: BackupHealthCounts | null,
+  cephInfo?: { status: string; osdOut: number } | null,
 ): HealthScore {
   const { thresholds: t, penalties: p } = config;
   const penalties: HealthPenalty[] = [];
@@ -116,6 +117,25 @@ export function computeHealthScore(
         reasonKey: 'health.penalty.backupStale',
         params: { count: backupCounts.staleRunning, hours: config.backup.staleHours },
         points: config.backup.stale,
+      });
+    }
+  }
+
+  // Point A (2026-12-31) — pénalité « Ceph » (health.json `ceph`, activée par
+  // défaut) : HEALTH_WARN/ERR du cluster + OSDs out. `cephInfo` null = aucune
+  // donnée Ceph collectée → AUCUNE pénalité (jamais de chiffre inventé).
+  if (config.ceph.enabled && cephInfo != null) {
+    const st = (cephInfo.status || '').toUpperCase();
+    if (st === 'HEALTH_ERR') {
+      penalties.push({ reasonKey: 'health.penalty.cephErr', points: config.ceph.err });
+    } else if (st === 'HEALTH_WARN') {
+      penalties.push({ reasonKey: 'health.penalty.cephWarn', points: config.ceph.warn });
+    }
+    if (cephInfo.osdOut > 0) {
+      penalties.push({
+        reasonKey: 'health.penalty.cephOsdOut',
+        params: { count: cephInfo.osdOut },
+        points: config.ceph.osdOut * cephInfo.osdOut,
       });
     }
   }

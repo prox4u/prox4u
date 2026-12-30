@@ -19,5 +19,11 @@
     "diskWarn": 8,
     "praCrit": 20,
     "praWarn": 10
+  },
+  "ceph": {
+    "enabled": true,
+    "err": 25,
+    "warn": 10,
+    "osdOut": 5
   }
 }

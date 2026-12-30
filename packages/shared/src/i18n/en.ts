@@ -370,6 +370,9 @@ export const en: Record<string, string> = {
   'health.penalty.praWarn': 'N-1 failover possible but with no headroom if a site goes down',
   'health.penalty.quorumLost': 'Cluster quorum lost ({{online}}/{{total}} nodes online)',
   'health.penalty.qdeviceDown': 'Qdevice offline — quorum unprotected if a node goes down',
+  'health.penalty.cephErr': 'Ceph cluster in error (HEALTH_ERR)',
+  'health.penalty.cephWarn': 'Ceph cluster warning (HEALTH_WARN)',
+  'health.penalty.cephOsdOut': '{{count}} Ceph OSD(s) out of the cluster',
   'health.penalty.backupRunningNoBackup': '{{count}} running VM(s) without any backup',
   'health.penalty.backupStale': '{{count}} running VM(s) with backup older than {{hours}} h',
 
@@ -504,6 +507,7 @@ export const en: Record<string, string> = {
   'ceph.hint.pools': 'Pool: logical storage space (like a volume). "Used" = share of the pool capacity consumed by data.',
   'ceph.hint.io': 'Client I/O per pool: reads/writes of VMs using the pool, sampled every 60 s (ceph osd pool stats).',
   'ceph.pools.objects': 'objects',
+  'ceph.osdsCluster': 'cluster',
   'ceph.pools.quota': 'Pool byte quota (ceph df detail)',
 
   'nav.topology': 'Network topology',
@@ -2274,6 +2278,11 @@ export const en: Record<string, string> = {
   'audit.check.time_synchronisation.why': 'A node clock drift degrades log correlation, replication and authentication (Kerberos, TLS) — and skews metric timestamps.',
   'audit.check.time_synchronisation.how': 'Source: Date header of the node’s API responses (1 s precision, +500 ms mid-second correction, 5 min probe). Fix: chrony/ntp on the node (check sources and service).',
   'audit.check.time_synchronisation.threshold': 'warnMs (default 1000) / critMs (default 5000)',
+  'audit.check.ceph_health.title': 'Ceph cluster health',
+  'audit.check.ceph_health.why': 'The verdict the Ceph cluster gives about itself (HEALTH_OK/WARN/ERR): a degraded Ceph threatens availability of VM RBD/CephFS disks.',
+  'audit.check.ceph_health.how': 'Source: Telegraf script prox4u-telegraf-ceph.sh (ceph CLI on the mon node, ceph_* tables). HEALTH_ERR → critical, HEALTH_WARN → warning. No Ceph data (endpoint without Ceph): check passes.',
+  'audit.finding.ceph_err': 'Ceph cluster in error (HEALTH_ERR) — degraded storage',
+  'audit.finding.ceph_warn': 'Ceph cluster warning (HEALTH_WARN){{#if osdOut}} — {{osdOut}} OSD(s) out of the cluster{{/if}}',
 
   // --- InfluxDB 3 Core module (vision + action) ---
   'influxdb.title': 'InfluxDB 3 Core',
