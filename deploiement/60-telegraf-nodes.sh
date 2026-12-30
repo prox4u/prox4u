@@ -405,7 +405,9 @@ STAMP=/var/tmp/prox4u-ceph.stamp
 NOW=$(date +%s)
 LAST=$(cat "$STAMP" 2>/dev/null || echo 0)
 [[ "$NOW" -ge $((LAST + 60)) ]] || exit 0
-ceph -s >/dev/null 2>&1 || exit 0
+# Sonde avec timeout dur : un `ceph` qui attend un mon injoignable peut bloquer
+# sans limite (vu au déploiement 2026-12-30) — 15 s max, puis silence.
+timeout 15 ceph -s >/dev/null 2>&1 || exit 0
 echo "$NOW" > "$STAMP"
 
 python3 - <<'PY'
