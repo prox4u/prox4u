@@ -43,6 +43,11 @@ Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur
 - [ ] **Validation visuelle UI par l'utilisateur** (widget KPI + infobulles ⓘ + graphe historique
       + formulaire alarmes Ceph) → puis **commentaire + clôture issue #8**
       ⚠️ après les fixes : `sudo systemctl restart prox4u` (arrondi, serveur) + **Ctrl+Maj+R** (web)
+- [ ] **Décision en attente (31/12)** : l'utilisateur a demandé « les autres graphiques ». Réponse
+      donnée : seul « Historique Ceph » (usage cluster + par pool) existe ; la **projection de
+      capacité** (« jours avant 90 % », prévue au plan C) est **reportée non buildée**, et il n'y a
+      pas de courbes OSD/PG/I/O dans le temps. **En attente du choix utilisateur** (projection ?
+      courbes OSD/PG/I/O ?) avant de coder quoi que ce soit.
 
 ### État final (validé en base, 22:27 UTC le 30/12)
 - `ceph_health` : HEALTH_OK, osd_total=2, in=2, out=0, pg_total=33, usage 1.8 % (ProxSite1+2)
