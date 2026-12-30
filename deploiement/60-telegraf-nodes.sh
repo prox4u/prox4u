@@ -450,26 +450,28 @@ out = []
 # --- santé globale + checks + flags ------------------------------------------
 st = jrun('-s', '--format json')
 detail = jrun('health', 'detail', '--format json')
-if st is not None:
-    health = st.get('health') or {}
+if isinstance(st, dict):
+    health = st.get('health') if isinstance(st.get('health'), dict) else {}
     status = health.get('status') or ''
-    checks = health.get('checks') or []
-    if detail is not None:
-        d_checks = (detail.get('health') or {}).get('checks') or []
-        if d_checks:
+    checks = health.get('checks') if isinstance(health.get('checks'), list) else []
+    if isinstance(detail, dict):
+        d_checks = (detail.get('health') or {}).get('checks') if isinstance(detail.get('health'), dict) else None
+        if isinstance(d_checks, list) and d_checks:
             checks = d_checks
-    osd = st.get('osd') or {}
+    osd = st.get('osd') if isinstance(st.get('osd'), dict) else {}
     usage_pct = None
     df = jrun('df', '--format json')
-    if df is not None:
-        s = df.get('stats') or {}
+    if isinstance(df, dict):
+        s = df.get('stats') if isinstance(df.get('stats'), dict) else {}
         tot = s.get('total_bytes') or 0
         used = tot - (s.get('total_avail_bytes') or 0) if tot else 0
         if tot:
             usage_pct = round(100.0 * used / tot, 1)
-    pg_total = (st.get('pg') or {}).get('num_pgs') or (st.get('pgmap') or {}).get('num_pgs')
+    pg_total = (st.get('pg') or {}).get('num_pgs') if isinstance(st.get('pg'), dict) else None
+    if not pg_total and isinstance(st.get('pgmap'), dict):
+        pg_total = st.get('pgmap').get('num_pgs')
     dump = jrun('osd', 'dump', '--format json')
-    flags = (dump or {}).get('flags') or []
+    flags = dump.get('flags') if isinstance(dump, dict) and isinstance(dump.get('flags'), list) else []
     out.append('ceph_health status="%s" flags="%s" osd_total=%di osd_in=%di osd_out=%di pg_total=%di usage_pct=%s' % (
         esc_str(status), esc_str(','.join(flags)),
         int(osd.get('total') or osd.get('up') or 0), int(osd.get('up') or 0),
@@ -477,14 +479,16 @@ if st is not None:
         int(pg_total or 0),
         ('%s' % usage_pct) if usage_pct is not None else 'nan'))
     for c in checks:
+        if not isinstance(c, dict):
+            continue
         code = c.get('code') or ''
         sev = 'err' if str(c.get('severity', '')).upper() in ('ERR', 'HEALTH_ERR') else 'warn'
         out.append('ceph_check code="%s" severity="%s" summary="%s"' % (esc_tag(code), sev, esc_str(c.get('summary') or '')))
 
 # --- monitors ------------------------------------------------------------------
 mon = jrun('mon', 'stat', '--format json')
-if mon is not None:
-    for i, name in enumerate(mon.get('quorum_names') or []):
+if isinstance(mon, dict):
+    for i, name in enumerate(mon.get('quorum_names') if isinstance(mon.get('quorum_names'), list) else []):
         out.append('ceph_mon mon="%s" rank=%di in_quorum=true' % (esc_tag(name), i + 1))
 
 # --- OSDs (df : usage/poids · dump : up/in · tree : hôte · perf : latences) ----
@@ -505,15 +509,23 @@ elif isinstance(perf, dict):
 host_of = {}
 def walk(n):
     for ch in n.get('children') or []:
+        if not isinstance(ch, dict):
+            continue
         if ch.get('type') == 'host':
             for oc in ch.get('children') or []:
-                host_of[oc.get('id')] = ch.get('name')
+                if isinstance(oc, dict):
+                    host_of[oc.get('id')] = ch.get('name')
         walk(ch)
-walk(tree)
-osds_list = dumo.get('osds') if isinstance(dumo.get('osds'), list) else []
+if isinstance(tree, dict):
+    walk(tree)
+osds_list = dumo.get('osds') if isinstance(dumo, dict) and isinstance(dumo.get('osds'), list) else []
 upin = {o.get('osd'): (o.get('up'), o.get('in')) for o in osds_list if isinstance(o, dict)}
-perf_by = {p.get('osd'): p for p in perf}
-for n in (dfn.get('nodes') or []):
+# NB : perf_by est déjà construit ci-dessus (forme liste/dict tolérée) —
+# PAS de réassignment ici (version antérieure qui crashait sur le dict).
+nodes = dfn.get('nodes') if isinstance(dfn, dict) and isinstance(dfn.get('nodes'), list) else []
+for n in nodes:
+    if not isinstance(n, dict):
+        continue
     oid = n.get('id')
     if oid is None:
         continue
@@ -542,8 +554,9 @@ for n in (dfn.get('nodes') or []):
 
 # --- PGs par état ----------------------------------------------------------------
 pgs = jrun('pg', 'stat', '--format json')
-if pgs is not None:
-    d = pgs.get('stat', pgs)
+if isinstance(pgs, dict):
+    d = pgs.get('stat')
+    d = d if isinstance(d, dict) else pgs
     for row in (d.get('pgs_by_state') if isinstance(d.get('pgs_by_state'), list) else []):
         if not isinstance(row, dict):
             continue
@@ -551,7 +564,7 @@ if pgs is not None:
 
 # --- pools (capacité/usage) --------------------------------------------------------
 dfd = jrun('df', 'detail', '--format json')
-if dfd is not None:
+if isinstance(dfd, dict):
     for p in (dfd.get('pools') if isinstance(dfd.get('pools'), list) else []):
         if not isinstance(p, dict):
             continue
@@ -594,7 +607,7 @@ for scope, key in (('public', 'public_network'), ('cluster', 'cluster_network'))
 
 # --- versions ------------------------------------------------------------------------
 vers = jrun('versions', '--format json')
-if vers is not None:
+if isinstance(vers, dict):
     for comp, m in vers.items():
         if isinstance(m, dict) and m:
             out.append('ceph_ver component="%s" version="%s"' % (esc_tag(comp), esc_str(next(iter(m)))))
