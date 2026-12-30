@@ -95,6 +95,9 @@ push. C'est ce qui a permis de borner P2/P3 en quelques allers au lieu de dizain
 - **Données vérifiées en base** : osd.0 **et** osd.1 au même timestamp (tag `k`), lab-rbd **et**
   .mgr, HEALTH_OK 2/2 OSDs 33 PG — le widget KPI affiche OSD 2/2 avec les deux pools.
 - Côté serveur : correctif flags (`72c556d`) + widget KPI (`7831339`) buildés, prox4u redémarré.
+- **UI finale** : widget KPI (bandeau santé + 4 tuiles + barres) + **boutons ⓘ accessibles**
+  (`0c35071`) : infobulle en portal fixed (non rognée par l'overflow-hidden de la carte),
+  ouverture survol/focus/tap, textes pédagogiques FR/EN (`ceph.hint.*`).
 - Reste : validation UI par l'utilisateur, puis commentaire + clôture issue #8.
 
 ## 4. Leçons transverses

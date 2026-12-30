@@ -44,7 +44,9 @@ Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur
 - **Serveur** : `GET /api/ceph?endpoint=` (module `modules/ceph`, cache 1 min, filtre node de l'endpoint,
   dégradation douce par table, **flags lus en requête séparée** — la colonne peut ne pas exister)
 - **Web** : `shared/ceph.ts` (tons) ; widgets add-only `ceph` (cluster) + `ceph-node` (nœud) ;
-  `ceph-panel.tsx` = KPI visuels (commit `7831339`) ; i18n `ceph.*` FR/EN ; docs storage FR/EN + skill `storage` §8
+  `ceph-panel.tsx` = KPI visuels (commit `7831339`) + **boutons ⓘ accessibles** avec infobulles
+  portal FR/EN `ceph.hint.*` (`0c35071` — portal fixed car l'overflow-hidden de la carte rognait
+  l'infobulle CSS) ; i18n `ceph.*` FR/EN ; docs storage FR/EN + skill `storage` §8
 - **Docs** : post-mortem complet `docs/postmortem-module-ceph-2026-12-30.md` (7 problèmes, approches
   échouées, méthodes de diagnostic) ; idées ProxMenux `IDEES-proxmenux.md`
 
