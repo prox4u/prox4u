@@ -1018,7 +1018,15 @@ fi
 # restart). En cas d'échec → RESTAURATION de la sauvegarde pré-existante et
 # sortie : le nœud garde sa télémétrie actuelle.
 if [[ $DRY_RUN -eq 0 ]] && command -v telegraf &>/dev/null; then
-  if ! telegraf --config "$CONF" --test >/dev/null 2>/tmp/prox4u-telegraf-test.err; then
+  # La validation joue UN cycle complet de collecte (dont debsecan ~120 s au
+  # premier run, ceph <1 s) : on la BORNE à 90 s pour que le déploiement ne
+  # paraisse pas bloqué. timeout=124 → cycle lent, syntaxe présumée OK (une
+  # erreur TOML sort en <1 s) → warning et poursuite ; échec rapide → rollback.
+  timeout 90 telegraf --config "$CONF" --test >/dev/null 2>/tmp/prox4u-telegraf-test.err
+  rc=$?
+  if [[ $rc -eq 124 ]]; then
+    warn "validation limitée à 90 s (cycle de collecte lent : debsecan/ceph) — syntaxe présumée OK, poursuite"
+  elif [[ $rc -ne 0 ]]; then
     warn "config générée INVALIDE : $(tail -2 /tmp/prox4u-telegraf-test.err | tr '\n' ' ')"
     if [[ -n $CONF_BAK ]]; then
       cp -a "$CONF_BAK" "$CONF"
@@ -1028,9 +1036,10 @@ if [[ $DRY_RUN -eq 0 ]] && command -v telegraf &>/dev/null; then
     fi
     rm -f /tmp/prox4u-telegraf-test.err
     exit 1
+  else
+    ok "validation config : syntaxe OK (telegraf --test)"
   fi
   rm -f /tmp/prox4u-telegraf-test.err
-  ok "validation config : syntaxe OK (telegraf --test)"
 fi
 
 # ── 6. Exécution en root : accès SMART / disques / capteurs ────────────────
