@@ -113,9 +113,9 @@ describe('normalizeRestoreOptions (INF-D, plan 53)', () => {
 });
 describe('normalizeRestoreOptions — instance (INF-F, plan 55)', () => {
   it("undefined = pas d'override ; null = global explicite ; chaîne = shard ; invalide → error", () => {
-    expect(normalizeRestoreOptions({}).options?.instance).toBeUndefined();
-    expect(normalizeRestoreOptions({ instance: null }).options?.instance).toBeNull();
-    expect(normalizeRestoreOptions({ instance: 'sh1' }).options?.instance).toBe('sh1');
+    expect(ok({}).instance).toBeUndefined();
+    expect(ok({ instance: null }).instance).toBeNull();
+    expect(ok({ instance: 'sh1' }).instance).toBe('sh1');
     expect('error' in normalizeRestoreOptions({ instance: 42 })).toBe(true);
     expect('error' in normalizeRestoreOptions({ instance: '' })).toBe(true);
     expect('error' in normalizeRestoreOptions({ instance: {} })).toBe(true);

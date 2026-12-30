@@ -702,10 +702,10 @@ describe('VMS-D3 — export CSV / JSON', () => {
 describe('63 lot 1c — preset « arrêtées depuis longtemps »', () => {
   const NOW_SEC = 1_800_000_000;
   const NOW_MS = NOW_SEC * 1000;
-  const rows = [
-    { endpointId: 'ep', vm: { vmid: 1, status: 'stopped' } as never },
-    { endpointId: 'ep', vm: { vmid: 2, status: 'stopped' } as never },
-    { endpointId: 'ep', vm: { vmid: 3, status: 'running' } as never },
+  const rows: Array<{ endpointId: string; vm: VmSummary }> = [
+    { endpointId: 'ep', vm: vm({ vmid: 1, name: 'v1', status: 'stopped' }) },
+    { endpointId: 'ep', vm: vm({ vmid: 2, name: 'v2', status: 'stopped' }) },
+    { endpointId: 'ep', vm: vm({ vmid: 3, name: 'v3', status: 'running' }) },
   ];
   const backupAt = () => undefined;
 
@@ -724,7 +724,7 @@ describe('63 lot 1c — preset « arrêtées depuis longtemps »', () => {
   it('stopped-long : arrêtées + arrêt connu > 30 j ; arrêt récent ou inconnu exclus ; running exclue', () => {
     const stopAt = (r: { vm: { vmid: number } }) =>
       r.vm.vmid === 1 ? NOW_MS - 40 * 86_400_000 : r.vm.vmid === 2 ? NOW_MS - 5 * 86_400_000 : null;
-    const out = applyVmPreset(rows, 'stopped-long', backupAt, NOW_SEC, stopAt as never);
+    const out = applyVmPreset(rows, 'stopped-long', backupAt, NOW_SEC, stopAt);
     expect(out.map((r) => r.vm.vmid)).toEqual([1]);
   });
 

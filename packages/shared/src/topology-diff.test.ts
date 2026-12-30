@@ -6,7 +6,7 @@ const topo = (over: Partial<NetworkTopology> = {}): NetworkTopology => ({
   endpointId: 'e1',
   switches: [],
   nodes: [{ node: 'pve1', online: true, ip: null, nics: [{ name: 'eno1', ip: null, subnet: null, comment: null, active: true }], bonds: [], bridges: [{ name: 'vmbr0', ip: null, subnet: '192.168.1.0/24', gateway: null, ports: [], comment: null }] }],
-  vms: [{ vmid: 101, name: 'srv', type: 'qemu', status: 'running', node: 'pve1', nets: [{ bridge: 'vmbr0', tag: null }], netInBps: null, netOutBps: null }],
+  vms: [{ vmid: 101, name: 'srv', type: 'qemu', status: 'running', node: 'pve1', nets: [{ iface: 'net0', bridge: 'vmbr0', ip: null, mac: null, tag: null }], netInBps: null, netOutBps: null }],
   vlans: [10],
   ...over,
 });
@@ -21,7 +21,7 @@ describe('diffTopology (61 TOP-F5)', () => {
     const after = topo({
       vlans: [10, 20],
       nodes: [{ node: 'pve1', online: true, ip: null, nics: [{ name: 'eno1', ip: null, subnet: null, comment: null, active: false }], bonds: [], bridges: [{ name: 'vmbr0', ip: null, subnet: '192.168.1.0/24', gateway: null, ports: [], comment: null }, { name: 'vmbr1', ip: null, subnet: null, gateway: null, ports: [], comment: null }] }],
-      vms: [{ vmid: 101, name: 'srv', type: 'qemu', status: 'running', node: 'pve1', nets: [{ bridge: 'vmbr1', tag: null }], netInBps: null, netOutBps: null }],
+      vms: [{ vmid: 101, name: 'srv', type: 'qemu', status: 'running', node: 'pve1', nets: [{ iface: 'net0', bridge: 'vmbr1', ip: null, mac: null, tag: null }], netInBps: null, netOutBps: null }],
     });
     const d = diffTopology(before, after);
     const kinds = d.map((c) => c.kind);

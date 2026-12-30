@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { WhatIfInput } from './whatif';
-import { applyWhatIfPatch, whatIfOutcomeCounts, type WhatIfHypothesisPatch } from './whatif-hypothesis';
+import { applyWhatIfPatch, whatIfOutcomeCounts } from './whatif-hypothesis';
 
 const input = (): WhatIfInput => ({
   scenario: 'node_failure',
