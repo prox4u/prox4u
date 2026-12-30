@@ -33,8 +33,11 @@ Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur
 - [x] Point **F** (check d'audit `storage.ceph_health`) — commit `873f94c` ; audit.json + config.ts + i18n
 - [x] Point **C** (historique + capacité) — commit `d816b58` : `GET /api/ceph-history` (date_bin adaptatif)
       + widget add-only `ceph-capacity` (page endpoint v5) — 5 tests route
-- [ ] Point **B** (alarmes Centreon Ceph) — seul restant du tableau ; plan ci-dessous
-- [ ] **Validation visuelle UI par l'utilisateur** (widget KPI + infobulles ⓘ + graphe historique) → puis **commentaire + clôture issue #8**
+- [x] Point **B** (alarmes Centreon Ceph) — commit `c7fb78f` : 4 métriques (`ceph_health` /
+      `ceph_osd_out` / `ceph_pg_degraded` / `ceph_pool_usage`, cible cluster), champ « Pool Ceph »
+      au formulaire, moteur v2 inchangé (hystérésis/ack/maintenance) — **TABLEAU A–F COMPLET**
+- [ ] **Validation visuelle UI par l'utilisateur** (widget KPI + infobulles ⓘ + graphe historique
+      + formulaire alarmes Ceph) → puis **commentaire + clôture issue #8**
 
 ### État final (validé en base, 22:27 UTC le 30/12)
 - `ceph_health` : HEALTH_OK, osd_total=2, in=2, out=0, pg_total=33, usage 1.8 % (ProxSite1+2)
@@ -79,6 +82,11 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 # Après modif du serveur/web : cd packages/server && npm run build ; cd ../web && npm run build ; sudo systemctl restart prox4u
 ```
 
+**Actions requises après les commits `873f94c` (A/E/F), `d816b58` (C), `c7fb78f` (B)** :
+builds déjà faits sur VMIA → **`sudo systemctl restart prox4u`** (pénalité Health Score Ceph,
+widget « Historique Ceph », check d'audit, alarmes Centreon Ceph). Aucun redéploiement nœud
+(requérants : script Telegraf `.l` déjà déployé — point D).
+
 ### Reportés (hors périmètre actuel)
 - Débit/latence par réseau + stats RGW par user/bucket (exigeraient exporter prometheus mgr / radosgw-admin)
 - Lignes de test en base (TESTNODE/KTESTPOOL/PREC/TEMB/RIDHOST/osd 90-91) : invisibles dans l'UI
@@ -86,7 +94,7 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 - Issue GitHub #8 : à commenter + clôturer après validation UI finale (décision utilisateur : « après validation »)
 - Reliquats NFS assumés : entrée clusters.json obsolète, règle PBS orpheline `pbs-labo`, artefact KPI « Stockage 94-99 % »
 
-## 🔜 Pistes Ceph — points possibles + plans (état 2026-12-30)
+## ✅ Pistes Ceph — points possibles + plans (TABLEAU A–F COMPLET — 2026-12-31)
 
 ### Contrainte « pas prometheus » — DÉCISION actée 2026-12-30 : on fait sans, définitivement
 
@@ -122,14 +130,14 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 3. Détail des pénalités + badge : rendus automatiquement (mécanisme existant)
 4. Tests shared (fixtures ceph warn/err/osd-out) ; gates tsc/tests/build
 
-**B — Alarmes Centreon Ceph** (pattern règles capteurs GitHub-4)
-1. `modules/centreonnsca` : source d'évaluation « table InfluxDB » étendue aux tables `ceph_*`
-   (fetch déjà générique) — cibles : `ceph_health.status` (≠OK → CRIT), `ceph_osd` (up=false /
-   state=out → CRIT), `ceph_pg` (state ≠ active+clean → WARN), `ceph_pool.used_pct` (> seuil → WARN)
-2. Cible `kind=cluster` + identifiant endpoint (Ceph est cluster-wide) ; moteur v2 inchangé
-   (hystérésis, ack, maintenance, heartbeat)
-3. UI `/alarms` : préréglages « Ceph santé / OSD / PG / pool » dans le sélecteur de métrique
-4. Provisioning Centreon automatique (mécanisme existant) ; tests moteur + UI
+**B — Alarmes Centreon Ceph** (pattern règles capteurs GitHub-4) — ✅ FAIT (commit `c7fb78f`)
+1. `modules/centreonnsca` : 4 métriques Ceph (`ceph_health`, `ceph_osd_out`,
+   `ceph_pg_degraded`, `ceph_pool_usage`) — source InfluxDB raw (tables `ceph_*` via
+   `fetchCephData`, cache 60 s par endpoint) ; cibles `kind=cluster` (+ `target.pool`
+   pour `ceph_pool_usage`) ; moteur v2 inchangé (hystérésis, ack, maintenance, heartbeat)
+2. UI `/alarms` : les 4 métriques au sélecteur (CLUSTER_METRICS) + champ « Pool Ceph »
+   (rule-form) ; provisioning Centreon automatique (mécanisme existant)
+3. Tests : shared +7 · engine +6 · routes +3
 
 **C — Historique + capacity planning Ceph** — ✅ FAIT (commit `d816b58`)
 1. Route serveur `GET /api/ceph-history?endpoint=&days=1..30` : `ceph_health.usage_pct` +
