@@ -945,7 +945,7 @@ cat > "$CONF" <<EOF
 
 # ── Santé du cluster Ceph (tables ceph_* — issue GitHub #8) ──
 # NB (heredoc config NON quoté) : JAMAIS de backticks ci-dessous — ils seraient
-# exécutés comme substitution à la génération (vu 2026-12-30 : `ceph` nu qui
+# exécutés comme substitution à la génération (vu 2026-12-30 : ceph nu qui
 # bloque le déploiement). CLI ceph sur le nœud mon, throttle interne 60 s :
 # santé + checks, monitors, OSDs, PGs, pools, I/O clients, réseaux, versions.
 # Nœud sans Ceph → script silencieux (aucune table écrite). Timeout 30 s.
