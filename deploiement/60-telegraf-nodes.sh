@@ -398,7 +398,7 @@ if [[ $DRY_RUN -eq 0 ]]; then
 # Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
 # protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
 # de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
-# VERSION: 2026-12-30.f (shapes squid : pg_summary/mon quorum/osd dump)
+# VERSION: 2026-12-30.g (osd df : utilization/kb/reweight — formes tolérées)
 set -euo pipefail
 command -v ceph >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -557,17 +557,25 @@ for n in nodes:
     oid = n.get('id')
     if oid is None:
         continue
-    used = n.get('used') or 0
-    tot = n.get('total') or n.get('av') or 0
-    usage = round(100.0 * used / tot, 1) if tot else None
+    used = n.get('used') or n.get('used_bytes')
+    tot = n.get('kb') or n.get('total') or n.get('size') or n.get('av')
+    # « ceph osd df » (squid) : clé « utilization » = % direct ; sinon calcul
+    # used/total (formes anciennes : used/total, kb/av…).
+    usage = None
+    u = n.get('utilization')
+    if isinstance(u, (int, float)):
+        usage = round(float(u), 1)
+    elif isinstance(used, (int, float)) and isinstance(tot, (int, float)) and tot:
+        usage = round(100.0 * float(used) / float(tot), 1)
     up, ino = upin.get(oid, (None, None))
     st_state = 'in' if ino else 'out'
     pf = perf_by.get(oid) or {}
     fields = ['osd=%di' % oid]
     if usage is not None:
         fields.append('usage_pct=%s' % usage)
-    if n.get('weight') is not None:
-        fields.append('weight=%s' % n.get('weight'))
+    w = n.get('weight') if isinstance(n.get('weight'), (int, float)) else n.get('reweight')
+    if isinstance(w, (int, float)):
+        fields.append('weight=%s' % w)
     fields.append('state="%s"' % st_state)
     if up is not None:
         fields.append('up=%s' % ('true' if up else 'false'))
