@@ -42,7 +42,7 @@ Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur
 
 ### Composants
 - **Collecte** : script Telegraf exec `prox4u-telegraf-ceph.sh` — template `deploiement/60-telegraf-nodes.sh`
-  **VERSION 2026-12-30.l** (objets+quotas pool, champs conditionnels), commit à venir ; throttle 60 s ;
+  **VERSION 2026-12-30.l** (objets+quotas pool, champs conditionnels), commit `6df8b72`, md5 `57f69eac39583f8f9d02fe12d75db652` ; throttle 60 s ;
   silencieux sans Ceph/python3 ; **self-test intégré** (exécute le script installé à l'installation,
   affiche N lignes ou l'échec + marqueur VERSION)
 - **Format line protocol (spécifique Telegraf 1.40 / InfluxDB 3 Core — ne pas réintroduire)** :
