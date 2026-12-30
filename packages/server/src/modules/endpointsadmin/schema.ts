@@ -49,6 +49,12 @@ export const probeInput = z.object({
 
 export const probeTopologyInput = z.object({
   endpointId: z.string().min(1).max(128),
+  /**
+   * Topologie CURRENTE du formulaire d'édition (optionnel) : la fusion de la
+   * sonde part de CELLE-CI (éditions manuelles non encore sauvées préservées) ;
+   * absent → repli sur la topologie du fichier/config en mémoire.
+   */
+  current: z.array(topologyNodeInput).max(256).optional(),
 });
 
 export const probePbsInput = z.object({

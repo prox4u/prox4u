@@ -29,6 +29,8 @@ import { registerNotifyModule } from './notify/index.js';
 import { registerStatusPageModule } from './statuspage/index.js';
 import { registerPromExportModule } from './promexport/index.js';
 import { registerEndpointsAdminModule } from './endpointsadmin/index.js';
+import { registerTopologySync } from './topologysync/index.js';
+import { registerEnvAdminModule } from './envadmin/index.js';
 
 /**
  * Manifeste des modules : chaque module enregistre ses routes REST.
@@ -88,6 +90,13 @@ import { registerEndpointsAdminModule } from './endpointsadmin/index.js';
  * - statuspage : GET /api/status (PUBLIC — clé en query param, piste H3
  *   GitHub #58) + GET/PUT /api/admin/status-page (toggle/maintenance/clé
  *   générée une fois — uptime 30 j accumulé par le poller)
+ * - endpointsadmin : CRUD clusters.json (Serveurs Proxmox) + sondes + reload
+ * - topologysync : service de fond (aucune route) — sync AUTO de
+ *   `topology.nodes[]` de clusters.json avec les nœuds réels des clusters PVE
+ *   (ajout auto + reload à chaud ; obsolètes signalés via ctx.topologySync)
+ * - envadmin : GET/PUT /api/admin/env — éditeur `.env` write-only TOTAL
+ *   (plan 74, lot ③ du plan 73 reporté) : catalogue des clés + patch ligne à
+ *   ligne, valeurs jamais lues/renvoyées, restart requis (boot-seul)
  * `register` peut être asynchrone (initialisation de dépendances).
  */
 export interface Module {
@@ -125,4 +134,6 @@ export const modules: Module[] = [
   { name: 'statuspage', register: (app, ctx, poller) => registerStatusPageModule(app, ctx, poller) },
   { name: 'promexport', register: (app, ctx, poller) => registerPromExportModule(app, ctx, poller) },
   { name: 'endpointsadmin', register: (app, ctx, poller) => registerEndpointsAdminModule(app, ctx, poller) },
+  { name: 'topologysync', register: (app, ctx, poller) => registerTopologySync(app, ctx, poller) },
+  { name: 'envadmin', register: (app, ctx) => registerEnvAdminModule(app, ctx) },
 ];

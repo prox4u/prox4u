@@ -91,6 +91,17 @@ describe('routes endpointsadmin (plan 73)', () => {
     await app.close();
   });
 
+  it('GET : obsoleteNodes exposés depuis ctx.topologySync (module topologysync)', async () => {
+    const { app, ctx } = await buildApp('admin');
+    ctx.topologySync = { getObsoleteNodes: (id) => (id === 'ep-a' ? ['n-gone'] : []) };
+    const res = await app.inject({ method: 'GET', url: '/api/admin/endpoints' });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { endpoints: Array<{ id: string; obsoleteNodes?: string[] }> };
+    expect(body.endpoints.find((e) => e.id === 'ep-a')!.obsoleteNodes).toEqual(['n-gone']);
+    expect(body.endpoints.find((e) => e.id === 'ep-b')!.obsoleteNodes).toEqual([]);
+    await app.close();
+  });
+
   it('403 non-admin sur toutes les routes', async () => {
     const { app } = await buildApp('user');
     for (const [method, url] of [
@@ -199,6 +210,32 @@ describe('routes endpointsadmin (plan 73)', () => {
     });
     expect(b.statusCode).toBe(200);
     expect(b.json().ok).toBe(false);
+    await app.close();
+  });
+
+  it('probe-topology : fusion sur `current` — édition manuelle non sauvée du formulaire PRÉSERVÉE', async () => {
+    const source = {
+      getPveJson: async (p: string) => {
+        if (p === '/nodes') return [{ node: 'n1' }];
+        if (p === '/cluster/resources') return [{ type: 'node', node: 'n1', ip: '10.0.0.1' }];
+        if (p === '/nodes/n1') return { comment: '' };
+        return null;
+      },
+    };
+    const rts = [{ id: 'ep-a', name: 'A', url: 'https://a:8006', source, sites: [] }] as unknown as AppContext['endpoints'];
+    const { app } = await buildApp('admin', rts);
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/admin/endpoints/probe-topology',
+      payload: { endpointId: 'ep-a', current: [{ name: 'manuel', site: 'S_MANUEL', batiment: 'B', salle: 'X' }] },
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json() as { nodes: Array<{ name: string; site: string; url?: string }>; added: string[] };
+    // La ligne manuelle (ni fichier ni PVE) est conservée ; le nœud sondé ajouté avec son url.
+    expect(body.nodes.map((n) => n.name)).toEqual(['manuel', 'n1']);
+    expect(body.nodes.find((n) => n.name === 'manuel')!.site).toBe('S_MANUEL');
+    expect(body.nodes.find((n) => n.name === 'n1')!.url).toBe('https://10.0.0.1:8006');
+    expect(body.added).toEqual(['n1']);
     await app.close();
   });
 

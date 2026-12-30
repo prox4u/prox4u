@@ -1,21 +1,21 @@
 import type { FastifyInstance } from 'fastify';
 import { request as httpsRequest } from 'node:https';
 import { URL } from 'node:url';
-import { z } from 'zod';
 import type { AppContext, Poller } from '../../core/poller.js';
-import { clustersSchema, clustersDocToConfigs, type EndpointConfig } from '../../core/config.js';
-import { buildRuntimes, loadSites } from '../../core/endpoints-runtime.js';
+import { type EndpointConfig } from '../../core/config.js';
 import { Prox4uClient } from '../../core/prox4u-client.js';
 import {
   assertCaFileSafe,
   epRemove,
   epUpsert,
+  mergeProbedTopology,
   pbsRemove,
   pbsUpsert,
   splitComment,
   stripSecrets,
 } from './mutations.js';
 import { endpointInput, pbsInput, probeInput, probePbsInput, probeTopologyInput } from './schema.js';
+import { hotReloadEndpoints } from './hot-reload.js';
 import { readClusters, writeClusters } from './write.js';
 
 /**
@@ -47,7 +47,14 @@ export function registerEndpointsAdmin(app: FastifyInstance, ctx: AppContext, po
     if (!admin(req)) return reply.code(403).send({ error: ADMIN_MSG });
     try {
       const doc = readClusters();
-      reply.send({ ...stripSecrets(doc), fetchedAt: Date.now() });
+      const stripped = stripSecrets(doc);
+      // topologysync (service de fond) : nœuds déclarés ABSENTS du cluster réel
+      // (signalés, jamais supprimés auto) — absent si le module ne tourne pas.
+      const endpoints = stripped.endpoints.map((ep) => ({
+        ...ep,
+        ...(ctx.topologySync ? { obsoleteNodes: ctx.topologySync.getObsoleteNodes(ep.id) } : {}),
+      }));
+      reply.send({ ...stripped, endpoints, fetchedAt: Date.now() });
     } catch (err) {
       reply.code(500).send({ error: (err as Error).message });
     }
@@ -180,7 +187,15 @@ export function registerEndpointsAdmin(app: FastifyInstance, ctx: AppContext, po
       });
       await Promise.all(workers);
       out.sort((a, b) => a.name.localeCompare(b.name));
-      reply.send({ ok: true, endpointId: parsed.data.endpointId, nodes: out });
+      // Fusion CÔTÉ SERVEUR (mergeProbedTopology — même règle que 11-proxmox-topology.sh
+      // et que la sync automatique topologysync) : valeurs existantes ≠ A_CHANGER
+      // conservées, nœuds nouveaux ajoutés. Base de fusion = topologie COURANTE
+      // du formulaire (`current` — édition manuelle non sauvée préservée), sinon
+      // celle du fichier/config. `added` = réellement nouveaux.
+      const existingTopo =
+        parsed.data.current ?? ctx.config.endpoints.find((e) => e.id === parsed.data.endpointId)?.topology?.nodes ?? [];
+      const merged = mergeProbedTopology(existingTopo, out);
+      reply.send({ ok: true, endpointId: parsed.data.endpointId, nodes: merged.nodes, added: merged.added, probed: out.length });
     } catch (err) {
       reply.code(422).send({ error: (err as Error).message });
     }
@@ -240,30 +255,13 @@ export function registerEndpointsAdmin(app: FastifyInstance, ctx: AppContext, po
     if (!user) return reply.code(403).send({ error: ADMIN_MSG });
     if (ctx.config.mock) return reply.code(422).send({ error: 'mode mock — reload indisponible' });
     try {
-      const doc = readClusters();
-      const cfgs = clustersDocToConfigs(doc as unknown as z.infer<typeof clustersSchema>);
-      const allSites = loadSites(process.cwd());
-      const rts = buildRuntimes(cfgs.endpoints, allSites, ctx.logger, ctx.config.tlsRejectUnauthorized);
-      const oldIds = new Set(ctx.endpoints.map((e) => e.id));
-      const newIds = new Set(rts.map((e) => e.id));
-      // Swap (après construction réussie uniquement) :
-      ctx.config.endpoints = cfgs.endpoints;
-      ctx.config.pbs = cfgs.pbs;
-      ctx.config.defaultEndpointId = cfgs.defaultEndpointId;
-      ctx.endpoints.length = 0;
-      ctx.endpoints.push(...rts);
-      poller.reloadEndpoints(rts);
+      const r = hotReloadEndpoints(ctx, poller);
       ctx.auth.audit.append(user, 'endpoints.reload', '-', {
-        added: rts.map((r) => r.id).filter((id) => !oldIds.has(id)),
-        removed: [...oldIds].filter((id) => !newIds.has(id)),
-        kept: rts.map((r) => r.id).filter((id) => oldIds.has(id)),
+        added: r.added,
+        removed: r.removed,
+        kept: r.kept,
       });
-      reply.send({
-        ok: true,
-        added: rts.map((r) => r.id).filter((id) => !oldIds.has(id)),
-        removed: [...oldIds].filter((id) => !newIds.has(id)),
-        kept: rts.map((r) => r.id).filter((id) => oldIds.has(id)),
-      });
+      reply.send({ ok: true, ...r });
     } catch (err) {
       reply.code(422).send({ error: (err as Error).message });
     }

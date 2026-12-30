@@ -156,26 +156,18 @@ export function ServersAdmin() {
     setError(null);
     setTopoMsg(null);
     try {
-      const res = await adminApi.probeTopology(epForm.id);
+      // `current` = topologie du formulaire (éditions manuelles non sauvées
+      // préservées par la fusion côté serveur).
+      const res = await adminApi.probeTopology(epForm.id, epForm.topo);
       if (!res.ok) {
         setTopoMsg(res.error ?? 'sonde KO');
         return;
       }
-      // Fusion par nom : les valeurs existantes (≠ A_CHANGER) sont CONSERVÉES
-      // (même règle que 11-proxmox-topology.sh), les nouveaux nœuds ajoutés.
-      const byName = new Map(epForm.topo.map((n) => [n.name, n]));
-      for (const pn of res.nodes) {
-        const existing = byName.get(pn.name);
-        byName.set(pn.name, {
-          name: pn.name,
-          ...(pn.url ? { url: pn.url } : {}),
-          site: existing && !/A_CHANGER/i.test(existing.site) ? existing.site : pn.site,
-          batiment: existing && !/A_CHANGER/i.test(existing.batiment) ? existing.batiment : pn.batiment,
-          salle: existing && !/A_CHANGER/i.test(existing.salle) ? existing.salle : pn.salle,
-        });
-      }
-      setEpForm({ ...epForm, topo: [...byName.values()] });
-      setTopoMsg(t('admin.servers.topoProbed', { n: res.nodes.length }));
+      // Fusion CÔTÉ SERVEUR (mergeProbedTopology — mêmes règles que la sync
+      // automatique topologysync) : valeurs existantes ≠ A_CHANGER conservées,
+      // nœuds nouveaux ajoutés. Le formulaire reçoit la topologie fusionnée.
+      setEpForm({ ...epForm, topo: res.nodes.map((n) => ({ ...n })) });
+      setTopoMsg(t('admin.servers.topoProbed', { n: res.probed ?? res.nodes.length, added: res.added?.length ?? 0 }));
     } catch (e) {
       err(e);
     } finally {
@@ -357,20 +349,30 @@ export function ServersAdmin() {
               </TableRow>
               {/* Plan 73 (retours utilisateur) — topologie DÉTAILLÉE sous le
                   cluster : UNE SOUS-LIGNE PAR NŒUD (même contenu que le
-                  formulaire d'édition) : name — site / bâtiment / salle (+ url). */}
-              {(ep.topology?.nodes ?? []).map((n) => (
-                <TableRow key={`${ep.id}-topo-${n.name}`} className="border-t-0 bg-secondary/20 hover:bg-secondary/20">
-                  {/* Cellule vide = colonne Id : le nœud s'aligne SOUS la colonne Nom
-                      (retour utilisateur — « en dessous du nom du cluster »). */}
-                  <TableCell className="py-0.5" />
-                  <TableCell colSpan={7} className="py-0.5">
-                    <span className="font-mono text-[11px] text-muted-foreground">
-                      {n.name} — {n.site} / {n.batiment} / {n.salle}
-                      {n.url ? ` · ${n.url}` : ''}
-                    </span>
-                  </TableCell>
-                </TableRow>
-              ))}
+                  formulaire d'édition) : name — site / bâtiment / salle (+ url).
+                  Badge « obsolète » si le nœud est déclaré mais absent du
+                  cluster réel (signalé par topologysync — retrait via Éditer). */}
+              {(ep.topology?.nodes ?? []).map((n) => {
+                const obsolete = (ep.obsoleteNodes ?? []).includes(n.name);
+                return (
+                  <TableRow key={`${ep.id}-topo-${n.name}`} className="border-t-0 bg-secondary/20 hover:bg-secondary/20">
+                    {/* Cellule vide = colonne Id : le nœud s'aligne SOUS la colonne Nom
+                        (retour utilisateur — « en dessous du nom du cluster »). */}
+                    <TableCell className="py-0.5" />
+                    <TableCell colSpan={7} className="py-0.5">
+                      <span className="font-mono text-[11px] text-muted-foreground">
+                        {n.name} — {n.site} / {n.batiment} / {n.salle}
+                        {n.url ? ` · ${n.url}` : ''}
+                      </span>
+                      {obsolete && (
+                        <Badge tone="warn" className="ml-2">
+                          {t('admin.servers.obsoleteNode')}
+                        </Badge>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
               </>
             ))}
           </TableBody>

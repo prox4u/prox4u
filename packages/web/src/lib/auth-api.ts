@@ -106,12 +106,20 @@ export const adminApi = {
     }),
   probeEndpoint: (input: { url: string; user: string; tokenId: string; tokenValue: string }) =>
     request<ProbeResult>('/api/admin/endpoints/probe', { method: 'POST', body: JSON.stringify(input) }),
-  probeTopology: (endpointId: string) =>
-    request<ProbeTopologyResult>('/api/admin/endpoints/probe-topology', { method: 'POST', body: JSON.stringify({ endpointId }) }),
+  probeTopology: (endpointId: string, current?: TopoNodeForm[]) =>
+    request<ProbeTopologyResult>('/api/admin/endpoints/probe-topology', {
+      method: 'POST',
+      body: JSON.stringify(current ? { endpointId, current } : { endpointId }),
+    }),
   probePbs: (input: { url: string; apiId: string; apiToken: string }) =>
     request<ProbeResult>('/api/admin/endpoints/probe-pbs', { method: 'POST', body: JSON.stringify(input) }),
   reloadEndpoints: () =>
     request<ReloadResult>('/api/admin/endpoints/reload', { method: 'POST' }),
+
+  /** Plan 74 — éditeur .env write-only : catalogue SANS valeurs + patch (vide = conserver). */
+  env: () => request<EnvState>('/api/admin/env'),
+  saveEnv: (patch: Record<string, string>) =>
+    request<EnvSaveResult>('/api/admin/env', { method: 'PUT', body: JSON.stringify({ patch }) }),
 
   /** `moduleIds` optionnel : pré-sélection des modules du nouvel user (défaut serveur = tous les modules activés globalement). */
   createUser: (input: { username: string; displayName: string; password: string; role: Role; groupIds: string[]; moduleIds?: string[] }) =>
@@ -196,6 +204,8 @@ export interface EndpointRow {
   env?: string;
   caFile?: string;
   topology?: { nodes: TopoNodeForm[] };
+  /** Nœuds déclarés absents du cluster réel (signalés par topologysync — jamais supprimés auto). */
+  obsoleteNodes?: string[];
 }
 
 export interface PbsRow {
@@ -249,7 +259,12 @@ export interface ProbeResult {
 export interface ProbeTopologyResult {
   ok: boolean;
   endpointId: string;
-  nodes: Array<{ name: string; url?: string; comment: string; site: string; batiment: string; salle: string }>;
+  /** Topologie FUSIONNÉE côté serveur (valeurs existantes ≠ A_CHANGER conservées, tri alphabétique). */
+  nodes: TopoNodeForm[];
+  /** Noms des nœuds réellement nouveaux ramenés par la sonde. */
+  added?: string[];
+  /** Nombre de nœuds sondés sur le PVE. */
+  probed?: number;
   error?: string;
 }
 
@@ -258,5 +273,28 @@ export interface ReloadResult {
   added: string[];
   removed: string[];
   kept: string[];
+  error?: string;
+}
+
+// --- Plan 74 — éditeur .env write-only TOTAL (lot ③ du plan 73 reporté) ---
+
+export interface EnvKeyRow {
+  key: string;
+  sensitive: boolean;
+  warn?: 'hmac';
+  isSet: boolean;
+}
+
+export interface EnvState {
+  exists: boolean;
+  themes: Array<{ id: string; keys: EnvKeyRow[] }>;
+  fetchedAt: number;
+}
+
+export interface EnvSaveResult {
+  ok: boolean;
+  updated: string[];
+  added: string[];
+  requiresRestart: boolean;
   error?: string;
 }

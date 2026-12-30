@@ -23,6 +23,7 @@ import { InfluxShards } from '../../components/admin/influx-shards';
 import { InfluxBackup } from '../../components/admin/influx-backup';
 import { UserManager } from '../../components/admin/user-manager';
 import { ServersAdmin } from '../../components/admin/servers-admin';
+import { EnvAdmin } from '../../components/admin/env-admin';
 
 type Tab = 'catalog' | 'servers' | 'groups' | 'users' | 'nsca' | 'thresholds' | 'costs' | 'whatif' | 'announcements' | 'notify' | 'statusPage' | 'prometheus' | 'auditWeights' | 'influxdb' | 'audit' | 'backup' | 'health';
 
@@ -117,7 +118,12 @@ export function AdminPage() {
       ) : tab === 'servers' ? (
         // Plan 73 — CRUD clusters.json (endpoints PVE + PBS + topologie),
         // tokens write-only, application à chaud sans redémarrage.
-        <ServersAdmin />
+        // Plan 74 (fusion) — éditeur .env write-only empilé sous la même
+        // page (même pattern que l'onglet « Seuils »).
+        <div className="space-y-6">
+          <ServersAdmin />
+          <EnvAdmin />
+        </div>
       ) : tab === 'nsca' ? (
         <NscaConfig onDone={() => void load()} />
       ) : tab === 'thresholds' ? (

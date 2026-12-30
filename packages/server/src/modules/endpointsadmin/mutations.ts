@@ -105,6 +105,52 @@ export function splitComment(comment: string | null | undefined): { site: string
   };
 }
 
+/** Nœud sondé (probe-topology / sonde topologysync) — forme enrichie du comment. */
+export interface ProbedNode {
+  name: string;
+  url?: string;
+  comment?: string;
+  site: string;
+  batiment: string;
+  salle: string;
+}
+
+/**
+ * Fusion des nœuds sondés dans la topologie existante — MÊME règle que
+ * `11-proxmox-topology.sh --write` et que l'ancien merge client (probeTopo) :
+ * par nom, les valeurs existantes ≠ A_CHANGER sont CONSERVÉES, l'url sondée
+ * prime, les nœuds inconnus sont AJOUTÉS (localisation issue du comment PVE
+ * via splitComment, sinon mots-clés A_CHANGER). Tri alphabétique stable.
+ * `added` = noms réellement nouveaux (pour traçabilité/audit).
+ */
+export function mergeProbedTopology(existing: TopoNode[], probed: ProbedNode[]): { nodes: TopoNode[]; added: string[] } {
+  const byName = new Map(existing.map((n) => [n.name, n]));
+  const added: string[] = [];
+  for (const p of probed) {
+    const prev = byName.get(p.name);
+    byName.set(p.name, {
+      name: p.name,
+      ...(p.url ? { url: p.url } : prev?.url ? { url: prev.url } : {}),
+      site: prev && !/A_CHANGER/i.test(prev.site) ? prev.site : p.site,
+      batiment: prev && !/A_CHANGER/i.test(prev.batiment) ? prev.batiment : p.batiment,
+      salle: prev && !/A_CHANGER/i.test(prev.salle) ? prev.salle : p.salle,
+    });
+    if (!prev) added.push(p.name);
+  }
+  const nodes = [...byName.values()].sort((a, b) => a.name.localeCompare(b.name));
+  return { nodes, added };
+}
+
+/**
+ * Nœuds déclarés dans `topology.nodes[]` mais ABSENTS du cluster réel —
+ * SIGNALÉS seulement (jamais supprimés automatiquement : un nœud en
+ * maintenance/pending peut revenir ; le retrait se fait via ÉDITER).
+ */
+export function obsoleteTopologyNames(existing: TopoNode[], realNames: string[]): string[] {
+  const real = new Set(realNames);
+  return existing.filter((n) => !real.has(n.name)).map((n) => n.name);
+}
+
 /** Upsert endpoint — copie défensive. `created` indique si l'id est nouveau. */
 export function epUpsert(doc: ClustersDoc, input: EpInput): { doc: ClustersDoc; created: boolean } {
   if (!EP_ID_RE.test(input.id)) throw new Error(`id « ${input.id} » invalide — [a-zA-Z0-9][a-zA-Z0-9_-]* attendu`);

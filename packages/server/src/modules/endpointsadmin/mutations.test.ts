@@ -3,11 +3,14 @@ import {
   assertCaFileSafe,
   epRemove,
   epUpsert,
+  mergeProbedTopology,
+  obsoleteTopologyNames,
   pbsRemove,
   pbsUpsert,
   splitComment,
   stripSecrets,
   type ClustersDoc,
+  type TopoNode,
 } from './mutations.js';
 
 function seed(): ClustersDoc {
@@ -135,5 +138,65 @@ describe('mutations endpointsadmin (plan 73)', () => {
     expect(() => assertCaFileSafe('certs/../../etc/passwd')).toThrow(/traversée/);
     expect(() => assertCaFileSafe('')).toThrow();
     expect(() => assertCaFileSafe('certs/pbs-ca.pem')).not.toThrow();
+  });
+
+  describe('mergeProbedTopology (fusion sonde/sync auto — même règle que 11-proxmox-topology.sh)', () => {
+    const existing: TopoNode[] = [
+      { name: 'n1', url: 'https://10.0.0.1:8006', site: 'SITE_A', batiment: 'BAT_A', salle: 'SALLE_1' },
+      { name: 'n2', site: 'SITE_A_CHANGER', batiment: 'BATIMENT_A_CHANGER', salle: 'SALLE_A_CHANGER' },
+    ];
+
+    it('nœud existant : localisation conservée (≠ A_CHANGER), url sondée mise à jour', () => {
+      const { nodes, added } = mergeProbedTopology(existing, [
+        { name: 'n1', url: 'https://10.0.0.9:8006', site: 'AUTRE', batiment: 'AUTRE', salle: 'AUTRE' },
+      ]);
+      expect(added).toEqual([]);
+      expect(nodes.find((n) => n.name === 'n1')).toEqual({
+        name: 'n1',
+        url: 'https://10.0.0.9:8006',
+        site: 'SITE_A',
+        batiment: 'BAT_A',
+        salle: 'SALLE_1',
+      });
+    });
+
+    it('nœud existant en A_CHANGER : valeurs sondées APPLIQUÉES', () => {
+      const { nodes } = mergeProbedTopology(existing, [
+        { name: 'n2', site: 'SITE_B', batiment: 'BAT_B', salle: 'SALLE_2' },
+      ]);
+      expect(nodes.find((n) => n.name === 'n2')).toMatchObject({ site: 'SITE_B', batiment: 'BAT_B', salle: 'SALLE_2' });
+    });
+
+    it('nœud nouveau : AJOUTÉ (url + localisation), tri alphabétique, added renseigné', () => {
+      const { nodes, added } = mergeProbedTopology(existing, [
+        { name: 'n0', url: 'https://10.0.0.0:8006', site: 'S', batiment: 'B', salle: 'X' },
+        { name: 'n3', site: 'SITE_A_CHANGER', batiment: 'BATIMENT_A_CHANGER', salle: 'SALLE_A_CHANGER' },
+      ]);
+      expect(added).toEqual(['n0', 'n3']);
+      expect(nodes.map((n) => n.name)).toEqual(['n0', 'n1', 'n2', 'n3']);
+      expect(nodes.find((n) => n.name === 'n0')!.url).toBe('https://10.0.0.0:8006');
+    });
+
+    it('sans url sondée : celle existante est CONSERVÉE', () => {
+      const { nodes } = mergeProbedTopology(existing, [{ name: 'n1', site: 'S', batiment: 'B', salle: 'X' }]);
+      expect(nodes.find((n) => n.name === 'n1')!.url).toBe('https://10.0.0.1:8006');
+    });
+
+    it('topologie vide : tous les nœuds sondés sont ajoutés', () => {
+      const { nodes, added } = mergeProbedTopology([], [{ name: 'x1', site: 'S', batiment: 'B', salle: 'X' }]);
+      expect(added).toEqual(['x1']);
+      expect(nodes).toHaveLength(1);
+    });
+  });
+
+  it('obsoleteTopologyNames : déclarés absents du cluster réel (signalés, jamais supprimés)', () => {
+    const existing: TopoNode[] = [
+      { name: 'n1', site: 'S', batiment: 'B', salle: 'X' },
+      { name: 'n2', site: 'S', batiment: 'B', salle: 'X' },
+      { name: 'n3', site: 'S', batiment: 'B', salle: 'X' },
+    ];
+    expect(obsoleteTopologyNames(existing, ['n1', 'n3'])).toEqual(['n2']);
+    expect(obsoleteTopologyNames(existing, ['n1', 'n2', 'n3'])).toEqual([]);
+    expect(obsoleteTopologyNames(existing, [])).toEqual(['n1', 'n2', 'n3']);
   });
 });

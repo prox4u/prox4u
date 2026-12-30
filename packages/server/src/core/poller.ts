@@ -249,6 +249,14 @@ export interface AppContext {
    */
   nsca?: NscaStore;
   /**
+   * Vue du module topologysync (sync AUTO de la topologie clusters.json) :
+   * nœuds déclarés dans `topology.nodes[]` mais ABSENTS du cluster réel
+   * (signalés — jamais supprimés automatiquement). Consommé par
+   * GET /api/admin/endpoints (badge « obsolète »). Posé par
+   * registerTopologySync ; absent des mocks de tests et en mode mock.
+   */
+  topologySync?: { getObsoleteNodes(endpointId: string): string[] };
+  /**
    * Store timeline (data/timeline-events.jsonl — piste C1, GitHub #49) :
    * flips up/down des nœuds archivés par le poller ; transitions d'alarmes
    * archivées par l'AlarmEngine ; relu par GET /api/timeline. Optionnel
