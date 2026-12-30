@@ -416,10 +416,16 @@ echo "$NOW" > "$STAMP"
 timeout -k 5 240 python3 - <<'PY'
 import json, subprocess, sys
 
+def _cmd(*args):
+    # Les appels passent '--format json' en UN argument (avec espace) : on
+    # découpe chaque argument sur ses espaces pour obtenir argv réel
+    # (ceph refuse '--format json' en argument unique → rc≠0 → tout vide).
+    return ['ceph'] + [a for arg in args for a in arg.split()]
+
 def jrun(*args):
-    """Appel ceph --format json ; (None, None) si KO (section sautée)."""
+    """Appel ceph --format json ; None si KO (section sautée)."""
     try:
-        p = subprocess.run(['ceph', *args], capture_output=True, text=True, timeout=20)
+        p = subprocess.run(_cmd(*args), capture_output=True, text=True, timeout=20)
         if p.returncode != 0:
             return None
         return json.loads(p.stdout)
@@ -428,7 +434,7 @@ def jrun(*args):
 
 def run(*args):
     try:
-        p = subprocess.run(['ceph', *args], capture_output=True, text=True, timeout=20)
+        p = subprocess.run(_cmd(*args), capture_output=True, text=True, timeout=20)
         return p.stdout if p.returncode == 0 else None
     except Exception:
         return None
