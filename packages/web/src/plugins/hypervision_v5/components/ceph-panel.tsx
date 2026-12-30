@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Info } from 'lucide-react';
 import type { CephPayload } from '@prox4u/shared';
 import {
   cephHealthTone,
@@ -40,11 +41,29 @@ function UsageBar({ pct, wide }: { pct: number | null; wide?: boolean }) {
   );
 }
 
+/** Icône « ⓘ » + infobulle au survol — explication d'un terme/mesure Ceph. */
+function InfoHint({ text }: { text: string }) {
+  return (
+    <span className="group relative ml-1 inline-flex align-middle">
+      <Info className="h-3 w-3 cursor-help text-muted-foreground" aria-hidden />
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1.5 w-60 -translate-x-1/2 rounded-md border border-border bg-popover px-2 py-1.5 text-[10px] font-normal normal-case leading-snug text-popover-foreground opacity-0 shadow-md transition-opacity group-hover:opacity-100"
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
 /** Tuile KPI : libellé discret + valeur grande colorée selon le ton. */
-function Kpi({ label, children, sub }: { label: string; children: ReactNode; sub?: string }) {
+function Kpi({ label, hint, children, sub }: { label: string; hint?: string; children: ReactNode; sub?: string }) {
   return (
     <div className="rounded-md border border-border px-2.5 py-2">
-      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
+        {label}
+        {hint && <InfoHint text={hint} />}
+      </div>
       <div className="mt-0.5 text-base font-semibold leading-tight">{children}</div>
       {sub && <div className="mt-0.5 text-[10px] text-muted-foreground">{sub}</div>}
     </div>
@@ -104,7 +123,10 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
           <Badge tone={hTone === 'unknown' ? 'warn' : hTone}>{health.status || '—'}</Badge>
           <div className="min-w-0 flex-1">
             <div className="mb-1 flex items-baseline justify-between text-[11px]">
-              <span className="text-muted-foreground">{t('ceph.usage')}</span>
+              <span className="text-muted-foreground">
+                {t('ceph.usage')}
+                <InfoHint text={t('ceph.hint.usage')} />
+              </span>
               <span className={`font-semibold tabular-nums ${toneClass(cephUsageTone(health.usagePct ?? 0))}`}>
                 {health.usagePct != null ? `${health.usagePct.toFixed(1)} %` : '—'}
               </span>
@@ -121,7 +143,7 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
 
       {/* ── Tuiles KPI ───────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Kpi label={t('ceph.osds')}>
+        <Kpi label={t('ceph.osds')} hint={t('ceph.hint.osds')}>
           <span className={toneClass(osdTone)}>
             {health ? `${health.osdIn}/${health.osdTotal}` : '—'}
           </span>
@@ -131,7 +153,7 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
             ))}
           </span>
         </Kpi>
-        <Kpi label={t('ceph.pgs')}>
+        <Kpi label={t('ceph.pgs')} hint={t('ceph.hint.pgs')}>
           <span className="tabular-nums">{health?.pgTotal ?? '—'}</span>
           {data.pgs.length > 0 && (
             <span className="ml-1.5 align-middle">
@@ -146,7 +168,7 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
             </span>
           )}
         </Kpi>
-        <Kpi label={t('ceph.monitors')} sub={data.mons.map((m) => m.mon).join(', ')}>
+        <Kpi label={t('ceph.monitors')} hint={t('ceph.hint.mons')} sub={data.mons.map((m) => m.mon).join(', ')}>
           <span className="inline-flex gap-0.5">
             {data.mons.map((m) => (
               <span key={m.mon} className={`h-2.5 w-2.5 rounded-full ${m.inQuorum ? 'bg-ok' : 'bg-crit'}`} />
@@ -154,7 +176,7 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
             {data.mons.length === 0 && <span className="text-muted-foreground">—</span>}
           </span>
         </Kpi>
-        <Kpi label={t('ceph.versions')} sub={data.versions.map((v) => v.component).join(', ')}>
+        <Kpi label={t('ceph.versions')} hint={t('ceph.hint.versions')} sub={data.versions.map((v) => v.component).join(', ')}>
           <span className="tabular-nums">
             {data.versions.find((v) => v.component === 'mon')?.version.split(' ')[2] ??
               data.versions[0]?.version.split(' ')[0] ??
@@ -180,7 +202,10 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
       {/* ── OSDs (barres d'usage) ────────────────────────────────────────── */}
       {osds.length > 0 && (
         <div>
-          <div className="mb-1 text-[11px] font-medium text-muted-foreground">{t('ceph.osds')}</div>
+          <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+            {t('ceph.osds')}
+            <InfoHint text={t('ceph.hint.osds')} />
+          </div>
           <div className="space-y-1">
             {osds.map((o) => {
               return (
@@ -215,7 +240,10 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
       {/* ── Pools (capacité/usage) ───────────────────────────────────────── */}
       {data.pools.length > 0 && (
         <div>
-          <div className="mb-1 text-[11px] font-medium text-muted-foreground">{t('ceph.pools')}</div>
+          <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+            {t('ceph.pools')}
+            <InfoHint text={t('ceph.hint.pools')} />
+          </div>
           <div className="space-y-1">
             {data.pools.map((p) => (
               <div key={p.pool} className="flex items-center gap-2">
@@ -237,7 +265,10 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
       {/* ── I/O clients (échantillonné) ──────────────────────────────────── */}
       {data.io.length > 0 && (
         <div>
-          <div className="mb-1 text-[11px] font-medium text-muted-foreground">{t('ceph.io')}</div>
+          <div className="mb-1 text-[11px] font-medium text-muted-foreground">
+            {t('ceph.io')}
+            <InfoHint text={t('ceph.hint.io')} />
+          </div>
           <div className="space-y-0.5">
             {data.io.map((i) => (
               <div key={i.pool} className="flex items-center gap-2">

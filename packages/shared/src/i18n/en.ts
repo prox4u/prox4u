@@ -496,6 +496,13 @@ export const en: Record<string, string> = {
   'ceph.in': 'in',
   'ceph.out': 'out',
   'ceph.noChecks': 'no check',
+  'ceph.hint.usage': 'Cluster Ceph usage: share of the raw OSD capacity used (sum of pools ÷ total capacity).',
+  'ceph.hint.osds': 'OSD = Object Storage Daemon: each Ceph cluster disk. "2/2" = active OSDs (in) out of total declared. Green dot = disk operational; red = down or out.',
+  'ceph.hint.pgs': 'PG = Placement Group: group of objects replicated across OSDs. "active+clean" = all PGs operational and correctly replicated (healthy).',
+  'ceph.hint.mons': 'Monitors (mon): the Ceph quorum — a majority of monitors must answer for the cluster to accept writes. Green dot = in quorum.',
+  'ceph.hint.versions': 'Deployed Ceph package version (mon/mgr/osd) — useful for migrations and support.',
+  'ceph.hint.pools': 'Pool: logical storage space (like a volume). "Used" = share of the pool capacity consumed by data.',
+  'ceph.hint.io': 'Client I/O per pool: reads/writes of VMs using the pool, sampled every 60 s (ceph osd pool stats).',
 
   'nav.topology': 'Network topology',
   'nav.storage': 'Storage',
