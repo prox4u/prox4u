@@ -27,7 +27,7 @@ import type {
 } from '@prox4u/shared';
 import type { InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossesResponse, InfluxResourcesResponse, InvHistorySnapshot } from '@prox4u/shared';
 import type { TopologyChange } from '@prox4u/shared';
-import type { CephPayload } from '@prox4u/shared';
+import type { CephPayload, CephHistoryResponse } from '@prox4u/shared';
 import type {
   WhatIfScenario,
   WhatIfElement,
@@ -852,6 +852,11 @@ export function fetchNodeSensors(): Promise<NodeSensorsResponse> {
 /** Santé du cluster Ceph (HEALTH/checks, monitors, OSDs, PGs, pools, I/O, réseaux, versions) — issue GitHub #8. */
 export function fetchCeph(endpoint: string): Promise<CephPayload> {
   return getJson<CephPayload>(`/api/ceph?endpoint=${encodeURIComponent(endpoint)}`);
+}
+
+/** Historique d'usage Ceph (point C) — usage cluster + par pool, bins 1 h/3 h/1 j. */
+export function fetchCephHistory(endpoint: string, days: number): Promise<CephHistoryResponse> {
+  return getJson<CephHistoryResponse>(`/api/ceph-history?endpoint=${encodeURIComponent(endpoint)}&days=${days}`);
 }
 
 /** Métriques système hôte (load / iowait / swap / usage par cœur) — dernier point par nœud, Vue d'ensemble. */

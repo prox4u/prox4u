@@ -182,3 +182,25 @@ export function cephOsdTone(row: Pick<CephOsdRow, 'state' | 'up' | 'usagePct'>):
   const usage = cephUsageTone(row.usagePct);
   return usage === 'unknown' ? 'unknown' : usage;
 }
+/** Point d'historique d'usage Ceph (date_bin — route /api/ceph-history). */
+export interface CephHistoryPoint {
+  t: number;
+  usagePct: number | null;
+  osdTotal: number | null;
+  pgTotal: number | null;
+}
+
+/** Série d'historique d'un pool (usage % par bin). */
+export interface CephPoolHistorySeries {
+  pool: string;
+  points: { t: number; usedPct: number | null }[];
+}
+
+/** Réponse GET /api/ceph-history (point C — tendance Ceph). */
+export interface CephHistoryResponse {
+  days: number;
+  binMs: number;
+  generatedAt: number;
+  health: CephHistoryPoint[];
+  pools: CephPoolHistorySeries[];
+}

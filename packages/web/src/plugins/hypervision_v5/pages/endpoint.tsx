@@ -24,6 +24,7 @@ import { PraPanelBody } from '../components/pra-panel';
 import { CapacityChartBody } from '../components/capacity-chart';
 import { StorageCardBody } from '../components/storage-card';
 import { CephPanelBody } from '../components/ceph-panel';
+import { CephHistoryChartBody } from '../components/ceph-history-chart';
 import { NetworkCardBody } from '../components/network-card';
 import { AlertsListBody } from '../components/alerts-list';
 import { TopConsumersBody } from '../components/top-consumers';
@@ -276,6 +277,16 @@ export function EndpointPage() {
         minW: 4,
         minH: 3,
         render: () => <CephPanelBody endpointId={ep.id} />,
+      },
+      {
+        // Historique d'usage Ceph (point C — issue GitHub #8) — widget add-only
+        // (même mécanisme que `ceph` : merge pour les users existants).
+        id: 'ceph-capacity',
+        title: t('ceph.history.title'),
+        default: { w: 6, h: 4 },
+        minW: 4,
+        minH: 3,
+        render: () => <CephHistoryChartBody endpointId={ep.id} />,
       },
     );
     return defs;
