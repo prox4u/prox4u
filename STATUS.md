@@ -36,8 +36,13 @@ Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur
 - [x] Point **B** (alarmes Centreon Ceph) — commit `c7fb78f` : 4 métriques (`ceph_health` /
       `ceph_osd_out` / `ceph_pg_degraded` / `ceph_pool_usage`, cible cluster), champ « Pool Ceph »
       au formulaire, moteur v2 inchangé (hystérésis/ack/maintenance) — **TABLEAU A–F COMPLET**
+- [x] **Fixes UI graphe historique** (retours utilisateur 31/12) : arrondi des flottages InfluxDB
+      (`1.7999…` → `1.8`, route `round2`/`roundInt` + KPI/tooltip 1 déc. — `ab3c859`) ; axe Y
+      auto-adapté **avec plancher 10 %** / plafond 100 % (ni `max:100` figée ni auto pur — `1c26d09`,
+      `4c04c06`)
 - [ ] **Validation visuelle UI par l'utilisateur** (widget KPI + infobulles ⓘ + graphe historique
       + formulaire alarmes Ceph) → puis **commentaire + clôture issue #8**
+      ⚠️ après les fixes : `sudo systemctl restart prox4u` (arrondi, serveur) + **Ctrl+Maj+R** (web)
 
 ### État final (validé en base, 22:27 UTC le 30/12)
 - `ceph_health` : HEALTH_OK, osd_total=2, in=2, out=0, pg_total=33, usage 1.8 % (ProxSite1+2)
@@ -82,10 +87,12 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 # Après modif du serveur/web : cd packages/server && npm run build ; cd ../web && npm run build ; sudo systemctl restart prox4u
 ```
 
-**Actions requises après les commits `873f94c` (A/E/F), `d816b58` (C), `c7fb78f` (B)** :
-builds déjà faits sur VMIA → **`sudo systemctl restart prox4u`** (pénalité Health Score Ceph,
-widget « Historique Ceph », check d'audit, alarmes Centreon Ceph). Aucun redéploiement nœud
-(requérants : script Telegraf `.l` déjà déployé — point D).
+**Actions requises** — commits `873f94c` (A/E/F), `d816b58` (C), `c7fb78f` (B), `ab3c859`
+(arrondi), `1c26d09`+`4c04c06` (axe Y) : builds déjà faits sur VMIA →
+**`sudo systemctl restart prox4u`** (serveur : pénalité Health Score, `/api/ceph-history` arrondi,
+check d'audit, alarmes Ceph) + **Ctrl+Maj+R** dans le navigateur (web : widget « Historique Ceph »,
+arrondi KPI/tooltip, axe Y plancher 10 %). Aucun redéploiement nœud requis (script Telegraf `.l`
+déjà déployé — point D). Service déjà relancé une fois (00:15) ; relancer à nouveau pour `ab3c859`.
 
 ### Reportés (hors périmètre actuel)
 - Débit/latence par réseau + stats RGW par user/bucket (exigeraient exporter prometheus mgr / radosgw-admin)
