@@ -33,6 +33,16 @@ function numOrNull(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
+/** Arrondi à 2 décimales (les AVG InfluxDB crachent des flottages type 1.7999…). */
+function round2(v: number | null): number | null {
+  return v == null ? null : Math.round(v * 100) / 100;
+}
+
+/** Arrondi à l'entier (comptages : osd_total, pg_total). */
+function roundInt(v: number | null): number | null {
+  return v == null ? null : Math.round(v);
+}
+
 /** InfluxDB actif pour ce contexte ? (même pattern que nodetrends). */
 function influxReady(ctx: AppContext): boolean {
   return !!ctx.influx && ctx.influx.enabled;
@@ -121,9 +131,9 @@ export function registerCephRoutes(app: FastifyInstance, ctx: AppContext): void 
       ).catch(() => [] as RawPointRow[]);
       body.health = healthRows.map((r) => ({
         t: r.t == null ? 0 : influxTsToUnix(r.t),
-        usagePct: numOrNull(r.usage),
-        osdTotal: numOrNull(r.osd_total),
-        pgTotal: numOrNull(r.pg_total),
+        usagePct: round2(numOrNull(r.usage)),
+        osdTotal: roundInt(numOrNull(r.osd_total)),
+        pgTotal: roundInt(numOrNull(r.pg_total)),
       }));
     } catch {
       /* table absente → série vide */
@@ -142,7 +152,7 @@ export function registerCephRoutes(app: FastifyInstance, ctx: AppContext): void 
         const pool = String(r.pool ?? '');
         if (!pool) continue;
         if (!byPool.has(pool)) byPool.set(pool, []);
-        byPool.get(pool)!.push({ t: r.t == null ? 0 : influxTsToUnix(r.t), usedPct: numOrNull(r.used_pct) });
+        byPool.get(pool)!.push({ t: r.t == null ? 0 : influxTsToUnix(r.t), usedPct: round2(numOrNull(r.used_pct)) });
       }
       body.pools = [...byPool.entries()].map(([pool, points]) => ({ pool, points }));
     } catch {

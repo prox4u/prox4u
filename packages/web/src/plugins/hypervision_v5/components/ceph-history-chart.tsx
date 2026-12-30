@@ -88,7 +88,7 @@ export function CephHistoryChartBody({ endpointId }: { endpointId: string }) {
         borderColor: ct.tooltipBorder,
         textStyle: { color: ct.tooltipText, fontSize: 11 },
         axisPointer: { type: 'line', lineStyle: { color: ct.axisLine } },
-        valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v} %` : String(v)),
+        valueFormatter: (v: unknown) => (typeof v === 'number' ? `${v.toFixed(1)} %` : String(v)),
       },
       ...(hasPoolSeries
         ? { legend: { top: 0, right: 0, itemWidth: 12, itemHeight: 3, textStyle: { color: ct.legend, fontSize: 10 } } }
@@ -136,13 +136,13 @@ export function CephHistoryChartBody({ endpointId }: { endpointId: string }) {
           <div>
             <div className="text-xs text-muted-foreground">{t('ceph.history.kpiUsage')}</div>
             <div className="font-semibold tabular-nums">
-              {kpis.lastUsage != null ? `${kpis.lastUsage} %` : '—'}
+              {kpis.lastUsage != null ? `${kpis.lastUsage.toFixed(1)} %` : '—'}
             </div>
           </div>
           <div>
             <div className="text-xs text-muted-foreground">{t('ceph.history.kpiPoolMax')}</div>
             <div className="font-semibold tabular-nums">
-              {kpis.worst != null ? `${kpis.worst.pct} % — ${kpis.worst.pool}` : '—'}
+              {kpis.worst != null ? `${kpis.worst.pct.toFixed(1)} % — ${kpis.worst.pool}` : '—'}
             </div>
           </div>
         </div>
