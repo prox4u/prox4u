@@ -22,6 +22,14 @@
 
 Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur) — CLI `ceph` sur le nœud mon.
 
+### Où en est-on (checklist de reprise)
+- [x] Collecte Telegraf `.k` déployée sur ProxSite1/ProxSite2/proxmox — tables `ceph_*` écrites toutes les ~60 s
+- [x] Données validées en base : HEALTH_OK, osd.0 **+** osd.1, lab-rbd **+** .mgr, 33 PG, mon ProxSite1
+- [x] Serveur : `/api/ceph` (flags en requête séparée) + widget KPI + boutons ⓘ accessibles — prox4u redémarré
+- [x] Docs : post-mortem (`docs/postmortem-module-ceph-2026-12-30.md`), idées ProxMenux (`IDEES-proxmenux.md`), plans A–F ci-dessous
+- [ ] **Validation visuelle UI par l'utilisateur** (widget KPI + infobulles ⓘ) → puis **commentaire + clôture issue #8**
+- [ ] Points A–F ci-dessous (aucun démarré ; reco : B + C puis A)
+
 ### État final (validé en base, 22:27 UTC le 30/12)
 - `ceph_health` : HEALTH_OK, osd_total=2, in=2, out=0, pg_total=33, usage 1.8 % (ProxSite1+2)
 - `ceph_osd` : **osd.0 ET osd.1** (usage/weight/state/up) — les 2 au même timestamp (fix anti-fusion)
@@ -75,13 +83,18 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 ## 🔜 Pistes Ceph — points possibles + plans (état 2026-12-30)
 
 ### Contrainte « pas prometheus » — DÉCISION actée 2026-12-30 : on fait sans, définitivement
-| Point | prometheus nécessaire ? | Réalité / alternative sans |
+
+**Peut-on s'en passer avec une autre solution ? OUI** — pour tout, sauf le split réseau exact :
+
+| Besoin | Solution sans prometheus | Statut / limite |
 |---|---|---|
-| Débit par réseau (public/cluster) | **Oui** — perf counters internes Ceph, aucune CLI équivalente ; seul `mgr/prometheus` (+ scraper) les expose | Hors portée assumée (métrique de tunability, consultable via dashboard Ceph natif si besoin). Approximation possible sans nouveau composant : trafic **interface** Telegraf `net` (déjà collecté) taggé du sous-réseau Ceph (`ceph_net`) — étiqueter « trafic interface (approx.) » ; ou `ceph tell osd.* perf dump` (CLI admin socket, débit cluster agrégé, plus lourd) |
-| RGW par user/bucket | **Non** — `radosgw-admin user stats` / `bucket stats` sont en CLI | Reporté uniquement car **pas de RGW déployé au labo** ; redeviendra accessible si RGW déployé |
-| Latences OSD | Non — `ceph osd perf` | **Déjà collecté** (commit_ms/apply_ms) |
-| I/O clients par pool | Non — `ceph osd pool stats` | **Déjà collecté** |
-| Tout le reste (A–F ci-dessous) | Non | CLI `ceph` + Telegraf suffisent — **aucune dépendance prometheus au plan A–F** |
+| Débit réseau « Ceph-like » | **① Plugin Telegraf `net`** (déjà collecté, zéro nouveau composant) : trafic par interface taggé du sous-réseau Ceph (`ceph_net` public 192.168.1.0/24) → à étiqueter « trafic interface (approx.) » ; **② `ceph tell osd.* perf dump`** (admin socket = CLI) : compteurs d'octets par OSD agrégés = débit cluster réel (throttle nécessaire) | ① = proxy interface (tout le trafic de l'interface) ; ② = agrégat cluster. Le **split public/cluster exact** n'existe qu'en perf counters mgr — assumé hors portée (dashboard Ceph natif en dépannage) |
+| Débit cluster par OSD (finesse) | ② ci-dessus (`perf dump` : op_in_bytes/op_out_bytes/latences par OSD) | CLI — faisable si besoin un jour |
+| RGW par user/bucket | `radosgw-admin user stats` / `bucket stats` — **CLI pur** | Rien au labo (pas de RGW) ; redevient accessible si RGW déployé |
+| Latences OSD | `ceph osd perf` | **Déjà collecté** (commit_ms/apply_ms) |
+| I/O clients par pool | `ceph osd pool stats` | **Déjà collecté** |
+| Dashboard web Ceph natif (option dépannage) | Module `mgr/dashboard` (API HTTPS propre, **pas** prometheus) | Non activé au labo ; activable à la demande (`ceph mgr module enable dashboard`) |
+| Tout le plan A–F | CLI `ceph` + Telegraf | **Aucune dépendance prometheus** |
 
 ### Points candidats (valeur décroissante)
 | # | Point | Apport | Effort |
