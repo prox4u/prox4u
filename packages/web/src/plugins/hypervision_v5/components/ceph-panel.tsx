@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { Info } from 'lucide-react';
 import type { CephPayload } from '@prox4u/shared';
@@ -41,18 +42,55 @@ function UsageBar({ pct, wide }: { pct: number | null; wide?: boolean }) {
   );
 }
 
-/** Icône « ⓘ » + infobulle au survol — explication d'un terme/mesure Ceph. */
+/**
+ * Bouton « ⓘ » accessible : infobulle en PORTAL (fixed — jamais rognée par
+ * l'overflow-hidden de la carte widget), ouvrable au survol, au focus clavier
+ * ET au clic/tap (mobile). Un seul point d'entrée visuel, sémantique button.
+ */
 function InfoHint({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const btnRef = useRef<HTMLButtonElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
+
+  const place = () => {
+    const r = btnRef.current?.getBoundingClientRect();
+    if (r) setPos({ top: r.top - 8, left: Math.min(Math.max(r.left + r.width / 2, 140), window.innerWidth - 140) });
+  };
+  const show = () => {
+    place();
+    setOpen(true);
+  };
+  const hide = () => setOpen(false);
+
   return (
-    <span className="group relative ml-1 inline-flex align-middle" title={text}>
-      <Info className="h-3 w-3 cursor-help text-muted-foreground" aria-hidden />
-      <span
-        role="tooltip"
-        className="pointer-events-none absolute bottom-full left-1/2 z-50 mb-1.5 w-60 -translate-x-1/2 rounded-md border border-border bg-card px-2 py-1.5 text-[10px] font-normal normal-case leading-snug text-card-foreground opacity-0 shadow-lg transition-opacity group-hover:opacity-100"
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        aria-label={text}
+        aria-expanded={open}
+        className="ml-1 inline-flex cursor-help align-middle text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground focus-visible:outline-none"
+        onMouseEnter={show}
+        onMouseLeave={hide}
+        onFocus={show}
+        onBlur={hide}
+        onClick={() => (open ? hide() : show())}
       >
-        {text}
-      </span>
-    </span>
+        <Info className="h-3.5 w-3.5" aria-hidden />
+      </button>
+      {open &&
+        pos &&
+        createPortal(
+          <span
+            role="tooltip"
+            style={{ top: pos.top, left: pos.left, transform: 'translate(-50%, -100%)' }}
+            className="pointer-events-none fixed z-[100] w-72 rounded-md border border-border bg-card px-2.5 py-2 text-[10px] font-normal leading-snug text-card-foreground shadow-lg"
+          >
+            {text}
+          </span>,
+          document.body,
+        )}
+    </>
   );
 }
 
