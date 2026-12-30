@@ -291,8 +291,18 @@ export function CephPanelBody({ endpointId, node }: { endpointId: string; node?:
                 <span className="min-w-0 flex-1">
                   <UsageBar pct={p.usedPct} wide />
                 </span>
-                <span className="w-24 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+                <span className="w-40 shrink-0 text-right text-[10px] tabular-nums text-muted-foreground">
+                  {p.objects != null && (
+                    <span className="mr-1.5">
+                      {p.objects.toLocaleString('fr-FR')} {t('ceph.pools.objects')}
+                    </span>
+                  )}
                   {GiB(p.usedBytes)} / {GiB(p.totalBytes)} GiB
+                  {p.quotaMaxBytes != null && p.quotaMaxBytes > 0 && (
+                    <span className="ml-1.5" title={t('ceph.pools.quota')}>
+                      ≤ {GiB(p.quotaMaxBytes)} GiB
+                    </span>
+                  )}
                 </span>
               </div>
             ))}

@@ -28,7 +28,8 @@ Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur
 - [x] Serveur : `/api/ceph` (flags en requête séparée) + widget KPI + boutons ⓘ accessibles — prox4u redémarré
 - [x] Docs : post-mortem (`docs/postmortem-module-ceph-2026-12-30.md`), idées ProxMenux (`IDEES-proxmenux.md`), plans A–F ci-dessous
 - [ ] **Validation visuelle UI par l'utilisateur** (widget KPI + infobulles ⓘ) → puis **commentaire + clôture issue #8**
-- [ ] Points A–F ci-dessous (aucun démarré ; reco : B + C puis A)
+- [x] Point **D** (objets+quotas par pool) — script `.l` fait, gates verts ; **redéploiement nœuds requis**
+- [ ] Points A/B/C/E/F ci-dessous (reco : B + C puis A puis E/F)
 
 ### État final (validé en base, 22:27 UTC le 30/12)
 - `ceph_health` : HEALTH_OK, osd_total=2, in=2, out=0, pg_total=33, usage 1.8 % (ProxSite1+2)
@@ -41,7 +42,7 @@ Santé du cluster de stockage Ceph, **sans exporter mgr** (décision utilisateur
 
 ### Composants
 - **Collecte** : script Telegraf exec `prox4u-telegraf-ceph.sh` — template `deploiement/60-telegraf-nodes.sh`
-  **VERSION 2026-12-30.k**, md5 `400691feb8d8b702b085271e8d5283ee` (commit `19d21cf`) ; throttle 60 s ;
+  **VERSION 2026-12-30.l** (objets+quotas pool, champs conditionnels), commit à venir ; throttle 60 s ;
   silencieux sans Ceph/python3 ; **self-test intégré** (exécute le script installé à l'installation,
   affiche N lignes ou l'échec + marqueur VERSION)
 - **Format line protocol (spécifique Telegraf 1.40 / InfluxDB 3 Core — ne pas réintroduire)** :

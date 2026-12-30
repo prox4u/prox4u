@@ -178,7 +178,7 @@ export async function fetchCephData(ctx: AppContext, opts: CephFetchOptions): Pr
   out.pools = latestByKey<SqlRow>(
     await safe(
       ctx,
-      ['node', 'pool', 'used_pct', 'used_bytes', 'total_bytes', 'time'],
+      ['node', 'pool', 'used_pct', 'used_bytes', 'total_bytes', 'objects', 'quota_max_objects', 'quota_max_bytes', 'time'],
       ['node', 'pool', 'time'],
       (cols) => `SELECT ${cols.join(', ')} FROM ceph_pool WHERE ${WINDOW} ${nodeFilter} ORDER BY time DESC`,
     ),
@@ -188,6 +188,9 @@ export async function fetchCephData(ctx: AppContext, opts: CephFetchOptions): Pr
     usedPct: num(r.used_pct),
     usedBytes: num(r.used_bytes),
     totalBytes: num(r.total_bytes),
+    objects: num(r.objects),
+    quotaMaxObjects: num(r.quota_max_objects),
+    quotaMaxBytes: num(r.quota_max_bytes),
   }));
 
   // --- I/O clients par pool ------------------------------------------------------

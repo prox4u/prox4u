@@ -503,6 +503,8 @@ export const en: Record<string, string> = {
   'ceph.hint.versions': 'Deployed Ceph package version (mon/mgr/osd) — useful for migrations and support.',
   'ceph.hint.pools': 'Pool: logical storage space (like a volume). "Used" = share of the pool capacity consumed by data.',
   'ceph.hint.io': 'Client I/O per pool: reads/writes of VMs using the pool, sampled every 60 s (ceph osd pool stats).',
+  'ceph.pools.objects': 'objects',
+  'ceph.pools.quota': 'Pool byte quota (ceph df detail)',
 
   'nav.topology': 'Network topology',
   'nav.storage': 'Storage',

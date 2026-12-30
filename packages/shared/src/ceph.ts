@@ -74,6 +74,12 @@ export interface CephPoolRow {
   usedPct: number | null;
   usedBytes: number | null;
   totalBytes: number | null;
+  /** Nb d'objets du pool (ceph df detail) — null si absent. */
+  objects: number | null;
+  /** Quota objets (0/null = pas de quota) — null si absent. */
+  quotaMaxObjects: number | null;
+  /** Quota octets (0/null = pas de quota) — null si absent. */
+  quotaMaxBytes: number | null;
 }
 
 /** I/O clients par pool (table `ceph_io`, échantillonné — pas de débit natif). */

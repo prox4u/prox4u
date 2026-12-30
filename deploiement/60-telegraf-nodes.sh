@@ -398,7 +398,7 @@ if [[ $DRY_RUN -eq 0 ]]; then
 # Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
 # protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
 # de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
-# VERSION: 2026-12-30.k (tag k par ligne — anti-fusion inconditionnel)
+# VERSION: 2026-12-30.l (pool : objets + quotas conditionnels — anti-régression shape)
 set -euo pipefail
 command -v ceph >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
@@ -647,6 +647,18 @@ if isinstance(dfd, dict):
             pf.append('used_pct=%s' % pct)
         pf.append('used_bytes=%d' % int(used or 0))
         pf.append('total_bytes=%d' % int(tot or 0))
+        # objets + quotas (ceph df detail → pools[].stats) — champs conditionnels
+        # (omis si absents/invalide, jamais nan) : pas de régression si la shape
+        # du build diffère.
+        objs = s.get('objects')
+        if isinstance(objs, (int, float)):
+            pf.append('objects=%d' % int(objs))
+        qmo = s.get('quota_max_objects')
+        if isinstance(qmo, (int, float)) and qmo > 0:
+            pf.append('quota_max_objects=%d' % int(qmo))
+        qmb = s.get('quota_max_bytes')
+        if isinstance(qmb, (int, float)) and qmb > 0:
+            pf.append('quota_max_bytes=%d' % int(qmb))
         out.append('ceph_pool,k=%d %s' % (_k(), ','.join(pf)))
 
 # --- I/O clients par pool (échantillonné — pas de débit natif Ceph) ----------------
