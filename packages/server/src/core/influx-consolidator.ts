@@ -341,24 +341,39 @@ export class InfluxConsolidator {
     // agrégée dans le bucket infini pour que l'historique d'occupation survive
     // aux 31 j de rétention raw. Dernier point de chaque fenêtre (l'usage est un
     // état, pas un flux → on ne fait pas de moyenne).
-    const dsRows = await influx.querySql<SqlRow>(
-      influx.rawDb,
+    // raw_used_bytes doit suivre le même chemin que used/total pour que le
+    // garde-fou RBD puisse prouver la base logique des nouveaux buckets.
+    const dsSql = (withRaw: boolean) =>
       `SELECT date_bin(INTERVAL '5 minutes', time) AS t, ${clusterCol} AS cluster, storage,
-              MAX(used_bytes) AS used, MAX(total_bytes) AS total
+              MAX(used_bytes) AS used, MAX(total_bytes) AS total${withRaw ? ', MAX(raw_used_bytes) AS raw_used' : ''}
         FROM datastore_metrics WHERE time >= '${iso(from)}' AND time < '${iso(to)}'
-        GROUP BY t, cluster, storage ORDER BY t`,
-    );
-    const dsLines = dsRows.map((r) =>
-      buildLine(
+        GROUP BY t, cluster, storage ORDER BY t`;
+    let dsRows: SqlRow[];
+    try {
+      dsRows = await influx.querySql<SqlRow>(influx.rawDb, dsSql(true));
+    } catch (err) {
+      // Les tables raw anciennes ou non-RBD peuvent ne pas avoir ce champ.
+      // Le repli est local à ce client/shard : les autres shards conservent
+      // leur schéma complet.
+      if (!/No field named\s+['"`]?raw_used_bytes/i.test((err as Error).message ?? '')) throw err;
+      dsRows = await influx.querySql<SqlRow>(influx.rawDb, dsSql(false));
+    }
+    const dsLines = dsRows.map((r) => {
+      const fields: Record<string, number> = {
+        used_bytes: Math.round(num(r.used)),
+        total_bytes: Math.round(num(r.total)),
+      };
+      const rawUsed = r.raw_used == null || (typeof r.raw_used === 'string' && r.raw_used.trim() === '')
+        ? null
+        : Number(r.raw_used);
+      if (rawUsed != null && Number.isFinite(rawUsed)) fields.raw_used_bytes = Math.round(rawUsed);
+      return buildLine(
         'datastore_metrics',
         { cluster: String(r.cluster), storage: String(r.storage) },
-        {
-          used_bytes: Math.round(num(r.used)),
-          total_bytes: Math.round(num(r.total)),
-        },
+        fields,
         influxTsToUnix(r.t),
-      ),
-    );
+      );
+    });
     if (dsLines.length > 0) await wl(dsLines);
 
     // --- Tables Telegraf (buckets 15 min) ---

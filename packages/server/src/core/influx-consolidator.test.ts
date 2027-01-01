@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AppContext } from './poller.js';
+import type { SqlRow } from './influx.js';
 import { InfluxConsolidator } from './influx-consolidator.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -44,5 +45,59 @@ describe('InfluxConsolidator.getState (INF-B/B1)', () => {
     // instances triées par endpointId (null/global en premier).
     const ids = a.instances.map((i) => i.endpointId ?? '');
     expect(ids).toEqual([...ids].sort());
+  });
+});
+
+async function runDatastoreConsolidation(handler: (sql: string) => Promise<SqlRow[]>) {
+  const writes: string[] = [];
+  const queries: string[] = [];
+  const influx = {
+    rawDb: 'raw',
+    aggDb: 'agg',
+    querySql: async (_db: string, sql: string): Promise<SqlRow[]> => {
+      queries.push(sql);
+      if (sql.includes('FROM datastore_metrics')) return handler(sql);
+      return [];
+    },
+    writeLp: async (_db: string, lines: string[]) => {
+      writes.push(...lines);
+    },
+  };
+  const c = new InfluxConsolidator(makeCtx());
+  await (c as any).consolidateClient(influx, 0, 300);
+  return { writes, queries };
+}
+
+describe('InfluxConsolidator datastore_metrics', () => {
+  it('propage raw_used_bytes dans les nouveaux buckets consolidés', async () => {
+    const { writes, queries } = await runDatastoreConsolidation(async () => [
+      { t: 0, cluster: 'ep1', storage: 'lab-rbd', used: 100, total: 1000, raw_used: 200 },
+    ]);
+    expect(queries.filter((q) => q.includes('FROM datastore_metrics'))).toHaveLength(1);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain('used_bytes=100');
+    expect(writes[0]).toContain('total_bytes=1000');
+    expect(writes[0]).toContain('raw_used_bytes=200');
+  });
+
+  it('replie sur le schéma sans raw_used_bytes sans bloquer la consolidation', async () => {
+    const { writes, queries } = await runDatastoreConsolidation(async (sql) => {
+      if (sql.includes('raw_used_bytes')) throw new Error("Schema error: No field named 'raw_used_bytes'");
+      return [{ t: 0, cluster: 'ep1', storage: 'lab-rbd', used: 100, total: 1000, raw_used: null }];
+    });
+    expect(queries.filter((q) => q.includes('FROM datastore_metrics'))).toHaveLength(2);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toContain('used_bytes=100');
+    expect(writes[0]).not.toContain('raw_used_bytes');
+    expect(writes[0]).not.toContain('undefined');
+  });
+
+  it('n’écrit pas raw_used_bytes quand la valeur agrégée est nulle ou vide', async () => {
+    const { writes } = await runDatastoreConsolidation(async () => [
+      { t: 0, cluster: 'ep1', storage: 'lab-rbd', used: 100, total: 1000, raw_used: '' },
+    ]);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).not.toContain('raw_used_bytes');
+    expect(writes[0]).not.toContain('null');
   });
 });
