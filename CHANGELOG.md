@@ -4,6 +4,18 @@ Toutes les versions notables de Prox4u sont documentées dans ce fichier.
 Le format s'inspire de [Keep a Changelog](https://keepachangelog.com/) ; le
 projet suit le [versionnement sémantique](https://semver.org/).
 
+## [1.3.0] — 2027-01-01
+
+### Réseau
+
+- Nouveau plugin canonique `network_v2` avec rollback `?v=network`, API additive
+  `/api/network-topology/v2`, topologie dual-stack IPv4/IPv6 et inventaire enrichi.
+- Ajout des interfaces hôtes avec IP connue mais sans VM (ex. `ens19` /
+  `192.168.100.0/24`), recherche des IPs multiples et lignes dépliables qualifiées
+  par endpoint pour éviter les dépliages croisés.
+- Fiabilisation des deep-links, filtres, erreurs de collecte et concurrence PVE
+  (`PveLimiter`), sans modifier la route legacy `/api/network-topology`.
+
 ## [1.2.0] — 2026-12-30
 
 Plans 59 → 74 : phase 7 (P2→P4), InfluxDB (cron/réparation, multi-instances,
