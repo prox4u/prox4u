@@ -27,7 +27,7 @@ import type {
 } from '@prox4u/shared';
 import type { InfluxExplorePreviewResponse, InfluxExploreResponse, InfluxFreshnessResponse, InfluxHistoryRange, InfluxHistoryResponse, InfluxLossesResponse, InfluxResourcesResponse, InvHistorySnapshot } from '@prox4u/shared';
 import type { TopologyChange } from '@prox4u/shared';
-import type { CephPayload, CephHistoryResponse } from '@prox4u/shared';
+import type { CephPayload, CephPayloadV2, CephHistoryResponse, CephHistoryResponseV2 } from '@prox4u/shared';
 import type {
   WhatIfScenario,
   WhatIfElement,
@@ -857,6 +857,18 @@ export function fetchCeph(endpoint: string): Promise<CephPayload> {
 /** Historique d'usage Ceph (point C) — usage cluster + par pool, bins 1 h/3 h/1 j. */
 export function fetchCephHistory(endpoint: string, days: number): Promise<CephHistoryResponse> {
   return getJson<CephHistoryResponse>(`/api/ceph-history?endpoint=${encodeURIComponent(endpoint)}&days=${days}`);
+}
+
+/** Santé Ceph multi-FSID — chaque cluster est fourni dans `clusters[]`. */
+export function fetchCephV2(endpoint: string): Promise<CephPayloadV2> {
+  return getJson<CephPayloadV2>(`/api/ceph/v2?endpoint=${encodeURIComponent(endpoint)}`);
+}
+
+/** Historique Ceph isolé par FSID — `cluster` empêche tout mélange inter-clusters. */
+export function fetchCephHistoryV2(endpoint: string, days: number, cluster?: string): Promise<CephHistoryResponseV2> {
+  const qs = new URLSearchParams({ endpoint, days: String(days) });
+  if (cluster) qs.set('cluster', cluster);
+  return getJson<CephHistoryResponseV2>(`/api/ceph-history/v2?${qs.toString()}`);
 }
 
 /** Métriques système hôte (load / iowait / swap / usage par cœur) — dernier point par nœud, Vue d'ensemble. */

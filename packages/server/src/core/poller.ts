@@ -44,6 +44,9 @@ import {
   type AuditZfsArc,
   type BackupGuestState,
   type BackupHealthCounts,
+  type CephClusterPayload,
+  type CephPayload,
+  type CephPayloadV2,
   type DashboardSnapshot,
   type DriftState,
   type EndpointSnapshot,
@@ -108,7 +111,7 @@ import type { AuthContext } from '../modules/auth/runtime.js';
 import type { UserConfigStore } from '../modules/userconfig/store.js';
 import type { SensorThresholdStore } from '../modules/nodesensors/thresholds.js';
 import type { AuditAckStore } from '../modules/audit/acks.js';
-import { fetchCephData } from '../modules/ceph/data.js';
+import { enrichRbdStorageWithCeph, fetchCephData } from '../modules/ceph/data.js';
 import type { AuditWeightsStore } from '../modules/audit/weights.js';
 import type { AnnouncementStore } from '../modules/announcements/store.js';
 import type { MaintenanceWindowStore } from '../modules/maintenance/store.js';
@@ -2033,7 +2036,7 @@ export class Poller implements CollectedData {
       // des appels API du tick (= latence endpoint la plus défavorable : le plus
       // lent des appels). Complète apiVia (qui a servi) par « combien de temps ».
       const pollT0 = Date.now();
-      const [cluster, vms, storages, haProbe] = await Promise.all([
+      const [cluster, vms, storagesRaw, haProbe] = await Promise.all([
         rt.source.getNodes(),
         rt.source.getResources(),
         rt.source.getStorage(),
@@ -2041,6 +2044,14 @@ export class Poller implements CollectedData {
       ]);
       const apiLatencyMs = Date.now() - pollT0;
       const nodes = cluster.nodes;
+      let storages = storagesRaw;
+      let cephPayload: CephPayloadV2 | null = null;
+      const rbdEnrichment = await enrichRbdStorageWithCeph(this.ctx, {
+        nodes: nodes.map((n) => n.node),
+        endpointId: rt.id,
+      }, storagesRaw);
+      storages = rbdEnrichment.storages;
+      cephPayload = rbdEnrichment.payload;
       // Latences par nœud du poll courant (G5, GitHub #55) — vide si la source
       // ne les mesure pas (mock).
       const nodeLatencies = rt.source.getNodeLatencies?.() ?? new Map<string, number>();
@@ -2227,13 +2238,18 @@ export class Poller implements CollectedData {
       }
       // Point A (2026-12-31) — pénalité « Ceph » du Health Score (health.json
       // `ceph`, activée par défaut) : HEALTH_WARN/ERR + OSDs out. Source :
-      // fetchCephData (même cache 1 min que GET /api/ceph) ; aucune donnée Ceph
-      // collectée → null → AUCUNE pénalité (jamais de chiffre inventé).
+      // fetchCephData (même cache 1 min que GET /api/ceph). Le même agrégat
+      // alimente l'audit Ceph ; si les deux checks sont désactivés, aucune lecture.
+      // Aucune donnée fiable → null → AUCUNE pénalité inventée.
       let cephInfo: { status: string; osdOut: number } | null = null;
-      if (this.ctx.config.health.ceph.enabled) {
+      const auditCephEnabled = this.ctx.config.audit.checks['storage.ceph_health'].enabled;
+      if (this.ctx.config.health.ceph.enabled || auditCephEnabled) {
         try {
-          const cp = await fetchCephData(this.ctx, { nodes: nodes.map((n) => n.node) });
-          if (cp.health) cephInfo = { status: cp.health.status, osdOut: cp.health.osdOut };
+          const cp = cephPayload ?? await fetchCephData(this.ctx, {
+            nodes: nodes.map((n) => n.node),
+            endpointId: rt.id,
+          });
+          cephInfo = aggregateCephInfo(cp);
         } catch {
           /* dégradation douce — pas de pénalité */
         }
@@ -2260,6 +2276,9 @@ export class Poller implements CollectedData {
           usedBytes: s.used ?? 0,
           totalBytes: s.total ?? 0,
           pct: round1(((s.used ?? 0) / (s.total ?? 1)) * 100),
+          ...(rbdEnrichment.rbdRawUsedBytes[s.storage] != null
+            ? { raw_used_bytes: rbdEnrichment.rbdRawUsedBytes[s.storage] }
+            : {}),
         }));
 
       const running = vms.filter((v) => v.status === 'running');
@@ -2617,7 +2636,7 @@ export class Poller implements CollectedData {
     nodeHealth: NodeHealth[],
     vms: PveVmResource[],
     kpis: KpiSummary,
-    storages: { storage: string; usedBytes: number; totalBytes: number }[],
+    storages: { storage: string; usedBytes: number; totalBytes: number; raw_used_bytes?: number }[],
     /** Latence du poll principal (ms) — ligne `pve_api_latency` kind=endpoint (G5, GitHub #55). */
     apiLatencyMs?: number | null,
   ): Promise<void> {
@@ -2662,6 +2681,7 @@ export class Poller implements CollectedData {
           {
             used_bytes: Math.round(s.usedBytes),
             total_bytes: Math.round(s.totalBytes),
+            ...(s.raw_used_bytes != null ? { raw_used_bytes: Math.round(s.raw_used_bytes) } : {}),
           },
           ts,
         ),
@@ -2775,6 +2795,81 @@ export class Poller implements CollectedData {
       }
     }
   }
+}
+
+type CephPayloadWithClusters = CephPayload & {
+  clusters?: CephClusterPayload[];
+  ambiguous?: boolean;
+};
+
+function validCephOsdOut(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+/**
+ * Agrège le statut Ceph pour les scores health/audit sans changer leur contrat.
+ *
+ * Le payload legacy (sans `clusters`) garde son comportement historique. Si
+ * `clusters` est présent, tous les FSID sont parcourus et le statut le plus
+ * défavorable gagne : ERR > WARN > OK > unknown. Un statut inconnu ne devient
+ * jamais OK ; sans statut connu, un OSD out/down connu permet encore de
+ * conserver `osdOut` avec le statut `unknown`, sinon `cephInfo` est null.
+ *
+ * `osdOut` est la somme des compteurs numériques connus par FSID. Si ce
+ * compteur est absent, les OSD out/down explicitement connus sont comptés ;
+ * les lignes inconnues ne sont jamais comptées comme saines. Les compteurs
+ * inconnus ne sont donc pas transformés en preuve de santé.
+ */
+export function aggregateCephInfo(cp: CephPayloadWithClusters | null): { status: string; osdOut: number } | null {
+  if (!cp) return null;
+  if (cp.clusters === undefined) {
+    if (cp.ambiguous || !cp.health) return null;
+    return { status: cp.health.status, osdOut: cp.health.osdOut };
+  }
+  if (!Array.isArray(cp.clusters) || cp.clusters.length === 0) return null;
+
+  const ranks: Record<string, number> = { HEALTH_ERR: 3, HEALTH_WARN: 2, HEALTH_OK: 1 };
+  let bestRank = 0;
+  let status = 'unknown';
+  let osdOut = 0;
+  let hasUnknown = false;
+
+  for (const cluster of cp.clusters) {
+    const incomplete = new Set(cluster.incompleteSections ?? []);
+    if (incomplete.has('health') || incomplete.has('osds')) hasUnknown = true;
+    // Les dernières valeurs d'un FSID obsolète restent consultables dans l'UI,
+    // mais ne sont pas une preuve de santé pour les scores ou l'audit.
+    if (cluster.stale) {
+      hasUnknown = true;
+      continue;
+    }
+    const normalized = cluster.health?.status?.trim().toUpperCase() ?? '';
+    const rank = ranks[normalized] ?? 0;
+    if (rank === 0) hasUnknown = true;
+    if (rank > bestRank) {
+      bestRank = rank;
+      status = normalized;
+    }
+
+    if (validCephOsdOut(cluster.health?.osdOut)) {
+      osdOut += cluster.health.osdOut;
+      continue;
+    }
+    // Repli uniquement sur des faits OSD explicites. Si toutes les lignes sont
+    // connues, zéro est fiable ; sinon seul un out/down connu compte (minimum).
+    const knownOut = cluster.osds.filter((o) => o.state === 'out' || o.up === false).length;
+    const complete = cluster.osds.length > 0 && cluster.osds.every((o) =>
+      (o.state === 'in' || o.state === 'out') && o.up != null,
+    );
+    if (complete || knownOut > 0) osdOut += knownOut;
+  }
+
+  // Aucun statut fiable et aucun OSD out connu : pas de santé inventée.
+  if (bestRank === 0 && osdOut === 0) return null;
+  // OK + cluster inconnu ne doit pas produire un OK global. ERR/WARN reste
+  // prioritaire sur l'inconnu d'un autre FSID.
+  const effectiveStatus = bestRank === 0 || (bestRank === 1 && hasUnknown) ? 'unknown' : status;
+  return { status: effectiveStatus, osdOut };
 }
 
 function buildAlerts(

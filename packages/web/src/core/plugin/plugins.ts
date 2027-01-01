@@ -1,5 +1,6 @@
 import { hypervisionPlugin } from '../../plugins/hypervision';
 import { hypervisionPluginV5 } from '../../plugins/hypervision_v5';
+import { hypervisionPluginV6 } from '../../plugins/hypervision_v6';
 import { networkPlugin } from '../../plugins/network';
 import { storagePlugin } from '../../plugins/storage';
 import { vmViewPlugin } from '../../plugins/vm-view';
@@ -36,8 +37,9 @@ export const PLUGINS: Plugin[] = [
   // + v4 (bibliothèque sur TOUTES les pages : cluster + nœud — grille unifiée)
   // + v5 (socle S6 : OVW-A bugs corrigés + OVW-G réglages par carte persistés —
   //   v4 GELÉE en rollback, même clé user-config → continuité des dispositions).
+  // + v6 (Ceph multi-FSID et clés user-config propres ; v5 reste en rollback).
   ...(FEATURES.USE_PLUGIN_HYPERVISION
-    ? [hypervisionPlugin, hypervisionPluginV5]
+    ? [hypervisionPlugin, hypervisionPluginV5, hypervisionPluginV6]
     : []),
   ...(FEATURES.USE_PLUGIN_NETWORK ? [networkPlugin] : []),
   ...(FEATURES.USE_PLUGIN_STORAGE ? [storagePlugin] : []),

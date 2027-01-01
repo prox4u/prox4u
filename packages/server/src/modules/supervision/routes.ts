@@ -13,6 +13,7 @@ import {
   type NetworkTopology,
   type ParsedVmNet,
   type PrunePolicy,
+  type PveStorage,
   type PveVmResource,
   type StorageInventoryEndpoint,
   type StorageVmRef,
@@ -25,6 +26,7 @@ import path from 'node:path';
 import { TopologyHistoryStore, TopologyHistoryWorker, topologyDailyDiff } from './topology-history.js';
 import { influxTsToUnix, type SqlRow } from '../../core/influx.js';
 import { fanOutQuery } from '../../core/influx-shards.js';
+import { enrichRbdStorageWithCeph } from '../ceph/data.js';
 
 const CACHE_TTL_MS = 5 * 60 * 1000;
 
@@ -143,7 +145,7 @@ export function registerSupervision(app: FastifyInstance, ctx: AppContext, polle
         continue;
       }
       try {
-        const value = await computeStorageInventory(ep);
+        const value = await computeStorageInventory(ctx, ep);
         storageCache.set(ep.id, { at: Date.now(), value });
         endpoints.push(value);
       } catch (err) {
@@ -206,6 +208,7 @@ async function computeDatastoreHistory(
   if (ctx.influx.enabled) {
     try {
       const fromInflux = await influxDatastoreHistory(ctx, ep, range, backups);
+      if (fromInflux.legacyRawIgnoredCount) return fromInflux;
       if (fromInflux.datastores.some((d) => distinctDays(d.points) >= MIN_HISTORY_DAYS)) return fromInflux;
     } catch (err) {
       ctx.logger.warn(`storage-datastore-history(${ep.id}) : InfluxDB indisponible → backup RRD (${(err as Error).message})`);
@@ -234,32 +237,51 @@ async function influxDatastoreHistory(
   backups: EndpointBackups | null,
 ): Promise<DatastoreHistoryResponse> {
   const window = range === 'month' ? '31 days' : '365 days';
+  let rbdStorages: Set<string> | null = null;
+  try {
+    const storages = await ep.source.getStorage();
+    rbdStorages = new Set(storages.filter((storage) => storage.type === 'rbd').map((storage) => storage.storage));
+  } catch (err) {
+    // Fail closed : si les types sont illisibles, on n'invente pas de série logique.
+    ctx.logger.warn(`storage-datastore-history(${ep.id}) : types de stockage illisibles (${(err as Error).message})`);
+  }
+  const ignoredLegacyRaw = new Map<string, Set<string>>();
   // Les DEUX buckets InfluxDB :
   //  - raw (rétention 31 j) : haute résolution (un point par tick du poller)
   //  - infini (consolidated) : buckets 5 min, rétention illimitée (historique long terme)
   // On fusionne les deux et on dédoublonne par horodatage (raw prime, plus fin).
-  const [rawRows, aggRows] = await Promise.all([
-    fanOutQuery<SqlRow>(ctx, 'raw',
-      `SELECT "storage", time, used_bytes, total_bytes
-       FROM datastore_metrics
-       WHERE time >= now() - INTERVAL '${window}' AND ${clusterFilter(ctx, ep.id)}
-       ORDER BY time`,
-    ),
-    fanOutQuery<SqlRow>(ctx, 'agg',
-      `SELECT "storage", time, used_bytes, total_bytes
-       FROM datastore_metrics
-       WHERE time >= now() - INTERVAL '${window}' AND ${clusterFilter(ctx, ep.id)}
-       ORDER BY time`,
-    ),
-  ]);
+  const runHistoryQuery = async (db: 'raw' | 'agg') => {
+    const base = `SELECT cluster, "storage", time, used_bytes, total_bytes
+                  FROM datastore_metrics
+                  WHERE time >= now() - INTERVAL '${window}' AND ${clusterFilter(ctx, ep.id)}
+                  ORDER BY time`;
+    const withRaw = base.replace('used_bytes, total_bytes', 'used_bytes, raw_used_bytes, total_bytes');
+    try {
+      return await fanOutQuery<SqlRow>(ctx, db, withRaw);
+    } catch (err) {
+      if (!/No field named raw_used_bytes/i.test((err as Error).message)) throw err;
+      // Les buckets consolidés plus anciens n'ont pas ce champ : leurs points
+      // RBD seront exclus par le garde-fou de base de calcul, sans panne globale.
+      return await fanOutQuery<SqlRow>(ctx, db, base);
+    }
+  };
+  const [rawRows, aggRows] = await Promise.all([runHistoryQuery('raw'), runHistoryQuery('agg')]);
   // Par (storage, time) : le point raw (fin) prime sur le point consolidé (5 min).
   const byKey = new Map<string, { storage: string; point: DatastorePoint }>();
   const add = (r: SqlRow, raw: boolean) => {
+    const cluster = String(r.cluster ?? ep.id);
+    if (cluster !== ep.id) return;
     const storage = String(r.storage ?? '');
     const total = Number(r.total_bytes ?? 0);
     if (!storage || total <= 0) return;
     const time = influxTsToUnix(r.time);
-    const key = `${storage}@${time}`;
+    const key = `${cluster}@${storage}@${time}`;
+    if (rbdStorages === null || (rbdStorages.has(storage) && r.raw_used_bytes == null)) {
+      const ignored = ignoredLegacyRaw.get(storage) ?? new Set<string>();
+      ignored.add(key);
+      ignoredLegacyRaw.set(storage, ignored);
+      return;
+    }
     const existing = byKey.get(key);
     // raw remplace consolidé ; consolidé n'écrase pas un point raw déjà présent.
     if (existing && raw === false) return;
@@ -275,10 +297,33 @@ async function influxDatastoreHistory(
   }
   const datastores = [...byStorage.entries()].map(([storage, { total, points }]) => {
     points.sort((a, b) => a.time - b.time);
-    return { storage, totalBytes: total, points, forecast: buildDatastoreForecast(points, retentionInputsFor(backups, storage)) };
+    const ignoredCount = ignoredLegacyRaw.get(storage)?.size ?? 0;
+    return {
+      storage,
+      totalBytes: points[points.length - 1]?.total ?? total,
+      points,
+      forecast: buildDatastoreForecast(points, retentionInputsFor(backups, storage)),
+      ...(ignoredCount > 0 ? { legacyRawIgnoredCount: ignoredCount } : {}),
+    };
   });
   datastores.sort((a, b) => a.storage.localeCompare(b.storage));
-  return { endpointId: ep.id, range, datastores };
+  const totalIgnored = [...ignoredLegacyRaw.values()].reduce((sum, keys) => sum + keys.size, 0);
+  return {
+    endpointId: ep.id,
+    range,
+    datastores,
+    ...(totalIgnored > 0 ? { legacyRawIgnoredCount: totalIgnored } : {}),
+  };
+}
+
+/** Lecture Storage avec enrichissement RBD depuis les mesures Ceph v2 scopées. */
+async function getStorageForInventory(ctx: AppContext, ep: EndpointRuntime): Promise<PveStorage[]> {
+  const storages = await ep.source.getStorage();
+  const result = await enrichRbdStorageWithCeph(ctx, {
+    nodes: ep.sites.flatMap((site) => site.nodes ?? []),
+    endpointId: ep.id,
+  }, storages);
+  return result.storages;
 }
 
 /**
@@ -295,7 +340,7 @@ async function rrdDatastoreHistory(
   const timeframe = range === 'month' ? 'month' : 'year';
   const empty: DatastoreHistoryResponse = { endpointId: ep.id, range, datastores: [] };
   try {
-    const [storages, resources] = await Promise.all([ep.source.getStorage(), ep.source.getResources()]);
+    const [storages, resources] = await Promise.all([getStorageForInventory(ctx, ep), ep.source.getResources()]);
     // VMs groupées par datastore — multi-disque : chaque disque est attribué à son datastore.
     const vmsByStorage = new Map<string, PveVmResource[]>();
     for (const r of resources) {
@@ -396,14 +441,15 @@ async function mapLimitCollect<T, R>(items: T[], limit: number, fn: (item: T) =>
   return out;
 }
 
-/** Filtre SQL « cluster = endpoint » (le tag est absent avant le 1er tick). */
-function clusterFilter(ctx: AppContext, epId: string): string {
-  return `COALESCE(cluster, '${ctx.config.defaultEndpointId}') = '${epId}'`;
+/** Filtre SQL strict « cluster = endpoint ». Les lignes legacy sans tag sont exclues plutôt que attribuées au défaut. */
+export function clusterFilter(_ctx: AppContext, epId: string): string {
+  const literal = `'${epId.replace(/'/g, "''")}'`;
+  return `cluster = ${literal}`;
 }
 
 /** Datastores + VMs (avec leur datastore) d'un endpoint, depuis sa source. */
-async function computeStorageInventory(ep: EndpointRuntime): Promise<StorageInventoryEndpoint> {
-  const [storages, resources] = await Promise.all([ep.source.getStorage(), ep.source.getResources()]);
+async function computeStorageInventory(ctx: AppContext, ep: EndpointRuntime): Promise<StorageInventoryEndpoint> {
+  const [storages, resources] = await Promise.all([getStorageForInventory(ctx, ep), ep.source.getResources()]);
   const vms: StorageVmRef[] = [];
   for (const r of resources) {
     if (r.template) continue; // les templates ne sont pas des workloads

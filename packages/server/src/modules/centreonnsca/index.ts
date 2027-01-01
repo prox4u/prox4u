@@ -44,7 +44,7 @@ export function registerAlarmNsca(app: FastifyInstance, ctx: AppContext, poller:
     const ep = ctx.endpoints.find((e) => e.id === endpointId);
     const nodes = ep?.sites.flatMap((s) => s.nodes ?? []) ?? [];
     try {
-      const value = await fetchCephData(ctx, { nodes });
+      const value = await fetchCephData(ctx, { nodes, endpointId });
       cephCache.set(endpointId, { at: Date.now(), value });
       return value;
     } catch {

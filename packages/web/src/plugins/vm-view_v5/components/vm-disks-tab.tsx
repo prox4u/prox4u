@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import type { VmConfigInfo, VmFsResponse } from '@prox4u/shared';
 import { fetchVmFs } from '../../../core/api/apiClient';
 import { formatBytes } from '../../../lib/utils';
+import { storageDeepLink } from '../../storage/lib/deep-link.js';
 
 /**
  * 58a VMS-E E3 (plan 58) — onglet « Disques » du détail VM : disques déclarés
@@ -43,7 +44,7 @@ export function VmDisksTab({ endpointId, vmid, config }: { endpointId: string; v
         return (
           <div key={`${d.storage}:${d.volume ?? i}`} className="rounded-lg border px-2.5 py-2 text-xs">
             <div className="flex items-center justify-between font-medium">
-              <Link to={`/storage?sel=${encodeURIComponent(d.storage)}`} className="text-primary hover:underline">
+              <Link to={storageDeepLink(endpointId, d.storage)} className="text-primary hover:underline">
                 {d.storage}
               </Link>
               <span className="tabular-nums text-muted-foreground">{formatBytes(d.sizeBytes)}</span>

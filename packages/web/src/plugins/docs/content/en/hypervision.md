@@ -61,14 +61,25 @@ Provides a **real-time view of the entire fleet** (all Proxmox clusters) and let
 
 ![Node detail](/screenshots/node-detail.png)
 
+### 3 bis. Ceph health — multiple clusters (v6 / API v2)
+
+The **Ceph** widget on the cluster page (and local OSDs on the node page) reads API v2:
+
+- each Ceph cluster is identified by its **FSID** (`cluster_id`); when several FSIDs are present, explicitly choose one — no average and no arbitrary first cluster;
+- collectors and OSD hosts (`collector_node`, stable field `osd_host_name`; legacy tag `osd_host` is still read) remain distinct; missing, ambiguous or stale data shows **unknown / —**, never a false OK;
+- history is isolated by FSID and pool; a shard error or incomplete collection is reported and cannot produce a global OK;
+- legacy fallback requires a unique, non-empty endpoint ↔ nodes mapping; any older `ceph_*_v2` measurement outside the read window blocks that fallback. A `HEALTH_OK` with missing, zero, inconsistent counters or present checks becomes **unknown**.
+
+> **Manual deployment required — never deploy the collector alone.** The v2 script emits only `ceph_*_v2` measurements, while legacy routes and widgets still read `ceph_*`. Update the server and web v6 first, then copy `deploiement/60-telegraf-nodes.sh` from the **node console** (no SSH), back up the configuration, set `TELEGRAF_INFLUX_TOKEN`, run `--dry-run`, then execute as root on a **pilot node**. `PROX4U_ENDPOINT_ID` remains optional: in PROD, the server uses the endpoint/node topology mapping and rejects ambiguous rows. Pilot, canary and rollback still require validation. No Ceph administration command, no MGR exporter and no InfluxDB DROP/DELETE.
+
 ### 4. Customize the layout
 
 1. On the overview, cluster and node pages, each block is a **widget** that you can **move** and **resize** (drag the header).
 2. Click on **Chart library** to add or remove widgets, and on **Reset layout** (with confirmation) to go back to the default layout.
-3. The layout is **saved per account and per page** — each user has their own view. The overview has **a single version** (v5): the previous rollback versions (v2/v3/v4) were removed (plan 62, decision D). The first time you open it, your existing layout is carried over as-is.
+3. The layout is **saved per account and per page** — each user has their own view. The current version is **v6**; **v5 is retained for rollback**. v6 uses its own keys (`overviewV6`, `endpointViewV6`, `nodePageV6`), initialized once from v5 and then independent: switching back to v5 does not overwrite the v6 layout.
 4. **Ready-made layouts**: the toolbar carries two buttons — **DSI layout** (KPIs, PRA, backup, costs, audit) and **Operations layout** (alerts, nodes heatmap, tasks, night backups, recent events, drift). One click (with confirmation) replaces the current layout with the model; you can then move/remove anything — **your layout is the one persisted**.
 
-**Per-card settings (version 5)** : on the overview (version 5), the **page header** carries a **cluster selector** that drives the 3 CPU, RAM and disk charts **at once**; each of these charts also has **its own cluster selector and time range** (5 min → all) in its card header, for a fine-grained **independent setting saved per account** (kept after reload and re-login). If the 3 charts use different clusters, the header selector shows « Custom per chart » — pick a value to resynchronise them. A removed widget **comes back with its settings** when you re-add it. The library is **grouped by family** (Resources, KPIs, Nodes, PRA, Security, Modules, Endpoints). Beyond 6 clusters, endpoint cards move to the library by default (re-addable one by one).
+**Per-card settings (version 6)** : on the overview (version 6), the **page header** carries a **cluster selector** that drives the 3 CPU, RAM and disk charts **at once**; each of these charts also has **its own cluster selector and time range** (5 min → all) in its card header, for a fine-grained **independent setting saved per account** (kept after reload and re-login). If the 3 charts use different clusters, the header selector shows « Custom per chart » — pick a value to resynchronise them. A removed widget **comes back with its settings** when you re-add it. The library is **grouped by family** (Resources, KPIs, Nodes, PRA, Security, Modules, Endpoints). Beyond 6 clusters, endpoint cards move to the library by default (re-addable one by one).
 
 **Fleet-wide widgets (plan 62)**: five extra cards read the **WebSocket snapshot** or a light API, and follow the global scope:
 
@@ -82,7 +93,7 @@ A widget whose **target module is not authorized** for your account **does not a
 
 ### 5. Global scope (clusters / site / environment)
 
-1. The **scope bar** on the overview page (version 5) filters **all widgets** by physical perimeter: **clusters** (multi-select), **site**, **environment** (declared per cluster in `clusters.json` → `env`).
+1. The **scope bar** on the overview page (version 6) filters **all widgets** by physical perimeter: **clusters** (multi-select), **site**, **environment** (declared per cluster in `clusters.json` → `env`).
 2. The scope is **shareable**: it travels in the page URL (`?scope=…`) — send the link and a colleague sees the same view. The **last scope is remembered** per account.
 3. Two new cards come with it: **Physical situation** (site → building → room per cluster, from the declared topology; undeclared nodes land in the "unmapped" bucket) and **VMs by tag** (counters per PVE tag on the scope — tags exist only at VM level; the filtered view remains the inventory).
 4. **PRA**: when the scope narrows to a single cluster, the PRA card shows **that cluster's PRA**; otherwise it shows the **whole-park** PRA (a badge states the origin).
@@ -213,7 +224,7 @@ invented minutes); fewer than 2 online nodes or unknown capacity → "insufficie
 | Parameter | Where | Default |
 |---|---|---|
 | Page layout (overview / cluster / node) | per user, saved automatically | default layout |
-| Module version | « My profile → Modules » | v5 (only version — rollback v2/v3/v4 removed, plan 62) |
+| Module version | « My profile → Modules » | **v6** (canonical; v5 retained for rollback) |
 | Overcommit / usage thresholds | `overcommit.json` (hot-reload) | built-in (if absent) |
 | Audit thresholds | `audit.json` (hot-reload) | built-in (if absent) |
 | Health Score — « Backup » penalty | `health.json` (hot-reload) — Administration tab « Health Score » | **disabled by default** |
@@ -254,10 +265,10 @@ The endpoint node is unreachable ; Prox4u has automatically switched to another 
 Running QEMU VMs do not have the guest agent (QGA) active (critical). Check these VMs in the inventory.
 
 **The cluster selector does not change the KPIs?**
-By design : the selector (on overview version 5, it lives **in each chart's header** — CPU/RAM/disk — there is no more shared selector at the top of the page) only drives that chart : curves, current value and allocation line. The KPIs stay aggregated over all clusters.
+By design : the selector (on overview version 6, it lives **in each chart's header** — CPU/RAM/disk — there is no more shared selector at the top of the page) only drives that chart : curves, current value and allocation line. The KPIs stay aggregated over all clusters.
 
 **Are a chart's settings (cluster, time range) kept?**
-Yes — on overview version 5, each chart has settings **saved per account** : page reload, re-login, another computer — they follow your account. A removed widget then re-added gets its settings back. However **« Reset layout» wipes the whole page** (layout AND the cards' settings of that page — other pages are untouched).
+Yes — on overview version 6, each chart has settings **saved per account** : page reload, re-login, another computer — they follow your account. A removed widget then re-added gets its settings back. However **« Reset layout» wipes the whole page** (layout AND the cards' settings of that page — other pages are untouched).
 
 **The disk curve is empty or partial?**
 It accumulates since the 1st tick — 7 days for a complete view. The gaps correspond to powered-off nodes.

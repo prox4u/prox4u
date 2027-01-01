@@ -30,6 +30,7 @@ import { ReportChart } from '../../../components/report/report-chart';
 import { PrintHeader } from '../../../components/report/print-header';
 import { downloadText, datedFilename } from '../../../lib/download';
 import { formatUptime } from '../../../lib/utils';
+import { storageDeepLink } from '../../storage/lib/deep-link.js';
 // DRF-D3 (plan 52) — onglet « Cohérence » (matrice catégorie × cluster).
 import { CoherenceBody } from '../components/coherence-tab';
 // DRF-E1 (plan 52) — onglet « Historique » (journal d'événements + attribution).
@@ -535,7 +536,7 @@ export function DriftPage() {
   const objectLink = (g: { vmid?: number; datastore?: string }): { href: string; label: string } | null => {
     if (g.vmid != null) return { href: vmLink({ endpointId: target, vmid: g.vmid }), label: t('drift.link.vm') };
     if (g.datastore != null) {
-      return { href: `/storage?view=${encodeURIComponent(target)}&sel=${encodeURIComponent(`${target}/${g.datastore}`)}`, label: t('drift.link.storage') };
+      return { href: storageDeepLink(target, g.datastore), label: t('drift.link.storage') };
     }
     return null;
   };

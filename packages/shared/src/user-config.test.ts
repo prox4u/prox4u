@@ -272,6 +272,36 @@ describe('scopes (vmView / nodeView)', () => {
     expect(getScopePage(cfg, 'overviewV5')).toBeNull();
     expect(getScopePage(cfg, 'overview')).toEqual({ layout: [item('kpi-row')], library: [] });
   });
+
+  it('clés PROPREMENT v6 : round-trip, parsing et indépendance avec v5', () => {
+    let cfg: UserConfig = setScopePage(null, 'overviewV5', undefined, { layout: [item('res-cpu')], library: [] });
+    cfg = setScopePage(cfg, 'overviewV6', undefined, { layout: [item('res-ram')], library: ['alerts'] });
+    cfg = setScopePage(cfg, 'endpointViewV5', 'ep1', { layout: [item('res-cpu')], library: [] });
+    cfg = setScopePage(cfg, 'endpointViewV6', 'ep1', { layout: [item('res-ram')], library: [] });
+    cfg = setScopePage(cfg, 'nodePageV5', 'ep1/pve1', { layout: [item('kpi-cpu')], library: [] });
+    cfg = setScopePage(cfg, 'nodePageV6', 'ep1/pve1', { layout: [item('kpi-ram')], library: [] });
+    expect(getScopePage(cfg, 'overviewV6')).toEqual({ layout: [item('res-ram')], library: ['alerts'] });
+    expect(getScopePage(cfg, 'endpointViewV6', 'ep1')).toEqual({ layout: [item('res-ram')], library: [] });
+    expect(getScopePage(cfg, 'nodePageV6', 'ep1/pve1')).toEqual({ layout: [item('kpi-ram')], library: [] });
+    expect(getScopePage(cfg, 'overviewV5')).toEqual({ layout: [item('res-cpu')], library: [] });
+    expect(getScopePage(cfg, 'endpointViewV5', 'ep1')).toEqual({ layout: [item('res-cpu')], library: [] });
+    expect(getScopePage(cfg, 'nodePageV5', 'ep1/pve1')).toEqual({ layout: [item('kpi-cpu')], library: [] });
+    cfg = clearScopePage(cfg, 'overviewV6', undefined);
+    expect(getScopePage(cfg, 'overviewV6')).toBeNull();
+    expect(getScopePage(cfg, 'overviewV5')).not.toBeNull();
+
+    const raw = JSON.parse(JSON.stringify(cfg));
+    raw.pages.overviewV6 = { layout: [item('res-ram')], library: [] };
+    raw.pages.endpointViewV6 = { ep1: { layout: [item('res-ram')], library: [] } };
+    raw.pages.nodePageV6 = { 'ep1/pve1': { layout: [item('kpi-ram')], library: [] } };
+    const parsed = parseUserConfig(raw)!;
+    expect(parsed.pages.overviewV6?.layout).toEqual([item('res-ram')]);
+    expect(parsed.pages.endpointViewV6?.ep1?.layout).toEqual([item('res-ram')]);
+    expect(parsed.pages.nodePageV6?.['ep1/pve1']?.layout).toEqual([item('kpi-ram')]);
+    expect(parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { overviewV6: 'nope' } })).toBeNull();
+    expect(parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { endpointViewV6: { ep1: 'nope' } } })).toBeNull();
+    expect(parseUserConfig({ schemaVersion: USER_CONFIG_SCHEMA_VERSION, pages: { nodePageV6: 'nope' } })).toBeNull();
+  });
 });
 
 describe('parseUserConfig (validation serveur)', () => {

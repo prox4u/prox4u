@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { AlarmsLivePayload, AlarmTarget, MaintenanceWindow, MetricId, MultiDashboardSnapshot, VmSummary } from '@prox4u/shared';
-import { emptyCephPayload } from '@prox4u/shared';
+import type { AlarmsLivePayload, AlarmTarget, CephClusterPayload, CephPayload, MaintenanceWindow, MetricId, MultiDashboardSnapshot, VmSummary } from '@prox4u/shared';
+import { emptyCephClusterPayload, emptyCephPayload } from '@prox4u/shared';
 import type { Poller } from '../../core/poller.js';
 import type { MaintenanceWindowStore } from '../maintenance/store.js';
 import { AlarmEngine } from './engine.js';
@@ -2944,7 +2944,7 @@ describe('AlarmEngine — règles Ceph (point B — issue #8)', () => {
   let dir: string;
   let store: NscaStore;
   let engine: AlarmEngine;
-  let cephPayload: import('@prox4u/shared').CephPayload | null;
+  let cephPayload: (CephPayload & { clusters?: CephClusterPayload[]; ambiguous?: boolean }) | null;
   let cephFetchCount = 0;
 
   beforeEach(() => {
@@ -3025,6 +3025,23 @@ describe('AlarmEngine — règles Ceph (point B — issue #8)', () => {
     });
   }
 
+  function multiClusterCephPayload(): NonNullable<typeof cephPayload> {
+    const base = cephPayload!;
+    const cluster = (clusterId: string, status: string): CephClusterPayload => ({
+      ...emptyCephClusterPayload(clusterId),
+      stale: false,
+      health: { ...base.health!, status },
+      osds: base.osds,
+      pgs: base.pgs,
+      pools: base.pools,
+    });
+    return {
+      ...base,
+      clusters: [cluster('fsid-a', 'HEALTH_OK'), cluster('fsid-b', 'HEALTH_ERR')],
+      ambiguous: true,
+    };
+  }
+
   it('ceph_health : WARN (0) op « = » seuil 0 → ALARME, HEALTH_OK (1) → RÉCUP', async () => {
     const rule = createCephRule();
     cephPayload!.health!.status = 'HEALTH_WARN';
@@ -3102,10 +3119,69 @@ describe('AlarmEngine — règles Ceph (point B — issue #8)', () => {
     expect(cephFetchCount).toBe(1); // UNE lecture par tick (pas par règle)
   });
 
+  it('multi-clusters ambigu sans clusterId → pas d\'échantillon ni de fausse récupération', async () => {
+    createCephRule();
+    cephPayload = multiClusterCephPayload();
+    await engine.tick();
+    expect(framesSent()).toHaveLength(0);
+  });
+
+  it('clusterId explicite → le moteur évalue uniquement le FSID ciblé', async () => {
+    createCephRule({
+      target: { kind: 'cluster', endpointId: 'e1', clusterId: 'fsid-b', label: 'e1 / fsid-b' },
+    });
+    cephPayload = multiClusterCephPayload();
+    await engine.tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(framesSent()[0]).toContain('\t2\t');
+  });
+
   it('deux règles Ceph sur le même endpoint → UNE seule lecture de données par tick', async () => {
     createCephRule();
     createCephRule({ name: 'Ceph OSD 2', metric: 'ceph_osd_out', centreonService: 'Prox4u-Alarm-CEPH-OSD-OUT-2' });
     await engine.tick();
     expect(cephFetchCount).toBe(1);
+  });
+
+  it('noData suivi d’une valeur encore en violation ne produit pas de récupération OK', async () => {
+    const rule = createCephRule({ noDataSeconds: 60, confirmSeconds: 300 });
+    await engine.tick(); // échantillon OK initial, conservé dans la fenêtre
+    cephPayload = null;
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+    vi.advanceTimersByTime(60_000);
+    await engine.tick(); // transition noData
+    expect(store.ruleById(rule.id)!.currentState).toBe('unknown');
+    expect(framesSent()).toHaveLength(1);
+
+    cephPayload = {
+      ...emptyCephPayload(),
+      health: { status: 'HEALTH_WARN', checks: [], flags: [], osdTotal: 2, osdIn: 2, osdOut: 0, pgTotal: 33, usagePct: 1.8, time: 0 },
+    };
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+    expect(framesSent()).toHaveLength(1);
+    expect(store.ruleById(rule.id)!.currentState).toBe('unknown');
+  });
+
+  it('noData suivi d’une fenêtre entièrement saine permet la récupération', async () => {
+    const rule = createCephRule({ noDataSeconds: 60, confirmSeconds: 300 });
+    await engine.tick();
+    cephPayload = null;
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+    vi.advanceTimersByTime(60_000);
+    await engine.tick();
+    expect(store.ruleById(rule.id)!.currentState).toBe('unknown');
+
+    cephPayload = {
+      ...emptyCephPayload(),
+      health: { status: 'HEALTH_OK', checks: [], flags: [], osdTotal: 2, osdIn: 2, osdOut: 0, pgTotal: 33, usagePct: 1.8, time: 0 },
+    };
+    vi.advanceTimersByTime(15_000);
+    await engine.tick();
+    expect(framesSent()).toHaveLength(2);
+    expect(framesSent()[1]).toContain('\t0\t');
+    expect(store.ruleById(rule.id)!.currentState).toBe('ok');
   });
 });

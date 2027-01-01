@@ -397,6 +397,8 @@ export interface DatastoreHistoryEntry {
   /** série temporelle d'occupation (utilisé/total), triée par temps. */
   points: DatastorePoint[];
   forecast: CapacityForecast;
+  /** Points RBD legacy exclus car leur base de calcul n'est pas connue. */
+  legacyRawIgnoredCount?: number;
 }
 
 /** Portée d'historique demandée : 1 an (RRD hebdo) ou 31 j (RRD journalier). */
@@ -407,4 +409,6 @@ export interface DatastoreHistoryResponse {
   endpointId: string;
   range: DatastoreRange;
   datastores: DatastoreHistoryEntry[];
+  /** Nombre total de points RBD legacy exclus de la projection logique. */
+  legacyRawIgnoredCount?: number;
 }

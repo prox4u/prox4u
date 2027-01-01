@@ -199,6 +199,22 @@ describe('registerAlarmRoutes', () => {
     expect(res.statusCode).toBe(201);
   });
 
+  it('POST /api/alarms/rules → conserve le FSID Ceph dans target.clusterId', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/alarms/rules',
+      payload: validRule({
+        name: 'r-ceph-fsid',
+        target: { kind: 'cluster', endpointId: 'e1', clusterId: 'fsid-b', label: 'e1 / fsid-b' },
+        metric: 'ceph_health',
+        operator: '=',
+        threshold: 0,
+      }),
+    });
+    expect(res.statusCode).toBe(201);
+    expect(store.listRules().find((rule) => rule.name === 'r-ceph-fsid')?.target.clusterId).toBe('fsid-b');
+  });
+
   // --- INF-G (plan 56, MASTER 6.4) — cible kind=influx + whitelist INFLUX ---
   it('POST /api/alarms/rules → kind influx : endpointId non requis + métrique INFLUX acceptée', async () => {
     const res = await app.inject({

@@ -15,6 +15,7 @@
 #   pour la surveillance du quorum cluster — l'API PVE ne donne que quorate)
 #   reboot_pending (1 si /var/run/reboot-required — check d'audit pending_reboot)
 #   security_updates (nb de correctifs de sécurité en attente — check d'audit)
+#   Ceph v2 (ceph_*_v2 — tags cluster_id/collector_node, endpoint_id optionnel)
 #
 # Consolidation : le consolidateur prox4u agrège ces tables de `raw` (31 j) vers
 # `consolidated` (rétention ∞) en buckets 15 min — historique SMART/capteurs/ZFS
@@ -38,6 +39,9 @@
 #                          à côté du script, ou dans packages/ à côté du script — le kit
 #                          embarque deploiement/packages/). Trouvé → dpkg -i, PAS de dépôt
 #                          InfluxData (nœud sans internet / internet lent).
+#   PROX4U_ENDPOINT_ID     identifiant endpoint optionnel, ajouté comme tag endpoint_id
+#                          aux mesures Ceph v2. Non requis en PROD : le serveur utilise
+#                          le mapping endpoint/nœuds de la topologie et refuse l'ambiguïté.
 #
 # Idempotent : relançable. Un telegraf.conf existant est sauvegardé en .bak.<ts> avant
 # d'être régénéré. Le service est (re)démarré.
@@ -183,12 +187,21 @@ else
 fi
 
 # ── 3. Détection des capteurs (lm-sensors) — non interactif ────────────────
+# Le plugin Telegraf exécute exactement `sensors -A -u`. Le tester au déploiement
+# évite une erreur toutes les 10 s sur une VM KVM sans périphérique hwmon.
+# Le dry-run conserve l'aperçu complet ; l'exécution réelle adapte la config.
+SENSORS_ENABLED=1
 if [[ $DRY_RUN -eq 0 ]]; then
-  if sensors-detect --auto --no-beep >/dev/null 2>&1; then
-    ok "sensors-detect : capteurs détectés"
+  if sensors -A -u >/dev/null 2>&1; then
+    ok "sensors -A -u : capteurs disponibles"
   else
-    warn "sensors-detect : rien détecté (le plugin sensors restera vide, SMART disques non concerné)"
+    SENSORS_ENABLED=0
+    warn "sensors -A -u : aucun capteur utilisable (VM ou drivers absents) ; plugin sensors non activé"
   fi
+fi
+SENSORS_CONFIG=""
+if [[ $SENSORS_ENABLED -eq 1 ]]; then
+  SENSORS_CONFIG=$'# ── Températures (lm-sensors) : CPU + disques —\n[[inputs.sensors]]\n'
 fi
 
 # ── 4. Sauvegarde d'un telegraf.conf existant ──────────────────────────────
@@ -383,88 +396,214 @@ else
   echo "[dry-run] installerait le script $QUORUM_SCRIPT (détail quorum corosync : Qdevice + votes)"
 fi
 
-# ── 5e-bis. Santé du cluster Ceph (tables ceph_* — issue GitHub #8) ──────────
+# ── 5e-bis. Santé du cluster Ceph v2 (tables ceph_*_v2 — issue GitHub #8) ────
 # CLI `ceph` (nœud mon) : santé + checks + flags, monitors, OSDs (usage/état/
 # latences via df+dump+tree+perf), PGs, pools (df detail), I/O clients (pool
 # stats), réseaux configurés, versions, CephFS/RGW si présents. AUCUN exporter
-# mgr (décision issue #8) : échantillonnage direct CLI, throttle interne 60 s
-# (pattern cve). Nœud sans CLI ceph (ou mon injoignable) → script silencieux.
+# mgr : échantillonnage direct CLI, throttle interne 60 s PAR FSID. Nœud sans
+# CLI ceph (ou mon injoignable) → script silencieux. Le nouveau collecteur émet
+# uniquement les mesures v2 ; les anciennes mesures ne sont pas dupliquées.
 # Parsing JSON : python3 (présent sur tout nœud PVE) ; toute commande KO =
-# section sautée (dégradation douce, jamais de ligne invalide).
+# section dégradée, jamais de ligne invalide. Les tags d'identité sont
+# cluster_id=FSID et collector_node=hostname ; endpoint_id est optionnel et ne
+# repose jamais sur un mapping hostname.
 CEPH_SCRIPT=/usr/local/lib/prox4u-telegraf-ceph.sh
 if [[ $DRY_RUN -eq 0 ]]; then
   cat > "$CEPH_SCRIPT" <<'EOS'
 #!/usr/bin/env bash
-# Prox4u — santé du cluster Ceph (tables ceph_* pour Telegraf). Sortie : line
-# protocol InfluxDB (le tag node est ajouté par global_tags). Silencieux si pas
-# de CLI ceph, mon injoignable, ou python3 absent. Throttle interne 60 s.
-# VERSION: 2026-12-30.l (pool : objets + quotas conditionnels — anti-régression shape)
+# Prox4u — santé Ceph v2 pour Telegraf. Line protocol InfluxDB, silencieux si
+# pas de CLI ceph/mon injoignable/python3 absent. Throttle 60 s par cluster.
+# VERSION: 2026-12-31.v2
 set -euo pipefail
 command -v ceph >/dev/null 2>&1 || exit 0
 command -v python3 >/dev/null 2>&1 || exit 0
-STAMP=/var/tmp/prox4u-ceph.stamp
-NOW=$(date +%s)
-LAST=$(cat "$STAMP" 2>/dev/null || echo 0)
-[[ "$NOW" -ge $((LAST + 60)) ]] || exit 0
-# Sonde avec timeout dur : un `ceph` qui attend un mon injoignable peut bloquer
-# sans limite (vu au déploiement 2026-12-30) — 15 s max, puis silence.
-# `-k 5` : SIGKILL de secours — certains builds du CLI ceph ignorent SIGTERM.
-timeout -k 5 15 ceph -s >/dev/null 2>&1 || exit 0
-echo "$NOW" > "$STAMP"
+command -v timeout >/dev/null 2>&1 || exit 0
 
-# Cap global 240 s : les appels python sont déjà bornés à 20 s chacun, le cap
-# protège contre une pile d'appels lents (mon dégradé) — SIGKILL de secours.
-timeout -k 5 240 python3 - <<'PY'
-import json, subprocess, sys
+# Cap global 240 s ; les appels Python ont aussi leur timeout individuel.
+# Telegraf utilise 300 s (voir inputs.exec) pour laisser une marge de 60 s.
+timeout -k 5 240 python3 - <<'PY' || exit 0
+import hashlib, json, math, os, re, socket, subprocess, sys, time
+
+CMD_TIMEOUT = 20
 
 def _cmd(*args):
-    # Les appels passent '--format json' en UN argument (avec espace) : on
-    # découpe chaque argument sur ses espaces pour obtenir argv réel
-    # (ceph refuse '--format json' en argument unique → rc≠0 → tout vide).
-    return ['ceph'] + [a for arg in args for a in arg.split()]
-
-def jrun(*args):
-    """Appel ceph --format json ; None si KO (section sautée)."""
-    try:
-        p = subprocess.run(_cmd(*args), capture_output=True, text=True, timeout=20)
-        if p.returncode != 0:
-            return None
-        return json.loads(p.stdout)
-    except Exception:
-        return None
+    # Tolère '--format json' en un argument sans découper les noms Ceph contenant
+    # des espaces (fs/pool/mon).
+    argv = []
+    for arg in args:
+        argv.extend(['--format', 'json'] if arg == '--format json' else [arg])
+    return ['ceph'] + argv
 
 def run(*args):
+    """Commande Ceph bornée individuellement ; None si KO/timeout."""
     try:
-        p = subprocess.run(_cmd(*args), capture_output=True, text=True, timeout=20)
+        p = subprocess.run(_cmd(*args), capture_output=True, text=True,
+                           timeout=CMD_TIMEOUT)
         return p.stdout if p.returncode == 0 else None
     except Exception:
         return None
 
+def jrun(*args):
+    """Appel ceph --format json ; None si KO (section sautée)."""
+    has_format = any('--format' in str(a) for a in args)
+    raw = run(*args) if has_format else run(*args, '--format', 'json')
+    if raw is None:
+        return None
+    try:
+        return json.loads(raw)
+    except Exception:
+        return None
+
+def number(v):
+    """Nombre fini uniquement : jamais nan/inf dans le line protocol."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, str):
+        try:
+            v = float(v.strip())
+        except ValueError:
+            return None
+    elif not isinstance(v, (int, float)):
+        return None
+    try:
+        n = float(v)
+    except (OverflowError, ValueError):
+        return None
+    return n if math.isfinite(n) else None
+
+def fmt_num(v):
+    n = number(v)
+    if n is None:
+        return None
+    return str(int(n)) if n.is_integer() else format(n, '.10g')
+
+def as_int(v):
+    n = number(v)
+    return int(n) if n is not None else None
+
+def bool_value(v):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str) and v.strip().lower() in ('true', 'false'):
+        return v.strip().lower() == 'true'
+    n = number(v)
+    if n in (0.0, 1.0):
+        return bool(n)
+    return None
+
 def esc_tag(v):
-    return str(v).replace('\\', '\\\\').replace(',', '\\,').replace('=', '\\=').replace(' ', '\\ ')
+    s = str(v).replace('\n', ' ').replace('\r', ' ')
+    return s.replace('\\', '\\\\').replace(',', '\\,').replace('=', '\\=').replace(' ', '\\ ')
 
 def esc_str(v):
-    return str(v).replace('\\', '\\\\').replace('"', '\\"')
+    s = str(v).replace('\n', ' ').replace('\r', ' ')
+    return s.replace('\\', '\\\\').replace('"', '\\"')
+
+def text(v):
+    return str(v).strip() if v is not None else ''
+
+def ceph_conf_network(key):
+    """Valeur réseau unique dans ceph.conf, sans choix ambigu."""
+    values = set()
+    try:
+        with open('/etc/ceph/ceph.conf', encoding='utf-8') as f:
+            section = ''
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith(('#', ';')):
+                    continue
+                if line.startswith('[') and line.endswith(']'):
+                    section = line[1:-1].strip().lower()
+                    continue
+                if '=' not in line:
+                    continue
+                name, value = line.split('=', 1)
+                if name.strip().lower() != key:
+                    continue
+                if not (section == 'global' or section == 'mon' or section.startswith('mon.')):
+                    continue
+                value = value.split('#', 1)[0].split(';', 1)[0].strip()
+                if value:
+                    values.add(value)
+    except OSError:
+        return ''
+    return next(iter(values)) if len(values) == 1 else ''
 
 out = []
-# Tag « k » = index de ligne : deux lignes d'un même run portent des tags
-# DISTINCTS → séries distinctes → aucune fusion même si Telegraf tronque le
-# timestamp à la seconde (observé : champs ns écrasés en base). Anti-fusion
-# robuste indépendamment de la précision d'écriture.
-_K = [0]
-def _k():
-    _K[0] += 1
-    return _K[0] - 1
+# k évite la fusion de lignes émises dans la même seconde, mais reste STABLE :
+# il est dérivé de la mesure et de son identité métier, jamais de l'ordre des
+# lignes. Ainsi deux collects successifs réécrivent la même série au lieu d'en
+# créer une nouvelle à chaque changement du nombre de checks/pools/etc.
+CLUSTER_ID = ''
+COLLECTOR_NODE = socket.gethostname() or 'unknown'
+ENDPOINT_ID = text(os.environ.get('PROX4U_ENDPOINT_ID', ''))
+
+def metric(name, fields, extra=None, series=''):
+    if not fields:
+        return ''
+    # Les tags stables font partie de l'identité métier. L'hôte OSD est émis
+    # comme champ osd_host_name (plus bas) : known/unknown ou un changement
+    # d'hôte ne doivent jamais créer une nouvelle série InfluxDB ni changer k.
+    extra_identity = sorted((str(k), str(v)) for k, v in (extra or []))
+    identity = json.dumps([name, CLUSTER_ID, COLLECTOR_NODE, ENDPOINT_ID, series, extra_identity],
+                          ensure_ascii=False, separators=(',', ':'))
+    series_id = hashlib.sha256(identity.encode('utf-8')).hexdigest()
+    tags = [('cluster_id', CLUSTER_ID), ('collector_node', COLLECTOR_NODE),
+            ('k', series_id)]
+    if ENDPOINT_ID:
+        tags.append(('endpoint_id', ENDPOINT_ID))
+    if extra:
+        tags.extend(extra)
+    return '%s,%s %s' % (name, ','.join('%s=%s' % (esc_tag(k), esc_tag(v)) for k, v in tags), fields)
+
+def emit(name, fields, extra=None, series=''):
+    line = metric(name, fields, extra, series)
+    if line:
+        out.append(line)
+
+# --- découverte du FSID et throttle PAR CLUSTER -------------------------------
+# Le stamp global faisait qu'un second cluster sur le même nœud était ignoré.
+# Le FSID est obligatoire pour les tags v2 ; sans lui on reste silencieux.
+st = jrun('-s', '--format json')
+if isinstance(st, dict):
+    CLUSTER_ID = text(st.get('fsid'))
+if not CLUSTER_ID:
+    raw_fsid = run('fsid')
+    if raw_fsid is not None:
+        try:
+            parsed_fsid = json.loads(raw_fsid)
+            if isinstance(parsed_fsid, dict):
+                CLUSTER_ID = text(parsed_fsid.get('fsid'))
+            else:
+                CLUSTER_ID = text(parsed_fsid) if isinstance(parsed_fsid, str) else ''
+        except Exception:
+            CLUSTER_ID = text(raw_fsid)
+if not CLUSTER_ID:
+    sys.exit(0)
+stamp_name = re.sub(r'[^A-Za-z0-9_.-]', '_', CLUSTER_ID)
+STAMP = '/var/tmp/prox4u-ceph-%s.stamp' % stamp_name
+NOW = int(time.time())
+if not os.environ.get('PROX4U_CEPH_NO_THROTTLE'):
+    try:
+        with open(STAMP) as f:
+            LAST = int(f.read().strip())
+    except Exception:
+        LAST = 0
+    if NOW < LAST + 60:
+        sys.exit(0)
+    try:
+        with open(STAMP, 'w') as f:
+            f.write(str(NOW))
+    except OSError:
+        pass
 
 # --- santé globale + checks + flags ------------------------------------------
-st = jrun('-s', '--format json')
 detail = jrun('health', 'detail', '--format json')
+dump = None
 if isinstance(st, dict):
     health = st.get('health') if isinstance(st.get('health'), dict) else {}
-    status = health.get('status') or ''
+    status = text(health.get('status')) or 'unknown'
     checks = health.get('checks') if isinstance(health.get('checks'), list) else []
-    # shape dict (cf. ProxMenux audit_checks_pve storage.ceph_health) :
-    # {code: {severity, summary: {message}}} — acceptée en plus de la liste squid.
     if not checks and isinstance(health.get('checks'), dict):
         for code, body in health['checks'].items():
             if isinstance(body, dict):
@@ -474,138 +613,266 @@ if isinstance(st, dict):
                 checks.append({'code': code, 'severity': body.get('severity'),
                                'summary': summ if isinstance(summ, str) else ''})
     if isinstance(detail, dict):
-        d_checks = (detail.get('health') or {}).get('checks') if isinstance(detail.get('health'), dict) else None
+        d_health = detail.get('health') if isinstance(detail.get('health'), dict) else {}
+        d_checks = d_health.get('checks')
         if isinstance(d_checks, list) and d_checks:
             checks = d_checks
+        elif isinstance(d_checks, dict):
+            checks = [dict(body, code=code) if isinstance(body, dict) else {'code': code}
+                      for code, body in d_checks.items()]
     usage_pct = None
     df = jrun('df', '--format json')
-    if isinstance(df, dict):
-        s = df.get('stats') if isinstance(df.get('stats'), dict) else {}
-        tot = s.get('total_bytes') or 0
-        used = tot - (s.get('total_avail_bytes') or 0) if tot else 0
-        if tot:
-            usage_pct = round(100.0 * used / tot, 1)
-    pg_total = (st.get('pg') or {}).get('num_pgs') if isinstance(st.get('pg'), dict) else None
-    if not pg_total and isinstance(st.get('pgmap'), dict):
-        pg_total = st.get('pgmap').get('num_pgs')
-    # comptage OSDs depuis osd dump (ceph -s n'a PAS de clé 'osd' sur ce build —
-    # vérifié 2026-12-30 : clés = fsid/health/.../osdmap/pgmap/...)
+    if isinstance(df, dict) and isinstance(df.get('stats'), dict):
+        s = df['stats']
+        tot = number(s.get('total_bytes'))
+        avail = number(s.get('total_avail_bytes'))
+        if tot and tot > 0 and avail is not None:
+            usage_pct = fmt_num(round(100.0 * (tot - avail) / tot, 1))
+    pg_total = as_int((st.get('pg') or {}).get('num_pgs')) if isinstance(st.get('pg'), dict) else None
+    if pg_total is None and isinstance(st.get('pgmap'), dict):
+        pg_total = as_int(st['pgmap'].get('num_pgs'))
     dump = jrun('osd', 'dump', '--format json')
-    dump_osds = dump.get('osds') if isinstance(dump, dict) and isinstance(dump.get('osds'), list) else []
-    dump_osds = [o for o in dump_osds if isinstance(o, dict)]
-    n_osd_total = len(dump_osds)
-    n_osd_in = len([o for o in dump_osds if o.get('in')])
+    dump_valid = isinstance(dump, dict) and isinstance(dump.get('osds'), list)
+    dump_osds = [o for o in dump.get('osds', []) if isinstance(o, dict)] if dump_valid else []
+    states = [bool_value(o.get('in')) for o in dump_osds]
     flags = dump.get('flags') if isinstance(dump, dict) and isinstance(dump.get('flags'), list) else []
-    # NB : JAMAIS de champ string vide en line protocol — le parser Telegraf
-    # rejette flags="" (« metric parse error: expected timestamp »). On
-    # n'émet que les champs non vides.
-    hf = []
-    if status:
-        hf.append('status="%s"' % esc_str(status))
-    if flags:
-        hf.append('flags="%s"' % esc_str(','.join(flags)))
-    hf.append('osd_total=%di' % n_osd_total)
-    hf.append('osd_in=%di' % n_osd_in)
-    hf.append('osd_out=%di' % max(0, n_osd_total - n_osd_in))
-    hf.append('pg_total=%di' % int(pg_total or 0))
-    if usage_pct is not None:  # jamais de 'nan' : le parser 1.40 le rejette
+    flag_text = ','.join(text(f) for f in flags if text(f))
+    hf = ['status="%s"' % esc_str(status)]
+    if flag_text:
+        hf.append('flags="%s"' % esc_str(flag_text))
+    if dump_valid:
+        hf.extend(['osd_total=%di' % len(dump_osds),
+                   'osd_in=%di' % states.count(True),
+                   'osd_out=%di' % states.count(False),
+                   'osd_unknown=%di' % states.count(None)])
+    if pg_total is not None:
+        hf.append('pg_total=%di' % pg_total)
+    if usage_pct is not None:
         hf.append('usage_pct=%s' % usage_pct)
-    out.append('ceph_health %s' % ','.join(hf))
+    emit('ceph_health_v2', ','.join(hf), series='health')
     for c in checks:
         if not isinstance(c, dict):
             continue
-        code = c.get('code') or 'unknown'
+        code = text(c.get('code')) or 'unknown'
         sev = 'err' if str(c.get('severity', '')).upper() in ('ERR', 'HEALTH_ERR') else 'warn'
-        cf = ['code="%s"' % esc_tag(code), 'severity="%s"' % sev]
-        summ = c.get('summary') or ''
+        cf = ['code="%s"' % esc_str(code), 'severity="%s"' % sev]
+        summ = text(c.get('summary'))
         if summ:
             cf.append('summary="%s"' % esc_str(summ))
-        out.append('ceph_check,k=%d %s' % (_k(), ','.join(cf)))
+        emit('ceph_check_v2', ','.join(cf), series='check:%s' % code)
 
-# --- monitors ------------------------------------------------------------------
-mon = jrun('mon', 'stat', '--format json')
-if isinstance(mon, dict):
-    # shape vérifiée 2026-12-30 : {"quorum":[{"rank":0,"name":"..."}],...}
-    q = mon.get('quorum') if isinstance(mon.get('quorum'), list) else None
-    if q is not None:
-        for e in q:
-            if isinstance(e, dict) and e.get('name'):
-                out.append('ceph_mon,k=%d mon="%s",rank=%di,in_quorum=true' % (
-                    _k(), esc_tag(e['name']), int(e.get('rank') or 0) + 1))
+# --- monitors : dump = tous les MON, stat = quorum (in_quorum nullable) --------
+mon_stat = jrun('mon', 'stat', '--format json')
+mon_dump = jrun('mon', 'dump', '--format json')
+mon_rows = {}
+def mon_add(e, rank_hint=0):
+    if isinstance(e, str):
+        name, rank = text(e), None
+    elif isinstance(e, dict):
+        name = text(e.get('name'))
+        rank = as_int(e.get('rank'))
     else:
-        for i, name in enumerate(mon.get('quorum_names') if isinstance(mon.get('quorum_names'), list) else []):
-            out.append('ceph_mon,k=%d mon="%s",rank=%di,in_quorum=true' % (_k(), esc_tag(name), i + 1))
+        return
+    if not name and rank is None:
+        return
+    key = name or 'rank-%s' % rank
+    row = mon_rows.setdefault(key, {'name': name or key,
+                                    'rank': rank if rank is not None else rank_hint,
+                                    'quorum': None})
+    if rank is not None:
+        row['rank'] = rank
+
+if isinstance(mon_dump, dict):
+    mons = mon_dump.get('mons') if isinstance(mon_dump.get('mons'), list) else []
+    for i, e in enumerate(mons):
+        mon_add(e, i)
+if isinstance(mon_stat, dict) and isinstance(mon_stat.get('monmap'), dict):
+    mons = mon_stat['monmap'].get('mons') if isinstance(mon_stat['monmap'].get('mons'), list) else []
+    for i, e in enumerate(mons):
+        mon_add(e, i)
+
+quorum_known = False
+quorum_names, quorum_ranks = set(), set()
+if isinstance(mon_stat, dict):
+    q = mon_stat.get('quorum')
+    if isinstance(q, list):
+        quorum_known = True
+        for i, e in enumerate(q):
+            if isinstance(e, dict):
+                name, rank = text(e.get('name')), as_int(e.get('rank'))
+                if name:
+                    quorum_names.add(name)
+                    mon_add(e, i)
+                if rank is not None:
+                    quorum_ranks.add(rank)
+                    mon_add(e, i)
+            elif isinstance(e, str) and text(e):
+                quorum_names.add(text(e))
+                mon_add(e, i)
+            else:
+                rank = as_int(e)
+                if rank is not None:
+                    quorum_ranks.add(rank)
+    qnames = mon_stat.get('quorum_names')
+    if isinstance(qnames, list):
+        quorum_known = True
+        for i, name in enumerate(qnames):
+            if text(name):
+                quorum_names.add(text(name))
+                mon_add(name, i)
+for row in mon_rows.values():
+    if quorum_known:
+        row['quorum'] = row['name'] in quorum_names or row['rank'] in quorum_ranks
+for i, row in enumerate(mon_rows.values()):
+    rank = row['rank'] if row['rank'] is not None else i
+    mf = ['mon="%s"' % esc_str(row['name']), 'rank=%di' % (rank + 1)]
+    # null = champ omis, jamais false quand le quorum est inconnu.
+    if row['quorum'] is not None:
+        mf.append('in_quorum=%s' % ('true' if row['quorum'] else 'false'))
+    emit('ceph_mon_v2', ','.join(mf), series='mon:%s' % row['name'])
 
 # --- OSDs (osd df : usage/poids · dump : up/in · tree : hôte · perf : latences) --
 # NB : « ceph osd df » (pas « ceph df ») — seul osd df renvoie « nodes ».
-dfn = jrun('osd', 'df', '--format json') or {}
-dumo = jrun('osd', 'dump', '--format json') or {}
+dfn = jrun('osd', 'df', '--format json')
+if not isinstance(dfn, dict):
+    dfn = {}
+dumo = dump if isinstance(dump, dict) else (jrun('osd', 'dump', '--format json') or {})
 tree = jrun('osd', 'tree', '--format json') or {}
 perf = jrun('osd', 'perf', '--format json')
 perf_by = {}
 if isinstance(perf, list):
-    perf_by = {p.get('osd'): p for p in perf if isinstance(p, dict)}
+    for p in perf:
+        if isinstance(p, dict) and as_int(p.get('osd')) is not None:
+            perf_by[as_int(p['osd'])] = p
 elif isinstance(perf, dict):
-    # certains builds renvoient un dict clé=valeur (ou {"osds": […]}) — on
-    # accepte les deux formes sans supposer la shape.
     inner = perf.get('osds') if isinstance(perf.get('osds'), list) else None
-    for k, v in (inner if inner is not None else perf.items()):
-        if isinstance(v, dict):
-            perf_by.setdefault(v.get('osd', k), v)
+    entries = inner if inner is not None else [dict(v, osd=k) if isinstance(v, dict) else v for k, v in perf.items()]
+    for p in entries:
+        if isinstance(p, dict) and as_int(p.get('osd')) is not None:
+            perf_by[as_int(p['osd'])] = p
 host_of = {}
-def walk(n):
-    for ch in n.get('children') or []:
-        if not isinstance(ch, dict):
-            continue
-        if ch.get('type') == 'host':
-            for oc in ch.get('children') or []:
-                if isinstance(oc, dict):
-                    host_of[oc.get('id')] = ch.get('name')
-        walk(ch)
+ambiguous_hosts = set()
+# Deux formes réelles de `ceph osd tree --format json` :
+# - {"nodes": [{"type":"host", "children":[0, 1]}, {"type":"osd", "id":0}, ...]} ;
+# - une arborescence imbriquée de dictionnaires. Les enfants peuvent être des
+# IDs ou des objets. L'index est récursif : une liste nodes partielle ne doit
+# pas masquer un OSD présent ailleurs dans l'arborescence.
+crush_nodes = tree.get('nodes') if isinstance(tree, dict) and isinstance(tree.get('nodes'), list) else []
+crush_by_id = {}
+def index_crush(n):
+    if not isinstance(n, dict):
+        return
+    nid = as_int(n.get('id'))
+    node_type = text(n.get('type'))
+    if nid is not None and node_type:
+        # Un ensemble par ID conserve aussi les types contradictoires, afin de
+        # ne pas deviner quand un même identifiant est réellement ambigu.
+        crush_by_id.setdefault(nid, set()).add(node_type)
+    for key in ('children', 'nodes'):
+        nested = n.get(key)
+        if isinstance(nested, list):
+            for ch in nested:
+                index_crush(ch)
 if isinstance(tree, dict):
+    index_crush(tree)
+
+def set_host(oid, host_name):
+    if oid in ambiguous_hosts:
+        return
+    if oid in host_of and host_of[oid] != host_name:
+        # Deux hôtes différents revendiquent le même OSD : information inconnue,
+        # pas un choix arbitraire dépendant de l'ordre du JSON.
+        ambiguous_hosts.add(oid)
+        host_of.pop(oid, None)
+        return
+    host_of[oid] = host_name
+
+def host_child(host_name, child):
+    if not host_name:
+        return
+    if isinstance(child, dict):
+        oid = as_int(child.get('id'))
+        child_type = text(child.get('type'))
+    else:
+        oid = as_int(child)
+        child_type = ''
+    if oid is None:
+        return
+    known_types = crush_by_id.get(oid, set())
+    # Un enfant explicitement typé OSD est accepté même si l'index est partiel.
+    # Sans type explicite, seuls un lookup univoque OSD ou une typologie sans
+    # contradiction autorisent à déduire l'hôte ; sinon osd_host reste unknown.
+    if child_type:
+        if child_type != 'osd' or (known_types and known_types != {'osd'}):
+            return
+    elif known_types != {'osd'}:
+        return
+    set_host(oid, host_name)
+
+def walk(n, host_name=None):
+    if not isinstance(n, dict):
+        return
+    if text(n.get('type')) == 'host':
+        host_name = text(n.get('name'))
+    children = n.get('children') if isinstance(n.get('children'), list) else []
+    for ch in children:
+        if host_name:
+            host_child(host_name, ch)
+        walk(ch, host_name)
+
+if crush_nodes:
+    for n in crush_nodes:
+        walk(n)
+elif isinstance(tree, dict):
     walk(tree)
 osds_list = dumo.get('osds') if isinstance(dumo, dict) and isinstance(dumo.get('osds'), list) else []
-upin = {o.get('osd'): (o.get('up'), o.get('in')) for o in osds_list if isinstance(o, dict)}
-# NB : perf_by est déjà construit ci-dessus (forme liste/dict tolérée) —
-# PAS de réassignment ici (version antérieure qui crashait sur le dict).
+upin = {}
+for o in osds_list:
+    if isinstance(o, dict) and as_int(o.get('osd')) is not None:
+        upin[as_int(o['osd'])] = (bool_value(o.get('up')), bool_value(o.get('in')))
 nodes = dfn.get('nodes') if isinstance(dfn, dict) and isinstance(dfn.get('nodes'), list) else []
+df_by = {}
 for n in nodes:
-    if not isinstance(n, dict):
-        continue
-    oid = n.get('id')
-    if oid is None:
-        continue
-    used = n.get('used') or n.get('used_bytes')
-    tot = n.get('kb') or n.get('total') or n.get('size') or n.get('av')
-    # « ceph osd df » (squid) : clé « utilization » = % direct ; sinon calcul
-    # used/total (formes anciennes : used/total, kb/av…).
+    if isinstance(n, dict) and as_int(n.get('id')) is not None:
+        df_by[as_int(n['id'])] = n
+# L'union df/dump évite de perdre un OSD ; un OSD absent du dump est unknown,
+# jamais out (out seulement si le dump dit explicitement in=false).
+for oid in sorted(set(df_by) | set(upin)):
+    n = df_by.get(oid, {})
+    used = number(n.get('used')) if number(n.get('used')) is not None else number(n.get('used_bytes'))
+    tot = None
+    for key in ('kb', 'total', 'size', 'av'):
+        if number(n.get(key)) is not None:
+            tot = number(n[key])
+            break
     usage = None
-    u = n.get('utilization')
-    if isinstance(u, (int, float)):
-        usage = round(float(u), 1)
-    elif isinstance(used, (int, float)) and isinstance(tot, (int, float)) and tot:
-        usage = round(100.0 * float(used) / float(tot), 1)
+    u = number(n.get('utilization'))
+    if u is not None:
+        usage = fmt_num(round(u, 1))
+    elif used is not None and tot and tot > 0:
+        usage = fmt_num(round(100.0 * used / tot, 1))
     up, ino = upin.get(oid, (None, None))
-    st_state = 'in' if ino else 'out'
+    st_state = 'unknown' if ino is None else ('in' if ino else 'out')
     pf = perf_by.get(oid) or {}
     fields = ['osd=%di' % oid]
     if usage is not None:
         fields.append('usage_pct=%s' % usage)
-    w = n.get('weight') if isinstance(n.get('weight'), (int, float)) else n.get('reweight')
-    if isinstance(w, (int, float)):
-        fields.append('weight=%s' % w)
+    w = number(n.get('weight')) if number(n.get('weight')) is not None else number(n.get('reweight'))
+    if w is not None:
+        fields.append('weight=%s' % fmt_num(w))
     fields.append('state="%s"' % st_state)
     if up is not None:
         fields.append('up=%s' % ('true' if up else 'false'))
-    if pf.get('commit_latency_ms') is not None:
-        fields.append('commit_ms=%s' % pf.get('commit_latency_ms'))
-    if pf.get('apply_latency_ms') is not None:
-        fields.append('apply_ms=%s' % pf.get('apply_latency_ms'))
-    # NB : osd reste un CHAMP entier (colonne existante en base — un tag
-    # « osd » entrerait en conflit de type). L'anti-fusion osd.0/osd.1 est
-    # assurée par le timestamp ns unique ajouté à chaque ligne (bas de script).
-    head = 'ceph_osd,k=%d,host=%s' % (_k(), esc_tag(host_of[oid])) if host_of.get(oid) else 'ceph_osd,k=%d' % _k()
-    out.append('%s %s' % (head, ','.join(fields)))
+    for key, label in (('commit_latency_ms', 'commit_ms'), ('apply_latency_ms', 'apply_ms')):
+        value = fmt_num(pf.get(key))
+        if value is not None:
+            fields.append('%s=%s' % (label, value))
+    # osd_host_name est un CHAMP, pas un tag : le changement d'hôte réécrit la
+    # même série (FSID/collecteur/OSD) au lieu d'en créer une nouvelle. Le serveur
+    # lit aussi l'ancien tag osd_host pour la compatibilité avec les mesures déjà
+    # empilées avant ce correctif.
+    fields.append('osd_host_name="%s"' % esc_str(host_of.get(oid) or 'unknown'))
+    emit('ceph_osd_v2', ','.join(fields), series='osd:%s' % oid)
 
 # --- PGs par état ----------------------------------------------------------------
 pgs = jrun('pg', 'stat', '--format json')
@@ -622,10 +889,11 @@ if isinstance(pgs, dict):
     for row in rows:
         if not isinstance(row, dict):
             continue
-        state = row.get('name') or row.get('state_name') or ''
-        cnt = row.get('num') if row.get('num') is not None else row.get('count')
+        state = text(row.get('name') or row.get('state_name'))
+        cnt = as_int(row.get('num') if row.get('num') is not None else row.get('count'))
         if state and cnt is not None:
-            out.append('ceph_pg,k=%d state="%s",count=%di' % (_k(), esc_tag(state), int(cnt)))
+            emit('ceph_pg_v2', 'state="%s",count=%di' % (esc_str(state), cnt),
+                 series='pg:%s' % state)
 
 # --- pools (capacité/usage) --------------------------------------------------------
 dfd = jrun('df', 'detail', '--format json')
@@ -633,33 +901,35 @@ if isinstance(dfd, dict):
     for p in (dfd.get('pools') if isinstance(dfd.get('pools'), list) else []):
         if not isinstance(p, dict):
             continue
-        s = p.get('stats') or {}
-        pname = p.get('name') or ''
+        s = p.get('stats') if isinstance(p.get('stats'), dict) else {}
+        pname = text(p.get('name'))
         if not pname:
             continue
-        used = s.get('bytes_used')
-        tot = s.get('total_bytes')
-        if tot is None and used is not None:
-            tot = used + (s.get('max_avail') or 0)
-        pct = round(100.0 * used / tot, 1) if (used is not None and tot) else None
-        pf = ['pool="%s"' % esc_tag(pname)]
-        if pct is not None:
-            pf.append('used_pct=%s' % pct)
-        pf.append('used_bytes=%d' % int(used or 0))
-        pf.append('total_bytes=%d' % int(tot or 0))
-        # objets + quotas (ceph df detail → pools[].stats) — champs conditionnels
-        # (omis si absents/invalide, jamais nan) : pas de régression si la shape
-        # du build diffère.
-        objs = s.get('objects')
-        if isinstance(objs, (int, float)):
-            pf.append('objects=%d' % int(objs))
-        qmo = s.get('quota_max_objects')
-        if isinstance(qmo, (int, float)) and qmo > 0:
-            pf.append('quota_max_objects=%d' % int(qmo))
-        qmb = s.get('quota_max_bytes')
-        if isinstance(qmb, (int, float)) and qmb > 0:
-            pf.append('quota_max_bytes=%d' % int(qmb))
-        out.append('ceph_pool,k=%d %s' % (_k(), ','.join(pf)))
+        # Proxmox pvesm utilise l'occupation logique « stored » et le total
+        # « stored + max_avail ». bytes_used est la valeur brute avec replication :
+        # on la conserve séparément, sans l'utiliser pour la capacité Storage.
+        stored = number(s.get('stored'))
+        raw_used = number(s.get('bytes_used'))
+        tot = number(s.get('total_bytes'))
+        avail = number(s.get('max_avail'))
+        if tot is None and stored is not None and avail is not None:
+            tot = number(stored + max(0.0, avail))
+        used = stored
+        pf = ['pool="%s"' % esc_str(pname)]
+        if used is not None and tot and tot > 0:
+            pf.append('used_pct=%s' % fmt_num(round(100.0 * used / tot, 1)))
+        if used is not None:
+            pf.append('used_bytes=%di' % int(used))
+        if raw_used is not None:
+            pf.append('raw_used_bytes=%di' % int(raw_used))
+        if tot is not None:
+            pf.append('total_bytes=%di' % int(tot))
+        for key, label in (('objects', 'objects'), ('quota_max_objects', 'quota_max_objects'),
+                           ('quota_max_bytes', 'quota_max_bytes')):
+            value = as_int(s.get(key))
+            if value is not None and (key == 'objects' or value > 0):
+                pf.append('%s=%di' % (label, value))
+        emit('ceph_pool_v2', ','.join(pf), series='pool:%s' % pname)
 
 # --- I/O clients par pool (échantillonné — pas de débit natif Ceph) ----------------
 ios = jrun('osd', 'pool', 'stats', '--format json')
@@ -667,63 +937,137 @@ if isinstance(ios, list):
     for p in ios:
         if not isinstance(p, dict):
             continue
-        cio = p.get('client_io') or {}
-        name = p.get('pool_name') or p.get('name') or ''
+        cio = p.get('client_io') if isinstance(p.get('client_io'), dict) else {}
+        name = text(p.get('pool_name') or p.get('name'))
         if not name:
             continue
-        rd = cio.get('read_bytes_sec')
-        wr = cio.get('write_bytes_sec')
-        ops = cio.get('op_per_sec')
+        rd, wr = number(cio.get('read_bytes_sec')), number(cio.get('write_bytes_sec'))
+        ops = number(cio.get('op_per_sec'))
         if ops is None:
-            ops = (cio.get('read_op_per_sec') or 0) + (cio.get('write_op_per_sec') or 0)
-        iof = ['pool="%s"' % esc_tag(name)]
-        if rd is not None:
-            iof.append('read_bps=%s' % rd)
-        if wr is not None:
-            iof.append('write_bps=%s' % wr)
-        if ops is not None:
-            iof.append('ops=%s' % ops)
+            rop, wop = number(cio.get('read_op_per_sec')), number(cio.get('write_op_per_sec'))
+            if rop is not None or wop is not None:
+                ops = (rop or 0.0) + (wop or 0.0)
+        iof = ['pool="%s"' % esc_str(name)]
+        for value, label in ((rd, 'read_bps'), (wr, 'write_bps'), (ops, 'ops')):
+            formatted = fmt_num(value)
+            if formatted is not None:
+                iof.append('%s=%s' % (label, formatted))
         if len(iof) > 1:
-            out.append('ceph_io,k=%d %s' % (_k(), ','.join(iof)))
+            emit('ceph_io_v2', ','.join(iof), series='io:%s' % name)
 
 # --- réseaux configurés (public/cluster) ---------------------------------------------
+# `ceph config get` ne voit pas les valeurs présentes uniquement dans ceph.conf.
+# Repli sur une valeur unique dans [global]/[mon]/[mon.*] ; sinon `unknown`.
+# network est toujours présent : `unknown` si la configuration est absente ou ambiguë.
+# Ainsi la colonne network existe même sans réseau configuré (pas de chaîne vide,
+# pas de requête qui exigerait une colonne absente).
 for scope, key in (('public', 'public_network'), ('cluster', 'cluster_network')):
     v = run('config', 'get', 'mon', key)
-    if v and v.strip():
-        out.append('ceph_net,k=%d scope="%s",network="%s"' % (_k(), scope, esc_str(v.strip())))
+    network = text(v) if v is not None else ''
+    if not network:
+        network = ceph_conf_network(key)
+    if not network:
+        network = 'unknown'
+    emit('ceph_net_v2', 'scope="%s",network="%s"' % (scope, esc_str(network)),
+         series='net:%s' % scope)
 
 # --- versions ------------------------------------------------------------------------
 vers = jrun('versions', '--format json')
 if isinstance(vers, dict):
-    for comp, m in vers.items():
-        if isinstance(m, dict) and m:
-            out.append('ceph_ver,k=%d component="%s",version="%s"' % (_k(), esc_tag(comp), esc_str(next(iter(m)))))
-
-# --- CephFS (si présent) / RGW (si détecté) --------------------------------------------
-fsl = jrun('fs', 'ls', '--format json')
-if isinstance(fsl, list):
-    for f in fsl:
-        if not isinstance(f, dict):
+    for comp in sorted(vers):
+        m = vers[comp]
+        component = text(comp)
+        if not component or not isinstance(m, dict):
             continue
-        fsname = f.get('name') or ''
-        if fsname:
-            out.append('ceph_fs,k=%d fs="%s",mds_count=0i' % (_k(), esc_tag(fsname)))
+        for version in sorted(text(v) for v in m.keys()):
+            if not version:
+                continue
+            emit('ceph_ver_v2', 'component="%s",version="%s"' % (
+                esc_str(component), esc_str(version)),
+                series='ver:%s:%s' % (component, version))
+
+# --- CephFS (statut MDS réel ou unknown) / RGW (détecté, santé inconnue) -------
+fsl = jrun('fs', 'ls', '--format json')
+fs_dump = jrun('fs', 'dump', '--format json')
+fs_dump_by = {}
+if isinstance(fs_dump, dict) and isinstance(fs_dump.get('filesystems'), list):
+    for f in fs_dump['filesystems']:
+        if isinstance(f, dict) and text(f.get('name')):
+            fs_dump_by[text(f['name'])] = f
+for f in fsl if isinstance(fsl, list) else []:
+    if not isinstance(f, dict):
+        continue
+    fsname = text(f.get('name'))
+    if not fsname:
+        continue
+    status = jrun('fs', 'status', fsname, '--format json')
+    status = status if isinstance(status, dict) else {}
+    dumped = fs_dump_by.get(fsname, {})
+    mdsmap = status.get('mdsmap') if isinstance(status.get('mdsmap'), dict) else None
+    if mdsmap is None and isinstance(dumped.get('mdsmap'), dict):
+        mdsmap = dumped['mdsmap']
+    mdsmap = mdsmap or {}
+    # Préférer l'état du MDS (mdsmap) à l'état global du filesystem.
+    raw_state = mdsmap.get('state') or mdsmap.get('status')
+    if raw_state is None:
+        raw_state = status.get('state') or status.get('status') or status.get('ds')
+    if raw_state is None:
+        raw_state = status.get('up') if 'up' in status else mdsmap.get('up')
+    if isinstance(raw_state, bool):
+        mds_state = 'up' if raw_state else 'down'
+    else:
+        mds_state = text(raw_state) or 'unknown'
+    mds_count = as_int(status.get('mds_count'))
+    if mds_count is None:
+        mds_count = as_int(mdsmap.get('in'))
+    if mds_count is None:
+        mds_count = as_int(mdsmap.get('up'))  # certains builds : nombre, pas bool
+    if mds_count is None:
+        for key in ('daemons', 'mds', 'mds_status'):
+            value = status.get(key) if isinstance(status.get(key), list) else mdsmap.get(key)
+            if isinstance(value, list):
+                mds_count = len(value)
+                break
+    ff = ['fs="%s"' % esc_str(fsname), 'status="%s"' % esc_str(mds_state)]
+    if mds_count is not None:
+        ff.append('mds_count=%di' % mds_count)
+    emit('ceph_fs_v2', ','.join(ff), series='fs:%s' % fsname)
 apps = jrun('osd', 'pool', 'application', 'ls', '--format json')
-if isinstance(apps, list):
-    if any(isinstance(a, dict) and 'rgw' in (a.get('enabled') or []) for a in apps):
-        out.append('ceph_rgw present=1i')
+rgw = False
+for a in apps if isinstance(apps, list) else []:
+    if not isinstance(a, dict):
+        continue
+    enabled = a.get('enabled')
+    if ((isinstance(enabled, (list, str)) and 'rgw' in enabled)
+            or (isinstance(enabled, dict) and enabled.get('rgw'))):
+        rgw = True
+        break
+# La collecte de santé RGW n'est pas implémentée : ne jamais transformer la
+# détection en faux HEALTH_OK. Les consommateurs doivent lire unknown.
+if rgw:
+    emit('ceph_rgw_v2', 'present=1i,health="unknown",status="unknown"', series='rgw')
 
 print('\n'.join(out))
 PY
 EOS
+  # L'endpoint est injecté au moment du déploiement : le shell interactif ne
+  # doit pas être nécessaire au moment où Telegraf exécute le collecteur.
+  if [[ -n "${PROX4U_ENDPOINT_ID:-}" ]]; then
+    CEPH_WITH_ENV=$(mktemp)
+    {
+      head -n 1 "$CEPH_SCRIPT"
+      printf 'export PROX4U_ENDPOINT_ID=%q\n' "$PROX4U_ENDPOINT_ID"
+      tail -n +2 "$CEPH_SCRIPT"
+    } > "$CEPH_WITH_ENV"
+    cat "$CEPH_WITH_ENV" > "$CEPH_SCRIPT"
+    rm -f "$CEPH_WITH_ENV"
+  fi
   chmod 755 "$CEPH_SCRIPT"
-  ok "script santé Ceph installé → $CEPH_SCRIPT ($(grep -m1 '^# VERSION:' "$CEPH_SCRIPT" | cut -d: -f2- | xargs))"
-  # Auto-test immédiat : on exécute le script installé (throttle purgé) et on
-  # affiche le résultat réel — évite qu'un script cassé/obsolète passe en
-  # silencieux (les tables ceph_* n'arrivent jamais sans signal ici).
+  ok "script santé Ceph v2 installé → $CEPH_SCRIPT ($(grep -m1 '^# VERSION:' "$CEPH_SCRIPT" | cut -d: -f2- | xargs))"
+  # Auto-test immédiat : on contourne uniquement le throttle pour ce test et on
+  # borne à 300 s (le collecteur a son propre cap de 240 s).
   CEPH_SELFTEST=$(mktemp)
-  rm -f /var/tmp/prox4u-ceph.stamp
-  if timeout 90 bash "$CEPH_SCRIPT" > "$CEPH_SELFTEST" 2>&1; then
+  if PROX4U_CEPH_NO_THROTTLE=1 timeout 300 bash "$CEPH_SCRIPT" > "$CEPH_SELFTEST" 2>&1; then
     CEPH_NLINES=$(grep -c '^ceph_' "$CEPH_SELFTEST" || true)
     if [[ "${CEPH_NLINES:-0}" -gt 0 ]]; then
       ok "self-test ceph : ${CEPH_NLINES} lignes générées (ex: $(head -1 "$CEPH_SELFTEST" | cut -c1-72))"
@@ -735,7 +1079,7 @@ EOS
   fi
   rm -f "$CEPH_SELFTEST"
 else
-  echo "[dry-run] installerait le script $CEPH_SCRIPT (santé cluster Ceph — issue #8)"
+  echo "[dry-run] installerait le script $CEPH_SCRIPT (Ceph v2 — tags cluster_id/collector_node${PROX4U_ENDPOINT_ID:+, endpoint_id})"
 fi
 
 # ── 5f. Redémarrage en attente (consommé par le plugin exec) ──
@@ -999,7 +1343,7 @@ if [[ $DRY_RUN -eq 1 ]]; then
   agent         : interval=10s, hostname=$NODE_TAG
   global_tags   : node=$NODE_TAG, node_source=telegraf
   outputs.influxdb_v2 : $INFLUX_URL (bucket=$INFLUX_BUCKET, org=$INFLUX_ORG, insecure_skip_verify=true)
-  plugins       : smart, sensors, zfs, systemd_units, ping, disk, diskio, mem, cpu, system, net, exec (dm_names, iface_mac, hw_info, quorum, reboot, updates, zpool, cve)
+  plugins       : smart, sensors, zfs, systemd_units, ping, disk, diskio, mem, cpu, system, net, exec (dm_names, iface_mac, hw_info, quorum, ceph_v2, reboot, updates, zpool, cve)
   (token masqué)
 EOF
 else
@@ -1034,8 +1378,7 @@ cat > "$CONF" <<EOF
 [[inputs.smart]]
   devices = [$SMART_DEVICES]
 
-# ── Températures (lm-sensors) : CPU + disques ──
-[[inputs.sensors]]
+$SENSORS_CONFIG
 
 # ── ZFS : ARC + état des pools ──
 [[inputs.zfs]]
@@ -1086,16 +1429,15 @@ cat > "$CONF" <<EOF
   data_format = "influx"
   timeout = "10s"
 
-# ── Santé du cluster Ceph (tables ceph_* — issue GitHub #8) ──
-# NB (heredoc config NON quoté) : JAMAIS de backticks ci-dessous — ils seraient
-# exécutés comme substitution à la génération (vu 2026-12-30 : ceph nu qui
-# bloque le déploiement). CLI ceph sur le nœud mon, throttle interne 60 s :
-# santé + checks, monitors, OSDs, PGs, pools, I/O clients, réseaux, versions.
-# Nœud sans Ceph → script silencieux (aucune table écrite). Timeout 30 s.
+# ── Santé du cluster Ceph v2 (tables ceph_*_v2 — issue GitHub #8) ──
+# NB (heredoc config NON quoté) : JAMAIS de backticks ci-dessous. Le collecteur
+# est borné à 240 s en Python ; Telegraf attend 300 s pour laisser 60 s de marge.
+# Throttle interne 60 s PAR FSID, tags cluster_id/collector_node et endpoint_id
+# optionnel. Nœud sans Ceph → script silencieux (aucune table écrite).
 [[inputs.exec]]
   commands = ["/usr/local/lib/prox4u-telegraf-ceph.sh"]
   data_format = "influx"
-  timeout = "30s"
+  timeout = "300s"
 
 # ── Redémarrage en attente (table reboot_pending) — check d'audit ──
 # /var/run/reboot-required (dpkg) : 1 si un reboot est requis, 0 sinon.
@@ -1166,10 +1508,11 @@ fi
 # restart). En cas d'échec → RESTAURATION de la sauvegarde pré-existante et
 # sortie : le nœud garde sa télémétrie actuelle.
 if [[ $DRY_RUN -eq 0 ]] && command -v telegraf &>/dev/null; then
-  # La validation joue UN cycle complet de collecte (dont debsecan ~120 s au
-  # premier run, ceph <1 s) : on la BORNE à 90 s pour que le déploiement ne
-  # paraisse pas bloqué. timeout=124 → cycle lent, syntaxe présumée OK (une
-  # erreur TOML sort en <1 s) → warning et poursuite ; échec rapide → rollback.
+  # La validation joue UN cycle complet de collecte et reste bornée à 90 s pour
+  # rester un contrôle de syntaxe rapide. Les caps de collecte Ceph (240 s Python
+  # / 300 s Telegraf) sont distincts de ce test. timeout=124 → cycle lent,
+  # syntaxe présumée OK (une erreur TOML sort en <1 s) → warning et poursuite ;
+  # échec rapide → rollback.
   timeout 90 telegraf --config "$CONF" --test >/dev/null 2>/tmp/prox4u-telegraf-test.err
   rc=$?
   if [[ $rc -eq 124 ]]; then
@@ -1230,5 +1573,7 @@ echo "→ Prochaine étape (depuis le serveur prox4u) : valider que les mesures 
 echo "    cd prox4u && TOK=\$(grep '^INFLUX_TOKEN=' .env | cut -d= -f2)"
 echo "    curl -sk https://localhost:8181/api/v3/query_sql -H \"Authorization: Bearer \$TOK\" \\"
 echo "      -H 'Content-Type: application/json' \\"
-echo "      -d '{\"db\":\"raw\",\"q\":\"SELECT table_name FROM information_schema.tables WHERE table_name IN ('\''smart_device'\'','\''sensors'\'','\''zfs'\'','\''zpool'\'','\''systemd_units'\'','\''disk'\'','\''diskio'\'','\''cpu'\'','\''mem'\'','\''system'\'','\''dm_names'\'','\''net'\'','\''net_if_mac'\'','\''node_hardware'\'','\''quorum_detail'\'','\''reboot_pending'\'','\''security_updates'\'','\''node_cve'\'','\''cve_packages'\'')\"}'"
-[[ $DRY_RUN -eq 1 ]] && echo "(--dry-run : service non démarré, config non écrite)"
+echo "      -d '{\"db\":\"raw\",\"q\":\"SELECT table_name FROM information_schema.tables WHERE table_name IN ('\''smart_device'\'','\''sensors'\'','\''zfs'\'','\''zpool'\'','\''systemd_units'\'','\''disk'\'','\''diskio'\'','\''cpu'\'','\''mem'\'','\''system'\'','\''dm_names'\'','\''net'\'','\''net_if_mac'\'','\''node_hardware'\'','\''quorum_detail'\'','\''ceph_health_v2'\'','\''ceph_check_v2'\'','\''ceph_mon_v2'\'','\''ceph_osd_v2'\'','\''ceph_pg_v2'\'','\''ceph_pool_v2'\'','\''ceph_io_v2'\'','\''ceph_net_v2'\'','\''ceph_ver_v2'\'','\''ceph_fs_v2'\'','\''ceph_rgw_v2'\'','\''reboot_pending'\'','\''security_updates'\'','\''node_cve'\'','\''cve_packages'\'')\"}'"
+if [[ $DRY_RUN -eq 1 ]]; then
+  echo "(--dry-run : service non démarré, config non écrite)"
+fi

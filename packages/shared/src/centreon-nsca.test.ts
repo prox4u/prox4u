@@ -40,7 +40,7 @@ import {
 } from './centreon-nsca.js';
 import { clampNoDataSeconds, noDataReasonLabel } from './centreon-nsca.js';
 import type { FailedUnit, SensorAlarmData, SensorReading, SmartDevice, ZfsStatus } from './node-sensors.js';
-import { emptyCephPayload, type CephPayload } from './ceph.js';
+import { emptyCephClusterPayload, emptyCephPayload, type CephClusterPayload, type CephPayload } from './ceph.js';
 
 describe('nscaReturnCode', () => {
   it('mappe sévérité → return code NSCA', () => {
@@ -804,7 +804,12 @@ describe('buildNscaFrame + perfdata (ALM-E, plan 47, D3)', () => {
 
 // --- Point B (issue GitHub #8) — métriques Ceph --------------------------------
 
-function cephData(over: Partial<CephPayload> = {}): CephPayload {
+type CephAlarmTestPayload = CephPayload & {
+  clusters?: CephClusterPayload[];
+  ambiguous?: boolean;
+};
+
+function cephData(over: Partial<CephAlarmTestPayload> = {}): CephAlarmTestPayload {
   return {
     ...emptyCephPayload(),
     health: {
@@ -824,6 +829,19 @@ function cephData(over: Partial<CephPayload> = {}): CephPayload {
     ],
     pgs: [{ state: 'active+clean', count: 33 }],
     pools: [{ pool: 'lab-rbd', usedPct: 2.8, usedBytes: 1, totalBytes: 10, objects: 401, quotaMaxObjects: null, quotaMaxBytes: null }],
+    ...over,
+  };
+}
+
+function cephCluster(clusterId: string, over: Partial<CephClusterPayload> = {}): CephClusterPayload {
+  const base = cephData();
+  return {
+    ...emptyCephClusterPayload(clusterId),
+    stale: false,
+    health: base.health,
+    osds: base.osds,
+    pgs: base.pgs,
+    pools: base.pools,
     ...over,
   };
 }
@@ -867,12 +885,122 @@ describe('cephMetricValue (point B — issue #8)', () => {
   it('ceph_pg_degraded : 1 = tous active+clean, 0 = au moins un dégradé, null = aucun PG', () => {
     expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData())).toBe(1);
     expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [{ state: 'active+remapped', count: 2 }] }))).toBe(0);
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [{ state: 'ACTIVE+CLEAN', count: 2 }] }))).toBe(1);
     expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [] }))).toBeNull();
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [{ state: 'active+clean', count: null }] }))).toBeNull();
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [{ state: 'active+clean', count: 0 }] }))).toBeNull();
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [{ state: 'active+cleanish', count: 2 }] }))).toBeNull();
   });
   it('ceph_pool_usage : % du pool ciblé, null si pool inconnu', () => {
     expect(cephMetricValue('ceph_pool_usage', clusterTarget({ pool: 'lab-rbd' }), cephData())).toBe(2.8);
     expect(cephMetricValue('ceph_pool_usage', clusterTarget({ pool: 'inconnu' }), cephData())).toBeNull();
   });
+  it('multi-clusters sans clusterId explicite → null, jamais le premier cluster', () => {
+    const data = cephData({
+      clusters: [
+        cephCluster('fsid-a'),
+        cephCluster('fsid-b', { health: { ...cephData().health!, status: 'HEALTH_ERR' } }),
+      ],
+      ambiguous: false,
+    });
+    expect(cephMetricValue('ceph_health', clusterTarget(), data)).toBeNull();
+    expect(cephMetricValue('ceph_osd_out', clusterTarget(), data)).toBeNull();
+    expect(cephMetricValue('ceph_pool_usage', clusterTarget({ pool: 'lab-rbd' }), data)).toBeNull();
+  });
+
+  it('clusterId explicite sélectionne uniquement ce FSID, même si le payload est ambigu', () => {
+    const data = cephData({
+      clusters: [
+        cephCluster('fsid-a'),
+        cephCluster('fsid-b', {
+          health: { ...cephData().health!, status: 'HEALTH_ERR', osdOut: 1 },
+          osds: [{ osd: 9, host: 'pve9', usagePct: 1, weight: 1, state: 'out', up: false, commitMs: null, applyMs: null }],
+          pools: [{ pool: 'lab-rbd', usedPct: 91, usedBytes: 91, totalBytes: 100, objects: 1, quotaMaxObjects: null, quotaMaxBytes: null }],
+        }),
+      ],
+      ambiguous: true,
+    });
+    expect(cephMetricValue('ceph_health', clusterTarget({ clusterId: 'fsid-a' }), data)).toBe(1);
+    expect(cephMetricValue('ceph_health', clusterTarget({ clusterId: 'fsid-b' }), data)).toBe(0);
+    expect(cephMetricValue('ceph_osd_out', clusterTarget({ clusterId: 'fsid-b' }), data)).toBe(0);
+    expect(cephMetricValue('ceph_pool_usage', clusterTarget({ clusterId: 'fsid-b', pool: 'lab-rbd' }), data)).toBe(91);
+    expect(cephMetricValue('ceph_health', clusterTarget({ clusterId: 'fsid-inconnu' }), data)).toBeNull();
+    expect(cephMetricValue('ceph_health', clusterTarget({ clusterId: 'unknown' }), data)).toBeNull();
+    expect(cephMetricValue('ceph_health', clusterTarget({ clusterId: ' ' }), data)).toBeNull();
+  });
+
+  it('un seul cluster est exploitable, mais ambigu ou vide ne replie pas sur le top-level', () => {
+    const one = cephData({ clusters: [cephCluster('fsid-a')], ambiguous: false });
+    expect(cephMetricValue('ceph_health', clusterTarget(), one)).toBe(1);
+    expect(cephMetricValue('ceph_health', clusterTarget(), cephData({ clusters: [cephCluster('fsid-a')], ambiguous: true }))).toBeNull();
+    expect(cephMetricValue('ceph_health', clusterTarget(), cephData({ ambiguous: true }))).toBeNull();
+    expect(cephMetricValue('ceph_health', clusterTarget(), cephData({ clusters: [], ambiguous: false, health: cephData().health }))).toBeNull();
+    expect(cephMetricValue('ceph_health', clusterTarget(), cephData({ clusters: [cephCluster('unknown')], ambiguous: false }))).toBeNull();
+    expect(cephMetricValue('ceph_health', clusterTarget({ clusterId: 'fsid-a' }), cephData())).toBeNull();
+  });
+
+  it('données inconnues ne deviennent jamais OK', () => {
+    expect(cephMetricValue('ceph_health', clusterTarget(), null)).toBeNull();
+    const unknownOsd = cephData({ osds: [{ osd: 0, host: null, usagePct: null, weight: null, state: 'in', up: null, commitMs: null, applyMs: null }] });
+    expect(cephMetricValue('ceph_osd_out', clusterTarget(), unknownOsd)).toBeNull();
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [{ state: '', count: null }] }))).toBeNull();
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [{ state: 'unknown', count: null }] }))).toBeNull();
+    expect(cephMetricValue('ceph_pool_usage', clusterTarget({ pool: 'lab-rbd' }), cephData({
+      pools: [
+        { pool: 'lab-rbd', usedPct: 10, usedBytes: 1, totalBytes: 10, objects: 1, quotaMaxObjects: null, quotaMaxBytes: null },
+        { pool: 'lab-rbd', usedPct: 20, usedBytes: 2, totalBytes: 10, objects: 1, quotaMaxObjects: null, quotaMaxBytes: null },
+      ],
+    }))).toBeNull();
+  });
+
+  it('un OK avec compteurs vides, nuls ou incohérents ne produit jamais 1', () => {
+    const zero = cephData({ health: { ...cephData().health!, osdTotal: 0, osdIn: 0, osdOut: 0, pgTotal: 0 } });
+    expect(cephMetricValue('ceph_health', clusterTarget(), zero)).toBeNull();
+
+    const inconsistent = cephData({ health: { ...cephData().health!, osdTotal: 2, osdIn: 1, osdOut: 0 } });
+    expect(cephMetricValue('ceph_health', clusterTarget(), inconsistent)).toBeNull();
+
+    const checked = cephData({ health: { ...cephData().health!, checks: [{ code: 'OSD_DOWN', severity: 'err', summary: 'down' }] } });
+    expect(cephMetricValue('ceph_health', clusterTarget(), checked)).toBeNull();
+
+    const nullCounters = cephCluster('fsid-a', {
+      health: { ...cephData().health!, status: 'HEALTH_OK', osdTotal: null, osdIn: null, osdOut: null, pgTotal: null },
+    });
+    const data = cephData({ clusters: [nullCounters], ambiguous: false });
+    expect(cephMetricValue('ceph_health', clusterTarget({ clusterId: 'fsid-a' }), data)).toBeNull();
+  });
+
+  it('une vue FSID obsolète ne produit jamais une récupération OK', () => {
+    const stale = cephCluster('fsid-a');
+    stale.stale = true;
+    const data = cephData({ clusters: [stale], ambiguous: false });
+    expect(cephMetricValue('ceph_health', clusterTarget({ clusterId: 'fsid-a' }), data)).toBeNull();
+    expect(cephMetricValue('ceph_osd_out', clusterTarget({ clusterId: 'fsid-a' }), data)).toBeNull();
+  });
+
+  it('une lecture partielle ne produit jamais un OK, mais conserve les mauvaises nouvelles', () => {
+    const incomplete = cephData({ incompleteSections: ['health', 'osds', 'pgs', 'pools'] });
+    expect(cephMetricValue('ceph_health', clusterTarget(), incomplete)).toBeNull();
+    expect(cephMetricValue('ceph_health', clusterTarget(), cephData({ incompleteSections: ['checks'] }))).toBeNull();
+    expect(cephMetricValue('ceph_osd_out', clusterTarget(), incomplete)).toBeNull();
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), incomplete)).toBeNull();
+    expect(cephMetricValue('ceph_pool_usage', clusterTarget({ pool: 'lab-rbd' }), incomplete)).toBeNull();
+
+    const bad = cephData({
+      incompleteSections: ['health', 'osds', 'pgs'],
+      health: { ...cephData().health!, status: 'HEALTH_WARN' },
+      osds: [{ ...cephData().osds[0]!, state: 'out', up: false }],
+      pgs: [{ state: 'active+remapped', count: 2 }],
+    });
+    expect(cephMetricValue('ceph_health', clusterTarget(), bad)).toBe(0);
+    expect(cephMetricValue('ceph_osd_out', clusterTarget(), bad)).toBe(0);
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), bad)).toBe(0);
+  });
+
+  it('un état PG non reconnu reste inconnu, pas mauvais ni sain', () => {
+    expect(cephMetricValue('ceph_pg_degraded', clusterTarget(), cephData({ pgs: [{ state: 'future-state', count: 2 }] }))).toBeNull();
+  });
+
   it('métrique non Ceph → null', () => {
     expect(cephMetricValue('cpu_pct', clusterTarget(), cephData())).toBeNull();
   });

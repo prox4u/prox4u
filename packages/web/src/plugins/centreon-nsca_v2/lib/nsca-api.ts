@@ -1,4 +1,6 @@
+import { isCephMetric } from '@prox4u/shared';
 import type {
+  AlarmTarget,
   AlarmGroup,
   AlarmRule,
   AlarmStats,
@@ -116,6 +118,29 @@ export function buildNodeTarget(values: { endpointId: string; node: string; devi
     ...(values.chip ? { chip: values.chip, feature: values.feature } : {}),
     ...(values.unit ? { unit: values.unit } : {}),
     ...(values.pool ? { pool: values.pool } : {}),
+  };
+}
+
+/**
+ * Cible cluster du formulaire, avec identité Ceph si applicable.
+ * `clusterId` est normalisé et omis lorsqu'il est vide ; le moteur reste le
+ * garde-fou final contre l'ambiguïté multi-FSID.
+ */
+export function buildClusterTarget(values: {
+  endpointId: string;
+  label: string;
+  metric: MetricId | '';
+  clusterId?: string;
+  pool?: string;
+}): AlarmTarget {
+  return {
+    kind: 'cluster',
+    endpointId: values.endpointId,
+    label: values.label,
+    ...(values.metric && isCephMetric(values.metric) && values.clusterId?.trim()
+      ? { clusterId: values.clusterId.trim() }
+      : {}),
+    ...(values.metric === 'ceph_pool_usage' && values.pool ? { pool: values.pool } : {}),
   };
 }
 

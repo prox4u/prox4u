@@ -23,6 +23,7 @@ import { layoutsEqual } from '../../../core/widgets/types';
 import { WidgetGridLayout } from '../../../core/widgets/widget-grid';
 import { WidgetLibraryPanel } from '../../../core/widgets/widget-library';
 import { WidgetToolbar } from '../../../core/widgets/widget-toolbar';
+import { storageDeepLink } from '../../storage/lib/deep-link.js';
 
 interface Props {
   endpointId: string;
@@ -601,7 +602,7 @@ export function VmDetail({ endpointId, endpointName, vmid, endpointUrl, lastUpda
               disks.map((d, i) => (
                 <Row key={`${d.storage}:${d.volume ?? i}`} label={d.volume ?? `#${i + 1}`}>
                   <Link
-                    to={`/storage?sel=${encodeURIComponent(d.storage)}`}
+                    to={storageDeepLink(endpointId, d.storage)}
                     className="text-primary hover:underline focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                   >
                     {d.storage}

@@ -35,6 +35,8 @@
  * v5 ↔ versions gelées** (plan 02 G.4 « option b » : clé dédiée initialisée
  * depuis la clé legacy au premier accès v5 — une fois seedée, les réglages v5
  * ne modifient plus `overview`/`endpointView`/`nodePage` lus par v2/v3/v4) ;
+ * `overviewV6` / `endpointViewV6` / `nodePageV6` (hypervision **v6**) = clés
+ * propres supplémentaires, initialisées une fois depuis v5 puis indépendantes ;
  * `vmSummary` / `nodeSummary` (vm-view v4) = Résumé VM / Résumé nœud en grille
  * personnalisable, un layout par scope « endpointId/vmid » /
  * « endpointId/nomDuNœud » (⚠️ le renommage d'un nœud remet son Résumé à zéro,
@@ -65,19 +67,22 @@ export const USER_CONFIG_GRID_COLS = 12;
 export type UserConfigPage =
   | 'overview'
   | 'overviewV5'
+  | 'overviewV6'
   | 'vmView'
   | 'nodeView'
   | 'endpointView'
   | 'endpointViewV5'
+  | 'endpointViewV6'
   | 'nodePage'
   | 'nodePageV5'
+  | 'nodePageV6'
   | 'vmSummary'
   | 'nodeSummary'
   | 'storageView'
   | 'sensorHistory';
 
 /** Clés de page à SCOPE (un layout par scope) — tout sauf les pages à layout unique. */
-type ScopedPage = Exclude<UserConfigPage, 'overview' | 'overviewV5'>;
+type ScopedPage = Exclude<UserConfigPage, 'overview' | 'overviewV5' | 'overviewV6'>;
 
 /** Position / taille d'un widget dans la grille (coordonnées react-grid-layout). */
 export interface WidgetItem {
@@ -256,6 +261,8 @@ export interface UserConfig {
     overview?: PageConfig;
     /** Vue d'ensemble v5 (`/`) — layout unique, CLÉ PROPRE v5 (indépendance v4↔v5, plan 02 G.4 option b). */
     overviewV5?: PageConfig;
+    /** Vue d'ensemble v6 (`/`) — layout unique, CLÉ PROPRE v6 (indépendance v5↔v6). */
+    overviewV6?: PageConfig;
     /** Monitor VM — un layout par scope « endpoint/vmid ». */
     vmView?: Record<string, PageConfig>;
     /** Monitor nœud — un layout par scope « endpoint/nomDuNœud ». */
@@ -268,6 +275,10 @@ export interface UserConfig {
     endpointViewV5?: Record<string, PageConfig>;
     /** Page nœud (hypervision v5) — CLÉ PROPRE v5 (cf. `overviewV5`). */
     nodePageV5?: Record<string, PageConfig>;
+    /** Dashboard cluster (hypervision v6) — CLÉ PROPRE v6 (cf. `overviewV6`). */
+    endpointViewV6?: Record<string, PageConfig>;
+    /** Page nœud (hypervision v6) — CLÉ PROPRE v6 (cf. `overviewV6`). */
+    nodePageV6?: Record<string, PageConfig>;
     /** Résumé VM (vm-view v4) — un layout par scope « endpointId/vmid » (grille personnalisable). */
     vmSummary?: Record<string, PageConfig>;
     /** Résumé nœud (vm-view v4) — un layout par scope « endpointId/nomDuNœud » (grille personnalisable). */
@@ -547,6 +558,7 @@ export function getScopePage(
   if (!config) return null;
   if (page === 'overview') return config.pages.overview ?? null;
   if (page === 'overviewV5') return config.pages.overviewV5 ?? null;
+  if (page === 'overviewV6') return config.pages.overviewV6 ?? null;
   const map = config.pages[page as ScopedPage];
   if (!map || !scope) return null;
   return map[scope] ?? null;
@@ -571,6 +583,8 @@ export function setScopePage(
     base.pages.overview = pageCfg;
   } else if (page === 'overviewV5') {
     base.pages.overviewV5 = pageCfg;
+  } else if (page === 'overviewV6') {
+    base.pages.overviewV6 = pageCfg;
   } else {
     if (!scope) return base;
     const key = page; // ScopedPage — toutes les clés scopées sont Record<string, PageConfig>
@@ -844,6 +858,8 @@ export function clearScopePage(
     delete base.pages.overview;
   } else if (page === 'overviewV5') {
     delete base.pages.overviewV5;
+  } else if (page === 'overviewV6') {
+    delete base.pages.overviewV6;
   } else if (scope) {
     const key = page; // ScopedPage — toutes les clés scopées sont Record<string, PageConfig>
     const map = { ...(base.pages[key] ?? {}) };
@@ -1034,13 +1050,18 @@ export function parseUserConfig(raw: unknown): UserConfig | null {
     if (!pc) return null;
     out.pages.overview = pc;
   }
-  // Clés PROPREMENT v5 (layout unique — même mécanique que `overview`).
+  // Clés PROPREMENT v5/v6 (layout unique — même mécanique que `overview`).
   if (p.overviewV5 !== undefined) {
     const pc = parsePageConfig(p.overviewV5);
     if (!pc) return null;
     out.pages.overviewV5 = pc;
   }
-  for (const key of ['vmView', 'nodeView', 'endpointView', 'nodePage', 'endpointViewV5', 'nodePageV5', 'vmSummary', 'nodeSummary', 'storageView', 'sensorHistory'] as const) {
+  if (p.overviewV6 !== undefined) {
+    const pc = parsePageConfig(p.overviewV6);
+    if (!pc) return null;
+    out.pages.overviewV6 = pc;
+  }
+  for (const key of ['vmView', 'nodeView', 'endpointView', 'nodePage', 'endpointViewV5', 'nodePageV5', 'endpointViewV6', 'nodePageV6', 'vmSummary', 'nodeSummary', 'storageView', 'sensorHistory'] as const) {
     const v = p[key];
     if (v === undefined) continue;
     if (typeof v !== 'object' || v === null || Array.isArray(v)) return null;

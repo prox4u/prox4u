@@ -61,14 +61,25 @@ Donne une **vue en temps réel de tout le parc** (tous les clusters Proxmox) et 
 
 ![Détail nœud](/screenshots/node-detail.png)
 
+### 3 bis. Santé Ceph — plusieurs clusters (v6 / API v2)
+
+Le widget **Ceph** de la page cluster (et les OSD locaux de la page nœud) lit l’API v2 :
+
+- chaque cluster Ceph est identifiable par son **FSID** (`cluster_id`) ; lorsque plusieurs FSID sont présents, choisissez explicitement le cluster — aucune moyenne ou aucun premier cluster n’est choisi arbitrairement ;
+- les collecteurs et les hôtes OSD (`collector_node`, champ stable `osd_host_name` ; ancien tag `osd_host` encore lu) restent distingués ; les données absentes, ambiguës ou obsolètes affichent **unknown / —**, jamais un faux OK ;
+- l’historique est isolé par FSID et par pool ; une erreur de shard ou une collecte incomplète est signalée et ne permet pas de conclure à un OK global ;
+- le repli legacy exige un mapping endpoint ↔ nœuds unique et non vide ; une ancienne mesure `ceph_*_v2` hors fenêtre bloque ce repli. Un `HEALTH_OK` avec compteurs absents, nuls, incohérents ou accompagné de checks devient **unknown**.
+
+> **Déploiement manuel obligatoire — ne pas déployer le collecteur seul.** Le script v2 n’émet que les mesures `ceph_*_v2`, tandis que les routes et widgets legacy lisent encore `ceph_*`. Mettez d’abord à jour le serveur et le web v6, puis copiez `deploiement/60-telegraf-nodes.sh` depuis la **console du nœud** (aucun SSH), sauvegardez la configuration, définissez `TELEGRAF_INFLUX_TOKEN`, lancez `--dry-run`, puis exécutez en root sur un **nœud pilote**. `PROX4U_ENDPOINT_ID` reste optionnel : en PROD, le serveur utilise le mapping endpoint/nœuds de la topologie et refuse les lignes ambiguës. Le pilote, le canari et le rollback restent à valider. Aucune commande d’administration Ceph, aucun exportateur MGR et aucun DROP/DELETE InfluxDB.
+
 ### 4. Personnaliser la disposition
 
 1. Sur les pages vue d'ensemble, cluster et nœud, chaque bloc est un **widget** que vous pouvez **déplacer** et **redimensionner** (glisser l'en-tête).
 2. Cliquez sur **Bibliothèque** pour ajouter ou retirer des widgets, et sur **Réinitialiser** (avec confirmation) pour revenir à la disposition par défaut.
-3. La disposition est **sauvegardée par compte et par page** — chaque utilisateur a sa propre vue. La vue d'ensemble n'a **qu'une version** (v5) : les versions rollback précédentes (v2/v3/v4) ont été supprimées (plan 62, arbitrage D). Au premier affichage, votre disposition existante est reprise telle quelle.
+3. La disposition est **sauvegardée par compte et par page** — chaque utilisateur a sa propre vue. La version courante est **v6** ; **v5 reste conservée pour le rollback**. Les dispositions v6 utilisent leurs propres clés (`overviewV6`, `endpointViewV6`, `nodePageV6`), initialisées une fois depuis v5 puis indépendantes : retour à v5 sans écraser la disposition v6.
 4. **Dispositions prêtes à l'emploi** : la barre d'outils porte deux boutons — **Dispo. DSI** (KPIs, PRA, backup, coûts, audit) et **Dispo. Exploitation** (alertes, carte de chaleur, tâches, backups nuit, derniers événements, dérive). Un clic (avec confirmation) remplace la disposition courante par le modèle ; vous pouvez ensuite tout déplacer/supprimer — **c'est votre disposition qui persiste**.
 
-**Réglages par carte (version 5)** : dans la vue d'ensemble (version 5), l'**en-tête de la page** porte un **sélecteur de cluster** qui pilote les 3 graphiques CPU, RAM et disque **à la fois** ; chacun de ces graphiques a **aussi son propre sélecteur de cluster et son échelle de temps** (5 min → tout) dans l'en-tête de sa carte, pour un réglage fin **indépendant et sauvegardé par compte** (conservé au rechargement et après reconnexion). Si les 3 graphiques ont des clusters différents, le sélecteur de l'en-tête affiche « Personnalisé par graphique » — choisissez une valeur pour les resynchroniser. Un widget retiré **revient avec ses réglages** quand vous le ré-ajoutez. La bibliothèque est **groupée par famille** (Ressources, KPIs, Nœuds, PRA, Sécurité, Modules, Endpoints). Au-delà de 6 clusters, les cartes endpoint passent en bibliothèque par défaut (ré-ajoutables une par une).
+**Réglages par carte (version 6)** : dans la vue d'ensemble (version 6), l'**en-tête de la page** porte un **sélecteur de cluster** qui pilote les 3 graphiques CPU, RAM et disque **à la fois** ; chacun de ces graphiques a **aussi son propre sélecteur de cluster et son échelle de temps** (5 min → tout) dans l'en-tête de sa carte, pour un réglage fin **indépendant et sauvegardé par compte** (conservé au rechargement et après reconnexion). Si les 3 graphiques ont des clusters différents, le sélecteur de l'en-tête affiche « Personnalisé par graphique » — choisissez une valeur pour les resynchroniser. Un widget retiré **revient avec ses réglages** quand vous le ré-ajoutez. La bibliothèque est **groupée par famille** (Ressources, KPIs, Nœuds, PRA, Sécurité, Modules, Endpoints). Au-delà de 6 clusters, les cartes endpoint passent en bibliothèque par défaut (ré-ajoutables une par une).
 
 **Widgets « parc entier » (plan 62)** : cinq cartes supplémentaires lisent les données du **snapshot WebSocket** ou une API légère, et suivent le périmètre global :
 
@@ -82,7 +93,7 @@ Un widget dont le **module cible n'est pas autorisé** pour votre compte **n'app
 
 ### 5. Périmètre global (clusters / site / environnement)
 
-1. La **barre de périmètre** de la vue d'ensemble (version 5) filtre **tous les widgets** par périmètre physique : **clusters** (multi-sélection), **site**, **environnement** (déclaré par cluster dans `clusters.json` → `env`).
+1. La **barre de périmètre** de la vue d'ensemble (version 6) filtre **tous les widgets** par périmètre physique : **clusters** (multi-sélection), **site**, **environnement** (déclaré par cluster dans `clusters.json` → `env`).
 2. Le périmètre est **partageable** : il voyage dans l'URL de la page (`?scope=…`) — envoyez le lien, votre collègue voit la même vue. Le **dernier périmètre est mémorisé** par compte.
 3. Deux cartes l'accompagnent : **Situation physique** (site → bâtiment → salle par cluster, issue de la topologie déclarée ; les nœuds non déclarés vont au bucket « non mappés ») et **VMs par tag** (compteurs par tag PVE sur le périmètre — les tags n'existent qu'au niveau VM ; la vue filtrante reste l'inventaire).
 4. **PRA** : quand le périmètre se réduit à un seul cluster, la carte PRA affiche le **PRA de ce cluster** ; sinon elle affiche le PRA du **parc entier** (un badge indique l'origine).
@@ -273,7 +284,7 @@ nœuds en ligne ou capacité inconnue → « données insuffisantes ».
 | Paramètre | Où | Défaut |
 |---|---|---|
 | Disposition des pages (vue d'ensemble / cluster / nœud) | par user, sauvegardée automatiquement | disposition par défaut |
-| Version du module | « Mon profil → Modules » | v5 (seule version — rollback v2/v3/v4 supprimés, plan 62) |
+| Version du module | « Mon profil → Modules » | **v6** (canonique ; v5 conservée pour rollback) |
 | Seuils de surallocation / d'usage | `overcommit.json` (hot-reload) | intégrés (si absent) |
 | Seuils d'audit | `audit.json` (hot-reload) | intégrés (si absent) |
 | Health Score — pénalité « Backup » | `health.json` (hot-reload) — onglet Administration « Health Score » | **désactivée par défaut** |
@@ -314,10 +325,10 @@ Le nœud endpoint est injoignable ; Prox4u a basculé automatiquement sur un aut
 Des VMs QEMU en cours n'ont pas l'agent invité (QGA) actif (critique). Vérifiez ces VMs dans l'inventaire.
 
 **Le sélecteur de cluster ne change pas les KPIs ?**
-Par design : le sélecteur (dans la vue d'ensemble version 5, il vit **dans l'en-tête de chaque graphique** CPU/RAM/disque — plus de sélecteur partagé en haut de page) ne pilote que ce graphique : courbes, valeur courante et ligne d'allocation. Les KPIs restent agrégés sur tous les clusters.
+Par design : le sélecteur (dans la vue d'ensemble version 6, il vit **dans l'en-tête de chaque graphique** CPU/RAM/disque — plus de sélecteur partagé en haut de page) ne pilote que ce graphique : courbes, valeur courante et ligne d'allocation. Les KPIs restent agrégés sur tous les clusters.
 
 **Les réglages d'un graphique (cluster, échelle de temps) sont-ils conservés ?**
-Oui — dans la vue d'ensemble version 5, chaque graphique a ses réglages **sauvegardés par compte** : rechargement de page, reconnexion, changement d'ordinateur : ils suivent votre compte. Un widget retiré puis ré-ajouté retrouve ses réglages. En revanche **« Réinitialiser » efface la page entière** (disposition ET réglages des cartes de cette page — les autres pages ne sont pas touchées).
+Oui — dans la vue d'ensemble version 6, chaque graphique a ses réglages **sauvegardés par compte** : rechargement de page, reconnexion, changement d'ordinateur : ils suivent votre compte. Un widget retiré puis ré-ajouté retrouve ses réglages. En revanche **« Réinitialiser » efface la page entière** (disposition ET réglages des cartes de cette page — les autres pages ne sont pas touchées).
 
 **La courbe disque est vide ou partielle ?**
 Elle s'accumule depuis le 1ᵉʳ tick — 7 jours pour une vue complète. Les trous correspondent aux nœuds éteints.

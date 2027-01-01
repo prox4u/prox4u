@@ -7,6 +7,7 @@ import {
   buildNscaFrame,
   buildNscaHostFrame,
   clockDriftValue,
+  conditionMet,
   driftSeverity,
   evaluateAlarmHysteresis,
   filterFailedTasks,
@@ -829,6 +830,10 @@ export class AlarmEngine {
       now,
     );
     if (latest === null) return; // aucune donnée connue → aucune transition
+    // Retour de noData : seule une valeur réellement du côté sûr autorise une
+    // récupération. `wasNoData` ne doit jamais masquer une violation en cours
+    // de confirmation ou une zone morte d'hystérésis.
+    const safeForOk = !conditionMet(rule.operator, rule.warnThreshold ?? recoveryThreshold ?? threshold, latest);
 
     // Suivi local de l'état : `rule` est une copie (listRules), le store est
     // mis à jour ici (transition) et par les onResult (statut d'envoi) — on
@@ -851,7 +856,8 @@ export class AlarmEngine {
       const st = wasNoData ? 'ok' : rule.currentState;
       const hit = twoTierSeverity(rule.operator, threshold, warnT, latest);
       let target: 'crit' | 'warn' | 'ok' | null = null;
-      if (st === 'ok') {
+      if (wasNoData && safeForOk && warnH.recover) target = 'ok';
+      else if (st === 'ok') {
         if (trigger) target = 'crit';
         else if (warnH.trigger) target = 'warn';
       } else if (st === 'warn') {
@@ -1019,7 +1025,7 @@ export class AlarmEngine {
           this.fanout(rule, 'alarm', output, latest, threshold, now);
         },
       });
-    } else if ((recover || wasNoData) && rule.currentState !== 'ok' && (wasNoData || this.minFiringElapsed(rule, now))) {
+    } else if (recover && rule.currentState !== 'ok' && (wasNoData || this.minFiringElapsed(rule, now))) {
       // --- RÉCUPÉRATION : firing (ou retour d'un état « pas de donnée ») → ok
       // (toujours code 0) + AUTO-RÉSOLUTION (l'alarme se ferme → l'ack est
       // réinitialisé). La durée minimale de firing (suppressSeconds) casse la

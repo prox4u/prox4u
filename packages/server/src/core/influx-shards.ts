@@ -228,6 +228,38 @@ export async function fanOutQuery<T extends SqlRow = SqlRow>(
   return out;
 }
 
+export interface FanOutQueryFailure {
+  /** Index du client dans `shardClients(ctx)` ; utile pour un diagnostic sans secret. */
+  clientIndex: number;
+  client: InfluxClient;
+  error: unknown;
+}
+
+/**
+ * Fan-out avec erreurs conservées, sans modifier le contrat tolérant historique
+ * de `fanOutQuery`. Le callback est exécuté séparément sur chaque client : il peut
+ * ainsi appliquer son propre repli de schéma. Les modules qui ne peuvent pas
+ * conclure sur une lecture partielle (Ceph) utilisent cette variante.
+ */
+export async function fanOutQueryDetailed<T extends SqlRow = SqlRow>(
+  ctx: AppContext,
+  kind: DbKind,
+  run: (client: InfluxClient, db: string) => Promise<T[]>,
+): Promise<{ rows: T[]; errors: FanOutQueryFailure[] }> {
+  const clients = shardClients(ctx);
+  const results = await Promise.allSettled(clients.map((client) => run(client, dbOf(client, kind))));
+  const rows: T[] = [];
+  const errors: FanOutQueryFailure[] = [];
+  results.forEach((result, clientIndex) => {
+    if (result.status === 'fulfilled') {
+      rows.push(...result.value);
+    } else {
+      errors.push({ clientIndex, client: clients[clientIndex], error: result.reason });
+    }
+  });
+  return { rows, errors };
+}
+
 /** Fan-out chunké (long terme) — même contrat que `fanOutQuery`. */
 export async function fanOutQueryChunked<T extends SqlRow = SqlRow>(
   ctx: AppContext,

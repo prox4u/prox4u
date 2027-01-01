@@ -35,6 +35,7 @@ export function StoragePage() {
       if (v === 'all') p.delete('view');
       else p.set('view', v);
       p.delete('type'); // la sélection de type est propre à la vue
+      p.delete('sel'); // ne pas conserver une sélection d'un autre endpoint
       return p;
     }, { replace: true });
   };

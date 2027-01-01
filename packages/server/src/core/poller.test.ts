@@ -2,8 +2,8 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { DEFAULT_AUDIT_CONFIG, DEFAULT_HEALTH_CONFIG, DRIFT_MIN_INTERVAL_MS, DRIFT_SNAPSHOT_INTERVAL_MS, type AgentFsUsage, type MaintenanceWindow, type PveNodeStatus, type PveVmResource, type Site } from '@prox4u/shared';
-import { Poller, influxAlerts, vmDiskUsage, type AppContext, type EndpointRuntime } from './poller.js';
+import { DEFAULT_AUDIT_CONFIG, DEFAULT_HEALTH_CONFIG, DRIFT_MIN_INTERVAL_MS, DRIFT_SNAPSHOT_INTERVAL_MS, emptyCephClusterPayload, emptyCephPayload, type AgentFsUsage, type CephClusterPayload, type CephPayload, type MaintenanceWindow, type PveNodeStatus, type PveVmResource, type Site } from '@prox4u/shared';
+import { Poller, aggregateCephInfo, influxAlerts, vmDiskUsage, type AppContext, type EndpointRuntime } from './poller.js';
 import { ConfigDriftStore } from './config-drift-store.js';
 import { DriftConfigStore } from './drift-config.js';
 import { DriftAcceptJournal } from './drift-accept-journal.js';
@@ -118,6 +118,85 @@ describe('Poller.computeGlobalPra (PRA cross-endpoints)', () => {
     const poller = makePoller([ep('ep1', [])]);
     setPolled(poller, 'ep1', [node('n1', 8, 32)], []);
     expect(globalPra(poller)).toBeNull();
+  });
+});
+
+describe('aggregateCephInfo — multi-clusters et absence de données', () => {
+  type Payload = CephPayload & { clusters?: CephClusterPayload[]; ambiguous?: boolean };
+
+  const health = (status: string, osdOut: number) => ({
+    status,
+    checks: [],
+    flags: [],
+    osdTotal: 2,
+    osdIn: 2 - osdOut,
+    osdOut,
+    pgTotal: 32,
+    usagePct: null,
+    time: null,
+  });
+
+  function cluster(id: string, status: string | null, osdOut: number | null): CephClusterPayload {
+    return {
+      ...emptyCephClusterPayload(id),
+      stale: false,
+      health: status === null && osdOut === null
+        ? null
+        : { ...health(status ?? 'HEALTH_OK', osdOut ?? 0), status, osdOut },
+    };
+  }
+
+  function payload(clusters?: CephClusterPayload[]): Payload {
+    return {
+      ...emptyCephPayload(),
+      ...(clusters === undefined ? {} : { clusters, ambiguous: clusters.length > 1 }),
+    };
+  }
+
+  it('conserve le repli legacy quand clusters est absent', () => {
+    const cp: Payload = { ...emptyCephPayload(), health: health('HEALTH_WARN', 2) };
+    expect(aggregateCephInfo(cp)).toEqual({ status: 'HEALTH_WARN', osdOut: 2 });
+  });
+
+  it('choisit le pire statut de tous les FSID et additionne les OSD out connus', () => {
+    const clusters = [
+      cluster('fsid-a', 'HEALTH_OK', 1),
+      cluster('fsid-b', 'HEALTH_WARN', 2),
+      cluster('fsid-c', 'HEALTH_ERR', 0),
+    ];
+    expect(aggregateCephInfo(payload(clusters))).toEqual({ status: 'HEALTH_ERR', osdOut: 3 });
+    expect(aggregateCephInfo(payload([...clusters].reverse()))).toEqual({ status: 'HEALTH_ERR', osdOut: 3 });
+  });
+
+  it('ne transforme pas un statut inconnu en OK et retourne null sans donnée fiable', () => {
+    const unknown = cluster('fsid-a', null, null);
+    expect(aggregateCephInfo(null)).toBeNull();
+    expect(aggregateCephInfo(payload([unknown]))).toBeNull();
+    expect(aggregateCephInfo(payload([]))).toBeNull();
+    expect(aggregateCephInfo({ ...payload([unknown]), health: health('HEALTH_ERR', 9) })).toBeNull();
+    expect(aggregateCephInfo(payload([cluster('fsid-ok', 'HEALTH_OK', 0), unknown]))).toEqual({ status: 'unknown', osdOut: 0 });
+  });
+
+  it('ne prend pas un FSID obsolète pour une preuve de santé', () => {
+    const stale = cluster('fsid-stale', 'HEALTH_ERR', 4);
+    stale.stale = true;
+    expect(aggregateCephInfo(payload([stale]))).toBeNull();
+    expect(aggregateCephInfo(payload([cluster('fsid-ok', 'HEALTH_OK', 0), stale]))).toEqual({ status: 'unknown', osdOut: 0 });
+  });
+
+  it('une section incomplète retire un OK global sans masquer un ERR', () => {
+    const ok = cluster('fsid-ok', 'HEALTH_OK', 0);
+    ok.incompleteSections = ['osds'];
+    expect(aggregateCephInfo(payload([ok]))).toEqual({ status: 'unknown', osdOut: 0 });
+    const err = cluster('fsid-err', 'HEALTH_ERR', 0);
+    err.incompleteSections = ['health'];
+    expect(aggregateCephInfo(payload([err]))).toEqual({ status: 'HEALTH_ERR', osdOut: 0 });
+  });
+
+  it('compte un OSD out explicite même si le compteur health est absent', () => {
+    const c = cluster('fsid-a', null, null);
+    c.osds = [{ osd: 0, host: 'n1', usagePct: null, weight: null, state: 'out', up: false, commitMs: null, applyMs: null }];
+    expect(aggregateCephInfo(payload([c]))).toEqual({ status: 'unknown', osdOut: 1 });
   });
 });
 

@@ -19,7 +19,7 @@ import {
   type SensorThresholds,
 } from './node-sensors.js';
 import type { AuditFinding, AuditReplication } from './audit.js';
-import type { CephPayload } from './ceph.js';
+import { cephHealthCountersComplete, cephPgTone, type CephClusterPayload, type CephPayload } from './ceph.js';
 import type { PveTaskInfo } from './types.js';
 
 /** Sévérités d'une règle — mappées vers le return code NSCA. */
@@ -88,6 +88,8 @@ export interface AlarmTarget {
   kind: TargetKind;
   /** id de l'endpoint Proxmox surveillé (= le cluster si kind=cluster). */
   endpointId: string;
+  /** Cluster Ceph explicite (optionnel) : lève l'ambiguïté d'un payload multi-clusters. */
+  clusterId?: string;
   /** vmid si kind=vm. */
   vmid?: number;
   /** nom du nœud si kind=node. */
@@ -1050,27 +1052,115 @@ export function cephTargetFields(metric: MetricId): string[] {
  *                       autre état ; null si aucun PG connu (table ceph_pg vide).
  * - ceph_pool_usage   : % utilisé du pool ciblé (target.pool) ; null si le pool
  *                       est inconnu ou sans lecture used_pct.
+ *
+ * En payload v2 multi-clusters, `target.clusterId` lève l'ambiguïté ; sans
+ * identifiant, un payload ambigu ou plusieurs clusters donnent null.
  */
-export function cephMetricValue(metric: MetricId, target: AlarmTarget, data: CephPayload): number | null {
+type CephAlarmPayload = CephPayload & {
+  /** Champs v2 optionnels : le payload legacy reste accepté sans eux. */
+  clusters?: CephClusterPayload[];
+  ambiguous?: boolean;
+};
+
+/**
+ * Sélectionne UNE source Ceph sans jamais deviner le FSID.
+ *
+ * - payload legacy (pas de `clusters`) : la projection top-level reste utilisée
+ *   uniquement si elle n'est pas explicitement ambiguë ;
+ * - `clusters` présent : un seul cluster peut être utilisé sans `clusterId`,
+ *   plusieurs clusters exigent `target.clusterId` ;
+ * - `target.clusterId` présent : seul ce FSID est sélectionné, même si le
+ *   payload global est marqué ambigu ; un identifiant absent/doublon → null.
+ */
+function cephMetricSource(target: AlarmTarget, data: CephAlarmPayload): CephPayload | CephClusterPayload | null {
+  const clusters = data.clusters;
+  if (clusters !== undefined) {
+    if (!Array.isArray(clusters)) return null;
+    if (target.clusterId !== undefined) {
+      const requested = target.clusterId.trim();
+      // `unknown` est une absence d'identité, pas un FSID sélectionnable.
+      if (!requested || requested.toLowerCase() === 'unknown') return null;
+      const matches = clusters.filter((c) => c.clusterId === requested);
+      return matches.length === 1 && matches[0].clusterId !== 'unknown' ? matches[0] : null;
+    }
+    if (data.ambiguous || clusters.length !== 1) return null;
+    const only = clusters[0];
+    return only && only.clusterId !== 'unknown' ? only : null;
+  }
+  if (target.clusterId !== undefined || data.ambiguous) return null;
+  return data;
+}
+
+export function cephMetricValue(
+  metric: MetricId,
+  target: AlarmTarget,
+  data: (CephPayload & { clusters?: CephClusterPayload[]; ambiguous?: boolean }) | null,
+): number | null {
+  if (!data) return null;
+  const source = cephMetricSource(target, data);
+  if (!source) return null;
+  // Une vue v2 obsolète conserve les dernières valeurs pour l'affichage, mais
+  // ne peut jamais produire une récupération Centreon ou un faux OK.
+  if ('stale' in source && source.stale) return null;
   switch (metric) {
     case 'ceph_health': {
-      if (!data.health) return null;
-      const st = (data.health.status || '').toUpperCase();
-      if (st === 'HEALTH_OK') return 1;
+      if (!source.health) return null;
+      const st = (source.health.status || '').toUpperCase();
+      // Une mauvaise nouvelle reste une alarme même si une autre section est
+      // incomplète ; seul un OK ne peut pas être déduit d'une lecture partielle.
       if (st === 'HEALTH_WARN' || st === 'HEALTH_ERR') return 0;
+      if (st === 'HEALTH_OK') {
+        const incomplete = source.incompleteSections ?? [];
+        if (incomplete.includes('health') || incomplete.includes('checks') ||
+            !cephHealthCountersComplete(source.health) || source.health.checks.length > 0) {
+          return null;
+        }
+        return 1;
+      }
       return null; // statut inconnu (vide / autre) → pas d'échantillon
     }
     case 'ceph_osd_out': {
-      if (data.osds.length === 0) return null;
-      return data.osds.some((o) => o.state === 'out' || o.up === false) ? 0 : 1;
+      if (source.osds.length === 0) return null;
+      let unknown = false;
+      for (const o of source.osds) {
+        if (o.state === 'out' || o.up === false) return 0;
+        // `in` + up inconnu ne permet pas de conclure « tous in+up ».
+        if (o.state === 'unknown' || o.up == null) unknown = true;
+      }
+      if (source.incompleteSections?.includes('osds')) return null;
+      return unknown ? null : 1;
     }
     case 'ceph_pg_degraded': {
-      if (data.pgs.length === 0) return null;
-      return data.pgs.some((p) => p.state !== 'active+clean') ? 0 : 1;
+      if (source.pgs.length === 0) return null;
+      let unknown = false;
+      let hasBadPg = false;
+      for (const p of source.pgs) {
+        const tone = cephPgTone(p.state ?? '');
+        const count = typeof p.count === 'number' && Number.isFinite(p.count) && p.count > 0 ? p.count : null;
+        // Un compteur absent, nul, négatif ou non fini ne permet pas de savoir
+        // si cet état représente un PG réel. Une mauvaise nouvelle avec un
+        // compteur valide reste prioritaire ; sinon le résultat est inconnu.
+        if (count == null || tone === 'unknown') {
+          unknown = true;
+          continue;
+        }
+        if (tone !== 'ok') hasBadPg = true;
+      }
+      if (hasBadPg) return 0;
+      if (unknown || source.incompleteSections?.includes('pgs')) return null;
+      return 1;
     }
     case 'ceph_pool_usage': {
-      const p = data.pools.find((x) => x.pool === target.pool);
-      return p?.usedPct ?? null;
+      if (!target.pool) return null;
+      if (source.incompleteSections?.includes('pools')) return null;
+      const matches = source.pools.filter((x) => x.pool === target.pool);
+      if (matches.length === 0) return null;
+      // Plusieurs collecteurs peuvent exposer le même pool : une valeur
+      // différente ne doit pas être choisie par ordre de tableau.
+      const values = [...new Set(matches.map((x) => x.usedPct))];
+      if (values.length !== 1) return null;
+      const value = values[0];
+      return typeof value === 'number' && Number.isFinite(value) ? value : null;
     }
     default:
       return null;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import Fastify from 'fastify';
 import type { ParsedVmNet, VmAgentNetIf } from '@prox4u/shared';
 import type { EndpointBackups } from '../../core/poller.js';
-import { enrichVmAgentIps, retentionInputsFor } from './routes.js';
+import { clusterFilter, enrichVmAgentIps, retentionInputsFor } from './routes.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -14,6 +14,14 @@ const net = (iface: string, mac: string | null, ip: string | null = null): Parse
   tag: null,
 });
 const agent = (name: string, mac: string | null, ips: string[]): VmAgentNetIf => ({ name, mac, ips });
+
+describe('clusterFilterStorage', () => {
+  it('filtre strictement le cluster et échappe les quotes SQL', () => {
+    expect(clusterFilter({} as never, 'ep1')).toBe("cluster = 'ep1'");
+    expect(clusterFilter({} as never, "ep'1")).toBe("cluster = 'ep''1'");
+    expect(clusterFilter({} as never, 'ep1')).not.toContain('COALESCE');
+  });
+});
 
 describe('enrichVmAgentIps', () => {
   it('complète nets[].ip avec l’IP primaire (IPv4 d’abord) et renvoie la liste complète', () => {

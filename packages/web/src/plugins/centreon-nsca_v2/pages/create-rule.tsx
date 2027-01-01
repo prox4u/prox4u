@@ -5,7 +5,7 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import type { AlarmGroup, AlarmRule, CentreonPoller, MetricId } from '@prox4u/shared';
 import { Card, CardContent } from '../../../components/ui/card';
 import { Skeleton } from '../../../components/ui/skeleton';
-import { alarmsApi, buildNodeTarget, type AlarmTargets, type ProvisionOutcome } from '../lib/nsca-api';
+import { alarmsApi, buildClusterTarget, buildNodeTarget, type AlarmTargets, type ProvisionOutcome } from '../lib/nsca-api';
 import type { MetricIdList } from '../lib/types';
 import { RuleForm, type RuleFormValues } from '../components/rule-form';
 
@@ -82,9 +82,13 @@ export function CreateRulePage() {
               : // 6.1 ALM-F (plan 57 F2) — cible groupe : identité groupId seul.
                 values.kind === 'group'
                 ? { kind: 'group' as const, endpointId: '', groupId: values.groupId, label: values.name.trim() || values.groupId }
-                : { kind: 'cluster' as const, endpointId: values.endpointId, label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId,
-                    // Point B (issue GitHub #8) — pool Ceph (métrique ceph_pool_usage).
-                    ...(values.metric === 'ceph_pool_usage' && values.pool ? { pool: values.pool } : {}) },
+                : buildClusterTarget({
+                    endpointId: values.endpointId,
+                    label: targets?.clusters.find((c) => c.endpointId === values.endpointId)?.name ?? values.endpointId,
+                    metric: values.metric,
+                    clusterId: values.clusterId,
+                    pool: values.pool,
+                  }),
       metric: values.metric as MetricId,
       operator: values.operator,
       threshold,

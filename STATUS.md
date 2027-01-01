@@ -1,8 +1,48 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2026-12-30 (session Ceph — reprise facile ci-dessous)**
+> **Dernière mise à jour : 2027-01-01 (Ceph v2 / Hypervision v6 + Storage RBD — correctifs RBD et multi-cluster implémentés, rechargement serveur labo requis)**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
+
+## Ceph v2 — état du chantier (2026-12-31)
+
+- Collecteur `deploiement/60-telegraf-nodes.sh` : mesures `ceph_*_v2`, tags `cluster_id` (FSID), `collector_node`, `endpoint_id` optionnel ; hôte OSD émis dans le champ stable `osd_host_name` (l’ancien tag `osd_host` reste lu pour le rollback) ; timeout Telegraf 300 s / cap Python 240 s ; throttle par FSID ; moniteurs hors quorum et états inconnus conservés.
+- API : `GET /api/ceph/v2?endpoint=...` expose `clusters[]` ; `GET /api/ceph-history/v2?endpoint=...&days=...&cluster=...` isole l’historique par FSID et fusionne les AVG/COUNT par shard. Les populations scoped et unscoped sont lues séparément, avec repli progressif pour les anciennes tables sans `endpoint_id` ; une agrégation incomplète ou ambiguë donne des valeurs `null`. Le mapping serveur associe `collector_node` aux nœuds de la topologie endpoint : mapping global unique conservé, sinon repli ligne par ligne uniquement pour un collecteur prouvé unique ; collecteur absent/partagé ou topologie autre endpoint vide → rejet et erreur explicite. Les routes legacy `/api/ceph` et `/api/ceph-history` restent pour le rollback, mais exigent un mapping endpoint ↔ nœuds unique et non vide : `nodes=[]` ou des nœuds partagés refusent toute lecture legacy.
+- UI : `hypervision_v6` (v5 et `/wall` intactes) avec sélection explicite du FSID, OSD locaux via le champ stable `osd_host_name` (ancien tag `osd_host` encore lu), tous les états PG et `unknown` distinct. Les configurations v6 utilisent `overviewV6`, `endpointViewV6` et `nodePageV6`, initialisées une fois depuis v5 puis indépendantes.
+- Garde-fous de lecture : le repli legacy (`clusterId='legacy'`) n’a lieu que si les lectures v2 aboutissent sans ligne ; une table v2 absente est une absence confirmée. Une présence v2 est aussi détectée **sans borne 1 h pour chaque section** : une ancienne ligne `ceph_*_v2` bloque donc le repli. Une erreur de requête/shard renvoie au contraire une vue v2 vide avec erreurs, sans lire les tables legacy. Les chaînes numériques vides deviennent `null`, les compteurs HEALTH absents/zéros/incohérents ou accompagnés de checks bloquent un `HEALTH_OK` (y compris Centreon), le pire usage frais des pools est conservé et les collecteurs `unknown` ne sont jamais fusionnés.
+- Isolation par FSID : les sections incomplètes et erreurs attribuables à des lignes non scopées ignorées, y compris les dernières activités des collecteurs, restent dans `incompleteByCluster`/`errorsByCluster`. Elles ne contaminent pas un autre FSID ; si une ligne ignorée peut appartenir à un FSID absent de `clusters[]`, la projection top-level est forcée ambiguë (`health=null`) plutôt que de présenter un OK mono-cluster exhaustif.
+- Alarmes Centreon v2 : le formulaire de création et d’édition propage `target.clusterId` (FSID) ; un FSID vide reste compatible avec le repli mono-cluster, et l’ambiguïté multi-clusters ne produit aucun échantillon/faux OK.
+- Parsing CRUSH : formes plats avec enfants IDs, arborescence imbriquée et formes mixtes acceptées ; un enfant sans type OSD identifiable reste `osd_host_name="unknown"`, jamais une attribution devinée. La clé `k` est un SHA256 stable de 64 caractères, indépendant de l’ordre d’émission et du changement d’hôte OSD.
+- **Aucun commit ni push. Pilotes Telegraf `.201`, `.202` et proxmox + serveur/web labo rechargés, API Ceph v2 et Storage RBD validés ; aucune production touchée. Les routes legacy restent disponibles, avec leurs erreurs explicites si un schéma obligatoire est absent.**
+
+### Validation locale (2026-12-31)
+
+- `pnpm --filter @prox4u/shared build` : OK.
+- `pnpm test` : **1 671 shared + 1 614 serveur + 44 web = 3 329 tests**, tous verts.
+- `pnpm typecheck` et `pnpm build` : OK (avertissement Vite sur les chunks > 500 kB, sans échec).
+- Simulation CLIfake : formes CRUSH flat/nested/mixtes, champ `osd_host_name`, `k` stable lors d’un changement d’hôte, versions multiples et absence de collision ; `bash -n deploiement/60-telegraf-nodes.sh` et `git diff --check` : OK.
+- Pilote labo `.201` (VM KVM, pas un vrai nœud PVE) : dry-run corrigé `rc=0`, déploiement `rc=0`, Telegraf `active`, configuration validée, self-test Ceph `13` lignes et écriture InfluxDB confirmée. Sauvegardes : `/tmp/prox4u-telegraf-ceph.sh.pre-corrected.20261231184307` et `/tmp/telegraf.conf.pre-corrected.20261231184307`.
+- Mesures relues dans InfluxDB : `ProxSite1` avec `endpoint_id=clusterproxmox`, `ProxSite2` et `proxmox` sans `endpoint_id` ; `ProxSite1` HEALTH_OK avec 2 OSD/33 PG. Le plugin `inputs.sensors` est absent sur cette VM sans `hwmon`, comme prévu. Les avertissements Telegraf restants sont des dépréciations de syntaxe `inputs.exec`, pas des erreurs.
+- Test pilote `.202` / ProxSite2 (labo) : déploiement manuel terminé, Telegraf actif et écriture InfluxDB confirmée dans la trace. Relecture serveur : `/api/ceph/v2?endpoint=clusterproxmox` répond `200`, un seul FSID, collecteurs `ProxSite1` + `ProxSite2`, HEALTH_OK 2 OSD/33 PG, aucune erreur. Les lignes brutes `ProxSite2` sont sans `endpoint_id` puisque la variable n’a pas été définie : le mapping sans `PROX4U_ENDPOINT_ID` est validé.
+- Test pilote proxmox `192.168.1.80` (vrai nœud physique PVE en labo) : déploiement manuel terminé, Telegraf actif, capteurs disponibles (`2 318` points en 10 min), self-test Ceph `8` lignes et écriture InfluxDB OK. Les mesures `proxmox` sont sans `endpoint_id` ; l’API v2 conserve son FSID distinct et `HEALTH_WARN` / `TOO_FEW_OSDS` avec `health` incomplet, sans faux OK.
+- Serveur labo rechargé avec le nouveau `dist` (`/api/health` 200). API v2 validées en session de test : `/api/ceph/v2?endpoint=clusterproxmox` et `/api/ceph-history/v2?endpoint=clusterproxmox&days=1` répondent `200`, un seul FSID `0b143bdd-…`, collecteurs `ProxSite1` + `ProxSite2`, HEALTH_OK 2 OSD/33 PG, réseaux conformes aux lignes brutes, aucune erreur. `/api/ceph/v2?endpoint=proxmox` et son historique répondent `200` avec l’autre FSID `906b9bd6-…`, sans contamination ; l’état courant reste `HEALTH_WARN` avec `incompleteSections=['health']` car les compteurs sont nuls. `PROX4U_ENDPOINT_ID` est absent du code serveur : le scoping passe par `endpoint` + topologie.
+- Mapping `proxmox` : `clusters.json.topology` est `null`, mais `sites.json` associe déjà `site-principal` au nœud `proxmox` ; les logs runtime confirment « 1 site(s) depuis sites.json ». Le repli de topologie prouve donc le mapping non scopé. L’état `HEALTH_WARN` / `TOO_FEW_OSDS` (0 OSD, 0 PG) est un état Ceph réel et reste affiché avec `health` incomplet, jamais comme un OK.
+- Routes legacy conservées : `/api/ceph-history?endpoint=clusterproxmox&days=1` répond `200`. `/api/ceph` répond `200` avec erreurs explicites sur `ceph_net`/`ceph_rgw` quand la colonne obligatoire `node` est absente ; aucune valeur n’est devinée. Cette limite de schéma doit être traitée avant de considérer le rollback legacy comme pleinement fonctionnel.
+
+- Correctifs finaux RBD/multi-cluster : le collecteur utilise désormais `stored` et `stored + max_avail` pour la capacité logique, avec `raw_used_bytes` conservé séparément. Sur `.201`, dry-run et déploiement sont `rc=0`, Telegraf actif ; les nouvelles mesures donnent `used_pct=1.4`, `used_bytes=1433018092`, `raw_used_bytes=2866057944` et `total_bytes=101953003244`, cohérent avec `pvesm`. Les deep-links sont qualifiés par endpoint, le filtre d’historique est strict et les tests couvrent ces cas. **3 329 tests, typecheck et build verts ; rechargement du serveur VMIA toujours bloqué par sudo.** L’historique exclut aussi les points RBD legacy sans base logique et les signale dans l’UI, sans suppression InfluxDB ni série synthétique.
+
+### Production — validation encore bloquée
+
+- Production : aucun SSH et aucun déploiement. En labo, `.201` a été accédé en SSH avec autorisation ; `.202` et proxmox ont été déployés manuellement depuis leurs consoles.
+- Aucun test de charge réel avec de nombreux clusters/nœuds et 1 000 VM ; seul un test synthétique existe. Pilote, canari et rollback réels non validés.
+- La cible reste une production multi-clusters/multi-nœuds avec au plus deux sessions actives ; les données absentes, ambiguës ou obsolètes doivent rester `unknown`/`null`.
+
+### Déploiement labo — PILOTES `.201`, `.202`, PROXMOX + API/UI VALIDÉS, PRODUCTION NON DÉPLOYÉE
+
+1. **Fait côté serveur labo** : build rechargé et API `/api/ceph/v2` + `/api/ceph-history/v2` validées ; v5 et les routes legacy conservées pour le rollback.
+2. **Fait sur `.201`** : script copié dans `/tmp/60-telegraf-nodes-corrected.sh`, sauvegardes Telegraf/Ceph effectuées.
+3. **Fait sur `.201`** : `TELEGRAF_INFLUX_TOKEN` réutilisé sans affichage, dry-run puis exécution root avec `PROX4U_ENDPOINT_ID=clusterproxmox` conservé pour le pilote. `PROX4U_ENDPOINT_ID` reste optionnel : le serveur utilise le mapping endpoint/nœuds de la topologie et refuse les lignes ambiguës.
+4. **Fait sur `.201`, `.202` et proxmox** : Telegraf actif et mesures `ceph_*` relues dans InfluxDB ; API Ceph v2 et Storage RBD validés en labo. Le déploiement production reste à faire séparément, avec rollback legacy sans DROP/DELETE InfluxDB.
 
 ## Lancer le service
 
@@ -14,7 +54,7 @@
 - App en **HTTPS** (cert auto-signé, SAN localhost + IP VM) ; InfluxDB en HTTPS sur 8181 ; **Explorer** (UI InfluxDB 3) en HTTPS sur 8888
 - Logs / pid : `logs/` (à la racine du projet, rien dans /tmp)
 - Cron : `@reboot` + keepalive minute par minute sur `server.sh start` (idempotent) ; le conteneur InfluxDB se relance seul au boot (`restart: unless-stopped`)
-- Dev (hot reload) : `pnpm dev` · Build : `pnpm build` · Vérif : `pnpm typecheck && pnpm test` (2169 tests : 1086 shared + 1056 server + 27 web)
+- Dev (hot reload) : `pnpm dev` · Build : `pnpm build` · Vérif : `pnpm typecheck && pnpm test` (3 329 tests : 1 671 shared + 1 614 serveur + 44 web, au 01/01/2027)
 
 ---
 
@@ -84,10 +124,15 @@ TOK=$(grep '^INFLUX_TOKEN=' .env | cut -d= -f2)
 curl -sk https://localhost:8181/api/v3/query_sql -H "Authorization: Bearer $TOK" -H 'Content-Type: application/json' \
   -d '{"db":"raw","q":"SELECT node, osd, usage_pct FROM ceph_osd WHERE time > now() - INTERVAL '"'"'5m'"'"'"}'
 
-# Redéployer le script sur un nœud (console — pas de SSH depuis VMIA) :
-scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 400691fe…
-# sur le nœud : export TELEGRAF_INFLUX_TOKEN="…"; bash /tmp/60-telegraf-nodes.sh 2>&1 | tee /tmp/deploy-$(hostname).log
-# preuve : grep -m1 'VERSION:' /usr/local/lib/prox4u-telegraf-ceph.sh  → 2026-12-30.k
+# Redéployer le script v2 sur UN nœud pilote (console du nœud, sans SSH) :
+# copier deploiement/60-telegraf-nodes.sh dans /tmp/60-telegraf-nodes.sh via la console ;
+# sur le nœud, en root :
+# export TELEGRAF_INFLUX_TOKEN="…"
+# PROX4U_ENDPOINT_ID est optionnel ; le mapping serveur utilise la topologie endpoint/nœuds.
+# bash /tmp/60-telegraf-nodes.sh --dry-run
+# bash /tmp/60-telegraf-nodes.sh
+# systemctl restart telegraf   # si la configuration a changé
+# grep -m1 'VERSION:' /usr/local/lib/prox4u-telegraf-ceph.sh  → 2026-12-31.v2
 
 # Après modif du serveur/web : cd packages/server && npm run build ; cd ../web && npm run build ; sudo systemctl restart prox4u
 ```
@@ -96,8 +141,7 @@ scp deploiement/60-telegraf-nodes.sh root@<nœud>:/tmp        # md5 attendu 4006
 (arrondi), `1c26d09`+`4c04c06` (axe Y) : builds déjà faits sur VMIA →
 **`sudo systemctl restart prox4u`** (serveur : pénalité Health Score, `/api/ceph-history` arrondi,
 check d'audit, alarmes Ceph) + **Ctrl+Maj+R** dans le navigateur (web : widget « Historique Ceph »,
-arrondi KPI/tooltip, axe Y plancher 10 %). Aucun redéploiement nœud requis (script Telegraf `.l`
-déjà déployé — point D). Service déjà relancé une fois (00:15) ; relancer à nouveau pour `ab3c859`.
+arrondi KPI/tooltip, axe Y plancher 10 %). **Pilote script Ceph v2 et API v2 validés en labo ; canari production et rollback legacy à valider séparément.**
 
 ### Reportés (hors périmètre actuel)
 - Débit/latence par réseau + stats RGW par user/bucket (exigeraient exporter prometheus mgr / radosgw-admin)

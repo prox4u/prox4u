@@ -189,7 +189,12 @@ export function StorageInventory({ endpoints, endpointNames, view, onViewChange,
     const ep = endpoints.find((x) => x.endpointId === view);
     if (!ep) return [];
     const name = endpointNames[ep.endpointId] ?? ep.endpointId;
-    return buildStorageInventory(ep.storages, ep.vms).map((r) => ({ ...r, endpointId: ep.endpointId, endpointName: name }));
+    return buildStorageInventory(ep.storages, ep.vms).map((r) => ({
+      ...r,
+      key: `${ep.endpointId}/${r.key}`,
+      endpointId: ep.endpointId,
+      endpointName: name,
+    }));
   }, [isAll, view, endpoints, endpointNames, allRows]);
 
   // Hiérarchie iSCSI → LVM : HELPER PARTAGÉ (STO-B — groupStorageHierarchy, règle
@@ -758,6 +763,11 @@ function OccupancyChartBody({ hist, allocPct, loading }: { hist: DatastoreHistor
           </span>
         )}
       </div>
+      {hist?.legacyRawIgnoredCount ? (
+        <div className="mb-2 text-[11px] text-muted-foreground" role="note">
+          {t('storage.drilldown.legacyRawIgnored', { count: hist.legacyRawIgnoredCount })}
+        </div>
+      ) : null}
       {!option ? (
         <div className="flex min-h-[120px] flex-1 items-center justify-center px-4 text-center text-[11px] text-muted-foreground">
           {/* STO-A : pendant le fetch à la demande, éviter le faux « aucune donnée ». */}

@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   cephTargetFields,
   defaultServiceName,
+  isCephMetric,
   sensorTargetFields,
   suggestCenteronHost,
   type AlarmOperator,
@@ -20,6 +21,8 @@ export interface RuleFormValues {
   name: string;
   kind: 'vm' | 'node' | 'cluster' | 'influx' | 'pbs' | 'group';
   endpointId: string;
+  /** FSID Ceph ciblé si kind=cluster + métrique Ceph ; vide = repli mono-cluster. */
+  clusterId: string;
   /** 6.2 BKP-A (plan 57) — serveur PBS si kind=pbs. */
   serverId: string;
   /** 6.1 ALM-F (plan 57 F2) — groupe si kind=group. */
@@ -110,6 +113,7 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           name: initial.name,
           kind: initial.target.kind,
           endpointId: initial.target.endpointId,
+          clusterId: initial.target.clusterId ?? '',
           serverId: initial.target.serverId ?? '',
           groupId: initial.target.groupId ?? '',
           vmid: initial.target.vmid ?? null,
@@ -140,6 +144,7 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
           name: '',
           kind: 'vm',
           endpointId: vms[0]?.endpointId ?? nodes[0]?.endpointId ?? clusters[0]?.endpointId ?? '',
+          clusterId: '',
           serverId: '',
           groupId: '',
           vmid: vms[0]?.vmid ?? null,
@@ -330,7 +335,10 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
         {values.kind !== 'influx' && values.kind !== 'pbs' && values.kind !== 'group' && (
           <label className="flex flex-col gap-1 text-xs font-medium">
             {t('alarm.form.endpoint')}
-            <Select value={values.endpointId} onChange={(e) => set('endpointId', e.target.value)}>
+            <Select value={values.endpointId} onChange={(e) => {
+              const endpointId = e.target.value;
+              setValues((v) => ({ ...v, endpointId, clusterId: v.endpointId === endpointId ? v.clusterId : '' }));
+            }}>
               {endpointIds.map((id) => (
                 <option key={id} value={id}>{id}</option>
               ))}
@@ -459,6 +467,21 @@ export function RuleForm({ vms, nodes, clusters, pollers, mappingHost, initial, 
               )}
             </div>
           </div>
+        )}
+        {/* Ceph v2 : le FSID est une identité métier, pas un nom d'endpoint.
+            Il est facultatif pour un repli legacy mono-cluster, mais le moteur
+            refusera toute ambiguïté si plusieurs clusters sont présents. */}
+        {values.kind === 'cluster' && values.metric && isCephMetric(values.metric) && (
+          <label className="flex flex-col gap-1 text-xs font-medium">
+            {t('alarm.form.cephCluster')}
+            <Input
+              value={values.clusterId}
+              onChange={(e) => set('clusterId', e.target.value)}
+              placeholder="FSID Ceph"
+              autoComplete="off"
+            />
+            <span className="font-normal text-muted-foreground">{t('alarm.form.cephCluster.hint')}</span>
+          </label>
         )}
         {/* Point B (issue GitHub #8) — pool Ceph (métrique ceph_pool_usage,
             cible cluster) : nom saisi librement (ex. lab-rbd). */}
