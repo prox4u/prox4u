@@ -87,9 +87,9 @@ Ne pas écrire que `total_bytes` est toujours `stored + max_avail` : le total Ce
 6. Si des points ont été ignorés, la réponse Influx est conservée : **pas de repli RRD pour remplacer ces points**.
 7. Sinon, le repli RRD général peut être utilisé si InfluxDB a moins de 7 jours distincts ou est indisponible. Il ne doit jamais combler les points RBD exclus par le garde-fou.
 
-### Limite actuelle du consolidateur
+### Compatibilité des buckets consolidés
 
-`influx-consolidator.ts` agrège `datastore_metrics` avec `used_bytes` et `total_bytes`, mais **ne propage pas `raw_used_bytes`**. Les lignes RBD produites par ce chemin sont donc exclues par le garde-fou. C’est un défaut de chaîne de données à documenter et à traiter, pas à masquer par une série synthétique.
+`influx-consolidator.ts` propage désormais `raw_used_bytes` dans les nouveaux buckets lorsqu’il est présent, avec repli de schéma pour les tables raw anciennes. Les buckets consolidés antérieurs sans ce champ restent exclus par le garde-fou. Aucun backfill destructif n’est nécessaire ; ne pas masquer ces points par une série synthétique.
 
 Les tables Ceph `ceph_*_v2` ne sont pas consolidées : leur historique Ceph lit `raw` uniquement.
 

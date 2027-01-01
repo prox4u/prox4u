@@ -73,7 +73,7 @@ Préfixes : `nav.storage`, `storage.*` (title, hint, loading, error, refresh, vi
 - **Ratio disk** : sur-allocation = disques **sur thin** / capacité thin (n/a si aucun disque sur un thin — pas de faux 916 %). Sur du thick, c'est un **usage** (≤1). Voir `buildStorageVolumes`.
 - Capacité `na` : certains datastores n'exposent pas de capacité → barre à 0 + « — », ne pas traiter comme 0 %.
 - **RBD multi-cluster** : l’enrichissement Ceph ne remplace jamais une capacité PVE déjà connue. Il exige un FSID unique/frais et non ambigu, des pools complets, un pool unique et des octets cohérents. `used_bytes=stored` ; `total_bytes` Ceph existant, avec repli `stored + max(0, max_avail)` seulement si absent. `raw_used_bytes` reste séparé.
-- **Historique RBD** : les points sans `raw_used_bytes` sont exclus et comptés dans `legacyRawIgnoredCount`. Le consolidateur actuel n’écrit pas ce champ : les lignes RBD consolidées sont donc exclues. Ne jamais combler ces points avec une série RRD synthétique ; le repli RRD général reste conditionnel.
+- **Historique RBD** : les points sans `raw_used_bytes` sont exclus et comptés dans `legacyRawIgnoredCount`. Les buckets consolidés antérieurs au correctif sans ce champ restent exclus ; les nouveaux buckets le propagent lorsqu’il est présent. Ne jamais combler ces points avec une série RRD synthétique ; le repli RRD général reste conditionnel.
 - **Deep-links** : utiliser `storageDeepLink()` et le format `/storage?view=<endpoint>&sel=<endpoint>/<datastore>` ; ne pas conserver `sel` lors d’un changement de vue.
 - Panneau Ceph / I/O clients = **implémenté** (issue GitHub #8) — voir §8 ; débit/latence PAR RÉSEAU et stats RGW par user/bucket restent hors périmètre (exigeraient l'exporter prometheus mgr / radosgw-admin).
 

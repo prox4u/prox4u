@@ -41,7 +41,7 @@ Comparer avec `pvesm status` et `ceph df detail` en lecture seule sur un nœud a
 - [ ] Si les types PVE sont illisibles, les lignes sont exclues fail-closed.
 - [ ] Un point RBD sans `raw_used_bytes` est exclu et compté dans `legacyRawIgnoredCount`.
 - [ ] Si des points sont ignorés, la réponse Influx est conservée ; aucun repli RRD ne remplace ces points.
-- [ ] Le consolidateur actuel ne propage pas `raw_used_bytes` : les lignes RBD consolidées sont exclues et signalées.
+- [ ] Les anciens buckets consolidés sans `raw_used_bytes` sont exclus et signalés ; les nouveaux buckets propagent le champ lorsqu’il est présent.
 - [ ] Un historique logique court peut retourner `forecast.insufficientData=true` ou une projection non fiable.
 - [ ] Le forecast reste le forecast générique Storage, pas une projection Ceph-pool dédiée.
 

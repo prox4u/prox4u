@@ -88,11 +88,11 @@ Rechercher :
 - les erreurs de mapping endpoint/collecteur Ceph ;
 - les exclusions RBD et leur compteur.
 
-Rappel important : le consolidateur actuel n’écrit pas `raw_used_bytes`. Les lignes RBD consolidées sont exclues par le garde-fou ; ne pas les remplacer par une série RRD.
+Rappel important : les buckets consolidés antérieurs au correctif sans `raw_used_bytes` sont exclus par le garde-fou ; les nouveaux buckets propagent le champ lorsqu’il est présent. Ne pas remplacer les points exclus par une série RRD.
 
 ## 6. Points encore ouverts
 
-- Le consolidateur `datastore_metrics` ne propage pas `raw_used_bytes`.
+- Les buckets consolidés antérieurs au correctif sans `raw_used_bytes` restent exclus ; la propagation dans les nouveaux buckets est couverte par les tests.
 - Les tests directs de supervision pour l’exclusion RBD/`legacyRawIgnoredCount` sont insuffisants.
 - Les datastores homonymes multi-endpoints doivent être revérifiés après toute modification des deep-links.
 - Les routes legacy Ceph et Hypervision v5 restent des chemins de rollback, avec leurs limites connues.
