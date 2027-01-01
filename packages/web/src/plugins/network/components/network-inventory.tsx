@@ -11,6 +11,7 @@ import {
   csvCell,
   migrationNetworkGaps,
   networkRedundancyGaps,
+  networkRowKey,
   segmentKey,
   vmLink,
   type MigrationGap,
@@ -31,8 +32,8 @@ interface Props {
   onViewChange: (view: string) => void;
   query: string;
   onQueryChange: (q: string) => void;
-  /** Réseau sélectionné dans le déroulé (encodé, ex. « vmbr0:10 ») — '' = tous. */
-  netSel: string;
+  /** null = paramètre absent ; chaîne (éventuellement vide) = `net` présent dans l’URL. */
+  netSel: string | null;
   onNetChange: (sel: string) => void;
 }
 
@@ -81,7 +82,7 @@ function compareInvRows(a: NetworkRowAll, b: NetworkRowAll, key: InvSortKey): nu
       break;
   }
   // Déterminisme : à égalité, ordre du tri par défaut (pont, puis VLAN).
-  return c || a.bridge.localeCompare(b.bridge) || (a.vlan ?? -1) - (b.vlan ?? -1);
+  return c || a.bridge.localeCompare(b.bridge) || (a.vlan ?? -1) - (b.vlan ?? -1) || a.endpointId.localeCompare(b.endpointId);
 }
 
 /**
@@ -135,11 +136,15 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
   }, [scoped]);
 
   const netFilter = useMemo(() => {
-    const net = decodeNetSel(netSel);
+    const net = decodeNetSel(netSel ?? '');
     return net ? { network: net } : undefined;
   }, [netSel]);
+  const invalidNet = netSel != null && netFilter == null;
 
-  const rows = useMemo(() => filterNetworkRows(scoped, query, netFilter), [scoped, query, netFilter]);
+  const rows = useMemo(
+    () => (invalidNet ? [] : filterNetworkRows(scoped, query, netFilter)),
+    [scoped, query, netFilter, invalidNet],
+  );
 
   // TOP-D — tri local mémoïsé (null = ordre de construction : pont, puis VLAN).
   const sorted = useMemo(() => {
@@ -150,7 +155,7 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
 
   // Le réseau sélectionné est toujours déplié (voir ses VMs immédiatement).
   const netSelKeys = useMemo(
-    () => (netFilter ? new Set(rows.filter((r) => r.bridge === netFilter.network!.bridge && r.vlan === netFilter.network!.vlan).map((r) => r.key)) : new Set<string>()),
+    () => (netFilter ? new Set(rows.filter((r) => r.bridge === netFilter.network!.bridge && r.vlan === netFilter.network!.vlan).map(networkRowKey)) : new Set<string>()),
     [rows, netFilter],
   );
 
@@ -215,7 +220,7 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
         </div>
 
         <select
-          value={netSel}
+          value={netSel ?? ''}
           onChange={(e) => onNetChange(e.target.value)}
           aria-label={t('topo.inv.col.network')}
           className="max-w-[220px] rounded-md border bg-card px-2 py-1.5 text-xs font-medium text-foreground"
@@ -285,15 +290,16 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
           </TableHeader>
           <TableBody>
             {sorted.map((r) => {
-              const open = expandedKey === r.key || netSelKeys.has(r.key);
+              const rowKey = networkRowKey(r);
+              const open = expandedKey === rowKey || netSelKeys.has(rowKey);
               const impacted = r.impactedCount + r.degradedCount;
               return (
                 <FragmentRow
-                  key={r.key}
+                  key={rowKey}
                   row={r}
                   isAll={isAll}
                   open={open}
-                  onToggle={() => setExpandedKey(open ? null : r.key)}
+                  onToggle={() => setExpandedKey(open ? null : rowKey)}
                   impacted={impacted}
                   gap={gapByKey.get(`${r.endpointId}\u0000${r.key}`)}
                   singleNic={singleNicByEp.get(r.endpointId)}

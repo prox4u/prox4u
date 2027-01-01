@@ -6,6 +6,9 @@ import {
   decodeNetSel,
   encodeNetSel,
   filterNetworkRows,
+  networkRowKey,
+  encodeNetworkFilter,
+  decodeNetworkFilter,
   segmentImpact,
 } from './network-inventory.js';
 
@@ -301,5 +304,26 @@ describe('filterNetworkRows', () => {
     expect(filterNetworkRows(rows, '', { bridges: new Set(['vmbr1']) })).toHaveLength(0); // aucune VM sur vmbr1
     expect(filterNetworkRows(rows, '', { vlans: new Set([10]) })).toHaveLength(1);
     expect(filterNetworkRows(rows, '', { vlans: new Set([10]), bridges: new Set(['vmbr1']) })).toHaveLength(0);
+  });
+});
+
+describe('networkRowKey et codec de filtre multi-endpoints', () => {
+  it('qualifie les clés de lignes par endpoint pour éviter les collisions', () => {
+    const second = { ...topo(), endpointId: 'ep2' };
+    const rows = buildNetworkInventoryAll([topo(), second], { ep1: 'Endpoint 1', ep2: 'Endpoint 2' });
+    const keys = rows.map(networkRowKey);
+    expect(new Set(keys).size).toBe(rows.length);
+    expect(networkRowKey(rows[0])).toContain(rows[0].endpointId);
+  });
+
+  it('encode et décode le format JSON avec des noms contenant deux-points ou virgules', () => {
+    const values = new Set(['v:10', 'b:vmbr:0', 'n:eth,0']);
+    expect(decodeNetworkFilter(encodeNetworkFilter(values))).toEqual(values);
+  });
+
+  it('lit l’ancien format et ignore les valeurs invalides', () => {
+    expect(decodeNetworkFilter('v:10,b:vmbr0,n:eth0')).toEqual(new Set(['v:10', 'b:vmbr0', 'n:eth0']));
+    expect(decodeNetworkFilter('v:abc,b:,x:1')).toEqual(new Set());
+    expect(decodeNetworkFilter('v:5000')).toEqual(new Set());
   });
 });

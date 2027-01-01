@@ -21,6 +21,7 @@ import {
   type VmAgentNetIf,
 } from '@prox4u/shared';
 import type { AppContext, EndpointBackups, EndpointRuntime, Poller } from '../../core/poller.js';
+import type { PveLimiter } from '../../core/pve-limiter.js';
 // 61 TOP-F5 (plan 61) — historique quotidien des topologies + diff.
 import path from 'node:path';
 import { TopologyHistoryStore, TopologyHistoryWorker, topologyDailyDiff } from './topology-history.js';
@@ -81,6 +82,17 @@ interface CacheEntry<T> {
   value: T;
 }
 
+/** Échec de collecte d'un endpoint, avec indication si un cache périmé est servi. */
+export interface NetworkTopologyError {
+  endpointId: string;
+  error: string;
+  cached: boolean;
+}
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
 /**
  * Supervision — phase 1B.
  * Topologie réseau auto-découverte : NICs/ponts par nœud (GET /nodes/{n}/network),
@@ -111,6 +123,7 @@ export function registerSupervision(app: FastifyInstance, ctx: AppContext, polle
   /** Topologie de tous les endpoints (cache 5 min par endpoint). */
   app.get('/api/network-topology', async () => {
     const topologies: NetworkTopology[] = [];
+    const errors: NetworkTopologyError[] = [];
     for (const ep of ctx.endpoints) {
       const cached = topoCache.get(ep.id);
       if (cached && Date.now() - cached.at < CACHE_TTL_MS) {
@@ -118,16 +131,19 @@ export function registerSupervision(app: FastifyInstance, ctx: AppContext, polle
         continue;
       }
       try {
-        const value = await computeTopology(ep);
+        const value = await computeTopology(ep, ctx.pveLimiter);
         topoCache.set(ep.id, { at: Date.now(), value });
         topologies.push(value);
       } catch (err) {
         // Dégradation : cache périmé plutôt que rien ; sinon l'endpoint est omis.
+        // Dans les deux cas, l'échec reste visible dans `errors` (jamais de faux OK).
+        const message = errorMessage(err);
         if (cached) topologies.push(cached.value);
-        else ctx.logger.warn(`network-topology: endpoint ${ep.id} indisponible : ${(err as Error).message}`);
+        errors.push({ endpointId: ep.id, error: message, cached: cached != null });
+        ctx.logger.warn(`network-topology: endpoint ${ep.id} indisponible : ${message}`);
       }
     }
-    return { topologies };
+    return { topologies, errors };
   });
 
   /**
@@ -504,28 +520,40 @@ export function enrichVmAgentIps(
 // (join de la topologie physique dans le scénario panne réseau physique).
 // Les appels PVE sous-jacents sont déjà mis en cache (getNetwork poller,
 // config VM 1 h, agent 60 s) + cache 5 min interne à la route.
-export async function computeTopology(ep: EndpointRuntime): Promise<NetworkTopology> {
-  const [nodeNets, resources] = await Promise.all([ep.source.getNetwork(), ep.source.getResources()]);
+export async function computeTopology(ep: EndpointRuntime, limiter?: PveLimiter): Promise<NetworkTopology> {
+  // Les lectures globales passent aussi par le budget de l'endpoint. En l'absence
+  // de limiteur (mocks/anciens tests), elles conservent le comportement historique.
+  const run = <T>(fn: () => Promise<T>): Promise<T> => (limiter ? limiter.run(ep.id, fn) : fn());
+  const [nodeNets, resources] = await Promise.all([run(() => ep.source.getNetwork()), run(() => ep.source.getResources())]);
 
-  // Interfaces VM depuis la config (cache 1 h côté client — déjà chaud via le poller).
-  const vms: TopologyVm[] = [];
-  for (const r of resources) {
-    if (r.template) continue; // les templates ne sont pas des workloads réseau
-    const cfg = await ep.source.getVmConfig(r.node, r.vmid, r.type);
-    const nets = cfg?.nets ?? [];
+  const workloads = resources.filter((r) => !r.template); // les templates ne sont pas des workloads réseau
 
-    // IPs live par interface (VM en marche : guest agent QEMU / netns LXC PVE ≥ 9 — cache 60 s dans le client).
-    const enriched =
-      r.status === 'running'
-        ? enrichVmAgentIps(
-            nets,
-            r.type === 'qemu'
-              ? await ep.source.getVmAgentNets(r.node, r.vmid)
-              : await ep.source.getLxcInterfaces(r.node, r.vmid),
-          )
-        : { nets };
+  const loadVm = async (r: PveVmResource): Promise<TopologyVm> => {
+    let configError: string | undefined;
+    let nets: ParsedVmNet[] = [];
+    try {
+      const cfg = await ep.source.getVmConfig(r.node, r.vmid, r.type);
+      if (cfg == null) configError = 'configuration VM indisponible';
+      else nets = cfg.nets ?? [];
+    } catch (err) {
+      configError = `configuration VM indisponible : ${errorMessage(err)}`;
+    }
 
-    vms.push({
+    let enriched: { nets: ParsedVmNet[]; agentIps?: Record<string, string[]> } = { nets };
+    // Si la config est illisible, ne pas inventer de jointure agent sur des nets vides.
+    if (r.status === 'running' && configError == null) {
+      try {
+        // IPs live par interface (guest agent QEMU / netns LXC PVE ≥ 9 — cache 60 s).
+        const live =
+          r.type === 'qemu' ? await ep.source.getVmAgentNets(r.node, r.vmid) : await ep.source.getLxcInterfaces(r.node, r.vmid);
+        enriched = enrichVmAgentIps(nets, live);
+      } catch (err) {
+        // La config reste exploitable, mais les IPs live sont explicitement inconnues.
+        configError = `IPs live indisponibles : ${errorMessage(err)}`;
+      }
+    }
+
+    return {
       vmid: r.vmid,
       name: r.name,
       type: r.type,
@@ -535,7 +563,18 @@ export async function computeTopology(ep: EndpointRuntime): Promise<NetworkTopol
       agentIps: enriched.agentIps,
       netInBps: r.netin,
       netOutBps: r.netout,
-    });
+      ...(configError ? { configError } : {}),
+    };
+  };
+
+  // PveLimiter.map borne les tâches VM et utilise le budget GLOBAL de l'endpoint.
+  // Le callback ne rappelle pas `run` : cela éviterait un auto-deadlock à concurrence 1.
+  let vms: TopologyVm[];
+  if (limiter) {
+    vms = await limiter.map(ep.id, workloads, loadVm);
+  } else {
+    vms = [];
+    for (const r of workloads) vms.push(await loadVm(r));
   }
 
   return buildTopology({

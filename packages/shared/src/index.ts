@@ -176,8 +176,12 @@ export type {
   AuditWeightsResponse,
 } from './audit.js';
 export { subnetOf, parseVmNets, buildTopology, segmentKey, impactAnalysis, networkSpofRanking, ipInSubnet, internalNetworkSegments, matchAgentNetsByMac, primaryAgentIp, networkFailureKey, parseNetworkFailureKey, migrationNetworkGaps, networkRedundancyGaps } from './network.js';
+export { canonicalIp, subnetOfV2, ipInSubnetV2, isIgnoredGuestIpV2, networkSwitchIdV2 } from './network-ip.js';
+export { buildTopologyV2 } from './network-topology-v2.js';
+export type { IpFamily } from './network-ip.js';
 export type { NetworkKind } from './network.js';
-export { segmentImpact, buildNetworkInventory, buildNetworkInventoryAll, filterNetworkRows, encodeNetSel, decodeNetSel } from './network-inventory.js';
+export { segmentImpact, buildNetworkInventory, buildNetworkInventoryAll, filterNetworkRows, encodeNetSel, decodeNetSel, networkRowKey, encodeNetworkFilter, decodeNetworkFilter } from './network-inventory.js';
+export { buildNetworkInventoryV2, buildNetworkInventoryAllV2 } from './network-inventory-v2.js';
 export type { NetworkRow, NetworkRowAll, NetworkVmRef, NetworkSeverity, InventoryFilter } from './network-inventory.js';
 export { buildStorageInventory, buildStorageInventoryAll, filterStorageRows, groupMatches, groupStorageHierarchy, storageSeverity, sortStorageRows, buildDatastoreForecast } from './storage-inventory.js';
 export { buildStorageVolumes } from './storage-volumes.js';

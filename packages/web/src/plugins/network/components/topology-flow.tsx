@@ -34,21 +34,13 @@ import {
   type TopologyVm,
 } from '@prox4u/shared';
 import { cn } from '../../../lib/utils';
+import { computeVisibleVms, type TopologyFilter } from '../lib/topology-filter';
 
 /** Sélection d'un élément de la topologie (panneau détails). */
 export interface TopologySelection {
   kind: 'switch' | 'node' | 'bridge' | 'bond' | 'segment' | 'vm' | 'iface';
   /** switch.id / nom du nœud / « nœud:pont » / « nœud:bond » (TOP-A) / « nœud:pont:vlan|natif » / vmid / « vmid:iface » */
   id: string;
-}
-
-/** Filtre de vue : ne montrer que les VMs utilisant au moins un des éléments choisis. */
-export interface TopologyFilter {
-  vlans: Set<number>;
-  bridges: Set<string>;
-  nics: Set<string>;
-  /** Segments exacts (clés `segmentKey`) — sélection de réseau du déroulé. Vide = inactif. */
-  networks: Set<string>;
 }
 
 interface Props {
@@ -594,39 +586,7 @@ function layout(t: NetworkTopology): { nodes: Node[]; edges: Edge[] } {
   return { nodes, edges };
 }
 
-// --- Filtre + impact (fonctions pures du rendu) ------------------------------------
-
-/** VMs visibles selon le filtre ; undefined = pas de filtre (toutes visibles). */
-function computeVisibleVms(topology: NetworkTopology, filter?: TopologyFilter): Set<number> | undefined {
-  if (!filter) return undefined;
-  const active = filter.vlans.size > 0 || filter.bridges.size > 0 || filter.nics.size > 0 || filter.networks.size > 0;
-  if (!active) return undefined;
-  const portsByBridge = new Map<string, string[]>();
-  for (const n of topology.nodes) {
-    // TOP-A — les ports bond sont étendus à leurs NICs esclaves : filtrer par une
-    // NIC esclave doit matcher le pont dont le port est le bond correspondant.
-    const bonds = n.bonds ?? [];
-    for (const b of n.bridges) {
-      const ports = [...b.ports];
-      for (const bd of bonds) if (b.ports.includes(bd.name)) ports.push(...bd.slaves);
-      portsByBridge.set(`${n.node}\u0000${b.name}`, ports);
-    }
-  }
-  const set = new Set<number>();
-  for (const v of topology.vms) {
-    if (
-      v.nets.some((net) => {
-        if (filter.networks.has(segmentKey(net.bridge, net.tag))) return true;
-        if (net.tag !== null && filter.vlans.has(net.tag)) return true;
-        if (filter.bridges.has(net.bridge)) return true;
-        const ports = portsByBridge.get(`${v.node}\u0000${net.bridge}`) ?? [];
-        return ports.some((p) => filter.nics.has(p));
-      })
-    )
-      set.add(v.vmid);
-  }
-  return set;
-}
+// --- Impact (fonctions pures du rendu) -------------------------------------------------
 
 /** Éléments supérieurs (switch/nœud/pont/segment/bond) qui ont au moins une VM visible. */
 function computeActiveUpper(topology: NetworkTopology, visibleVms: Set<number>): Set<string> {
@@ -1042,6 +1002,7 @@ const edgeTypes = { iface: IfaceEdge };
 // --- Composant principal -----------------------------------------------------------
 
 export function TopologyFlow({ topology, failedNodes, filter, impact, selection, onSelect }: Props) {
+  const { t } = useTranslation();
   // 61 TOP-F4 (plan 61) — export image du schéma (PNG/SVG via html-to-image,
   // fitView avant capture — fidélité styles, dépendance assumée et documentée).
   const exportRef = useRef<HTMLDivElement | null>(null);
@@ -1255,6 +1216,13 @@ export function TopologyFlow({ topology, failedNodes, filter, impact, selection,
         <Background variant={BackgroundVariant.Dots} gap={24} size={1.5} />
         <Controls showInteractive={false} />
       </ReactFlow>
+      {filterActive && visibleVms!.size === 0 && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <span className="rounded-md border bg-card/90 px-3 py-2 text-xs text-muted-foreground shadow-sm">
+            {t('topo.inv.empty')}
+          </span>
+        </div>
+      )}
     </div>
   );
 }

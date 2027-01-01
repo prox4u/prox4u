@@ -713,6 +713,17 @@ describe('networkFailureKey / parseNetworkFailureKey (WIF-E3, plan 45)', () => {
     for (const f of failures) expect(parseNetworkFailureKey(networkFailureKey(f))).toEqual(f);
   });
 
+  it('préserve les deux-points dans les identifiants et noms d’éléments', () => {
+    const failures: NetworkFailure[] = [
+      { kind: 'switch', id: 'sw:core:1' },
+      { kind: 'bridge', node: 'pve1', bridge: 'vmbr:0' },
+      { kind: 'nic', node: 'pve1', nic: 'eno:1' },
+      { kind: 'bond', node: 'pve2', bond: 'bond:0' },
+      { kind: 'node', node: 'pve:3' },
+    ];
+    for (const f of failures) expect(parseNetworkFailureKey(networkFailureKey(f))).toEqual(f);
+  });
+
   it('formes inconnues → null (jamais d’exception)', () => {
     expect(parseNetworkFailureKey('')).toBeNull();
     expect(parseNetworkFailureKey('br:only-node')).toBeNull();

@@ -24,6 +24,8 @@ export interface NetworkVmRef {
   name: string;
   iface: string;
   ip: string | null;
+  /** Toutes les IPs connues de l'interface (v2 uniquement ; absent en v1). */
+  ips?: string[];
   /** LXC sans IP statique connue (ip=manual / ip=dhcp) — PVE ne voit pas l'IP réelle. */
   ipMode?: 'manual' | 'dhcp';
   mac: string | null;
@@ -71,6 +73,11 @@ export interface NetworkRow {
 export interface NetworkRowAll extends NetworkRow {
   endpointId: string;
   endpointName: string;
+}
+
+/** Clé d'identité d'une ligne d'inventaire en vue multi-endpoints. */
+export function networkRowKey(row: NetworkRowAll): string {
+  return `${row.endpointId}\u0000${row.key}`;
 }
 
 /**
@@ -226,6 +233,36 @@ export function decodeNetSel(s: string): { bridge: string; vlan: number | null }
   return { bridge: s.slice(0, i), vlan: n };
 }
 
+function validNetworkFilterValue(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  const i = value.indexOf(':');
+  if (i <= 0) return false;
+  const kind = value.slice(0, i);
+  const val = value.slice(i + 1);
+  if (kind === 'v') {
+    const n = Number(val);
+    return /^\d+$/.test(val) && Number.isSafeInteger(n) && n >= 0 && n <= 4094;
+  }
+  return (kind === 'b' || kind === 'n') && val.length > 0;
+}
+
+/** Sérialisation JSON des filtres multi-sélection, compatible avec les anciennes URLs. */
+export function encodeNetworkFilter(values: Iterable<string>): string {
+  return JSON.stringify([...values].sort());
+}
+
+/** Décode le format JSON courant et l'ancien format `v:10,b:vmbr0,n:eth0`. */
+export function decodeNetworkFilter(raw: string | null): Set<string> {
+  if (!raw) return new Set();
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) return new Set(parsed.filter(validNetworkFilterValue));
+  } catch {
+    // Ancien format texte, conservé pour les deep-links existants.
+  }
+  return new Set(raw.split(',').filter(validNetworkFilterValue));
+}
+
 /**
  * Recherche libre + filtrage des lignes d'inventaire.
  * La recherche (insensible à la casse) porte sur : pont, VLAN, sous-réseau, nœud
@@ -247,7 +284,7 @@ export function filterNetworkRows<T extends NetworkRow>(rows: T[], query: string
       ...row.subnets,
       ...row.nodes,
       ...row.vmNodes,
-      ...row.vms.flatMap((v) => [v.name, String(v.vmid), v.ip ?? '']),
+      ...row.vms.flatMap((v) => [v.name, String(v.vmid), v.ip ?? '', ...(v.ips ?? [])]),
     ]
       .join('\u0000')
       .toLowerCase();

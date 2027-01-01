@@ -82,7 +82,7 @@ export function registerWhatIf(
     const vms = snap?.vms ?? [];
     // WIF-E3 (plan 45) — topologie réseau physique (caches PVE chauds + cache
     // 5 min interne supervision) ; échec → null (scénario physique sans outcomes).
-    const physical = await computeTopology(ep).catch(() => null);
+    const physical = await computeTopology(ep, ctx.pveLimiter).catch(() => null);
     const topo = await buildWhatIfTopology({
       endpointId,
       source: ep.source,

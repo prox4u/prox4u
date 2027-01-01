@@ -2,6 +2,7 @@ import { hypervisionPlugin } from '../../plugins/hypervision';
 import { hypervisionPluginV5 } from '../../plugins/hypervision_v5';
 import { hypervisionPluginV6 } from '../../plugins/hypervision_v6';
 import { networkPlugin } from '../../plugins/network';
+import { networkPluginV2 } from '../../plugins/network_v2';
 import { storagePlugin } from '../../plugins/storage';
 import { vmViewPlugin } from '../../plugins/vm-view';
 import { vmViewPluginV5 } from '../../plugins/vm-view_v5';
@@ -41,7 +42,8 @@ export const PLUGINS: Plugin[] = [
   ...(FEATURES.USE_PLUGIN_HYPERVISION
     ? [hypervisionPlugin, hypervisionPluginV5, hypervisionPluginV6]
     : []),
-  ...(FEATURES.USE_PLUGIN_NETWORK ? [networkPlugin] : []),
+  // Famille network : v1 (rollback) + v2 (IPv4/IPv6, API additive).
+  ...(FEATURES.USE_PLUGIN_NETWORK ? [networkPlugin, networkPluginV2] : []),
   ...(FEATURES.USE_PLUGIN_STORAGE ? [storagePlugin] : []),
   // Famille vm-view : v1 (rollback) + v2 (console web PVE) + v3 (monitors personnalisables par user)
   // + v4 (bibliothèque complétée : 6 widgets Monitor nœud, référence ProxMenux)

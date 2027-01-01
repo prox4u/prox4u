@@ -3,11 +3,12 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { AlertTriangle, ArrowLeftRight, Activity, Cable, ChevronRight, Download, ExternalLink, RefreshCw, RotateCcw, Shield, ShieldAlert, Zap } from 'lucide-react';
 import type { ImpactResult, NetworkFailure, NetworkTopology, NodeBridge, SitePra, SpofEntry, TopologyVm } from '@prox4u/shared';
-import { buildNetworkInventory, csvCell, decodeNetSel, filterNetworkRows, impactAnalysis, migrationNetworkGaps, networkFailureKey, networkRedundancyGaps, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
+import { buildNetworkInventory, csvCell, decodeNetSel, decodeNetworkFilter, encodeNetworkFilter, filterNetworkRows, impactAnalysis, migrationNetworkGaps, networkFailureKey, networkRedundancyGaps, networkSpofRanking, parsePluginVersion, segmentKey, vmLink } from '@prox4u/shared';
 import { fetchNetworkTopology } from '../../../core/api/apiClient';
 import type { NetworkTopologyResponse } from '../../../core/api/types';
 import { Badge } from '../../../components/ui/badge';
-import { TopologyFlow, type TopologyFilter, type TopologySelection } from '../components/topology-flow';
+import { TopologyFlow, type TopologySelection } from '../components/topology-flow';
+import { topologyFilterFromRows, type TopologyFilter } from '../lib/topology-filter';
 // 61 TOP-F5 (plan 61) — panneau diff quotidien.
 import { TopologyDiffPanel } from '../components/topology-diff-panel';
 // 61 TOP-F6 (plan 61) — panneau chemin VM↔VM.
@@ -34,7 +35,8 @@ export function TopologyPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const view = searchParams.get('view') ?? 'all';
   const query = searchParams.get('q') ?? '';
-  const netSel = searchParams.get('net') ?? '';
+  const netParam = searchParams.get('net');
+  const netSel = netParam ?? '';
   const setNetSel = (sel: string) =>
     setSearchParams((p) => {
       if (sel) p.set('net', sel);
@@ -49,16 +51,7 @@ export function TopologyPage() {
   const incidentKey = searchParams.get('incident');
   const simSite = searchParams.get('sim');
   const filterParam = searchParams.get('filter');
-  const filterSel = useMemo<Set<string>>(() => {
-    const s = new Set<string>();
-    if (filterParam) {
-      for (const part of filterParam.split(',')) {
-        const [p, val] = part.split(':');
-        if (val && (p === 'v' || p === 'b' || p === 'n')) s.add(part);
-      }
-    }
-    return s;
-  }, [filterParam]);
+  const filterSel = useMemo<Set<string>>(() => decodeNetworkFilter(filterParam), [filterParam]);
   const setIncidentKey = (key: string | null) =>
     setSearchParams((p) => {
       if (key) p.set('incident', key);
@@ -74,7 +67,7 @@ export function TopologyPage() {
   const setFilterSel = (next: Set<string>) =>
     setSearchParams((p) => {
       if (next.size === 0) p.delete('filter');
-      else p.set('filter', [...next].join(','));
+      else p.set('filter', encodeNetworkFilter(next));
       return p;
     }, { replace: true });
   const setView = (v: string) => {
@@ -114,7 +107,7 @@ export function TopologyPage() {
   }, [load]);
 
   const topologies = data?.topologies ?? [];
-  const topo = view === 'all' ? null : topologies.find((x) => x.endpointId === view) ?? topologies[0] ?? null;
+  const topo = view === 'all' ? null : topologies.find((x) => x.endpointId === view) ?? null;
 
   // Sites + PRA du snapshot courant (pour la simulation N-1).
   const epSnapshot = multi?.endpoints.find((e) => e.id === topo?.endpointId);
@@ -138,18 +131,25 @@ export function TopologyPage() {
 
   // --- Filtre de vue (VLANs / ponts / NICs) ---------------------------------------
   const filter = useMemo<TopologyFilter | undefined>(() => {
-    if (filterSel.size === 0) return undefined;
+    if (filterParam == null) return undefined;
+    // Un paramètre présent mais vide/invalide est un filtre actif sans critère :
+    // il doit produire « aucune correspondance », jamais réafficher toutes les VMs.
+    if (filterSel.size === 0) return { vlans: new Set<number>(), bridges: new Set<string>(), nics: new Set<string>(), networks: new Set<string>() };
     const vlans = new Set<number>();
     const bridges = new Set<string>();
     const nics = new Set<string>();
     for (const v of filterSel) {
-      const [p, val] = v.split(':');
-      if (p === 'v') vlans.add(Number(val));
-      else if (p === 'b') bridges.add(val);
+      const i = v.indexOf(':');
+      const p = v.slice(0, i);
+      const val = v.slice(i + 1);
+      if (p === 'v') {
+        const n = Number(val);
+        if (Number.isInteger(n)) vlans.add(n);
+      } else if (p === 'b') bridges.add(val);
       else if (p === 'n') nics.add(val);
     }
     return { vlans, bridges, nics, networks: new Set<string>() };
-  }, [filterSel]);
+  }, [filterParam, filterSel]);
 
   // --- Recherche unifiée → filtre du graphe ---------------------------------------
   // La recherche libre (inventaire) restreint aussi le graphe : on en déduit les
@@ -163,10 +163,10 @@ export function TopologyPage() {
   const searchGraphFilter = useMemo<TopologyFilter | undefined>(() => {
     if (view === 'all' || !deferredQuery.trim() || !viewInventory) return undefined;
     const rows = filterNetworkRows(viewInventory, deferredQuery);
-    const bridges = new Set(rows.map((r) => r.bridge));
-    const vlans = new Set(rows.filter((r) => r.vlan !== null).map((r) => r.vlan as number));
-    if (bridges.size === 0 && vlans.size === 0) return undefined;
-    return { bridges, vlans, nics: new Set<string>(), networks: new Set<string>() };
+    // Conserver les couples (pont, VLAN) exacts : deux lignes distinctes ne doivent
+    // pas créer un filtre croisé qui afficherait des VM hors des résultats.
+    // Une recherche sans ligne donne un ensemble `networks` vide = aucune correspondance.
+    return topologyFilterFromRows(rows);
   }, [view, deferredQuery, viewInventory]);
 
   // --- Sélection de réseau (déroulé) → filtre du graphe ---------------------------
@@ -175,7 +175,8 @@ export function TopologyPage() {
   const netGraphFilter = useMemo<TopologyFilter | undefined>(() => {
     if (view === 'all') return undefined;
     const net = decodeNetSel(netSel);
-    if (!net) return undefined;
+    // null = paramètre absent ; présent mais vide/invalide = filtre actif sans correspondance.
+    if (!net) return netParam != null ? topologyFilterFromRows([]) : undefined;
     // Segments exacts : une VM est visible si elle a une interface sur (pont, VLAN) précis.
     return {
       bridges: new Set<string>(),
@@ -183,7 +184,7 @@ export function TopologyPage() {
       nics: new Set<string>(),
       networks: new Set([segmentKey(net.bridge, net.vlan)]),
     };
-  }, [view, netSel]);
+  }, [view, netParam, netSel]);
 
   // Noms des endpoints (pour la colonne « Serveur » de la vue agrégée).
   const endpointNames = useMemo(() => {
@@ -301,7 +302,7 @@ export function TopologyPage() {
                 onViewChange={setView}
                 query={query}
                 onQueryChange={setQuery}
-                netSel={netSel}
+                netSel={netParam}
                 onNetChange={setNetSel}
               />
             </div>
@@ -313,6 +314,20 @@ export function TopologyPage() {
               {t('topo.refresh')}
             </button>
           </div>
+
+          {data?.errors && data.errors.length > 0 && (
+            <div className="rounded-lg border border-warn/40 bg-warn/5 px-3 py-2 text-xs text-warn">
+              {t('topo.endpointError', {
+                error: data.errors.map((e) => `${e.endpointId}${e.cached ? ` (${t('topo.cachedStale')})` : ''}: ${e.error}`).join(' · '),
+              })}
+            </div>
+          )}
+
+          {view !== 'all' && !topo && !loading && (
+            <div className="rounded-xl border border-warn/40 bg-warn/5 px-4 py-6 text-center text-sm text-warn">
+              {t('topo.endpointNotFound', { endpoint: view })}
+            </div>
+          )}
 
           {/* Vue par endpoint : contrôles + graphe (la vue agrégée « Tous » n'a pas de graphe) */}
           {view !== 'all' && topo && (
@@ -589,28 +604,6 @@ function VmLink({ endpointId, vmid }: { endpointId: string; vmid: number }) {
 const SPOF_TOP_N = 5;
 
 /**
- * Clé deep-link incident d'une défaillance — MÊME encodage que la map du
- * sélecteur d'incident (`sw:` / `vlan:` / `br:` / `nic:` / `nd:`) : un clic
- * sur une entrée SPOF sélectionne l'incident correspondant.
- */
-function failureKey(f: NetworkFailure): string {
-  switch (f.kind) {
-    case 'switch':
-      return `sw:${f.id}`;
-    case 'vlan':
-      return `vlan:${f.vlan}`;
-    case 'bridge':
-      return `br:${f.node}:${f.bridge}`;
-    case 'nic':
-      return `nic:${f.node}:${f.nic}`;
-    case 'bond':
-      return `bond:${f.node}:${f.bond}`;
-    case 'node':
-      return `nd:${f.node}`;
-  }
-}
-
-/**
  * Encart SPOF (TOP-D) : top N des éléments emportant des VMs EN MARCHE, triés
  * par rayon de souffle décroissant (`networkSpofRanking`, filtré/amorcé par la
  * page). Clic → simule l'incident. Cross-link vers le module What-if / SPOF
@@ -635,10 +628,10 @@ function SpofPanel({ topo, entries, whatifVisible, onSimulate }: { topo: Network
       <p className="mb-2 text-[11px] text-muted-foreground">{t('topo.spof.hint')}</p>
       <ul className="space-y-1">
         {entries.map((e) => (
-          <li key={failureKey(e.failure)}>
+          <li key={networkFailureKey(e.failure)}>
             <button
               type="button"
-              onClick={() => onSimulate(failureKey(e.failure))}
+              onClick={() => onSimulate(networkFailureKey(e.failure))}
               title={t('topo.spof.simulate')}
               className="flex w-full items-center gap-2 rounded-md border px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
             >
@@ -919,6 +912,9 @@ function DetailPanel({ topo, sel, onSelect }: { topo: NetworkTopology; sel: Topo
       <>
         <Row label={t('common.state')} value={t(`topo.status.${v.status}`)} />
         <Row label={t('common.node')} value={v.node} />
+        {v.configError && (
+          <Row label={t('topo.detail.configError')} value={<span className="text-warn">{v.configError}</span>} />
+        )}
         {v.nets.length > 0 ? (
           <IfaceTable key={v.vmid} v={v} onSelect={onSelect} />
         ) : (

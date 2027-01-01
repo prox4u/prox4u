@@ -13,7 +13,11 @@
 export interface NodeNic {
   name: string;
   ip: string | null;
+  /** Adresse IPv6 brute PVE (cidr6/address6), additive pour v2. */
+  ip6?: string | null;
   subnet: string | null;
+  /** Tous les sous-réseaux canonicalisés, notamment dual-stack (v2 uniquement). */
+  subnets?: string[];
   comment: string | null;
   /** Noms alternatifs du device noyau (champ `altnames` PVE, ex. `enx9c6b00dd220c` pour `nic0`) — c'est le nom que Telegraf rapporte. */
   altnames?: string[];
@@ -25,7 +29,11 @@ export interface NodeNic {
 export interface NodeBridge {
   name: string;
   ip: string | null;
+  /** Adresse IPv6 brute PVE (cidr6/address6), additive pour v2. */
+  ip6?: string | null;
   subnet: string | null;
+  /** Tous les sous-réseaux canonicalisés, notamment dual-stack (v2 uniquement). */
+  subnets?: string[];
   gateway: string | null;
   /** NICs physiques attachées (champ `bridge_ports` de l'API PVE). */
   ports: string[];
@@ -207,6 +215,8 @@ export interface TopologyVm {
    * Absente si la VM n'est pas un QEMU en marche ; `nets[].ip` est complété avec l'IP primaire.
    */
   agentIps?: Record<string, string[]>;
+  /** Erreur de lecture de la configuration/agent : les interfaces peuvent être incomplètes. */
+  configError?: string;
 }
 
 /** IP primaire d'une interface guest agent : IPv4 si présente, sinon la première (v6). */
@@ -624,17 +634,20 @@ export function networkFailureKey(f: NetworkFailure): string {
 
 /**
  * Décode une clé `networkFailureKey` — null si forme inconnue (appelant →
- * erreur 400 côté routes / repli côté UI). Les noms PVE (ponts, NICs, bonds,
- * nœuds) ne contiennent pas `:` — split sur les 2 ou 3 segments.
+ * erreur 400 côté routes / repli côté UI). Le nœud est le premier segment ;
+ * le nom de l'élément peut contenir `:` et est reconstruit avec les segments suivants.
  */
 export function parseNetworkFailureKey(raw: string): NetworkFailure | null {
   const parts = raw.split(':');
   const [head, ...rest] = parts;
-  if (head === 'sw' && rest.length === 1 && rest[0] !== '') return { kind: 'switch', id: rest[0] };
-  if (head === 'vlan' && rest.length === 1 && Number.isFinite(Number(rest[0]))) return { kind: 'vlan', vlan: Number(rest[0]) };
-  if (head === 'nd' && rest.length === 1 && rest[0] !== '') return { kind: 'node', node: rest[0] };
-  if ((head === 'br' || head === 'nic' || head === 'bond') && rest.length === 2 && rest[0] !== '' && rest[1] !== '') {
-    const [node, name] = rest;
+  if (head === 'sw' && rest.length > 0 && rest.join(':') !== '') return { kind: 'switch', id: rest.join(':') };
+  if (head === 'vlan' && rest.length === 1 && rest[0] !== '' && Number.isFinite(Number(rest[0]))) {
+    return { kind: 'vlan', vlan: Number(rest[0]) };
+  }
+  if (head === 'nd' && rest.length > 0 && rest.join(':') !== '') return { kind: 'node', node: rest.join(':') };
+  if ((head === 'br' || head === 'nic' || head === 'bond') && rest.length >= 2 && rest[0] !== '' && rest.slice(1).join(':') !== '') {
+    const node = rest[0];
+    const name = rest.slice(1).join(':');
     if (head === 'br') return { kind: 'bridge', node, bridge: name };
     if (head === 'nic') return { kind: 'nic', node, nic: name };
     return { kind: 'bond', node, bond: name };

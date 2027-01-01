@@ -16,6 +16,7 @@ import { registerNodeTrendsModule } from './nodetrends/index.js';
 import { registerDashboard } from './dashboard/routes.js';
 import { registerProxInventory } from './proxinventory/routes.js';
 import { registerSupervision } from './supervision/routes.js';
+import { registerNetworkV2 } from './network-v2/routes.js';
 import { registerVmInventory } from './vmview/routes.js';
 import { registerNodeSensorsModule } from './nodesensors/index.js';
 import { registerCephModule } from './ceph/index.js';
@@ -112,6 +113,7 @@ export const modules: Module[] = [
   { name: 'auth', register: registerAuth },
   { name: 'dashboard', register: registerDashboard },
   { name: 'supervision', register: registerSupervision },
+  { name: 'network-v2', register: registerNetworkV2 },
   { name: 'vmview', register: registerVmInventory },
   { name: 'proxinventory', register: registerProxInventory },
   { name: 'centreonnsca', register: registerAlarmNsca },

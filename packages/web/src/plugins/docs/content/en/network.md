@@ -25,7 +25,10 @@ An **auto-discovered** wiring diagram from the Proxmox API (switches → nodes �
 - **Unified search** (field at the top): type a network, a VLAN, an IP, a VM, a `vmid`… — the inventory **and** the diagram are restricted to the results.
 - **Network** (dropdown): select an exact segment (bridge + VLAN) — the diagram shows only that segment and the corresponding inventory row expands automatically.
 - **Filter by…** (multi-select): **VLANs**, **Bridges**, **Physical NICs**.
-- If several filters are active, the most specific one wins: selected network > search > multi-select.
+- If several filters are active, the most specific one wins: selected network > search > multi-select. Within multi-select, values in the same dimension are combined with **OR**, while dimensions (VLAN/bridge/NIC) are combined with **AND**; search preserves exact **bridge + VLAN pairs**.
+- A `net` parameter that is present but empty or invalid also means **no match** in both the diagram and inventory; only an absent parameter means “all networks”.
+- Filters are shared in the URL as JSON (for example `filter=["v:10","b:vmbr0"]`). Legacy URLs such as `filter=v:10,b:vmbr0` remain readable. A filter that is present but empty or invalid does not show all VMs again: it means **no match**.
+- If the requested endpoint is missing or unavailable, the page says so explicitly instead of displaying another topology. Collection errors appear in a banner; when stale cached data is served, it is labelled **stale cache**.
 
 ### 3. View the networks → VMs inventory
 
@@ -61,7 +64,7 @@ Below the diagram, the **Single points of failure** panel ranks elements by **bl
 ### 6bis. Image export, daily diff and VM↔VM path (plan 61)
 
 - **Diagram export**: **PNG / SVG** buttons overlaid on the graph (`fitView` before capture) — documentation/audit;
-- **« What changed since yesterday »**: PURE diff between the last daily snapshot and yesterday (VLAN ±, bridge ±, VM moved between bridges, NIC DOWN/UP) — daily persistence bounded to **30 d** (`data/topology-history/`, server worker); silent without change;
+- **« What changed since yesterday »**: PURE diff between the last daily snapshot and yesterday (VLAN ±, bridge ±, VM moved between bridges, NIC DOWN/UP) — daily persistence bounded to **30 d** (`data/topology-history/`, server worker); silent without change or when history is insufficient (404), but other loading errors are displayed;
 - **« VM ↔ VM path »**: **definitive L2** verdict (same bridge + VLAN + node) or **assumed L3** (same subnet — routing not visible from the PVE API, never over-promised); otherwise « no known path ».
 
 ### 6. View an element's details
@@ -73,7 +76,7 @@ Clicking an element in the diagram opens the **Details** panel:
 - **Bond**: state (UP/DOWN), slave NICs (with their state), bridges using it, concerned VMs, impact;
 - **Bridge**: IP, subnet, gateway, ports, attached VMs, impact;
 - **Segment**: bridge, VLAN (or native), VMs;
-- **VM**: state, node, interfaces table — clicking an interface gives its details (bridge, VLAN, `MAC`, `IP`, traffic) and its impact: **VM down** if it's the only interface, **VM degraded** otherwise. Beyond 10 interfaces, the table starts **collapsed** (a counter button expands it).
+- **VM**: state, node, interfaces table — clicking an interface gives its details (bridge, VLAN, `MAC`, `IP`, traffic) and its impact: **VM down** if it's the only interface, **VM degraded** otherwise. Beyond 10 interfaces, the table starts **collapsed** (a counter button expands it). If the VM configuration or live IPs cannot be read completely, an **Incomplete network reading** warning accompanies the details instead of a false healthy state.
 
 ---
 
@@ -83,7 +86,7 @@ Clicking an element in the diagram opens the **Details** panel:
 - **Internal vs external networks**: a network that rests on **no NIC** (on no node) is an **internal** network — rendered as an **internal Proxmox switch** (virtual switch box + shield icon) on a **dedicated row under the nodes**, linked to the node that hosts it, **no inferred switch**. A bridge carried by a NIC on at least one node keeps its inferred switch (mixed case: bridge without NIC on one node but NIC elsewhere = switch kept).
 - **NIC state**: Proxmox's `active` field (UP/DOWN) is displayed as chips on the node and in its details; **unknown state = grey** (never a fake green/red).
 - **Open vSwitch (OVS)**: nodes configured with OVS are supported — OVS bridges (`vmbr0`), OVS bonds and OVS internal ports are recognized and drawn in the diagram as well as the inventory. An OVS bridge's management IP lives on a child internal port: Prox4u reports it on the bridge automatically.
-- **Server cache**: the topology is cached for **5 minutes per endpoint**; **Refresh** forces a reload.
+- **Server cache**: the topology is cached for **5 minutes per endpoint**; **Refresh** forces a reload. If a read fails, the error remains visible; stale cached data is labelled as such.
 - **Live IPs (guest agent)**: for each running QEMU VM, Prox4u queries the **guest agent** (`network-get-interfaces`, **60 s** cache) and joins the result to the Proxmox configuration **by `MAC`** to display the real `IP` of each interface (IPv4 + IPv6). Stopped VM or LXC: static configuration IP.
 - **Inferred switches**: the Proxmox API does not see physical switches — Prox4u **infers** them (same bridge name + same subnet = same switch) and flags them "inferred" in the details.
 - **Incident analysis and PRA simulation**: computed **instantly in the browser** from the current topology and the sites' PRA snapshot (WebSocket) — no server call.
@@ -180,6 +183,7 @@ interfaces.
 - **Aggregated view without diagram**: "All servers" shows only the inventory (intentional) — choose an endpoint to see the diagram.
 - **VLAN volume**: with many VLANs (~200), the diagram relies on search and filters — not everything is rendered at once.
 - **Live IPs**: only for **running** QEMU VMs with the guest agent installed. LXC = static configuration IP; stopped VM = no live IP.
+- **Incomplete readings**: if a VM configuration or its agent cannot be read, the VM is marked **Incomplete network reading**; missing interfaces/IPs are never invented.
 - **Read-only**: the module never modifies the network (no actions).
 - **PRA simulation**: requires at least **2 sites** on the endpoint, otherwise disabled.
 - **Bond redundancy**: the active-slave count treats a NIC with **unknown** state as active
@@ -197,6 +201,14 @@ interfaces.
 - **Health & redundancy (TOP-F3)**: **display-only** signals — no Centreon alarm (assumed
   choice); depends on Proxmox's `active` field (often absent → "unknown", never reported as
   DOWN); "single-NIC" = a single interface **as configured** (the guest agent changes nothing).
+
+---
+
+## Network v2 — IPv4/IPv6
+
+The **`network_v2`** plugin adds IPv6 CIDR support and keeps all known IPv4/IPv6 addresses in the inventory and search. Its additive API is `/api/network-topology/v2`; `network` v1 and `/api/network-topology` remain available for rollback.
+
+IPv6 subnets are canonicalized before being used as switch keys. The v2 details also show the host IPv6 address (`ip6`) and all subnets. Guest loopback and link-local addresses (`fe80::/10`) are excluded. The parser reads `cidr` and `cidr6` and creates one switch per canonical subnet, including on dual-stack bridges. The v2 inventory also includes interfaces with a known IP but no attached VM (for example `ens19` / `192.168.100.0/24`), and expandable rows are qualified by endpoint to prevent cross-endpoint expansion. It does not yet enumerate all additional addresses beyond those fields, or provide a v2-specific diff history.
 
 ---
 
@@ -218,7 +230,7 @@ Live IPs come from the **guest agent** (QEMU only, running VM). Without an insta
 The **Reset layout** button restarts the original hierarchical layout.
 
 **How do I share a view with a colleague?**
-The URL is shareable: the view (endpoint / all servers), the search, the selected network, the filters **and the current scenario** are encoded in the URL — `view`, `q`, `net`, `filter`, **`incident`** (a highlighted element: `sw:`/`vlan:`/`br:`/`nic:`/`nd:`) and **`sim`** (N-1 PRA simulation). A colleague opening the link finds exactly the same state.
+The URL is shareable: the view (endpoint / all servers), the search, the selected network, the filters **and the current scenario** are encoded in the URL — `view`, `q`, `net`, `filter`, **`incident`** (a highlighted element: `sw:`/`vlan:`/`br:`/`nic:`/`bond:`/`nd:`) and **`sim`** (N-1 PRA simulation). A colleague opening the link finds exactly the same state.
 
 **What does "Impact if it fails" mean?**
 The number of VMs that would be **lost** (all their interfaces cut) or **degraded** (at least one interface remaining) if this network or this element went down — computed instantly from the current topology.

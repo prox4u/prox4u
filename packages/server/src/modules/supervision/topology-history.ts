@@ -100,7 +100,7 @@ export class TopologyHistoryWorker {
       try {
         const points = this.store.read(ep.id);
         if (points.some((p) => dayKey(p.at) === dayKey(now))) continue; // déjà écrit aujourd'hui
-        const topology = await computeTopology(ep);
+        const topology = await computeTopology(ep, this.ctx.pveLimiter);
         this.store.appendAndPrune({ at: now, endpointId: ep.id, topology });
         this.ctx.logger.info(`historique topologie : point écrit pour « ${ep.id} »`);
       } catch (err) {

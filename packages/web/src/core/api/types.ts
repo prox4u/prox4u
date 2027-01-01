@@ -22,9 +22,19 @@ export interface TrendsResponse {
   source: MetricSource;
 }
 
+/** Échec de collecte d'un endpoint dans `/api/network-topology`. */
+export interface NetworkTopologyError {
+  endpointId: string;
+  error: string;
+  /** true si une topologie périmée est retournée à la place. */
+  cached: boolean;
+}
+
 /** Réponse de GET /api/network-topology (tous les endpoints). */
 export interface NetworkTopologyResponse {
   topologies: NetworkTopology[];
+  /** Facultatif pour compatibilité avec les réponses legacy. */
+  errors?: NetworkTopologyError[];
 }
 
 export type { MetricsResponse, OvercommitRiskResponse };

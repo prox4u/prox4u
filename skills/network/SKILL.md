@@ -14,31 +14,38 @@ Page `/topology` : schéma de câblage **auto-découvert** via l'API PVE + **inv
 ## 1. Manifest (`index.ts`)
 - id `network`, version 0.1.0. Route `/topology` → TopologyPage. Menu `nav.topology` (icône Network), order 20. `init()` : log uniquement.
 
-## 2. Arborescence (5 fichiers)
+## 2. Arborescence (principaux fichiers)
 | Fichier | Rôle |
 |---|---|
-| `pages/topology.tsx` | La page (~810 lignes) : état, sync URL, filtres, analyse d'incident, simulation PRA, + `ImpactPanel` (+ export CSV impact TOP-D), `VmList`, `SpofPanel` + `failureKey` + `SPOF_TOP_N` (TOP-D), `Row`, `impactLabel`, `DetailPanel` |
-| `components/topology-flow.tsx` | Graphe React Flow (~815 lignes) : layout hiérarchique déterministe, nœuds/arêtes custom, filtres, surbrillances |
-| `components/network-inventory.tsx` | Table inventaire réseaux→VMs (vue, recherche, déroulé réseau, export CSV, **tri par colonne TOP-D** via `SortableHead` + `compareInvRows` local mémoïsé) |
+| `pages/topology.tsx` | La page : état, sync URL, filtres, analyse d'incident, simulation PRA, erreurs par endpoint, + `ImpactPanel` (+ export CSV impact TOP-D), `VmList`, `SpofPanel` + `networkFailureKey` + `SPOF_TOP_N` (TOP-D), `Row`, `impactLabel`, `DetailPanel` |
+| `components/topology-flow.tsx` | Graphe React Flow : layout hiérarchique déterministe, nœuds/arêtes custom, filtres, surbrillances et état vide |
+| `components/network-inventory.tsx` | Table inventaire réseaux→VMs (vue, recherche, déroulé réseau, export CSV, **tri par colonne TOP-D** via `SortableHead` + `compareInvRows` local mémoïsé, clés composites multi-endpoints) |
+| `components/topology-diff-panel.tsx` | Diff quotidien : réinitialisation au changement d'endpoint, 404 silencieux, autres erreurs affichées |
 | `components/multi-select.tsx` | Multi-sélection groupée générique (`MultiGroup {title, options}`) |
+| `lib/topology-filter.ts` | Helper pur `TopologyFilter` + `computeVisibleVms` (filtre vide actif = aucune VM visible) |
+| `lib/topology-filter.test.ts` | Tests du helper de filtrage |
 
 ## 3. TopologyPage — état et sync URL
-- État : `data` (topologies), `simSite`, `sel` (sélection graphe), `filterSel` (multi-select), `incidentKey`, `layoutKey` (remontage du graphe = « Réinitialiser le layout »).
-- **Sync URL (deep-links partageables)** : `view` ('all' = vue agrégée multi-endpoints, sinon id d'endpoint) · `q` (recherche libre) · `net` (réseau sélectionné, encodé `vmbr0:10`, natif = `vmbr0:n`).
-- Données : `fetchNetworkTopology()` au montage + bouton Actualiser. Cache serveur 5 min par endpoint.
+- État : `data` (topologies + `errors?`), `error`, `loading`, `simSite`, `sel` (sélection graphe), `filterSel` (multi-select), `incidentKey`, `layoutKey` (remontage du graphe = « Réinitialiser le layout »).
+- **Sync URL (deep-links partageables)** : `view` ('all' = vue agrégée multi-endpoints, sinon id d'endpoint) · `q` (recherche libre) · `net` (réseau sélectionné, encodé `vmbr0:10`, natif = `vmbr0:n`) · `filter` (codec JSON `["v:10","b:vmbr0","n:eth0"]` ; ancien format `v:10,b:vmbr0,n:eth0` encore lu).
+- Un `view` inconnu/indisponible ne retombe **jamais** sur `topologies[0]` : message `topo.endpointNotFound`. Un `filter` ou `net` présent mais vide/invalide est un filtre actif sans critère = **aucune correspondance**, pas « aucun filtre » (`null` = paramètre absent).
+- Données : `fetchNetworkTopology()` au montage + bouton Actualiser. Cache serveur 5 min par endpoint ; les échecs sont affichés dans un bandeau `topo.endpointError`, avec `topo.cachedStale` si un cache périmé est servi.
 - **Vue agrégée ('all')** : inventaire uniquement — pas de graphe (volontaire).
 
 ## 4. Filtres du graphe (priorité : le plus spécifique gagne)
 1. **Réseau sélectionné** (`netSel` → `decodeNetSel` → `segmentKey(bridge, vlan)`) : segment exact — une VM est visible si elle a une interface sur ce (pont, VLAN).
-2. **Recherche unifiée** (`q`) : restreint le graphe aux ponts + VLANs des lignes d'inventaire correspondantes (`buildNetworkInventory` + `filterNetworkRows`).
-3. **Multi-sélection** (`filterSel`) : groupes VLANs (`v:<n>`), ponts (`b:<nom>`), NICs (`n:<nom>`).
+2. **Recherche unifiée** (`q`) : restreint le graphe aux ponts + VLANs des lignes d'inventaire correspondantes (`buildNetworkInventory` + `filterNetworkRows`). Une recherche active sans ligne produit un filtre vide, pas un affichage de toutes les VM.
+3. **Multi-sélection** (`filterSel`) : groupes VLANs (`v:<n>`), ponts (`b:<nom>`), NICs (`n:<nom>`). Les valeurs sont sérialisées avec `encodeNetworkFilter`/`decodeNetworkFilter` : JSON pour les noms contenant `:` ou `,`, repli legacy pour les anciennes URLs.
+
+`computeVisibleVms()` est dans `lib/topology-filter.ts` : `undefined` = aucun filtre ; un objet de filtre présent mais sans critère actif = `Set` vide. Les valeurs d’une même dimension sont en **OU**, les dimensions VLAN/pont/NIC/segment sont en **ET** (cohérent avec `filterNetworkRows`). `topologyFilterFromRows()` convertit une recherche en **segments exacts** `(pont, VLAN)` pour ne pas créer de croisements pont/VLAN artificiels. `TopologyFlow` affiche `topo.inv.empty` au centre du graphe quand aucune VM ne correspond.
 
 ## 5. Analyse d'impact incident (côté client, instantanée)
-- Déroulé groupé par : switch (`sw:`), VLAN (`vlan:`), pont (`br:<node>:<bridge>`), NIC (`nic:<node>:<nic>`), nœud (`nd:`).
+- Déroulé groupé par : switch (`sw:`), VLAN (`vlan:`), pont (`br:<node>:<bridge>`), NIC (`nic:<node>:<nic>`), bond (`bond:<node>:<bond>`), nœud (`nd:`).
 - `impactAnalysis(topo, failure)` de `@proxmox/shared` → `ImpactPanel` : VMs impactées (crit) + dégradées (warn).
 - **TOP-D — export CSV de l'impact** (« Exporter l'impact », `ImpactPanel`) : `ImpactResult.impactedDetails` / `degradedDetails` (ADD-ONLY — `ImpactVmDetail { vm, lostIfaces }`, interfaces au statut « down », vides pour une dégradation de bond sans interface perdue ; alimentés par `impactAnalysis` + `segmentImpact`) → CSV `csvCell` shared + BOM : effet/vmid/vm/nœud/état/interfaces perdues — fichier `impact-reseau-<date>.csv`.
-- **TOP-D — encart « Points de défaillance uniques »** (`SpofPanel`, sous le schéma, vue endpoint) : `networkSpofRanking(topo)` (NEUF shared pur — itère `impactAnalysis` sur TOUS les éléments : switches, nœuds, ponts, NICs, VLANs ; les membres de bond passent par l'itération NIC — un pont multi-ports dégrade au lieu de couper) filtré `runningImpacted > 0`, **top 5** (`SPOF_TOP_N`), tri décroissant rayon de souffle (VMs EN MARCHE perdues → dégradées → totaux → libellé). Clic = **deep-link incident** (`failureKey` — MÊME encodage `sw:`/`vlan:`/`br:`/`nic:`/`nd:` que le sélecteur) ; cross-link **What-if / SPOF** (élément PONT pré-sélectionné `?ep=…&scenario=network_failure&element=<bridge>`) affiché seulement si le module est visible (`useAuth` → `visibleModuleIds` + `parsePluginVersion(id).family === 'whatif'`).
+- **TOP-D — encart « Points de défaillance uniques »** (`SpofPanel`, sous le schéma, vue endpoint) : `networkSpofRanking(topo)` (NEUF shared pur — itère `impactAnalysis` sur TOUS les éléments : switches, nœuds, ponts, NICs, VLANs ; les membres de bond passent par l'itération NIC — un pont multi-ports dégrade au lieu de couper) filtré `runningImpacted > 0`, **top 5** (`SPOF_TOP_N`), tri décroissant rayon de souffle (VMs EN MARCHE perdues → dégradées → totaux → libellé). Clic = **deep-link incident** (`networkFailureKey` — MÊME encodage `sw:`/`vlan:`/`br:`/`nic:`/`bond:`/`nd:` que le sélecteur) ; cross-link **What-if / SPOF** (élément PONT pré-sélectionné `?ep=…&scenario=network_failure&element=<bridge>`) affiché seulement si le module est visible (`useAuth` → `visibleModuleIds` + `parsePluginVersion(id).family === 'whatif'`).
 - Réutilisée dans `DetailPanel` (`impactLabel`) pour afficher « ce qui tombe si cet élément tombe ».
+- Les clés deep-link sont produites par `networkFailureKey` et relues par `parseNetworkFailureKey` : les identifiants `sw:`/`nd:` et le nom de l'élément après le nœud pour `br:`/`nic:`/`bond:` peuvent contenir `:` ; pour ces trois derniers, le nœud reste le premier segment.
 
 ## 6. Simulation PRA N-1
 - Déroulé de site (désactivé si ≤ 1 site), issu du snapshot WS courant (`sites`).
@@ -47,26 +54,32 @@ Page `/topology` : schéma de câblage **auto-découvert** via l'API PVE + **inv
 ## 7. TopologyFlow (React Flow)
 - `@xyflow/react` ; layout hiérarchique déterministe : switches → nœuds → ponts → segments VLAN → VMs.
 - Props : `topology`, `failedNodes`, `filter` (`TopologyFilter {vlans, bridges, nics, networks}`), `impact`, `selection`/`onSelect` (`TopologySelection {kind, id}`).
+- Le filtrage est délégué à `computeVisibleVms()` (`lib/topology-filter.ts`) ; un filtre actif sans VM visible affiche `topo.inv.empty` en surimpression.
 - Segments de gestion surbrillés (icône Shield) ; légende dans la page.
 - « Réinitialiser le layout » = incrémenter `layoutKey` → remontage (positions de drag remises à zéro).
 
 ## 8. DetailPanel (clic sur un élément)
 Kinds : switch (sous-réseau, inféré, nœuds connectés, impact), node (état, IP, NICs, ponts), bridge (IP, sous-réseau, gateway, ports, VMs, impact), segment (pont, VLAN/natif, VMs), vm (état, nœud, table des interfaces → clic sur une interface = détail iface, trafic), iface (VM, pont, VLAN, MAC, IP, impact : down si aucune autre interface, sinon dégradé).
 **IPs par interface** : la colonne/ligne IP affiche la **liste complète** (`agentIps[iface].join(', ')`, v4 + v6) quand le guest agent QEMU en rapporte, sinon l'IP de config (LXC statique). Source : `TopologyVm.agentIps` (voir §9).
+- Si `TopologyVm.configError` est présent, le détail affiche `topo.detail.configError` + le message : la config ou les IPs live sont incomplètes, sans les présenter comme un réseau sain.
 
 ## 9. Données consommées
-- REST : `fetchNetworkTopology()` → `/api/network-topology` (cache serveur 5 min ; builder `buildTopology` dans `@proxmox/shared`, testé). Chaque `TopologyVm` porte `nets[].ip` **enrichi** (IP primaire guest agent, IPv4 d'abord) + `agentIps?` (liste complète par interface, QEMU en marche seulement).
+- REST : `fetchNetworkTopology()` → `/api/network-topology` (cache serveur 5 min ; builder `buildTopology` dans `@proxmox/shared`, testé). Réponse `{ topologies, errors? }` : `errors[] = { endpointId, error, cached }` ; `cached: true` signifie qu'une topologie périmée est servie. Chaque `TopologyVm` porte `nets[].ip` **enrichi** (IP primaire guest agent, IPv4 d'abord) + `agentIps?` (liste complète par interface, QEMU en marche seulement) + `configError?`.
+- **Concurrence et erreurs VM** : `computeTopology(ep, ctx.pveLimiter)` utilise `PveLimiter.run` pour les lectures globales et `PveLimiter.map` pour les VM. Le callback ne rappelle pas `run` (auto-deadlock possible à concurrence 1). Sans limiteur (mocks/tests), le fallback est séquentiel. Une config illisible ou un agent en échec ne fait pas échouer toute la topologie : la VM conserve les données disponibles et porte `configError`.
 - **IPs live guest agent** : le serveur (`computeTopology`) joint les interfaces du guest agent (`GET /nodes/{n}/qemu/{vmid}/agent/network-get-interfaces`, cache 60 s dans `ProxmoxClient.getVmAgentNets`) à la config PVE **par MAC** via `matchAgentNetsByMac` + `enrichVmAgentIps` (helpers shared/serveur, testés). LXC = IP statique de config ; VM arrêtée = aucun appel agent.
-- Fonctions pures shared : `buildNetworkInventory`, `filterNetworkRows`, `impactAnalysis`, **`networkSpofRanking`** (TOP-D), `segmentKey`, `matchAgentNetsByMac`, `primaryAgentIp`, `encodeNetSel`/`decodeNetSel`.
+- Fonctions pures shared : `buildNetworkInventory`, `filterNetworkRows`, `impactAnalysis`, **`networkSpofRanking`** (TOP-D), `segmentKey`, `matchAgentNetsByMac`, `primaryAgentIp`, `encodeNetSel`/`decodeNetSel`, `networkRowKey`, `encodeNetworkFilter`/`decodeNetworkFilter`, `networkFailureKey`/`parseNetworkFailureKey`.
 - WS : `useMulti()` pour les noms d'endpoints + PRA/sites (simulation).
 
 ## 10. i18n
-Préfixes : `nav.topology`, `topo.*` (title, hint, loading, error, refresh, resetLayout, filter.*, incident.*, sim.*, legend.*, status.*, detail.*, iface.*, vlan.*, **spof.*** + **export.impact** TOP-D), `nodes.*`, `common.*`.
+Préfixes : `nav.topology`, `topo.*` (title, hint, loading, error, endpointNotFound, endpointError, cachedStale, refresh, resetLayout, filter.*, incident.*, sim.*, legend.*, status.*, detail.* dont configError, iface.*, vlan.*, **spof.*** + **export.impact** TOP-D), `nodes.*`, `common.*`.
 
 ## 11. Décisions & pièges
 - **Switches inférés**, pas découverts : même nom de pont + même sous-réseau = même switch (builder pur dans shared). Affichés « inféré » dans le détail.
 - Vue agrégée sans graphe (inventaire seul) — volontaire.
 - Priorité des filtres stricte : réseau > recherche > multi-sélection (§4).
+- **Multi-endpoints** : `networkRowKey(row) = endpointId + '\u0000' + row.key` pour les clés React/dépliage ; le tri conserve un tie-break par `endpointId`.
+- **Données incomplètes** : jamais de faux OK — endpoint en échec → `errors[]`, cache périmé explicitement marqué, VM incomplète → `configError` visible dans le détail.
+- **Concurrence PVE** : réutiliser le budget global `ctx.pveLimiter` (supervision + historique + What-if), pas un nouveau semaphore local.
 - Volumétrie VLAN (~200) : compter sur la recherche + le déroulé, ne pas tout rendre.
 - VM→pont : parsing de `bridge=` des interfaces netN/mpN de la config VM (côté serveur).
 - IPs par interface : jointure **par MAC** guest agent ↔ config PVE — les ifaces internes au guest (docker0, veth*, br-*) sont ignorées ; loopback (127./::1) et link-local (fe80::) filtrés au parsing. `agent/network-get-interfaces` est QEMU-only : LXC/VM arrêtée → `[]` (erreur PVE gérée).

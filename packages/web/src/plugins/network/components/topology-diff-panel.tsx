@@ -7,26 +7,44 @@ import { Badge } from '../../../components/ui/badge';
 /**
  * 61 TOP-F5 (plan 61) — panneau « Ce qui a changé depuis hier » : diff PUR
  * (`diffTopology` shared) entre le dernier point quotidien et la veille.
- * Silencieux si moins de 2 jours d'historique (404) ou aucun changement.
+ * Silencieux si moins de 2 jours d'historique (404) ou aucun changement ;
+ * les autres échecs sont affichés et les anciennes données sont purgées au changement d'endpoint.
  */
 export function TopologyDiffPanel({ endpointId }: { endpointId: string }) {
   const { t } = useTranslation();
   const [data, setData] = useState<TopologyDiffResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
+    setData(null);
+    setError(null);
     fetchTopologyDiff(endpointId)
       .then((d) => {
-        if (alive) setData(d);
+        if (alive) {
+          setData(d);
+          setError(null);
+        }
       })
-      .catch(() => {
-        if (alive) setData(null);
+      .catch((e: unknown) => {
+        if (!alive) return;
+        setData(null);
+        // 404 = historique insuffisant, comportement legacy silencieux.
+        if (e instanceof Error && /HTTP 404\b/.test(e.message)) setError(null);
+        else setError(e instanceof Error ? e.message : String(e));
       });
     return () => {
       alive = false;
     };
   }, [endpointId]);
 
+  if (error) {
+    return (
+      <div role="alert" className="rounded-xl border border-warn/40 bg-warn/5 p-3 text-xs text-warn">
+        {t('topo.error', { error })}
+      </div>
+    );
+  }
   if (data == null || data.changes.length === 0) return null;
 
   const KIND_TONE: Record<string, 'ok' | 'warn' | 'crit' | 'default'> = {

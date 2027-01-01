@@ -1,8 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import Fastify from 'fastify';
 import type { ParsedVmNet, VmAgentNetIf } from '@prox4u/shared';
 import type { EndpointBackups } from '../../core/poller.js';
-import { clusterFilter, enrichVmAgentIps, retentionInputsFor } from './routes.js';
+import { PveLimiter } from '../../core/pve-limiter.js';
+import { clusterFilter, computeTopology, enrichVmAgentIps, retentionInputsFor } from './routes.js';
 
 const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
 
@@ -69,6 +70,74 @@ describe('enrichVmAgentIps', () => {
     );
     expect(r.agentIps).toBeUndefined();
     expect(r.nets[0].ip).toBeNull();
+  });
+});
+
+describe('computeTopology — erreurs VM et concurrence bornée', () => {
+  const resource = (vmid: number, status: 'running' | 'stopped' = 'stopped') => ({
+    vmid,
+    name: `vm-${vmid}`,
+    type: 'qemu' as const,
+    status,
+    node: 'pve1',
+    template: false,
+    netin: 0,
+    netout: 0,
+  });
+
+  it('marque une config illisible sans faire échouer les autres VM', async () => {
+    const source = {
+      getNetwork: async () => [],
+      getResources: async () => [resource(100), resource(101)],
+      getVmConfig: async (_node: string, vmid: number) => (vmid === 100 ? null : { nets: [net('net0', 'BC:24:11:00:00:01')] }),
+      getVmAgentNets: async () => [],
+      getLxcInterfaces: async () => [],
+    };
+    const topo = await computeTopology({ id: 'ep-test', source } as never, new PveLimiter(2));
+    expect(topo.vms.find((v) => v.vmid === 100)?.configError).toBe('configuration VM indisponible');
+    expect(topo.vms.find((v) => v.vmid === 101)?.configError).toBeUndefined();
+    expect(topo.vms.find((v) => v.vmid === 101)?.nets).toHaveLength(1);
+  });
+
+  it('conserve la config et marque les IPs live indisponibles', async () => {
+    const source = {
+      getNetwork: async () => [],
+      getResources: async () => [resource(100, 'running')],
+      getVmConfig: async () => ({ nets: [net('net0', 'BC:24:11:00:00:01')] }),
+      getVmAgentNets: async () => {
+        throw new Error('agent down');
+      },
+      getLxcInterfaces: async () => [],
+    };
+    const topo = await computeTopology({ id: 'ep-test', source } as never, new PveLimiter(1));
+    expect(topo.vms[0]?.nets).toHaveLength(1);
+    expect(topo.vms[0]?.configError).toContain('agent down');
+  });
+
+  it('utilise PveLimiter.map pour borner les lectures de configuration', async () => {
+    let active = 0;
+    let maxActive = 0;
+    let releaseAll = false;
+    const waiters: Array<() => void> = [];
+    const source = {
+      getNetwork: async () => [],
+      getResources: async () => [resource(100), resource(101), resource(102), resource(103)],
+      getVmConfig: async () => {
+        active += 1;
+        maxActive = Math.max(maxActive, active);
+        if (!releaseAll) await new Promise<void>((resolve) => waiters.push(resolve));
+        active -= 1;
+        return { nets: [] };
+      },
+      getVmAgentNets: async () => [],
+      getLxcInterfaces: async () => [],
+    };
+    const pending = computeTopology({ id: 'ep-test', source } as never, new PveLimiter(2));
+    await vi.waitFor(() => expect(waiters.length).toBeGreaterThanOrEqual(2));
+    releaseAll = true;
+    for (const release of waiters.splice(0)) release();
+    await pending;
+    expect(maxActive).toBe(2);
   });
 });
 
@@ -166,5 +235,68 @@ describe('GET /api/network-topology — propagation des bonds (TOP-A)', () => {
     const direct = nodes.find((n) => n.node === 'pve4')!;
     expect(direct.bonds).toEqual([]);
     expect(direct.bridges.find((b) => b.name === 'vmbr0')!.ports).toEqual(['nic0']);
+  });
+});
+
+describe('GET /api/network-topology — erreurs par endpoint', () => {
+  it('retourne l’erreur au lieu d’omettre silencieusement l’endpoint', async () => {
+    const { registerSupervision } = await import('./routes.js');
+    const app = Fastify();
+    const ep = {
+      id: 'broken',
+      source: {
+        getNetwork: async () => {
+          throw new Error('PVE down');
+        },
+        getResources: async () => [],
+      },
+    };
+    registerSupervision(
+      app,
+      { endpoints: [ep as never], logger, role: 'edge', config: { defaultEndpointId: 'broken' } as never } as never,
+      {} as never,
+    );
+    const res = await app.inject({ method: 'GET', url: '/api/network-topology' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({
+      topologies: [],
+      errors: [{ endpointId: 'broken', error: 'PVE down', cached: false }],
+    });
+    await app.close();
+  });
+
+  it('signale un cache périmé servi après un échec', async () => {
+    const { registerSupervision } = await import('./routes.js');
+    const app = Fastify();
+    let fail = false;
+    const ep = {
+      id: 'stale',
+      source: {
+        getNetwork: async () => {
+          if (fail) throw new Error('PVE down');
+          return [];
+        },
+        getResources: async () => [],
+      },
+    };
+    registerSupervision(
+      app,
+      { endpoints: [ep as never], logger, role: 'edge', config: { defaultEndpointId: 'stale' } as never } as never,
+      {} as never,
+    );
+    const now = Date.now();
+    const dateSpy = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const first = await app.inject({ method: 'GET', url: '/api/network-topology' });
+      expect(first.json().errors).toEqual([]);
+      fail = true;
+      dateSpy.mockReturnValue(now + 6 * 60 * 1000);
+      const second = await app.inject({ method: 'GET', url: '/api/network-topology' });
+      expect(second.json().topologies).toHaveLength(1);
+      expect(second.json().errors).toEqual([{ endpointId: 'stale', error: 'PVE down', cached: true }]);
+    } finally {
+      dateSpy.mockRestore();
+      await app.close();
+    }
   });
 });

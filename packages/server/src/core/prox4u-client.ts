@@ -7,6 +7,7 @@ import {
   parseStorageImages,
   parseVmNets,
   subnetOf,
+  subnetOfV2,
   type AgentFsUsage,
   type EndpointTopology,
   type HaProbeResult,
@@ -1054,6 +1055,9 @@ export interface RawNetIf {
   cidr?: string | null;
   address?: string | null;
   netmask?: string | null;
+  cidr6?: string | null;
+  address6?: string | null;
+  netmask6?: string | null;
   gateway?: string | null;
   bridge_ports?: string | null;
   /** NICs esclaves d'un bond (type « bond », liste espace-séparée). */
@@ -1091,6 +1095,19 @@ function num01(v: unknown): boolean | null {
 /** IP d'une entrée réseau : `cidr` ou `address`+`netmask` recomposé (null si aucune). */
 function netIpOf(e: RawNetIf): string | null {
   return str(e.cidr) ?? (str(e.address) && str(e.netmask) ? `${e.address}/${e.netmask}` : null);
+}
+
+function netIp6Of(e: RawNetIf): string | null {
+  return str(e.cidr6) ?? (str(e.address6) && str(e.netmask6) ? `${e.address6}/${e.netmask6}` : null);
+}
+
+/** Sous-réseaux additives pour v2 ; undefined conserve la forme legacy v1. */
+function subnetsV2(ip: string | null, ip6: string | null): string[] | undefined {
+  const ipv6Candidates = [ip, ip6].filter((value): value is string => value?.includes(':') ?? false);
+  const ipv6Subnets = ipv6Candidates.map((value) => subnetOfV2(value)).filter((value): value is string => value !== null);
+  if (ipv6Subnets.length === 0) return undefined;
+  const values = [subnetOf(ip), ...ipv6Subnets].filter((value): value is string => value !== null);
+  return [...new Set(values)];
 }
 
 /** Liste espace-séparée → tableau ; la 1ʳᵉ variante non vide gagne (champ OVS, repli Linux). */
@@ -1131,12 +1148,16 @@ export function parseNodeNetwork(raw: RawNetIf[]): { nics: NodeNic[]; bridges: N
   for (const e of raw) {
     const type = e.type ?? '';
     const ip = netIpOf(e);
+    const ip6 = netIp6Of(e);
+    const subnets = subnetsV2(ip, ip6);
     const comment = cleanComment(e.comment);
     if (type === 'bridge' || type === 'OVSBridge') {
       const bridge: NodeBridge = {
         name: str(e.iface) ?? '?',
         ip,
         subnet: subnetOf(ip),
+        ...(ip6 !== null ? { ip6 } : {}),
+        ...(subnets ? { subnets } : {}),
         gateway: str(e.gateway) ?? null,
         ports: type === 'OVSBridge' ? splitList(e.ovs_ports, e.bridge_ports) : splitList(e.bridge_ports),
         comment,
@@ -1159,6 +1180,8 @@ export function parseNodeNetwork(raw: RawNetIf[]): { nics: NodeNic[]; bridges: N
         name: str(e.iface) ?? '?',
         ip,
         subnet: subnetOf(ip),
+        ...(ip6 !== null ? { ip6 } : {}),
+        ...(subnets ? { subnets } : {}),
         comment,
         altnames: altnamesOf(e),
         active: num01(e.active),
@@ -1177,9 +1200,13 @@ export function parseNodeNetwork(raw: RawNetIf[]): { nics: NodeNic[]; bridges: N
       if (!attached) continue;
       attachedPorts.add(e);
       const ip = netIpOf(e);
-      if (ip === null) continue;
+      const ip6 = netIp6Of(e);
+      if (ip === null && ip6 === null) continue;
+      const subnets = subnetsV2(ip, ip6);
       bridge.ip = ip;
-      bridge.subnet = subnetOf(ip);
+      if (ip6 !== null) bridge.ip6 = ip6;
+      bridge.subnet = subnetOf(ip) ?? bridge.subnet;
+      if (subnets) bridge.subnets = subnets;
       break;
     }
   }
@@ -1187,11 +1214,15 @@ export function parseNodeNetwork(raw: RawNetIf[]): { nics: NodeNic[]; bridges: N
   for (const e of raw) {
     if ((e.type !== 'OVSIntPort' && e.type !== 'OVSPort') || attachedPorts.has(e)) continue;
     const ip = netIpOf(e);
-    if (ip === null) continue;
+    const ip6 = netIp6Of(e);
+    if (ip === null && ip6 === null) continue;
+    const subnets = subnetsV2(ip, ip6);
     nics.push({
       name: str(e.iface) ?? '?',
       ip,
       subnet: subnetOf(ip),
+        ...(ip6 !== null ? { ip6 } : {}),
+        ...(subnets ? { subnets } : {}),
       comment: cleanComment(e.comment),
       altnames: altnamesOf(e),
       active: num01(e.active),

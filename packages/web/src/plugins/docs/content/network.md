@@ -25,7 +25,10 @@ Schéma de câblage **auto-découvert** depuis l'API Proxmox (switches → nœud
 - **Recherche unifiée** (champ en haut) : tapez un réseau, un VLAN, une IP, une VM, un `vmid`… — l'inventaire **et** le schéma sont restreints aux résultats.
 - **Réseau** (déroulé) : sélectionnez un segment exact (pont + VLAN) — le schéma ne montre que ce segment et la ligne d'inventaire correspondante se déplie automatiquement.
 - **Filtrer par…** (multi-sélection) : **VLANs**, **Ponts**, **NICs physiques**.
-- Si plusieurs filtres sont actifs, le plus spécifique gagne : réseau sélectionné > recherche > multi-sélection.
+- Si plusieurs filtres sont actifs, le plus spécifique gagne : réseau sélectionné > recherche > multi-sélection. Dans la multi-sélection, les valeurs d’une même dimension sont combinées en **OU**, les dimensions VLAN/pont/NIC en **ET** ; la recherche conserve les couples **pont + VLAN exacts**.
+- Un paramètre `net` présent mais vide ou invalide donne aussi **aucune correspondance** dans le schéma et l’inventaire ; seul un paramètre absent signifie « tous les réseaux ».
+- Les filtres sont partagés dans l’URL au format JSON (par exemple `filter=["v:10","b:vmbr0"]`). Les anciennes URLs `filter=v:10,b:vmbr0` restent lisibles. Un filtre présent mais vide ou invalide ne réaffiche pas toutes les VMs : il indique **aucune correspondance**.
+- Si l’endpoint demandé est introuvable ou indisponible, la page le signale explicitement au lieu d’afficher une autre topologie. Les erreurs de collecte sont affichées dans un bandeau ; quand un cache périmé est utilisé, il est marqué **cache périmé**.
 
 ### 3. Consulter l'inventaire réseaux → VMs
 
@@ -61,7 +64,7 @@ En dessous du schéma, l'encart **Points de défaillance uniques** classe les é
 ### 6bis. Export image, diff quotidien et chemin VM↔VM (plan 61)
 
 - **Export du schéma** : boutons **PNG / SVG** en surimpression du graphe (`fitView` avant capture) — documentation/audit ;
-- **« Ce qui a changé depuis hier »** : diff PUR entre le dernier instantané quotidien et la veille (VLAN ±, pont ±, VM déplacée de pont, NIC DOWN/UP) — persistance quotidienne bornée **30 j** (`data/topology-history/`, worker serveur) ; silencieux sans changement ;
+- **« Ce qui a changé depuis hier »** : diff PUR entre le dernier instantané quotidien et la veille (VLAN ±, pont ±, VM déplacée de pont, NIC DOWN/UP) — persistance quotidienne bornée **30 j** (`data/topology-history/`, worker serveur) ; silencieux sans changement ou si l’historique est insuffisant (404), mais les autres erreurs de chargement sont affichées ;
 - **« Chemin VM ↔ VM »** : verdict **L2 définitif** (même pont + VLAN + nœud) ou **L3 supposé** (même sous-réseau — routage non visible par l'API PVE, jamais sur-promis) ; sinon « aucun chemin connu ».
 
 ### 6. Consulter les détails d'un élément
@@ -73,7 +76,7 @@ Le clic sur un élément du schéma ouvre le panneau **Détails** :
 - **Bond** : état (UP/DOWN), NICs esclaves (avec leur état), ponts qui l'utilisent, VMs concernées, impact ;
 - **Pont** : IP, sous-réseau, passerelle, ports, VMs branchées, impact ;
 - **Segment** : pont, VLAN (ou natif), VMs ;
-- **VM** : état, nœud, table des interfaces — le clic sur une interface donne ses détails (pont, VLAN, `MAC`, `IP`, trafic) et son impact : **VM coupée** si c'est sa seule interface, **VM dégradée** sinon. Au-delà de 10 interfaces, la table démarre **repliée** (bouton compteur pour la déplier).
+- **VM** : état, nœud, table des interfaces — le clic sur une interface donne ses détails (pont, VLAN, `MAC`, `IP`, trafic) et son impact : **VM coupée** si c'est sa seule interface, **VM dégradée** sinon. Au-delà de 10 interfaces, la table démarre **repliée** (bouton compteur pour la déplier). Si la lecture de la configuration ou des IPs live est incomplète, un avertissement **Lecture réseau incomplète** accompagne le détail au lieu d’un faux état sain.
 
 ---
 
@@ -83,7 +86,7 @@ Le clic sur un élément du schéma ouvre le panneau **Détails** :
 - **Réseaux internes vs externes** : un réseau qui ne repose sur **aucune carte réseau** (sur aucun nœud) est un **réseau interne** — rendu en **switch interne Proxmox** (boîte de switch virtuel + icône bouclier) sur une **rangée dédiée sous les nœuds**, relié au nœud qui l'héberge, **sans switch inféré**. Un pont porté par une NIC sur au moins un nœud conserve son switch inféré (cas mixte : pont sans NIC sur un nœud mais NIC ailleurs = switch conservé).
 - **État des NICs** : le champ `active` de Proxmox (UP/DOWN) est affiché en chips sur le nœud et dans ses détails ; état **inconnu = gris** (jamais de faux vert/rouge).
 - **Open vSwitch (OVS)** : les nœuds configurés en OVS sont pris en charge — ponts OVS (`vmbr0`), bonds OVS et ports internes OVS sont reconnus et dessinés dans le schéma comme dans l'inventaire. L'adresse IP de gestion d'un pont OVS vit sur un port interne enfant : Prox4u la rapporte automatiquement sur le pont.
-- **Cache serveur** : la topologie est mise en cache **5 minutes par endpoint** ; **Actualiser** force le rechargement.
+- **Cache serveur** : la topologie est mise en cache **5 minutes par endpoint** ; **Actualiser** force le rechargement. Si une lecture échoue, l’erreur reste visible ; un cache périmé est signalé comme tel.
 - **IPs live (guest agent)** : pour chaque VM QEMU en marche, Prox4u interroge le **guest agent** (`network-get-interfaces`, cache **60 s**) et joint le résultat à la configuration Proxmox **par `MAC`** pour afficher les vraies `IP` de chaque interface (IPv4 + IPv6). VM arrêtée ou LXC : IP de configuration statique.
 - **Switches inférés** : l'API Proxmox ne voit pas les switches physiques — Prox4u les **infère** (même nom de pont + même sous-réseau = même switch) et le signale « inféré » dans les détails.
 - **Analyse d'incident et simulation PRA** : calculées **instantanément côté navigateur** à partir de la topologie courante et du snapshot PRA des sites (WebSocket) — aucun appel serveur.
@@ -181,6 +184,7 @@ VMs ont ≥ 2 interfaces.
 - **Vue agrégée sans schéma** : « Tous les serveurs » n'affiche que l'inventaire (volontaire) — choisissez un endpoint pour voir le schéma.
 - **Volumétrie VLAN** : avec beaucoup de VLANs (~200), le schéma compte sur la recherche et les filtres — tout n'est pas rendu d'un coup.
 - **IPs live** : seulement pour les VM QEMU **en marche** avec le guest agent installé. LXC = IP statique de configuration ; VM arrêtée = aucune IP live.
+- **Lectures incomplètes** : si la configuration d’une VM ou son agent est illisible, la VM est marquée « Lecture réseau incomplète » ; les interfaces/IPs absentes ne sont pas inventées.
 - **Lecture seule** : le module ne modifie jamais le réseau (aucune action).
 - **Simulation PRA** : nécessite au moins **2 sites** sur l'endpoint, sinon désactivée.
 - **Redondance des bonds** : le comptage des esclaves actifs traite une NIC d'état **inconnu**
@@ -203,6 +207,14 @@ VMs ont ≥ 2 interfaces.
 
 ---
 
+## Network v2 — IPv4/IPv6
+
+Le plugin **`network_v2`** ajoute la prise en charge des CIDR IPv6 et conserve les adresses IPv4/IPv6 connues dans l’inventaire et la recherche. Son API additive est `/api/network-topology/v2` ; `network` v1 et `/api/network-topology` restent disponibles pour le rollback.
+
+Les sous-réseaux IPv6 sont canonicalisés avant de servir de clés de switch. Le détail v2 affiche aussi l’adresse hôte IPv6 (`ip6`) et tous les sous-réseaux. Les IPs loopback et link-local (`fe80::/10`) sont exclues des IPs guest. Le parsing lit `cidr` et `cidr6` et produit un switch par sous-réseau canonique, y compris sur un pont dual-stack. L’inventaire v2 inclut aussi les interfaces avec une IP connue mais sans VM rattachée (par exemple `ens19` / `192.168.100.0/24`), et les lignes dépliables sont qualifiées par endpoint pour éviter les dépliages croisés. Il ne gère pas encore l’énumération de toutes les adresses multiples au-delà de ces champs, ni un historique de diff propre à v2.
+
+---
+
 ## FAQ / dépannage
 
 **Pourquoi mes switches sont-ils « inférés » ?**
@@ -221,7 +233,7 @@ Les IPs live viennent du **guest agent** (QEMU uniquement, VM en marche). Sans a
 Le bouton **Réinitialiser le layout** relance le layout hiérarchique d'origine.
 
 **Comment partager une vue avec un collègue ?**
-L'URL est partageable : la vue (endpoint / tous les serveurs), la recherche, le réseau sélectionné, les filtres **et le scénario en cours** sont encodés dans l'URL — `view`, `q`, `net`, `filter`, **`incident`** (un élément en surbrillance : `sw:`/`vlan:`/`br:`/`nic:`/`nd:`) et **`sim`** (simulation PRA N-1). Un collègue qui ouvre le lien retrouve exactement le même état.
+L'URL est partageable : la vue (endpoint / tous les serveurs), la recherche, le réseau sélectionné, les filtres **et le scénario en cours** sont encodés dans l'URL — `view`, `q`, `net`, `filter`, **`incident`** (un élément en surbrillance : `sw:`/`vlan:`/`br:`/`nic:`/`bond:`/`nd:`) et **`sim`** (simulation PRA N-1). Un collègue qui ouvre le lien retrouve exactement le même état.
 
 **Que signifie « Impact si ça tombe » ?**
 Le nombre de VMs qui seraient **perdues** (toutes leurs interfaces coupées) ou **dégradées** (au moins une interface restante) si ce réseau ou cet élément tombait — calculé instantanément à partir de la topologie courante.
