@@ -73,16 +73,32 @@ export async function computeTopologyV2(ep: EndpointRuntime, limiter?: PveLimite
   }));
 
   const loadVm = async (resource: PveVmResource): Promise<TopologyVm> => {
-    const config = await ep.source.getVmConfig(resource.node, resource.vmid, resource.type);
-    const nets = config?.nets ?? [];
-    let enriched: { nets: ParsedVmNet[]; agentIps?: Record<string, string[]> } = { nets };
-    if (resource.status === 'running') {
-      const live =
-        resource.type === 'qemu'
-          ? await ep.source.getVmAgentNets(resource.node, resource.vmid)
-          : await ep.source.getLxcInterfaces(resource.node, resource.vmid);
-      enriched = enrichVmAgentIpsV2(nets, live);
+    let configError: string | undefined;
+    let nets: ParsedVmNet[] = [];
+    try {
+      const config = await ep.source.getVmConfig(resource.node, resource.vmid, resource.type);
+      if (config == null) configError = 'configuration VM indisponible';
+      else nets = config.nets ?? [];
+    } catch (err) {
+      configError = `configuration VM indisponible : ${errorMessage(err)}`;
     }
+
+    let enriched: { nets: ParsedVmNet[]; agentIps?: Record<string, string[]> } = { nets };
+    // Si la config est illisible, ne pas inventer de jointure agent sur des nets vides.
+    if (resource.status === 'running' && configError == null) {
+      try {
+        // IPs live par interface (guest agent QEMU / netns LXC PVE ≥ 9 — cache 60 s).
+        const live =
+          resource.type === 'qemu'
+            ? await ep.source.getVmAgentNets(resource.node, resource.vmid)
+            : await ep.source.getLxcInterfaces(resource.node, resource.vmid);
+        enriched = enrichVmAgentIpsV2(nets, live);
+      } catch (err) {
+        // La config reste exploitable, mais les IPs live sont explicitement inconnues.
+        configError = `IPs live indisponibles : ${errorMessage(err)}`;
+      }
+    }
+
     return {
       vmid: resource.vmid,
       name: resource.name,
@@ -93,6 +109,7 @@ export async function computeTopologyV2(ep: EndpointRuntime, limiter?: PveLimite
       agentIps: enriched.agentIps,
       netInBps: resource.netin,
       netOutBps: resource.netout,
+      ...(configError ? { configError } : {}),
     };
   };
 

@@ -208,7 +208,7 @@ interfaces.
 
 The **`network_v2`** plugin adds IPv6 CIDR support and keeps all known IPv4/IPv6 addresses in the inventory and search. Its additive API is `/api/network-topology/v2`; `network` v1 and `/api/network-topology` remain available for rollback.
 
-IPv6 subnets are canonicalized before being used as switch keys. The v2 details also show the host IPv6 address (`ip6`) and all subnets. Guest loopback and link-local addresses (`fe80::/10`) are excluded. The parser reads `cidr` and `cidr6` and creates one switch per canonical subnet, including on dual-stack bridges. The v2 inventory also includes interfaces with a known IP but no attached VM (for example `ens19` / `192.168.100.0/24`), and expandable rows are qualified by endpoint to prevent cross-endpoint expansion. It does not yet enumerate all additional addresses beyond those fields, or provide a v2-specific diff history.
+IPv6 subnets are canonicalized before being used as switch keys. The v2 details also show the host IPv6 address (`ip6`) and all subnets. Guest loopback and link-local addresses (`fe80::/10`) are excluded. The parser reads `cidr` and `cidr6` and creates one switch per canonical subnet, including on dual-stack bridges. The v2 inventory also includes interfaces with a known IP but no attached VM (for example `ens19` / `192.168.100.0/24`), and expandable rows are qualified by endpoint to prevent cross-endpoint expansion. It does not yet enumerate all additional addresses beyond those fields, or provide a v2-specific diff history. The daily diff panel and legacy What-if analysis remain available in `network` v1; they are not enabled in `network_v2`.
 
 ---
 

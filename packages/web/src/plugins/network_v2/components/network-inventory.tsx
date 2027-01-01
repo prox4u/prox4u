@@ -32,8 +32,8 @@ interface Props {
   onViewChange: (view: string) => void;
   query: string;
   onQueryChange: (q: string) => void;
-  /** Réseau sélectionné dans le déroulé (encodé, ex. « vmbr0:10 ») — '' = tous. */
-  netSel: string;
+  /** null = paramètre absent ; chaîne (éventuellement vide) = `net` présent dans l’URL. */
+  netSel: string | null;
   onNetChange: (sel: string) => void;
 }
 
@@ -82,7 +82,7 @@ function compareInvRows(a: NetworkRowAll, b: NetworkRowAll, key: InvSortKey): nu
       break;
   }
   // Déterminisme : à égalité, ordre du tri par défaut (pont, puis VLAN).
-  return c || a.bridge.localeCompare(b.bridge) || (a.vlan ?? -1) - (b.vlan ?? -1);
+  return c || a.bridge.localeCompare(b.bridge) || (a.vlan ?? -1) - (b.vlan ?? -1) || a.endpointId.localeCompare(b.endpointId);
 }
 
 /**
@@ -136,11 +136,15 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
   }, [scoped]);
 
   const netFilter = useMemo(() => {
-    const net = decodeNetSel(netSel);
+    const net = decodeNetSel(netSel ?? '');
     return net ? { network: net } : undefined;
   }, [netSel]);
+  const invalidNet = netSel != null && netFilter == null;
 
-  const rows = useMemo(() => filterNetworkRows(scoped, query, netFilter), [scoped, query, netFilter]);
+  const rows = useMemo(
+    () => (invalidNet ? [] : filterNetworkRows(scoped, query, netFilter)),
+    [scoped, query, netFilter, invalidNet],
+  );
 
   // TOP-D — tri local mémoïsé (null = ordre de construction : pont, puis VLAN).
   const sorted = useMemo(() => {
@@ -216,7 +220,7 @@ export function NetworkInventory({ topologies, endpointNames, view, onViewChange
         </div>
 
         <select
-          value={netSel}
+          value={netSel ?? ''}
           onChange={(e) => onNetChange(e.target.value)}
           aria-label={t('topo.inv.col.network')}
           className="max-w-[220px] rounded-md border bg-card px-2 py-1.5 text-xs font-medium text-foreground"

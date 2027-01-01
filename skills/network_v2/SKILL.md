@@ -16,7 +16,7 @@ description: Base de connaissance du plugin Network v2 de Prox4u — topologie r
 ## 2. API et collecte
 
 - Route additive : `GET /api/network-topology/v2`, implémentée dans `packages/server/src/modules/network-v2/routes.ts` et enregistrée dans `packages/server/src/modules/index.ts`.
-- La route legacy `GET /api/network-topology` et `computeTopology()` legacy ne sont pas modifiés par ce module.
+- La route legacy `GET /api/network-topology` reste sur `computeTopology()` legacy. Les correctifs transverses de supervision (`PveLimiter`, erreurs par endpoint) sont partagés, sans changer le contrat de la route legacy ; `computeTopologyV2()` applique aussi `configError` par VM et `errors[]` avec `cached`.
 - `computeTopologyV2()` utilise `subnetOfV2()` pour canonicaliser les CIDR IPv4/IPv6, `buildTopologyV2()` pour créer un switch par sous-réseau d’un pont dual-stack, `matchAgentNetsByMac()` pour la jointure agent/config et `networkSwitchIdV2()` pour encoder les IDs IPv6 sans deux-points.
 - Le parsing PVE lit `cidr`, `cidr6`, `address6` et `netmask6` ; les champs `subnets` optionnels sont additives et ignorés par v1.
 - Le cache v2 est de 5 minutes par endpoint ; les erreurs sont retournées dans `errors[]` avec `cached`.
@@ -28,6 +28,8 @@ description: Base de connaissance du plugin Network v2 de Prox4u — topologie r
 - `NodeNic`/`NodeBridge` portent aussi `ip6` en additif : le détail v2 affiche l’adresse hôte IPv6 et tous les sous-réseaux, sans modifier le détail legacy.
 - `packages/shared/src/network-inventory-v2.ts` : `buildNetworkInventoryV2` et `buildNetworkInventoryAllV2` réutilisent le builder legacy puis ajoutent `NetworkVmRef.ips`, les sous-réseaux de tous les ponts/NICs et les interfaces avec IP connue mais sans VM (ex. `ens19` / `192.168.100.0/24`).
 - Les clés React et de dépliage utilisent `networkRowKey` (`endpointId` + clé de segment) pour éviter qu’une ligne d’un endpoint déplie une ligne identique d’un autre endpoint.
+- L’UI v2 reprend les correctifs v1 de robustesse : endpoint inconnu sans repli sur le premier endpoint, `net`/`filter` présents mais invalides = aucune correspondance, codec de filtre JSON compatible legacy, recherche par couples pont+VLAN exacts et bandeau `cachedStale`.
+- `packages/web/src/plugins/network_v2/lib/topology-filter.ts` porte `computeVisibleVms` et `topologyFilterFromRows` ; un filtre vide actif retourne un ensemble vide, jamais toutes les VMs.
 - Les fonctions legacy de `network.ts` et `network-inventory.ts` restent disponibles pour v1. `filterNetworkRows` accepte les `ips` optionnels ; les lignes v1 ne les peuplent pas.
 
 ## 4. Règles IPv6
@@ -45,6 +47,6 @@ description: Base de connaissance du plugin Network v2 de Prox4u — topologie r
 
 ## 6. Validation
 
-- Tests : `network-ip.test.ts`, `network-inventory-v2.test.ts`, `network-topology-v2.test.ts`, `modules/network-v2/routes.test.ts`.
+- Tests : `network-ip.test.ts`, `network-inventory-v2.test.ts`, `network-topology-v2.test.ts`, `modules/network-v2/routes.test.ts` et `network_v2/lib/topology-filter.test.ts`.
 - Validation complète : typecheck, tests, build shared/server/web.
 - Aucun secret, aucune commande destructive, aucune validation production sans autorisation.

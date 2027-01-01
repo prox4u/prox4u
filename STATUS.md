@@ -1,8 +1,23 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2027-01-01 (Ceph v2 / Hypervision v6 + Storage RBD — correctifs RBD et multi-cluster implémentés, rechargement serveur labo requis)**
+> **Dernière mise à jour : 2027-01-01 (Network v2 — alignement deep-links/filtres/erreurs + documentation)**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
+
+## Network v2 — alignement de suivi (2027-01-01)
+
+- `network_v2` reprend les correctifs v1 de robustesse : endpoint inconnu sans
+  repli sur le premier endpoint, `net`/`filter` présents mais invalides = aucune
+  correspondance, codec de filtre JSON compatible legacy, recherche par couples
+  pont+VLAN exacts, bandeau `cachedStale` et état vide du graphe.
+- La collecte v2 conserve `configError` par VM lorsque la configuration ou les
+  IPs live sont illisibles, avec limitation de concurrence `PveLimiter`.
+- Les notices FR/EN et `skills/network_v2/SKILL.md` sont synchronisés. Le diff
+  quotidien et What-if legacy restent disponibles dans `network` v1, pas dans
+  `network_v2`.
+- Validation : **3 365 tests** (1 685 shared + 1 628 server + 52 web), typecheck
+  et build complets OK. Les commits initiaux `a9fea71` (network v2) et `d102471`
+  (release 1.3.0) ont été publiés sur Gitea et GitHub.
 
 ## Ceph v2 — état du chantier (2026-12-31)
 
@@ -54,7 +69,7 @@
 - App en **HTTPS** (cert auto-signé, SAN localhost + IP VM) ; InfluxDB en HTTPS sur 8181 ; **Explorer** (UI InfluxDB 3) en HTTPS sur 8888
 - Logs / pid : `logs/` (à la racine du projet, rien dans /tmp)
 - Cron : `@reboot` + keepalive minute par minute sur `server.sh start` (idempotent) ; le conteneur InfluxDB se relance seul au boot (`restart: unless-stopped`)
-- Dev (hot reload) : `pnpm dev` · Build : `pnpm build` · Vérif : `pnpm typecheck && pnpm test` (3 329 tests : 1 671 shared + 1 614 serveur + 44 web, au 01/01/2027)
+- Dev (hot reload) : `pnpm dev` · Build : `pnpm build` · Vérif : `pnpm typecheck && pnpm test` (3 365 tests : 1 685 shared + 1 628 serveur + 52 web, au 01/01/2027)
 
 ---
 
