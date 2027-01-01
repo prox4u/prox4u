@@ -19,7 +19,8 @@ vCenter inventory of **Proxmox datastores** (local, Ceph, NFS, ZFS, LVM, iSCSI�
    - **Search** (datastore, type, node, VM, vmid…) ;
    - the **Type** (list of types present in the current view) ;
    - the **Server** : **All servers** or a specific endpoint — the view is **shareable by URL** ;
-   - **sorting** on the headers (datastore, server, type, capacity, VMs, state).
+   - **sorting** on the headers (datastore, server, type, capacity, VMs, state) ;
+   - shared links can also contain **`sel=<endpoint>/<datastore>`** to expand and highlight a row, and **`range=month|year`** to choose the history window. Changing server clears `sel` and `type`.
 4. Click **Refresh** to reload the inventory (5-minute server cache).
 
 ![Storage page — physical volumes + datastore table](/screenshots/storage.png)
@@ -55,13 +56,14 @@ Click **Export CSV** : a flat file, **one row per VM on a datastore** (server, d
 - **Inventory** : the poller queries Proxmox (`/cluster/resources` + VM configs) and consolidates the inventory ; the `/api/storage-inventory` endpoint is **cached for 5 minutes** on the server.
 - **Freshness** (plan 60): **« inventory cached (5 min) »** badge next to the refresh button (physical volumes stay live WS 5 s) ; VM statuses **paused / unknown** are distinct from « stopped ».
 - **Physical volumes** : computed by the poller (pure function, iSCSI → LVM hierarchy, LUN capacity counted once) and pushed into the **WebSocket snapshot** — zero recomputation on the client side.
-- **Occupancy + forecast** : the history is read from InfluxDB (`datastore_metrics`), with a **Proxmox RRD fallback** if less than 7 days of data ; the saturation forecast (days until 80/90 %, slope, 30-day projection) is computed from that history. When **backup jobs cover the datastore** (`prune-backups` policy + measured file sizes), the forecast accounts for **retention**: when the steady-state footprint caps below 90 %, the widget shows **“steady — capped by retention (~N %)”** instead of a saturation date that will never come.
+- **Occupancy + forecast** : the history is read from InfluxDB (`datastore_metrics`), with a **Proxmox RRD fallback** possible if less than 7 days of data, except for the RBD guard described below ; the saturation forecast (days until 80/90 %, slope, 30-day projection) is computed from that history. When **backup jobs cover the datastore** (`prune-backups` policy + measured file sizes), the forecast accounts for **retention**: when the steady-state footprint caps below 90 %, the widget shows **“steady — capped by retention (~N %)”** instead of a saturation date that will never come.
+- **Ceph v2 RBD** : logical `used_bytes` uses `stored`; `total_bytes` uses the existing Ceph total, with `stored + max(0, max_avail)` only as a fallback when it is absent. The raw replicated value remains separate in `raw_used_bytes`. Enrichment is performed only when the FSID and pool are proven. RBD points without `raw_used_bytes`, including rows produced by the current consolidator, are excluded from history and reported in the UI, without a synthetic series. The deep-link is `/storage?view=<endpoint>&sel=<endpoint>/<datastore>`.
 
 | Event | When | Detail |
 |---|---|---|
 | Inventory refresh | on every poller tick (5 s) + 5-minute REST cache | re-reads storage + VM disks of each endpoint |
 | Physical volumes snapshot | pushed via WebSocket (5 s) | iSCSI → LVM hierarchy recomputed, capacity counted once |
-| Occupancy series | on demand (drill-down) | InfluxDB `datastore_metrics`, RRD fallback < 7 d |
+| Occupancy series | on demand (drill-down) | InfluxDB `datastore_metrics`, general RRD fallback < 7 d, except the RBD guard |
 | Saturation forecast | on demand (drill-down) | days until 80/90 % + 30-day projection |
 
 ---
@@ -78,7 +80,7 @@ Click **Export CSV** : a flat file, **one row per VM on a datastore** (server, d
 
 ## Known limitations
 
-- **Ceph panel** (GitHub issue #8): **implemented** — « Ceph » widget on the cluster page (HEALTH + checks + flags, monitors, OSD grid usage/state/latency, PGs by state, pools capacity/usage, client I/O **sampled every 60 s**, configured networks, versions, CephFS/RGW when present) + « Ceph on this node » widget (OSDs hosted by the node). Source: `ceph` CLI on the mon node via Telegraf exec script `prox4u-telegraf-ceph.sh` (no mgr exporter) → InfluxDB `ceph_*` tables → route `GET /api/ceph?endpoint=` (1 min cache, graceful degradation). Deferred: per-network throughput/latency (would need the prometheus mgr exporter), per-user/bucket RGW stats.
+- **Ceph panel** (GitHub issue #8): **implemented in v2 for Hypervision v6** — explicit FSID selection, `ceph_*_v2` collection, logical RBD capacity and `raw_used_bytes` traceability. Legacy routes `/api/ceph` and `/api/ceph-history` remain for rollback, with explicit errors if their schema is incompatible. Deferred: Ceph capacity projection and OSD/PG/I/O time-series charts; per-network throughput/latency and per-user/bucket RGW stats remain out of scope.
 - **Thin storage** (LVM-thin / ZFS / Ceph RBD) : the virtual size can exceed the real space — see the overcommit policy.
 - **Unknown capacity** : some datastores expose no capacity → empty bar + "—" (do not read as 0 %).
 - **LUN sizes** : without `storage-volumes.json`, iSCSI capacities are shown as **lower bounds** (sum of the VGs).
@@ -101,4 +103,4 @@ An iSCSI LUN and its LVM VGs are **the same physical volume** : the LUN is the p
 The endpoint is **cached for 5 minutes** on the server. Click **Refresh** : if the cache has not expired, the response may remain the cached one until it expires.
 
 **The Occupancy chart is empty ?**
-The poller records the history continuously : the curves fill in as ticks accumulate. Less than 7 days of data → **RRD fallback** ; no history at all → "insufficient history" message.
+The poller records the history continuously : the curves fill in as ticks accumulate. For non-RBD datastores, less than 7 days of data can trigger an **RRD fallback**. For RBD, points without `raw_used_bytes` are excluded and reported; if the logical history is short, the forecast remains `insufficientData`, without a synthetic series.

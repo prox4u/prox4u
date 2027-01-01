@@ -19,7 +19,8 @@ Inventaire vCenter des **datastores Proxmox** (local, Ceph, NFS, ZFS, LVM, iSCSI
    - **Rechercher** (datastore, type, nœud, VM, vmid…) ;
    - le **Type** (liste des types présents dans la vue courante) ;
    - le **Serveur** : **Tous les serveurs** ou un endpoint précis — la vue est **partageable par URL** ;
-   - le **tri** sur les en-têtes (datastore, serveur, type, capacité, VMs, état).
+   - le **tri** sur les en-têtes (datastore, serveur, type, capacité, VMs, état) ;
+   - les liens partagés peuvent aussi contenir **`sel=<endpoint>/<datastore>`** pour déplier et surligner une ligne, et **`range=month|year`** pour choisir la fenêtre d’historique. Changer de serveur efface `sel` et `type`.
 4. Cliquez **Actualiser** pour recharger l'inventaire (cache serveur 5 min).
 
 ![Page Stockage — volumes physiques + table des datastores](/screenshots/storage.png)
@@ -55,13 +56,14 @@ Cliquez **Export CSV** : un fichier plat, **une ligne par VM sur un datastore** 
 - **Inventaire** : le poller interroge Proxmox (`/cluster/resources` + config des VMs) et consolide l'inventaire ; l'endpoint `/api/storage-inventory` est **mis en cache 5 min** côté serveur.
 - **Fraîcheur** (plan 60) : badge **« inventaire en cache (5 min) »** à côté du bouton rafraîchir (les volumes physiques restent live WS 5 s) ; les statuts VM **en pause / inconnu** sont distincts d'« arrêtée ».
 - **Volumes physiques** : calculés par le poller (fonction pure, hiérarchie iSCSI → LVM, capacité du LUN comptée une fois) et poussés dans le **snapshot WebSocket** — zéro recalcul côté client.
-- **Occupation + prévision** : l'historique est lu dans InfluxDB (`datastore_metrics`), avec **repli RRD Proxmox** si moins de 7 jours de données ; la prévision de saturation (jours avant 80/90 %, pente, projection 30 j) est calculée depuis cet historique. Si des **jobs de backup couvrent le datastore** (politique `prune-backups` + taille des fichiers mesurée), le forecast tient compte de la **rétention** : quand l'empreinte en régime stable plafonne sous 90 %, le widget affiche **« stable — plafonné par la rétention (~N %) »** au lieu d'une date de saturation qui n'arrivera jamais.
+- **Occupation + prévision** : l'historique est lu dans InfluxDB (`datastore_metrics`), avec **repli RRD Proxmox** possible si moins de 7 jours de données, hors garde-fou RBD décrit ci-dessous ; la prévision de saturation (jours avant 80/90 %, pente, projection 30 j) est calculée depuis cet historique. Si des **jobs de backup couvrent le datastore** (politique `prune-backups` + taille des fichiers mesurée), le forecast tient compte de la **rétention** : quand l'empreinte en régime stable plafonne sous 90 %, le widget affiche **« stable — plafonné par la rétention (~N %) »** au lieu d'une date de saturation qui n'arrivera jamais.
+- **RBD Ceph v2** : la capacité logique utilise `stored` pour `used_bytes` ; `total_bytes` reprend le total Ceph existant, avec repli `stored + max(0, max_avail)` seulement s’il est absent. La valeur brute avec réplication reste séparée dans `raw_used_bytes`. L'enrichissement n'est fait que si le FSID et le pool sont prouvés. Les points RBD sans `raw_used_bytes`, y compris ceux du consolidateur actuel, sont exclus de l'historique et signalés dans l'UI, sans série synthétique. Le deep-link est `/storage?view=<endpoint>&sel=<endpoint>/<datastore>`.
 
 | Événement | Quand | Détail |
 |---|---|---|
 | Rafraîchissement inventaire | à chaque tick du poller (5 s) + cache REST 5 min | relecture stockage + disques VM de chaque endpoint |
 | Snapshot volumes physiques | poussé via WebSocket (5 s) | hiérarchie iSCSI → LVM recalculée, capacité comptée une fois |
-| Série d'occupation | à la demande (drill-down) | InfluxDB `datastore_metrics`, repli RRD < 7 j |
+| Série d'occupation | à la demande (drill-down) | InfluxDB `datastore_metrics`, repli RRD général < 7 j, hors garde-fou RBD |
 | Prévision saturation | à la demande (drill-down) | jours avant 80/90 % + projection 30 j |
 
 ---
@@ -78,7 +80,7 @@ Cliquez **Export CSV** : un fichier plat, **une ligne par VM sur un datastore** 
 
 ## Limites connues
 
-- **Panneau Ceph** (issue GitHub #8) : **implémenté** — widget « Ceph » sur la page cluster (HEALTH + checks + flags, monitors, grille OSDs usage/état/latences, PGs par état, pools capacité/usage, I/O clients **échantillonnés 60 s**, réseaux configurés, versions, CephFS/RGW si présents) + widget « Ceph sur ce nœud » (OSDs portés par l'hôte). Source : CLI `ceph` sur le nœud mon via script Telegraf exec `prox4u-telegraf-ceph.sh` (aucun exporter mgr) → tables InfluxDB `ceph_*` → route `GET /api/ceph?endpoint=` (cache 1 min, dégradation douce). Reportés : débit/latence par réseau (exigerait l'exporter prometheus mgr), stats par user/bucket RGW.
+- **Panneau Ceph** (issue GitHub #8) : **implémenté en v2 pour Hypervision v6** — sélection explicite du FSID, collecte `ceph_*_v2`, capacités RBD logique et traçabilité `raw_used_bytes`. Les routes legacy `/api/ceph` et `/api/ceph-history` restent pour rollback, avec erreurs explicites si leur schéma est incompatible. Reportés : projection de capacité Ceph et courbes OSD/PG/I/O dans le temps ; débit/latence par réseau et stats RGW par user/bucket restent hors périmètre.
 - **Stockages thin** (LVM-thin / ZFS / Ceph RBD) : la taille virtuelle peut dépasser l'espace réel — voir la politique overcommit.
 - **Capacité inconnue** : certains datastores n'exposent pas de capacité → barre vide + « — » (ne pas lire comme 0 %).
 - **Taille des LUN** : sans `storage-volumes.json`, les capacités iSCSI sont affichées en **bornes basses** (somme des VG).
@@ -101,4 +103,4 @@ Un LUN iSCSI et ses VG LVM sont **le même volume physique** : le LUN est le par
 L'endpoint est **mis en cache 5 min** côté serveur. Cliquez **Actualiser** : si le cache n'est pas expiré, la réponse peut rester celle du cache jusqu'à son expiration.
 
 **Le graphe Occupation est vide ?**
-Le poller enregistre l'historique en continu : les courbes se remplissent au fil des ticks. Moins de 7 jours de données → **repli RRD** ; aucun historique → message « historique insuffisant ».
+Le poller enregistre l'historique en continu : les courbes se remplissent au fil des ticks. Pour les datastores non RBD, moins de 7 jours de données peut déclencher un **repli RRD**. Pour RBD, les points sans `raw_used_bytes` sont exclus et signalés ; si l’historique logique est court, le forecast reste `insufficientData`, sans série synthétique.
