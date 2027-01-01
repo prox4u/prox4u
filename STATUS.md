@@ -1,10 +1,10 @@
 # Prox4u — État d'avancement
 
-> **Dernière mise à jour : 2027-01-01 (Network v2 — alignement deep-links/filtres/erreurs + documentation)**
+> **Dernière mise à jour : 2027-01-01 (Network v2, consolidateur Influx, Storage et Ceph — documentation et suivi cohérents)**
 > Application de supervision vCenter-like pour Proxmox VE (managers/DSI).
 > Conception de référence : `.opencode/skills/proxmox-web/SKILL.md`
 
-## Network v2 — alignement de suivi (2027-01-01)
+## Livraisons du 2027-01-01
 
 - `network_v2` reprend les correctifs v1 de robustesse : endpoint inconnu sans
   repli sur le premier endpoint, `net`/`filter` présents mais invalides = aucune
@@ -12,12 +12,17 @@
   pont+VLAN exacts, bandeau `cachedStale` et état vide du graphe.
 - La collecte v2 conserve `configError` par VM lorsque la configuration ou les
   IPs live sont illisibles, avec limitation de concurrence `PveLimiter`.
-- Les notices FR/EN et `skills/network_v2/SKILL.md` sont synchronisés. Le diff
-  quotidien et What-if legacy restent disponibles dans `network` v1, pas dans
-  `network_v2`.
+- Les notices FR/EN de `network` et `storage`, ainsi que les skills `network_v2`,
+  `ceph` et `storage`, sont synchronisées. Le diff quotidien et What-if legacy
+  restent disponibles dans `network` v1, pas dans `network_v2`.
+- Livraisons publiées sur Gitea et GitHub :
+  - `6a42610` — alignement deep-links, filtres et erreurs de `network_v2` ;
+  - `d75c305` — propagation de `raw_used_bytes` dans `datastore_metrics` ;
+  - `e77ebfd` — documentation Storage de la propagation `raw_used_bytes` ;
+  - `39e68ab` — base de connaissances Ceph et ses références.
 - Validation : **3 365 tests** (1 685 shared + 1 628 server + 52 web), typecheck
   et build complets OK. Les commits initiaux `a9fea71` (network v2) et `d102471`
-  (release 1.3.0) ont été publiés sur Gitea et GitHub.
+  (release 1.3.0) sont également publiés.
 
 ## Ceph v2 — état du chantier (2026-12-31)
 
@@ -28,7 +33,7 @@
 - Isolation par FSID : les sections incomplètes et erreurs attribuables à des lignes non scopées ignorées, y compris les dernières activités des collecteurs, restent dans `incompleteByCluster`/`errorsByCluster`. Elles ne contaminent pas un autre FSID ; si une ligne ignorée peut appartenir à un FSID absent de `clusters[]`, la projection top-level est forcée ambiguë (`health=null`) plutôt que de présenter un OK mono-cluster exhaustif.
 - Alarmes Centreon v2 : le formulaire de création et d’édition propage `target.clusterId` (FSID) ; un FSID vide reste compatible avec le repli mono-cluster, et l’ambiguïté multi-clusters ne produit aucun échantillon/faux OK.
 - Parsing CRUSH : formes plats avec enfants IDs, arborescence imbriquée et formes mixtes acceptées ; un enfant sans type OSD identifiable reste `osd_host_name="unknown"`, jamais une attribution devinée. La clé `k` est un SHA256 stable de 64 caractères, indépendant de l’ordre d’émission et du changement d’hôte OSD.
-- **Aucun commit ni push. Pilotes Telegraf `.201`, `.202` et proxmox + serveur/web labo rechargés, API Ceph v2 et Storage RBD validés ; aucune production touchée. Les routes legacy restent disponibles, avec leurs erreurs explicites si un schéma obligatoire est absent.**
+- **État historique au 2026-12-31 : aucun commit ni push à cette date. Pilotes Telegraf `.201`, `.202` et proxmox + serveur/web labo rechargés, API Ceph v2 et Storage RBD validés ; aucune production touchée. Les routes legacy restent disponibles, avec leurs erreurs explicites si un schéma obligatoire est absent.**
 
 ### Validation locale (2026-12-31)
 
